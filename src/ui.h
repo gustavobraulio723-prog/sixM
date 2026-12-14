@@ -1,0 +1,12 @@
+#pragma once
+// Interface do launcher (Dear ImGui) e as tarefas em segundo plano.
+namespace ui {
+void init();       // depois de criar o contexto ImGui e as fontes
+void frame();      // monta o frame
+void afterFrame(); // executa ações que abrem diálogos (fora do frame)
+bool animating();  // true enquanto há animação em andamento
+float headerHeight();
+const char* windowTitle();
+void rescale();   // depois de mudar o DPI (fontes já reconstruídas)
+void shutdown();
+} // namespace ui

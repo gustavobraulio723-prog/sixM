@@ -1,0 +1,151 @@
+#pragma once
+// Núcleo do launcher: manifest do cliente, instalação com resume, verificação do GTA VI,
+// localização do jogo, configuração, servidores e abertura do jogo em modo online.
+#include "common.h"
+
+namespace lv {
+
+// ---------------------------------------------------------------- cliente online (manifest.json)
+
+struct ManifestFile {
+    std::string path;
+    uint64_t size = 0;
+    std::string sha256;
+};
+
+struct Manifest {
+    std::string version, executable, baseUrl;
+    std::vector<ManifestFile> files;
+    uint64_t totalBytes() const;
+    std::string fileUrl(const std::string& rel) const;
+};
+
+Manifest parseManifest(const std::string& json);
+
+enum class InstallStatus { NotInstalled, Update, Repair, Ready };
+InstallStatus checkStatus(const Manifest& m, const fs::path& installDir);
+
+struct Progress {
+    enum Phase { Verifying, Downloading, Done } phase = Verifying;
+    std::string file;
+    int index = 0, count = 0;
+    uint64_t done = 0, total = 0;
+    double speed = 0; // bytes/s
+};
+using ProgressFn = std::function<void(const Progress&)>;
+
+struct InstallResult {
+    int downloaded = 0;
+    uint64_t bytes = 0;
+};
+// Verifica, baixa só o que falta (com resume e SHA-256) e grava o estado. Lança Cancelled/Error.
+InstallResult install(const Manifest& m, const fs::path& installDir, const ProgressFn& onProgress,
+                      const std::atomic<bool>& cancel);
+
+// ---------------------------------------------------------------- jogo original (gamecheck.json)
+
+struct GameCheckFile {
+    std::string path;
+    uint64_t size = 0;
+    std::string sha256; // vazio = só confere existência e tamanho
+};
+
+struct GameCheck {
+    std::string gameVersion, executable;
+    std::vector<GameCheckFile> files;
+};
+
+GameCheck parseGameCheck(const std::string& json);
+
+struct VerifyResult {
+    std::vector<std::string> missing, sizeMismatch, hashMismatch;
+    int checked = 0;
+    bool ok() const { return missing.empty() && sizeMismatch.empty() && hashMismatch.empty(); }
+    int problemCount() const { return int(missing.size() + sizeMismatch.size() + hashMismatch.size()); }
+    std::vector<std::string> problems() const;
+};
+
+struct VerifyProgress {
+    std::string file;
+    int index = 0, count = 0;
+    uint64_t done = 0, total = 0;
+};
+// deep=false: existência + tamanho. deep=true: também SHA-256 dos arquivos que têm hash.
+VerifyResult verifyGame(const fs::path& gameDir, const GameCheck& gc, bool deep,
+                        const std::function<void(const VerifyProgress&)>& onProgress = {},
+                        const std::atomic<bool>* cancel = nullptr);
+
+// ---------------------------------------------------------------- configuração
+
+struct RegistryRef {
+    std::string hive = "HKLM", key, value;
+};
+
+struct GameConfig {
+    std::string name = "Grand Theft Auto VI";
+    std::string path; // pasta do jogo (definida na primeira configuração; editável à mão)
+    std::string checkUrl;
+    std::string steamFolderName, epicDisplayName;
+    std::vector<std::string> searchPaths;
+    std::vector<RegistryRef> registryKeys;
+};
+
+struct ServerInfo {
+    std::string name, host = "127.0.0.1";
+    int port = 30120;
+    std::string description, version, infoUrl;
+    int players = 0, maxPlayers = 0;
+    std::vector<std::string> tags;
+
+    std::string key() const { return host + ":" + std::to_string(port); }
+    std::string display() const { return name.empty() ? key() : name; }
+    // Atualiza com o info.json do servidor: {"name","description","players","maxPlayers","tags":[],"version"}
+    void applyLive(const std::string& json);
+};
+
+std::vector<ServerInfo> parseServerList(const std::string& json);
+bool parseHostPort(const std::string& text, std::string& host, int& port);
+
+struct LauncherConfig {
+    std::string name = "Leonida VI Online";
+    std::string manifestUrl = "https://SEU-DOMINIO.com/leonida/manifest.json";
+    std::string serverListUrl;
+    std::vector<ServerInfo> servers;
+    std::vector<std::string> launchArgs;
+    GameConfig game;
+
+    // Cria o arquivo com os padrões se não existir. error recebe a mensagem se o JSON for inválido.
+    static LauncherConfig load(const fs::path& file, std::string* error = nullptr);
+    static std::string defaultJson();
+};
+// Grava só game.path no arquivo, preservando o resto (ordem e campos extras).
+bool saveConfigGamePath(const fs::path& file, const std::string& gamePath);
+
+struct UserSettings {
+    std::string installDir, player, gamePath, lastServer;
+    std::vector<std::string> favorites, history; // chaves "host:porta"
+    bool closeOnPlay = false;
+
+    static fs::path file();
+    static UserSettings load();
+    void save() const;
+    bool isFavorite(const std::string& key) const;
+    void toggleFavorite(const std::string& key);
+    void pushHistory(const std::string& key);
+};
+
+// ---------------------------------------------------------------- localizar e abrir o jogo
+
+bool isGameDir(const fs::path& dir, const std::string& executable);
+std::optional<fs::path> findGame(const GameConfig& cfg, const std::string& executable,
+                                 const std::vector<std::string>& preferred);
+
+std::string sanitizePlayer(const std::string& name); // vazio se inválido
+std::vector<std::string> buildArgs(const std::vector<std::string>& tmpl, const std::string& host, int port,
+                                   const std::string& player, const std::string& gamePath);
+std::wstring quoteArg(const std::wstring& a);
+// Abre o executável do cliente com os argumentos do modo online (sem shell).
+void launchGame(const fs::path& installDir, const Manifest& m, const ServerInfo& server,
+                const std::vector<std::string>& tmpl, const std::string& player, const fs::path& gamePath);
+
+} // namespace lv

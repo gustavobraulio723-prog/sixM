@@ -1,7 +1,8 @@
-name: Build do launcher (.exe)
+name: Build do launcher (C++)
 
 on:
   push:
+    branches: [main]
     tags: ['v*']
   workflow_dispatch:
 
@@ -13,26 +14,32 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: 8.0.x
+      - name: Compilar (Visual Studio 2022, Release x64)
+        run: |
+          cmake -B build -A x64
+          cmake --build build --config Release --parallel
       - name: Testes do núcleo
-        run: dotnet run --project tests -c Release
-      - name: Publicar .exe único (self-contained)
-        run: >
-          dotnet publish launcher -c Release -r win-x64 --self-contained true
-          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
-          -p:EnableCompressionInSingleFile=true -p:DebugType=none -o out
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force www | Out-Null
+          $srv = Start-Process python -ArgumentList 'tests/server.py','www','38123' -PassThru
+          Start-Sleep -Seconds 2
+          ./build/Release/lvtests.exe http://127.0.0.1:38123/ "$PWD/www" "$PWD/build/Release/fakegame.exe"
+          $code = $LASTEXITCODE
+          Stop-Process -Id $srv.Id
+          exit $code
+      - name: Separar arquivos de entrega
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item build/Release/LeonidaVI-Online.exe dist/
+          Copy-Item launcher.config.json dist/
       - uses: actions/upload-artifact@v4
         with:
           name: LeonidaVI-Online
-          path: |
-            out/LeonidaVI-Online.exe
-            out/launcher.config.json
+          path: dist/*
       - name: Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: |
-            out/LeonidaVI-Online.exe
-            out/launcher.config.json
+          files: dist/*

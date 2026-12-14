@@ -1,24 +1,27 @@
-# Leonida VI Online — Launcher (C# / Windows)
+# Leonida VI Online — Launcher (C++)
 
-Aplicativo para **ver servidores e entrar no modo online**. Ele só libera o jogo se o **GTA VI original estiver instalado no PC e com os arquivos íntegros**.
+Launcher no estilo FiveM, com cores de Vice City, para **ver servidores e entrar no modo online**. Ele só libera o jogo se o **GTA VI original estiver instalado no PC e com os arquivos íntegros**.
 
-> Projeto independente, sem arquivos, assets ou marcas de terceiros. Não distribui o jogo original: cada jogador precisa ter a própria cópia.
+> Projeto independente, sem arquivos, assets ou marcas de terceiros. Não distribui o jogo original: cada jogador precisa ter a própria cópia. O launcher não injeta nada no jogo e não altera arquivos do GTA VI.
 
-## Como funciona (ordem de verificação)
+![Início](docs/1-Inicio.png)
+![Servidores](docs/2-Servidores.png)
 
-1. **Localiza o GTA VI** no PC. Na **primeira vez** que o launcher abre (e o jogo não é achado sozinho), ele pergunta a pasta de instalação e guarda em `game.path` do `launcher.config.json`. Para mudar depois, edite `game.path` na config ou use o botão **Localizar**. A busca usa: `game.path`, Steam (inclui bibliotecas em outros discos), Epic, chaves de registro e pastas definidas na config. Se não achar, pede para o jogador apontar a pasta.
-2. **Confere os arquivos** contra o `gamecheck.json`: existência e tamanho de todos os arquivos e **SHA-256** dos que tiverem hash. Se algo estiver ausente ou alterado, mostra quais e **bloqueia o online** (o reparo é feito na Steam/Epic/Rockstar, "verificar integridade").
-3. **Instala/atualiza o cliente do Leonida Online** a partir do `manifest.json` (download com resume, SHA-256, retry).
-4. **Navegador de servidores** (inspirado no FiveM, em tema neon "Vice City"): busca por nome/IP/tag, **favoritos** (★), ordenação por jogadores/ping/nome, filtros "ocultar offline/vazios", jogadores `48/64`, ping colorido, tags e painel de detalhes. **Duplo clique** ou Enter conecta; também há **conexão direta** por `IP:porta`. Status/ping atualizam a cada 15 s.
-5. Antes de abrir, **reconfere** o jogo original (existência/tamanho) e o cliente. Abre o `.exe` do cliente com `-online -connect host:porta -name Jogador -gamepath <pasta do GTA VI>`.
+## O que tem
 
-Segurança: só HTTPS (HTTP só em localhost), caminhos com `..` ou absolutos são rejeitados, o jogo abre sem shell.
+- **Início**: banner, "Jogar agora" no último servidor, status do GTA VI, do cliente e dos servidores, e servidores em destaque.
+- **Servidores**: abas Todos / Favoritos / Recentes, busca por nome, IP ou #tag, filtros (ocultar offline/vazios), ordenação, jogadores com barra de lotação, ping com sinal, painel de detalhes e **Conectar**. Duplo clique também conecta. Há conexão direta por `IP:porta`.
+- **Primeira configuração**: se o GTA VI não for achado sozinho (Steam, Epic, registro ou pastas da config), o launcher pergunta a pasta e grava em `game.path` do `launcher.config.json`. Para mudar depois: Configurações → Localizar, ou edite `game.path`.
+- **Verificação do GTA VI**: confere existência, tamanho e SHA-256 contra o `gamecheck.json`. Com problema, mostra quais arquivos e bloqueia o online. A conferência completa só roda de novo se a pasta mudar ou se você clicar em Verificar; antes de abrir o jogo há uma conferência rápida.
+- **Cliente online**: download com retomada (Range), SHA-256 por arquivo, 3 tentativas, progresso com velocidade e tempo restante.
+- **Abrir o jogo**: `CreateProcess` sem shell, com `-online -connect host:porta -name Jogador -gamepath <pasta do GTA VI>` (configurável).
 
-> O launcher **não injeta nada no jogo** e não altera arquivos do GTA VI. Quem conecta de fato ao servidor é o cliente (`executable` do manifest), que recebe os argumentos acima.
+## Desempenho
 
-## Rodar
-
-Baixe `LeonidaVI-Online.exe` (Releases ou *Actions → artifact*). É um arquivo único, **não precisa instalar o .NET**. Mantenha o `launcher.config.json` na mesma pasta do `.exe`.
+- `.exe` único de ~2,6 MB, sem instalar nada (DirectX 11 já vem no Windows 10/11).
+- Só desenha a tela quando algo muda: parado, o uso de CPU fica praticamente em zero.
+- Rede, hash e ping rodam em threads separadas; a interface nunca trava.
+- APIs nativas do Windows: WinHTTP (HTTPS), CNG/BCrypt (SHA-256), Winsock (ping), DWM (janela sem borda com sombra).
 
 ## Configuração (`launcher.config.json`, ao lado do .exe)
 
@@ -36,39 +39,54 @@ Baixe `LeonidaVI-Online.exe` (Releases ou *Actions → artifact*). É um arquivo
     "steamFolderName": "",
     "epicDisplayName": "",
     "searchPaths": [],
-    "registryKeys": [{ "hive": "HKLM", "key": "SOFTWARE\\...", "value": "InstallFolder" }]
+    "registryKeys": []
   }
 }
 ```
 
-- `servers` / `serverListUrl`: lista fixa ou JSON `[ {name, host, port, description, tags, version, infoUrl} ]` hospedado em HTTPS.
-- `infoUrl` (opcional, por servidor): endpoint que devolve `{"name","description","players","maxPlayers","tags":[],"version"}` (como o `info.json` do FiveM). O launcher o consulta a cada 15 s para mostrar jogadores e tags ao vivo.
-- `game.path`: pasta do GTA VI. Vazio = detecta sozinho ou pergunta na primeira configuração. Se você editar aqui, vale este valor.
-- `game.steamFolderName`: nome da pasta em `steamapps/common`. `game.epicDisplayName`: nome no Epic. `registryKeys`/`searchPaths`: Rockstar Launcher ou pastas extras.
-- **Preencha esses campos com os valores reais do jogo.** Eu não os inventei: o layout de arquivos e os locais de instalação do GTA VI precisam ser confirmados na sua instalação.
+- `servers` ou `serverListUrl` (JSON em HTTPS): `[{ "name", "host", "port", "description", "tags", "version", "infoUrl" }]`.
+- `infoUrl` (opcional): devolve `{"name","description","players","maxPlayers","tags":[],"version"}`, como o `info.json` do FiveM. É consultado a cada 15 s.
+- `game.path`: pasta do GTA VI. Vazio = detecta sozinho ou pergunta na primeira abertura.
+- `steamFolderName`, `epicDisplayName`, `registryKeys` e `searchPaths`: onde procurar o jogo. **Preencha com os valores reais**; não inventei nomes de pasta nem de arquivos do GTA VI.
+- Só HTTPS (HTTP apenas em `localhost`, para testes).
 
-## Preparar o lado do servidor
+## Lado do servidor
 
-**1) gamecheck.json** — gerado a partir de uma instalação original e íntegra do jogo:
+**gamecheck.json** (gerado a partir de uma instalação original e íntegra do jogo):
 
-```bash
-dotnet run --project tools/LeonidaTools -c Release -- gamecheck "D:\Jogos\GTA VI" 1.0 NOME_DO_EXE_DO_JOGO.exe --hash exe,dll > gamecheck.json
+```json
+{ "gameVersion": "1.0", "executable": "NOME_DO_EXE.exe",
+  "files": [{ "path": "NOME_DO_EXE.exe", "size": 123, "sha256": "…" }, { "path": "x64/arquivo.rpf", "size": 456 }] }
 ```
 
-`--hash` escolhe as extensões que terão SHA-256 (padrão `exe,dll`); arquivos grandes ficam só com tamanho para a verificação ser rápida (`--max-hash-mb`). Atualize o arquivo a cada patch do jogo.
+Arquivos sem `sha256` são conferidos só por existência e tamanho (mais rápido para arquivos enormes).
 
-**2) manifest.json** — arquivos do cliente do Leonida Online:
+**manifest.json** (cliente do Leonida Online):
 
-```bash
-dotnet run --project tools/LeonidaTools -c Release -- manifest ./cliente https://SEU-DOMINIO.com/leonida/cliente/ 1.0.0 LeonidaClient.exe > manifest.json
+```json
+{ "version": "1.0.0", "executable": "LeonidaClient.exe", "baseUrl": "https://SEU-DOMINIO.com/leonida/cliente/1.0.0/",
+  "files": [{ "path": "LeonidaClient.exe", "size": 123, "sha256": "…" }] }
 ```
 
-Hospede a pasta do cliente em `baseUrl` (HTTPS, com suporte a `Range` para resume).
+Hospede os arquivos em `baseUrl` (HTTPS, com suporte a `Range` para retomar downloads).
 
 ## Compilar
 
-```bash
-dotnet publish launcher -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o out
+**Windows (Visual Studio 2022):**
+
+```bat
+cmake -B build -A x64
+cmake --build build --config Release
 ```
 
-Ou crie uma tag `v0.1.0` e o GitHub Actions gera o `.exe` na Release. Testes: `dotnet run --project tests -c Release`.
+**Linux → Windows (MinGW-w64):** `./build-mingw.sh` (gera `build-mingw/LeonidaVI-Online.exe`).
+
+O GitHub Actions compila e roda os testes a cada push; com uma tag `v*` ele publica o `.exe` na Release.
+
+## Estrutura
+
+- `src/core/` — núcleo sem interface: download, hash, verificação, localização do jogo, config, ping e abertura do jogo.
+- `src/ui.cpp`, `src/art.cpp` — telas, componentes e a arte de Vice City (tudo vetorial, sem imagens).
+- `src/main.cpp` — janela Win32 sem borda, DirectX 11 e o loop que só desenha quando precisa.
+- `tests/` — 13 testes do núcleo (`tests.exe <url> <pasta> <fakegame.exe>` com `tests/server.py`).
+- `third_party/` — Dear ImGui 1.91.9 e nlohmann/json (MIT). Fonte Inter (OFL) embutida em `res/`.

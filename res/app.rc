@@ -1,0 +1,30 @@
+#include <winres.h>
+1 ICON "app.ico"
+1 24 "app.manifest"
+101 RCDATA "Inter-Regular.ttf"
+102 RCDATA "Inter-SemiBold.ttf"
+103 RCDATA "Inter-Bold.ttf"
+104 RCDATA "InterDisplay-BlackItalic.ttf"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION 1,0,0,0
+PRODUCTVERSION 1,0,0,0
+FILEOS 0x40004
+FILETYPE 0x1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "041604b0"
+    BEGIN
+      VALUE "FileDescription", "Leonida VI Online"
+      VALUE "ProductName", "Leonida VI Online"
+      VALUE "FileVersion", "1.0.0"
+      VALUE "ProductVersion", "1.0.0"
+      VALUE "OriginalFilename", "LeonidaVI-Online.exe"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x416, 1200
+  END
+END

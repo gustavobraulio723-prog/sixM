@@ -1,6 +1,6 @@
-bin/
-obj/
-out/
+build/
+build-mingw/
 dist/
+out/
 *.part
 .leonida-state.json
