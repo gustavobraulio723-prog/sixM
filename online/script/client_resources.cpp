@@ -423,6 +423,13 @@ void ClientResources::registerNatives(Runtime& rt) {
         CR(L).host().notify(luaL_checkstring(L, 1));
         return 0;
     });
+    auto talkFn = [](lua_State* L) -> int { // NetworkIsPlayerTalking(PlayerId()) / de outro jogador
+        int id = idArg(L, 1);
+        lua_pushboolean(L, CR(L).host().isTalking(id == -1 ? CR(L).host().localId() : id));
+        return 1;
+    };
+    rt.reg("NetworkIsPlayerTalking", talkFn);
+    rt.reg("MumbleIsPlayerTalking", talkFn);
     rt.reg("SendNUIMessage", [](lua_State* L) -> int { // SendNUIMessage({ action = 'abrir', ... }) -> window 'message' na página
         Runtime* rt = Runtime::from(L);
         std::string j = rt->toJson(L, 1).dump();

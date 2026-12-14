@@ -32,6 +32,8 @@ public:
     virtual void onEntityRemoved(uint16_t id) {}
     // TriggerClientEvent do servidor (args = array JSON). "__lv:teleport" = [x, y, z, heading].
     virtual void onServerEvent(const std::string& name, const std::string& argsJson) {}
+    // voz de outro jogador (pacote Opus de 20 ms); o servidor só manda de quem está no alcance
+    virtual void onVoice(uint16_t speaker, uint16_t seq, uint8_t range, const uint8_t* opus, int size) {}
 };
 
 class Client {
@@ -55,6 +57,7 @@ public:
     void update(IGameAdapter* game); // chamar a cada frame
     void sendChat(const std::string& text); // texto começando com "/" vira comando no servidor
     bool sendEvent(const std::string& name, const std::string& argsJson); // TriggerServerEvent
+    bool sendVoice(uint16_t seq, uint8_t rangeMeters, const uint8_t* opus, int size); // 20 ms de voz
     void disconnect(const std::string& reason = "saiu");
 
     Status status() const { return status_; }

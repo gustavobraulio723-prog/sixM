@@ -230,6 +230,43 @@ Não existe conta nem senha: você entra com um **nome de jogador**. Se o nome j
 
 ---
 
+## Parte 3.5 — Chat de voz 3D (proximidade)
+
+Como o pma-voice dos servidores de FiveM: você ouve quem está perto, mais alto quanto mais perto e do
+lado em que a pessoa está (esquerda/direita), e só o servidor decide quem recebe a sua voz.
+
+**No launcher → Configurações → Chat de voz:**
+
+| Opção | O que faz |
+|---|---|
+| Ativar o chat de voz | liga/desliga tudo |
+| Pressionar para falar / Automático | segurar uma tecla para falar, ou abrir o microfone sozinho quando você fala |
+| Falar (segurar) | tecla do push-to-talk (padrão **N**, igual ao FiveM); clique e aperte a tecla nova |
+| Trocar alcance | alterna entre **Sussurrar 3 m**, **Normal 8 m** e **Gritar 20 m** (padrão **F11**) |
+| Mutar microfone | atalho opcional para mutar/desmutar |
+| Microfone / Saída de som | qual dispositivo usar (ou o padrão do Windows) |
+| Volume do microfone / das vozes | 0 a 200% |
+| Nível do microfone + sensibilidade | no modo automático, arraste a marca amarela: acima dela o microfone abre |
+| Desativar microfone / Desativar som | como no Discord (sem som você também não transmite) |
+| Testar microfone | você se ouve na saída escolhida (use fone) |
+
+As mudanças valem na hora, mesmo com o jogo aberto (ficam em `%LOCALAPPDATA%\LeonidaVI\voice.json`).
+No jogo, a barra embaixo da tela mostra o alcance e a tecla, e acende em azul quando você fala;
+quem está falando perto de você ganha um anel azul. No F8, `voz` mostra o estado.
+
+**No `server.json`:**
+
+```json
+"voiceEnabled": true,
+"voiceRanges": [3, 8, 20]
+```
+
+Os alcances valem para todo mundo; o servidor nunca manda voz para quem está fora do alcance (nem
+gasta banda com isso). Cada pessoa falando usa ~25 kbps (Opus, 20 ms por pacote). Nos scripts:
+`SetPlayerVoiceMuted(id, true)` e `IsPlayerTalking(id)` no servidor, `NetworkIsPlayerTalking(id)` no cliente.
+
+---
+
 ## Parte 4 — Problemas comuns
 
 | O que aparece | Causa provável | O que fazer |

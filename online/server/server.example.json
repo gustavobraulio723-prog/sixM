@@ -16,6 +16,12 @@
   "maxEntitiesPerPlayer": 512,
   "maxSpeed": 150.0,
   "timeoutSeconds": 15,
+  "voiceEnabled": true,
+  "voiceRanges": [
+    3,
+    8,
+    20
+  ],
   "resourcesDir": "resources",
   "resources": [
     "comandos",

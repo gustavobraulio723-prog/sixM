@@ -6,6 +6,8 @@
 #include "core/launcher.h"
 #include "core/net.h"
 #include "../online/net/discord.h"
+#include "../online/voice/voice_audio.h"
+#include "../online/voice/voice_settings.h"
 #include "platform.h"
 
 #include <cstdio>
@@ -94,6 +96,17 @@ struct App {
     int64_t loadSince = 0; // horário (segundos desde 1970) em que o jogo foi aberto
     int loadStage = 0;     // 0 abrindo o jogo, 1 carregando o mapa, 2 conectando, 3 conectado
     float loadShown = 0;
+
+    // chat de voz (salvo em voice.json; o cliente relê na hora)
+    lvvoice::Settings voice;
+    std::string voicePath;
+    std::unique_ptr<lvvoice::Audio> audio;
+    std::vector<lvvoice::AudioDevice> inputs, outputs;
+    bool devicesLoaded = false, micTest = false;
+    std::string audioError;
+    int binding = 0; // 1 falar, 2 alcance, 3 mutar: esperando a tecla
+    double audioRetryAt = 0;  // não tenta reabrir o microfone a cada frame se ele falhou
+    bool keyWasDown[256]{};
 };
 
 App* A = nullptr;
@@ -1622,6 +1635,207 @@ void pathBox(ImDrawList* dl, ImVec2 a, float w, const std::string& p, const char
     text(dl, F.sm, ImVec2(a.x + s(38), a.y + (s(40) - textSize(F.sm, "A").y) * 0.5f), p.empty() ? col::dim : col::text, t.c_str());
 }
 
+// ---- chat de voz
+
+void saveVoice() {
+    A->voice.clamp();
+    if (!A->voice.save(A->voicePath)) showToast("Não consegui salvar a configuração de voz");
+}
+
+void loadDevices() {
+    std::string err;
+    if (!lvvoice::Audio::listDevices(A->inputs, A->outputs, &err)) A->audioError = err;
+    A->devicesLoaded = true;
+}
+
+// liga o microfone só enquanto a tela de Configurações está aberta (medidor e teste)
+void updateAudio(bool wanted) {
+    if (!A->audio) A->audio = std::make_unique<lvvoice::Audio>();
+    auto& au = *A->audio;
+    bool want = wanted && A->voice.enabled;
+    if (!want) {
+        if (au.capturing() || au.playing()) au.stop();
+        A->micTest = false;
+        au.loopback = false;
+        return;
+    }
+    bool needPlay = A->micTest;
+    if ((!au.capturing() || au.playing() != needPlay) && now() >= A->audioRetryAt) {
+        A->audioRetryAt = now() + 3.0;
+        std::string err;
+        au.loopback = needPlay;
+        if (!au.start(A->voice.inputDevice, A->voice.outputDevice, true, needPlay, &err)) A->audioError = err;
+        else A->audioError.clear();
+    }
+    au.loopbackGain = A->voice.micVolume;
+    while (au.available() > 0) { // o launcher só mede o nível; descarta as amostras
+        float tmp[1024];
+        au.read(tmp, 1024);
+    }
+    g_anim = true; // medidor anima
+}
+
+bool slider(ImDrawList* dl, const char* id, ImVec2 a, float w, float* v, float lo, float hi) {
+    ImGui::PushID(id);
+    bool hov;
+    hit("##s", a, ImVec2(a.x + w, a.y + s(24)), &hov);
+    bool changed = false;
+    if (ImGui::IsItemActive()) {
+        float t = std::clamp((ImGui::GetIO().MousePos.x - a.x) / w, 0.f, 1.f);
+        float nv = lo + (hi - lo) * t;
+        if (nv != *v) *v = nv, changed = true;
+    }
+    bool done = ImGui::IsItemDeactivated();
+    ImGui::PopID();
+    float t = std::clamp((*v - lo) / (hi - lo), 0.f, 1.f), cy = a.y + s(12);
+    dl->AddRectFilled(ImVec2(a.x, cy - s(3)), ImVec2(a.x + w, cy + s(3)), col::panel2, s(3));
+    gradRect(dl, ImVec2(a.x, cy - s(3)), ImVec2(a.x + w * t, cy + s(3)), col::pink, col::orange, s(3));
+    dl->AddCircleFilled(ImVec2(a.x + w * t, cy), s(hov ? 9 : 8), IM_COL32_WHITE);
+    dl->AddCircle(ImVec2(a.x + w * t, cy), s(hov ? 9 : 8), col::pink, 0, s(2));
+    (void)changed;
+    return done; // salva ao soltar
+}
+
+void keyBind(ImDrawList* dl, const char* id, const char* label, int which, int* vk, ImVec2 a, float w) {
+    text(dl, F.sm, a, col::muted, label);
+    bool waiting = A->binding == which;
+    std::string t = waiting ? "Aperte uma tecla…" : lvvoice::keyName(*vk);
+    if (button(dl, id, t.c_str(), ImVec2(a.x, a.y + s(20)), ImVec2(w, s(36)), waiting ? Btn::Primary : Btn::Secondary, true)) {
+        A->binding = waiting ? 0 : which;
+        for (int k = 0; k < 256; k++) A->keyWasDown[k] = (GetAsyncKeyState(k) & 0x8000) != 0; // ignora o clique atual
+    }
+}
+
+void pollKeyBind() {
+    if (!A->binding) return;
+    g_anim = true;
+    for (int k = 2; k < 255; k++) { // 1 = clique esquerdo (é o que abriu a captura)
+        bool down = (GetAsyncKeyState(k) & 0x8000) != 0;
+        bool wasDown = A->keyWasDown[k];
+        A->keyWasDown[k] = down;
+        if (!down || wasDown) continue;
+        if (k == 0x10 || k == 0x11 || k == 0x12) continue; // espera o lado (esquerdo/direito)
+        int* target = A->binding == 1 ? &A->voice.pttKey : A->binding == 2 ? &A->voice.rangeKey : &A->voice.muteKey;
+        if (k == VK_ESCAPE) { A->binding = 0; return; }
+        *target = (k == VK_DELETE || k == VK_BACK) && A->binding == 3 ? 0 : k;
+        A->binding = 0;
+        saveVoice();
+        return;
+    }
+}
+
+bool deviceCombo(const char* id, const char* label, std::string* sel, const std::vector<lvvoice::AudioDevice>& list, ImVec2 a, float w) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    text(dl, F.sm, a, col::muted, label);
+    ImGui::SetCursorScreenPos(ImVec2(a.x, a.y + s(20)));
+    ImGui::SetNextItemWidth(w);
+    inputStyle(true);
+    ImGui::PushStyleColor(ImGuiCol_Button, ImGui::ColorConvertU32ToFloat4(col::panel2));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImGui::ColorConvertU32ToFloat4(col::hover));
+    ImGui::PushStyleColor(ImGuiCol_Header, ImGui::ColorConvertU32ToFloat4(alpha(col::pink, 0.35f)));
+    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImGui::ColorConvertU32ToFloat4(alpha(col::pink, 0.22f)));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(s(6), s(6)));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(s(8), s(8)));
+    ImGui::PushFont(F.sm);
+    std::string cur = sel->empty() ? "Padrão do Windows" : *sel;
+    bool changed = false;
+    if (ImGui::BeginCombo(id, cur.c_str())) {
+        if (ImGui::Selectable("Padrão do Windows", sel->empty())) *sel = "", changed = true;
+        for (auto& d : list) {
+            std::string n = d.name + (d.isDefault ? "  (padrão)" : "");
+            if (ImGui::Selectable(n.c_str(), *sel == d.name)) *sel = d.name, changed = true;
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::PopFont();
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor(4);
+    inputStyle(false);
+    return changed;
+}
+
+void micIcon(ImDrawList* dl, ImVec2 c, float z, ImU32 col) { iconMic(dl, c, z, col); }
+
+void voiceCard(ImDrawList* dl, ImVec2 p, float cw, float h) {
+    auto& v = A->voice;
+    float y = settingsCard(dl, p, cw, h, micIcon, col::cyan, "Chat de voz (proximidade 3D)",
+                           "Você ouve quem está perto, mais alto quanto mais perto, do lado em que a pessoa está.");
+    float x = p.x + s(24), w = cw - s(48);
+    bool en = v.enabled;
+    if (toggle(dl, "venabled", "Ativar o chat de voz", &en, ImVec2(x, y))) { v.enabled = en; saveVoice(); }
+    if (!A->audioError.empty()) text(dl, F.sm, ImVec2(x + s(250), y + s(4)), col::bad, ellipsize(F.sm, A->audioError, w - s(250)).c_str());
+    y += s(40);
+    // modo
+    text(dl, F.sm, ImVec2(x, y), col::muted, "Modo de transmissão");
+    if (pill(dl, "vptt", "Pressionar para falar", -1, ImVec2(x, y + s(20)), v.pushToTalk)) { v.pushToTalk = true; saveVoice(); }
+    float p1 = textSize(F.semiSmall, "Pressionar para falar").x + s(28) + s(10);
+    if (pill(dl, "vauto", "Automático (detecção de voz)", -1, ImVec2(x + p1, y + s(20)), !v.pushToTalk)) { v.pushToTalk = false; saveVoice(); }
+    y += s(68);
+    // teclas
+    float kw = std::min(s(170), (w - s(24)) / 3);
+    keyBind(dl, "kptt", "Falar (segurar)", 1, &v.pttKey, ImVec2(x, y), kw);
+    keyBind(dl, "krange", "Trocar alcance", 2, &v.rangeKey, ImVec2(x + kw + s(12), y), kw);
+    keyBind(dl, "kmute", "Mutar microfone", 3, &v.muteKey, ImVec2(x + (kw + s(12)) * 2, y), kw);
+    y += s(70);
+    if (A->binding) text(dl, F.sm, ImVec2(x, y - s(8)), col::yellow, "Esc cancela · Delete tira o atalho de mutar");
+    y += s(8);
+    // dispositivos
+    float dw = std::min((w - s(12)) / 2, s(330));
+    if (deviceCombo("##vin", "Microfone (entrada)", &v.inputDevice, A->inputs, ImVec2(x, y), dw)) { saveVoice(); A->audio->stop(); A->audioRetryAt = 0; }
+    if (deviceCombo("##vout", "Saída de som", &v.outputDevice, A->outputs, ImVec2(x + dw + s(12), y), dw)) { saveVoice(); A->audio->stop(); A->audioRetryAt = 0; }
+    y += s(78);
+    // volumes
+    float sw = std::min((w - s(24)) / 2, s(320));
+    char b1[64], b2[64];
+    snprintf(b1, sizeof b1, "Volume do microfone: %d%%", (int)std::lround(v.micVolume * 100));
+    snprintf(b2, sizeof b2, "Volume das vozes: %d%%", (int)std::lround(v.outputVolume * 100));
+    text(dl, F.sm, ImVec2(x, y), col::muted, b1);
+    text(dl, F.sm, ImVec2(x + sw + s(24), y), col::muted, b2);
+    if (slider(dl, "vmic", ImVec2(x, y + s(22)), sw, &v.micVolume, 0.f, 2.f)) saveVoice();
+    if (slider(dl, "vout", ImVec2(x + sw + s(24), y + s(22)), sw, &v.outputVolume, 0.f, 2.f)) saveVoice();
+    y += s(64);
+    // medidor + sensibilidade
+    char b3[96];
+    snprintf(b3, sizeof b3, v.pushToTalk ? "Nível do microfone" : "Nível do microfone · sensibilidade %.0f dB (arraste a marca)", v.vadDb);
+    text(dl, F.sm, ImVec2(x, y), col::muted, b3);
+    {
+        ImVec2 ma(x, y + s(22)), mb(x + w, y + s(40));
+        float lvl = A->audio && A->audio->capturing() ? A->audio->inputDb() + 20.f * std::log10(std::max(v.micVolume, 0.01f)) : -100.f;
+        auto tx = [&](float db) { return ma.x + (mb.x - ma.x) * std::clamp((db + 80.f) / 80.f, 0.f, 1.f); };
+        dl->AddRectFilled(ma, mb, col::panel2, s(6));
+        bool open = v.pushToTalk ? lvl > -60.f : lvl > v.vadDb;
+        if (lvl > -80.f) gradRect(dl, ma, ImVec2(tx(lvl), mb.y), open ? col::cyan : col::dim, open ? col::pink : col::muted, s(6));
+        if (!v.pushToTalk) {
+            float mx = tx(v.vadDb);
+            dl->AddRectFilled(ImVec2(mx - s(2), ma.y - s(4)), ImVec2(mx + s(2), mb.y + s(4)), col::yellow, s(2));
+            ImGui::PushID("vad");
+            hit("##m", ImVec2(ma.x, ma.y - s(6)), ImVec2(mb.x, mb.y + s(6)));
+            if (ImGui::IsItemActive()) v.vadDb = std::clamp((ImGui::GetIO().MousePos.x - ma.x) / (mb.x - ma.x) * 80.f - 80.f, -80.f, -5.f);
+            if (ImGui::IsItemDeactivated()) saveVoice();
+            ImGui::PopID();
+        }
+        if (!(A->audio && A->audio->capturing()))
+            text(dl, F.tiny, ImVec2(ma.x + s(10), ma.y + s(3)), col::dim,
+                 !v.enabled ? "chat de voz desligado" : A->audioError.empty() ? "abrindo o microfone…" : "microfone indisponível (confira a entrada escolhida)");
+    }
+    y += s(58);
+    // mutar / ensurdecer
+    bool mm = v.micMuted, df = v.deafened;
+    if (toggle(dl, "vmute", "Desativar microfone", &mm, ImVec2(x, y))) { v.micMuted = mm; saveVoice(); }
+    if (toggle(dl, "vdeaf", "Desativar som (não ouvir ninguém)", &df, ImVec2(x + s(230), y))) { v.deafened = df; saveVoice(); }
+    y += s(40);
+    if (button(dl, "vtest", A->micTest ? "Parar teste" : "Testar microfone", ImVec2(x, y), ImVec2(s(180), s(38)), A->micTest ? Btn::Primary : Btn::Secondary,
+               v.enabled))
+        A->micTest = !A->micTest;
+    if (button(dl, "vdev", "Atualizar dispositivos", ImVec2(x + s(190), y), ImVec2(s(200), s(38)), Btn::Secondary, true, iconRefresh)) {
+        loadDevices();
+        A->audio->stop();
+    }
+    text(dl, F.sm, ImVec2(x, y + s(50)), col::dim,
+         ellipsize(F.sm, A->micTest ? "Fale: você deve se ouvir na saída escolhida (use fone para não dar eco)."
+                                    : "As mudanças valem na hora, mesmo com o jogo aberto.", w).c_str());
+}
+
 void pageSettings(ImVec2 a, ImVec2 b) {
     ImGui::SetCursorScreenPos(a);
     ImGui::BeginChild("settings", ImVec2(b.x - a.x, b.y - a.y), 0, ImGuiWindowFlags_NoBackground);
@@ -1728,6 +1942,13 @@ void pageSettings(ImVec2 a, ImVec2 b) {
         text(dl, F.sm, ImVec2(p.x + s(24), by + s(56)), col::muted, about.c_str());
         text(dl, F.sm, ImVec2(p.x + s(24), by + s(76)), col::dim,
              ellipsize(F.sm, "Projeto independente. Não afiliado a nenhuma empresa de jogos.", cw - s(48)).c_str());
+    }
+    // chat de voz
+    {
+        if (!A->devicesLoaded) loadDevices();
+        float h = s(600);
+        ImVec2 p = place(h);
+        voiceCard(dl, p, cw, h);
     }
     float endY = std::max(colY[0], colY[1]);
     ImGui::SetCursorScreenPos(ImVec2(o.x, endY));
@@ -1905,6 +2126,8 @@ void init() {
     for (auto& s : A->cfg.servers) A->rows.push_back({s});
     A->selKey = A->set.lastServer;
     snprintf(A->player, sizeof A->player, "%s", A->set.player.c_str());
+    A->voicePath = lvvoice::Settings::defaultPath();
+    if (!A->voice.load(A->voicePath)) A->voice.save(A->voicePath); // cria com os padrões
     if (!A->cfgError.empty()) A->error = A->cfgError;
     setupStyle();
     std::string cfgErr = A->cfgError;
@@ -1951,6 +2174,8 @@ void frame() {
     case Page::Loading: break;
     }
     statusBar(dl, W);
+    pollKeyBind();
+    updateAudio(A->page == Page::Settings);
     updatePresence();
     toastDraw(ImGui::GetForegroundDrawList(), W);
     firstRunModal();
@@ -1982,6 +2207,7 @@ void shutdown() {
     A->cancel = true;
     A->pollCv.notify_all();
     A->presence.reset();
+    A->audio.reset();
     if (A->poller.joinable()) A->poller.join();
     if (A->job.joinable()) A->job.join();
     std::lock_guard lk(A->m);

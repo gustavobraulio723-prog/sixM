@@ -30,6 +30,8 @@ struct ClientHost {
     virtual void notify(const std::string& text) = 0;         // ShowNotification
     virtual void drawText(float x, float y, const std::string& text, float scale, uint32_t rgba) = 0; // DrawText2D (por frame)
 
+    virtual bool isTalking(int id) { return false; } // NetworkIsPlayerTalking (chat de voz)
+
     // NUI (ui_page do recurso: página HTML/CSS/JS por cima do jogo). Padrão: sem NUI.
     virtual void nuiCreate(const std::string& resource, const std::string& folder, const std::string& page) {}
     virtual void nuiDestroy(const std::string& resource) {}

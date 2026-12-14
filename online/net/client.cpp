@@ -104,6 +104,19 @@ void Client::sendChat(const std::string& text) {
     });
 }
 
+bool Client::sendVoice(uint16_t seq, uint8_t rangeMeters, const uint8_t* opus, int size) {
+    if (status_ != Status::Connected || size <= 0 || size > 1000) return false;
+    Writer w(size + 32);
+    writeHeader(w, token_);
+    size_t at = beginMsg(w, Msg::Voice);
+    w.u16(seq);
+    w.u8(rangeMeters);
+    w.raw(opus, size);
+    endMsg(w, at);
+    sendPacket(w);
+    return true;
+}
+
 bool Client::sendEvent(const std::string& name, const std::string& argsJson) {
     if (status_ != Status::Connected || name.empty() || name.size() > 255 || argsJson.size() > 4000) return false;
     queueReliable(Msg::Event, [&](Writer& w) {
@@ -275,6 +288,12 @@ void Client::handle(const uint8_t* data, int n, IGameAdapter* game) {
             uint32_t nonce = b.u32();
             std::string why = b.str8();
             if (b.ok() && nonce == nonce_) return fail("Recusado: " + why, game);
+            break;
+        }
+        case Msg::Voice: {
+            uint16_t speaker = b.u16(), seq = b.u16();
+            uint8_t range = b.u8();
+            if (b.ok() && status_ == Status::Connected && game && b.left() > 0) game->onVoice(speaker, seq, range, b.cursor(), (int)b.left());
             break;
         }
         case Msg::Snapshot:

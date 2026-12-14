@@ -42,6 +42,8 @@ std::string Config::defaultJson() {
                {"maxEntitiesPerPlayer", c.maxEntitiesPerPlayer},
                {"maxSpeed", c.maxSpeed},
                {"timeoutSeconds", c.timeoutSeconds},
+               {"voiceEnabled", c.voiceEnabled},
+               {"voiceRanges", c.voiceRanges},
                {"resourcesDir", c.resourcesDir},
                {"resources", {"comandos", "praia-props", "meu-hud", "carro-custom", "garagem-nui"}},
                {"admins", ojson::array()},
@@ -100,6 +102,13 @@ Config Config::load(const std::string& path, std::string* error) {
     num("maxSpeed", c.maxSpeed, 1, 10000);
     num("timeoutSeconds", c.timeoutSeconds, 3, 600);
     str("resourcesDir", c.resourcesDir);
+    if (j.contains("voiceEnabled") && j["voiceEnabled"].is_boolean()) c.voiceEnabled = j["voiceEnabled"].get<bool>();
+    if (j.contains("voiceRanges") && j["voiceRanges"].is_array()) {
+        std::vector<float> r;
+        for (auto& v : j["voiceRanges"])
+            if (v.is_number() && r.size() < 8) r.push_back(std::clamp(v.get<float>(), 1.f, 250.f));
+        if (!r.empty()) c.voiceRanges = r;
+    }
     auto strList = [&](const char* k, std::vector<std::string>& v) {
         if (!j.contains(k) || !j[k].is_array()) return;
         v.clear();
@@ -360,6 +369,17 @@ void Server::handlePacket(const Address& from, const uint8_t* data, int n) {
             if (!clients_.count(src)) return; // o handler pode ter derrubado o jogador
             break;
         }
+        case Msg::Voice: {
+            uint16_t seq = b.u16();
+            uint8_t range = b.u8();
+            if (!b.ok() || b.left() == 0 || b.left() > 600 || !cfg_.voiceEnabled || c->voiceMuted) break;
+            if (now - c->voiceWindow >= 1000) c->voiceWindow = now, c->voiceThisSecond = 0;
+            if (++c->voiceThisSecond > 60) break; // 50 pacotes/s é o normal (20 ms cada)
+            c->lastVoiceAt = now;
+            c->voiceRange = range;
+            relayVoice(*c, seq, range, b.cursor(), (int)b.left());
+            break;
+        }
         case Msg::RelAck: {
             uint16_t rid = b.u16();
             auto& q = c->relOut;
@@ -418,6 +438,7 @@ void Server::handleHello(const Address& from, Reader& r) {
     SpawnPoint sp;
     if (res_->randomSpawn(sp)) teleportPlayer(id, sp.x, sp.y, sp.z, sp.heading);
     sendEventTo(id, "__lv:resources", json::array({res_->revision()}).dump());
+    sendEventTo(id, "__lv:voice", json::array({{{"enabled", cfg_.voiceEnabled}, {"ranges", cfg_.voiceRanges}}}).dump());
     res_->trigger("playerJoining", json::array({id}), id);
 }
 
@@ -655,6 +676,44 @@ void Server::teleportPlayer(uint16_t id, float x, float y, float z, float headin
     c.lastStateAt = nowMs();
     c.teleportGraceUntil = c.lastStateAt + 3000; // o cliente ainda manda posições antigas até processar o teleporte
     sendEventTo(id, "__lv:teleport", json::array({x, y, z, heading}).dump());
+}
+
+void Server::relayVoice(Client& from, uint16_t seq, uint8_t range, const uint8_t* data, int n) {
+    float maxR = 0;
+    for (float r : cfg_.voiceRanges) maxR = std::max(maxR, r);
+    float r = std::min((float)range, maxR); // o cliente não consegue falar mais longe que o maior alcance do servidor
+    if (r <= 0 || !from.hasState) return;
+    float r2 = r * r;
+    for (auto& [id, to] : clients_) {
+        if (id == from.id || !to.hasState) continue;
+        float dx = to.state.x - from.state.x, dy = to.state.y - from.state.y, dz = to.state.z - from.state.z;
+        if (dx * dx + dy * dy + dz * dz > r2) continue; // só quem está perto ouve (e só para quem está perto o servidor gasta banda)
+        Writer w(n + 32);
+        writeHeader(w, to.token);
+        size_t at = beginMsg(w, Msg::Voice);
+        w.u16(from.id);
+        w.u16(seq);
+        w.u8((uint8_t)std::lround(r));
+        w.raw(data, n);
+        endMsg(w, at);
+        to.bytesOut += w.size();
+        udp_.send(to.addr, w.data(), (int)w.size());
+        voiceRelayed_++;
+    }
+}
+
+bool Server::setVoiceMuted(uint16_t id, bool muted) {
+    std::lock_guard lk(m_);
+    auto it = clients_.find(id);
+    if (it == clients_.end()) return false;
+    it->second.voiceMuted = muted;
+    return true;
+}
+
+bool Server::isTalking(uint16_t id) {
+    std::lock_guard lk(m_);
+    auto it = clients_.find(id);
+    return it != clients_.end() && !it->second.voiceMuted && nowMs() - it->second.lastVoiceAt < 300;
 }
 
 std::string Server::resourcesJson() { return res_ ? res_->resourcesJson() : "{\"revision\":0,\"resources\":[]}"; }

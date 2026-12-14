@@ -469,6 +469,31 @@ void iconUsers(ImDrawList* dl, ImVec2 c, float z, ImU32 col) {
     dl->PathFillConvex(col);
 }
 
+void iconMic(ImDrawList* dl, ImVec2 c, float z, ImU32 col, bool crossed) {
+    float w = z * 0.17f, top = c.y - z * 0.45f, bot = c.y + z * 0.08f;
+    dl->AddRectFilled(ImVec2(c.x - w, top), ImVec2(c.x + w, bot), col, w);
+    dl->PathArcTo(ImVec2(c.x, c.y - z * 0.02f), z * 0.3f, 0, PI, 16);
+    dl->PathStroke(col, 0, z * 0.08f);
+    dl->AddLine(ImVec2(c.x, c.y + z * 0.28f), ImVec2(c.x, c.y + z * 0.44f), col, z * 0.08f);
+    dl->AddLine(ImVec2(c.x - z * 0.18f, c.y + z * 0.45f), ImVec2(c.x + z * 0.18f, c.y + z * 0.45f), col, z * 0.08f);
+    if (crossed) dl->AddLine(ImVec2(c.x - z * 0.42f, c.y - z * 0.42f), ImVec2(c.x + z * 0.42f, c.y + z * 0.42f), col, z * 0.1f);
+}
+
+void iconSpeaker(ImDrawList* dl, ImVec2 c, float z, ImU32 col, bool crossed) {
+    ImVec2 p[6] = {ImVec2(c.x - z * 0.45f, c.y - z * 0.14f), ImVec2(c.x - z * 0.22f, c.y - z * 0.14f), ImVec2(c.x + z * 0.05f, c.y - z * 0.4f),
+                   ImVec2(c.x + z * 0.05f, c.y + z * 0.4f), ImVec2(c.x - z * 0.22f, c.y + z * 0.14f), ImVec2(c.x - z * 0.45f, c.y + z * 0.14f)};
+    dl->AddConcavePolyFilled(p, 6, col);
+    if (crossed) {
+        dl->AddLine(ImVec2(c.x + z * 0.18f, c.y - z * 0.16f), ImVec2(c.x + z * 0.46f, c.y + z * 0.16f), col, z * 0.09f);
+        dl->AddLine(ImVec2(c.x + z * 0.46f, c.y - z * 0.16f), ImVec2(c.x + z * 0.18f, c.y + z * 0.16f), col, z * 0.09f);
+    } else {
+        dl->PathArcTo(c, z * 0.3f, -PI * 0.28f, PI * 0.28f, 10);
+        dl->PathStroke(col, 0, z * 0.07f);
+        dl->PathArcTo(c, z * 0.46f, -PI * 0.3f, PI * 0.3f, 12);
+        dl->PathStroke(col, 0, z * 0.07f);
+    }
+}
+
 void iconSignal(ImDrawList* dl, ImVec2 c, float z, int level, ImU32 col) {
     float bw = z * 0.17f, gap = z * 0.08f, x = c.x - (bw * 4 + gap * 3) / 2, base = c.y + z * 0.4f;
     for (int i = 0; i < 4; i++) {

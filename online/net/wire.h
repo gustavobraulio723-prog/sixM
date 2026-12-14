@@ -58,6 +58,7 @@ public:
         return r;
     }
     void skip(size_t n) { if (!ok_ || n > n_ - i_) ok_ = false; else i_ += n; }
+    const uint8_t* cursor() const { return p_ + i_; } // o que falta ler (left() bytes)
 
 private:
     void get(void* out, size_t n) {

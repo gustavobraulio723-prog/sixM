@@ -86,5 +86,7 @@ void iconShield(ImDrawList*, ImVec2 c, float sz, ImU32 col);
 void iconArrowRight(ImDrawList*, ImVec2 c, float sz, ImU32 col);
 void iconChevronDown(ImDrawList*, ImVec2 c, float sz, ImU32 col);
 void iconLink(ImDrawList*, ImVec2 c, float sz, ImU32 col);
+void iconMic(ImDrawList*, ImVec2 c, float sz, ImU32 col, bool crossed = false);
+void iconSpeaker(ImDrawList*, ImVec2 c, float sz, ImU32 col, bool crossed = false);
 
 } // namespace art

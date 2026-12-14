@@ -30,6 +30,7 @@ enum class Msg : uint8_t {
     RelAck = 7,   // ambos rid u16
     Bye = 8,      // ambos motivo str8
     Event = 9,    // ambos (confiável) rid u16, nome str8, argumentos JSON str16 — TriggerServerEvent / TriggerClientEvent
+    Voice = 10,   // C->S seq u16, alcance u8 (m), Opus... ; S->C quem fala u16, seq u16, alcance u8, Opus... (não confiável)
 };
 
 // Tipo da entidade, guardado nos 4 bits altos de "flags" (os 12 de baixo ficam para o jogo/adaptador).

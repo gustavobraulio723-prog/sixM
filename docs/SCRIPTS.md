@@ -175,6 +175,8 @@ Variável global `source`: id do jogador que causou o evento/comando (0 = consol
 | `GetPlayerPed(id)` | o "ped" do jogador (mesmo número do id) |
 | `DropPlayer(id, motivo)` | expulsa |
 | `IsPlayerAceAllowed(id, qualquer)` | `true` se o nome estiver em `"admins"` |
+| `SetPlayerVoiceMuted(id, true/false)` (ou `MumbleSetPlayerMuted`) | ninguém ouve esse jogador no chat de voz |
+| `IsPlayerTalking(id)` | `true` se o jogador está falando agora |
 
 ### Comandos e eventos
 
@@ -239,6 +241,7 @@ Além das funções básicas:
 | `SetEntityCoords(PlayerPedId(), x, y, z)` | teleporta você |
 | `GetGamePool('CVehicle' / 'CObject' / 'CPed')` | entidades do servidor perto de você |
 | `ShowNotification(texto)` | aviso no topo da tela |
+| `NetworkIsPlayerTalking(id)` / `MumbleIsPlayerTalking(id)` | `true` se o jogador está falando no chat de voz (`PlayerId()` = você) |
 | `DrawText2D(x, y, texto, escala, r, g, b, a)` | texto na tela (0..1); chame **todo frame** num `Wait(0)`. Com `x > 0.5` alinha à direita |
 | `TriggerEvent('chat:addMessage', { args = {'Autor', 'texto'} })` | escreve no chat |
 

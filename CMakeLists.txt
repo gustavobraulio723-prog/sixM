@@ -1,7 +1,7 @@
 # Windows (Visual Studio 2022):  cmake -B build -A x64 && cmake --build build --config Release
 # Linux (só o servidor/bots):    cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build
 cmake_minimum_required(VERSION 3.20)
-project(LeonidaVIOnline LANGUAGES CXX)
+project(LeonidaVIOnline LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(MSVC)
@@ -31,6 +31,22 @@ target_link_libraries(lvserver PUBLIC lvnet lvscript)
 add_library(lvclientres STATIC online/script/client_resources.cpp)
 target_link_libraries(lvclientres PUBLIC lvnet lvscript)
 
+# chat de voz: Opus (C, sem SIMD) + miniaudio (C) + mixer 3D
+file(GLOB OPUS_SRC third_party/opus/celt/*.c third_party/opus/silk/*.c third_party/opus/silk/float/*.c third_party/opus/src/*.c)
+add_library(opus STATIC ${OPUS_SRC})
+target_compile_definitions(opus PRIVATE OPUS_BUILD USE_ALLOCA)
+target_include_directories(opus PUBLIC third_party/opus/include PRIVATE third_party/opus/celt third_party/opus/silk third_party/opus/silk/float)
+if(MSVC)
+  target_compile_options(opus PRIVATE /wd4244 /wd4267 /wd4996 /wd4305)
+endif()
+add_library(lvvoicebase STATIC online/voice/voice_settings.cpp online/voice/voice_audio.cpp online/voice/miniaudio_impl.c)
+target_include_directories(lvvoicebase PUBLIC third_party third_party/miniaudio online)
+if(NOT WIN32)
+  target_link_libraries(lvvoicebase PUBLIC ${CMAKE_DL_LIBS} m Threads::Threads)
+endif()
+add_library(lvvoice STATIC online/voice/voice_codec.cpp)
+target_link_libraries(lvvoice PUBLIC lvvoicebase opus)
+
 add_executable(leonida-server online/server/main.cpp)
 target_link_libraries(leonida-server PRIVATE lvserver)
 
@@ -42,6 +58,9 @@ target_link_libraries(net_tests PRIVATE lvserver)
 
 add_executable(script_tests online/tests/script_tests.cpp)
 target_link_libraries(script_tests PRIVATE lvserver lvclientres)
+
+add_executable(voice_tests online/tests/voice_tests.cpp)
+target_link_libraries(voice_tests PRIVATE lvserver lvvoice)
 
 if(NOT WIN32)
   return()
@@ -60,13 +79,13 @@ target_compile_definitions(lvcore PUBLIC UNICODE _UNICODE _WIN32_WINNT=0x0A00)
 target_link_libraries(lvcore PUBLIC winhttp bcrypt ws2_32 ole32 shell32 uuid advapi32)
 
 add_executable(LeonidaVI-Online WIN32 src/main.cpp src/ui.cpp src/art.cpp src/platform.cpp res/app.rc)
-target_link_libraries(LeonidaVI-Online PRIVATE lvcore imgui d3d11 dxgi d3dcompiler dwmapi gdi32 imm32 user32 windowscodecs ole32)
+target_link_libraries(LeonidaVI-Online PRIVATE lvcore lvvoicebase imgui d3d11 dxgi d3dcompiler dwmapi gdi32 imm32 user32 windowscodecs ole32)
 set_target_properties(LeonidaVI-Online PROPERTIES OUTPUT_NAME 6M)
 
 add_executable(LeonidaClient WIN32 online/sim/viewer.cpp online/sim/nui_win.cpp src/art.cpp res/app.rc)
 target_include_directories(LeonidaClient PRIVATE src third_party/webview2)
 target_compile_definitions(LeonidaClient PRIVATE UNICODE _UNICODE)
-target_link_libraries(LeonidaClient PRIVATE lvnet lvclientres imgui d3d11 dxgi d3dcompiler gdi32 imm32 user32 shell32 dcomp ole32 uuid windowscodecs)
+target_link_libraries(LeonidaClient PRIVATE lvnet lvclientres lvvoice imgui d3d11 dxgi d3dcompiler gdi32 imm32 user32 shell32 dcomp ole32 uuid windowscodecs)
 # NUI: o WebView2Loader.dll vai ao lado do LeonidaClient.exe
 add_custom_command(TARGET LeonidaClient POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
                    ${CMAKE_SOURCE_DIR}/third_party/webview2/x64/WebView2Loader.dll $<TARGET_FILE_DIR:LeonidaClient>)

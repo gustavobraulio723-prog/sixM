@@ -18,6 +18,8 @@
 #include "../script/client_resources.h"
 #include "bot.h"
 #include "nui_win.h"
+#include "../voice/voice_audio.h"
+#include "../voice/voice_codec.h"
 #include <objbase.h>
 #include <filesystem>
 #include <fstream>
@@ -60,6 +62,7 @@ struct LocalGame : lvnet::IGameAdapter {
     std::vector<std::pair<std::string, std::string>> events; // eventos do servidor, tratados depois do update()
     bool teleport = false;
     art::F8Console* con = nullptr;
+    lvvoice::Mixer* mixer = nullptr;
 
     bool getLocalPlayer(lvnet::PlayerState& out) override {
         out = me;
@@ -71,7 +74,13 @@ struct LocalGame : lvnet::IGameAdapter {
         (void)name;
     }
     void onPlayerUpdate(uint16_t id, const lvnet::PlayerState& s) override { others[id] = s; }
-    void onPlayerLeft(uint16_t id) override { others.erase(id); }
+    void onPlayerLeft(uint16_t id) override {
+        others.erase(id);
+        if (mixer) mixer->removeSpeaker(id);
+    }
+    void onVoice(uint16_t speaker, uint16_t seq, uint8_t range, const uint8_t* d, int n) override {
+        if (mixer) mixer->push(speaker, seq, range, d, n, lvnet::nowMs());
+    }
     void onEntityCreated(uint16_t id, lvnet::EntityKind k, const std::string& model, const lvnet::PlayerState& s) override { world[id] = {k, model, s}; }
     void onEntityUpdate(uint16_t id, const lvnet::PlayerState& s) override {
         if (auto it = world.find(id); it != world.end()) it->second.st = s;
@@ -145,6 +154,8 @@ struct ViewerHost : lvscript::ClientHost {
         if (draws.size() < 200) draws.push_back({x, y, t, scale, rgba});
     }
     NuiManager* nui = nullptr;
+    std::function<bool(int)> talking;
+    bool isTalking(int id) override { return talking && talking(id); }
     void nuiCreate(const std::string& r, const std::string& folder, const std::string& page) override {
         if (nui) nui->create(r, folder, page);
     }
@@ -440,6 +451,41 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         scripts.setNuiFocus("", false, false);
         vhost.notify("F8: o controle voltou para o jogo");
     };
+
+    // ---- chat de voz 3D (configurado pelo launcher em voice.json)
+    lvvoice::Settings vset;
+    std::string vpath = lvvoice::Settings::defaultPath();
+    std::string vsig;            // última configuração aplicada (para saber se mudou)
+    int64_t vcheck = 0, vretry = lvnet::nowMs();
+    lvvoice::Audio audio;
+    lvvoice::Transmitter tx;
+    lvvoice::Mixer mixer;
+    game.mixer = &mixer;
+    audio.render = [&](float* o, int n) { mixer.render(o, n); };
+    std::vector<float> vranges{3.f, 8.f, 20.f};
+    const char* vrangeNames[] = {"Sussurrar", "Normal", "Gritar", "Alcance 4", "Alcance 5", "Alcance 6", "Alcance 7", "Alcance 8"};
+    bool serverVoice = true, vprevRange = false, vprevMute = false;
+    std::string audioErr, vdevices;
+    std::vector<float> vframe(lvvoice::kFrame);
+    vhost.talking = [&](int id) { return id == net.myId() ? tx.talking() : mixer.talking((uint16_t)id, lvnet::nowMs()); };
+    auto applyVoice = [&](bool force) {
+        lvvoice::Settings n;
+        n.load(vpath); // se não existir, fica nos padrões
+        std::string devs = n.enabled ? n.inputDevice + "|" + n.outputDevice : "";
+        bool devChanged = force || devs != vdevices;
+        vset = n;
+        vsig = vset.toJson();
+        if (devChanged) {
+            vdevices = devs;
+            audio.stop();
+            audioErr.clear();
+            if (vset.enabled && !audio.start(vset.inputDevice, vset.outputDevice, true, true, &audioErr))
+                con.print("voz: " + audioErr, col::orange);
+            else if (vset.enabled)
+                con.print("voz: microfone \"" + audio.inputName() + "\" · saída \"" + audio.outputName() + "\"", col::muted);
+        }
+    };
+    applyVoice(true);
     std::mt19937 rng(GetTickCount());
     game.me.x = (float)(rng() % 60) - 30;
     game.me.y = (float)(rng() % 60) - 30;
@@ -502,6 +548,17 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         } else if (cmd == "status") {
             auto st = net.stats();
             con.print(net.statusText() + fmt(" · ping %d ms · %d online · %zu entidades no raio", st.rttMs, st.online, game.world.size() + game.others.size()));
+        } else if (cmd == "voz" || cmd == "voice") {
+            con.print(std::string("voz: ") + (vset.enabled ? "ligada" : "desligada") + (serverVoice ? "" : " (o servidor desativou)") +
+                      " · " + (vset.pushToTalk ? "pressionar para falar (" + lvvoice::keyName(vset.pttKey) + ")" : fmt("automático (%.0f dB)", vset.vadDb)));
+            con.print("microfone: " + (audio.capturing() ? audio.inputName() : std::string("fechado")) + fmt(" · nível %.0f dB · volume %d%%", audio.inputDb(), (int)std::lround(vset.micVolume * 100)) +
+                      (vset.micMuted ? " · MUTADO" : ""));
+            con.print("saída: " + (audio.playing() ? audio.outputName() : std::string("fechada")) + fmt(" · volume %d%%", (int)std::lround(vset.outputVolume * 100)) +
+                      (vset.deafened ? " · SEM SOM" : ""));
+            std::string rs;
+            for (size_t i = 0; i < vranges.size(); i++) rs += fmt("%s%s %.0f m", i ? ", " : "", vrangeNames[i], vranges[i]);
+            con.print("alcances do servidor: " + rs + " · falando agora perto de você: " + std::to_string(mixer.speakers(lvnet::nowMs()).size()));
+            con.print("configure em: launcher > Configurações > Chat de voz", col::muted);
         } else if (cmd == "nui") {
             con.print(nui.status() + fmt(" · %zu página(s) aberta(s)", nui.frames()) + (nui.focused() ? " · com foco" : ""));
         } else if (cmd == "resources") {
@@ -514,7 +571,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
             con.print("disconnect           sai do servidor", col::text);
             con.print("name <nome>          muda seu nome (vale na próxima conexão)", col::text);
             con.print("say <texto>          manda mensagem no chat", col::text);
-            con.print("status · resources · nui · clear · quit", col::text);
+            con.print("status · resources · nui · voz · clear · quit", col::text);
             con.print("qualquer outro comando é dos scripts: primeiro os client_scripts (ex.: hud, ajuda), depois o servidor (ex.: car adder, dv, pos)", col::muted);
         } else if (net.status() == lvnet::Client::Status::Connected) {
             if (!scripts.runLocalCommand(line)) net.sendChat("/" + line); // comando do servidor; a resposta aparece aqui
@@ -577,6 +634,13 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
             if (a.is_discarded() || !a.is_array()) a = nlohmann::json::array();
             if (ename == "__lv:teleport" && a.size() >= 3) {
                 vhost.teleportLocal(a[0].get<float>(), a[1].get<float>(), a[2].get<float>(), a.size() > 3 ? a[3].get<float>() : game.me.heading);
+            } else if (ename == "__lv:voice" && !a.empty() && a[0].is_object()) {
+                serverVoice = a[0].value("enabled", true);
+                std::vector<float> r;
+                if (a[0].contains("ranges") && a[0]["ranges"].is_array())
+                    for (auto& x : a[0]["ranges"]) if (x.is_number()) r.push_back(x.get<float>());
+                if (!r.empty()) vranges = r;
+                if (!serverVoice) con.print("voz: desativada neste servidor", col::muted);
             } else if (ename == "__lv:resources") {
                 scripts.sync(net.serverAddress()); // recursos mudaram (ou acabamos de entrar): baixa e reinicia os scripts
             } else if (ename == "chat:addMessage") {
@@ -588,6 +652,63 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         game.events.clear();
         if (net.status() == lvnet::Client::Status::Connected) scripts.poll(now);
         else if (!scripts.running().empty()) scripts.stopAll();
+
+        // voz: relê a configuração do launcher, teclas, microfone -> Opus -> servidor, vozes -> 3D
+        if (now - vcheck > 1000) {
+            vcheck = now;
+            lvvoice::Settings fresh;
+            fresh.load(vpath);
+            if (fresh.toJson() != vsig) applyVoice(false);
+            else if (vset.enabled && (!audio.capturing() || !audio.playing()) && now - vretry > 15000) { // microfone/fone plugado depois
+                vretry = now;
+                std::string e;
+                if (audio.start(vset.inputDevice, vset.outputDevice, true, true, &e)) {
+                    audioErr.clear();
+                    con.print("voz: microfone \"" + audio.inputName() + "\" · saída \"" + audio.outputName() + "\"", col::muted);
+                }
+            }
+            mixer.prune(now);
+        }
+        {
+            bool fg = GetForegroundWindow() == hwnd;
+            bool typing = io.WantTextInput || nui.focused() || con.open;
+            auto down = [&](int vk) { return vk > 0 && fg && !typing && (GetAsyncKeyState(vk) & 0x8000) != 0; };
+            bool rk = down(vset.rangeKey), mk = down(vset.muteKey);
+            if (rk && !vprevRange && vset.enabled) {
+                vset.rangeIndex = (vset.rangeIndex + 1) % (int)vranges.size();
+                vset.save(vpath);
+                vsig = vset.toJson();
+                vhost.notify(fmt("Alcance da voz: %s (%.0f m)", vrangeNames[vset.rangeIndex], vranges[vset.rangeIndex]));
+            }
+            if (mk && !vprevMute && vset.enabled) {
+                vset.micMuted = !vset.micMuted;
+                vset.save(vpath);
+                vsig = vset.toJson();
+                vhost.notify(vset.micMuted ? "Microfone desativado" : "Microfone ativado");
+            }
+            vprevRange = rk, vprevMute = mk;
+            bool canTalk = vset.enabled && serverVoice && !vset.micMuted && !vset.deafened && net.status() == lvnet::Client::Status::Connected;
+            bool ptt = down(vset.pttKey);
+            if (vset.rangeIndex >= (int)vranges.size()) vset.rangeIndex = (int)vranges.size() - 1;
+            uint8_t rangeM = (uint8_t)std::clamp(std::lround(vranges[std::max(vset.rangeIndex, 0)]), 1L, 250L);
+            while (audio.available() >= (size_t)lvvoice::kFrame) {
+                audio.read(vframe.data(), lvvoice::kFrame);
+                for (auto& x : vframe) x = std::clamp(x * vset.micVolume, -1.f, 1.f);
+                uint8_t pkt[600];
+                int n = tx.process(vframe.data(), vset.pushToTalk, ptt && canTalk, canTalk ? vset.vadDb : 1000.f, pkt, sizeof pkt);
+                if (n > 0 && canTalk) net.sendVoice((uint16_t)(tx.nextSeq() - 1), rangeM, pkt, n);
+            }
+            if (!canTalk && tx.talking()) { // soltou/mutou: fecha o microfone na hora
+                uint8_t pkt[600];
+                std::fill(vframe.begin(), vframe.end(), 0.f);
+                for (int i = 0; i < 30 && tx.talking(); i++) tx.process(vframe.data(), true, false, 0, pkt, sizeof pkt);
+            }
+            mixer.setVolume(vset.outputVolume);
+            mixer.setDeafened(vset.deafened || !vset.enabled);
+            mixer.setListener(game.me.x, game.me.y, game.me.z, game.me.heading);
+            for (auto& [id, ps] : game.others) mixer.setSpeakerPos(id, ps.x, ps.y, ps.z);
+            if (net.status() != lvnet::Client::Status::Connected) mixer.clear();
+        }
 
         if (net.status() != prevStatus) {
             if (net.status() == lvnet::Client::Status::Connected) {
@@ -682,6 +803,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
             std::string nm = it == net.players().end() ? "#" + std::to_string(id) : it->second.name;
             ImVec2 p = toScreen(ps.x, ps.y);
             ImU32 ac = accentFor(nm);
+            if (mixer.talking(id, now)) { // falando: anel pulsando
+                float pulse = 0.5f + 0.5f * sinf(now * 0.012f);
+                dl->AddCircle(p, s(18 + 4 * pulse), alpha(col::cyan, 0.9f), 32, s(2.5f));
+                dl->AddCircleFilled(p, s(18), alpha(col::cyan, 0.12f + 0.1f * pulse));
+            }
             dl->AddCircleFilled(p, s(14), alpha(ac, 0.15f));
             arrow(dl, p, ps.heading, s(10), ac);
             float dx = ps.x - game.me.x, dy = ps.y - game.me.y;
@@ -689,6 +815,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
             ImVec2 ts = textSize(F.semiSmall, lab.c_str());
             dl->AddRectFilled(ImVec2(p.x - ts.x / 2 - s(6), p.y - s(34)), ImVec2(p.x + ts.x / 2 + s(6), p.y - s(14)), IM_COL32(8, 4, 20, 190), s(6));
             text(dl, F.semiSmall, ImVec2(p.x - ts.x / 2, p.y - s(32)), col::text, lab.c_str());
+        }
+        if (tx.talking()) {
+            float pulse = 0.5f + 0.5f * sinf(now * 0.012f);
+            dl->AddCircle(c, s(20 + 4 * pulse), alpha(col::cyan, 0.9f), 32, s(2.5f));
+            if (net.status() == lvnet::Client::Status::Connected && vset.rangeIndex < (int)vranges.size()) // até onde sua voz chega
+                dl->AddCircle(c, vranges[vset.rangeIndex] * zoom, alpha(col::cyan, 0.35f), 64, s(1.5f));
         }
         glowBlob(dl, c, s(26), col::pink, 0.5f);
         arrow(dl, c, game.me.heading, s(13), col::pink);
@@ -863,6 +995,30 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
             ImGui::End();
         }
 
+        if (net.status() == lvnet::Client::Status::Connected) { // indicador da voz (estilo pma-voice)
+            ImDrawList* fg = ImGui::GetForegroundDrawList();
+            std::string t;
+            ImU32 c = col::muted;
+            bool crossed = false;
+            int ri = std::clamp(vset.rangeIndex, 0, (int)vranges.size() - 1);
+            if (!vset.enabled) t = "Voz desligada (launcher > Configurações)", crossed = true;
+            else if (!serverVoice) t = "Voz desativada neste servidor", crossed = true;
+            else if (!audioErr.empty()) t = "Voz: " + audioErr, c = col::bad, crossed = true;
+            else if (vset.deafened) t = "Som desativado", c = col::bad, crossed = true;
+            else if (vset.micMuted) t = "Microfone desativado", c = col::bad, crossed = true;
+            else {
+                t = fmt("%s · %.0f m", vrangeNames[ri], vranges[ri]);
+                t += vset.pushToTalk ? " · segure " + lvvoice::keyName(vset.pttKey) : " · automático";
+                if (vset.rangeKey) t += " · " + lvvoice::keyName(vset.rangeKey) + " troca";
+                c = tx.talking() ? col::cyan : col::text;
+            }
+            ImVec2 ts = textSize(F.semiSmall, t.c_str());
+            ImVec2 a(W.x * 0.5f - ts.x * 0.5f - s(30), W.y - s(62)), b(W.x * 0.5f + ts.x * 0.5f + s(14), W.y - s(30));
+            fg->AddRectFilled(a, b, IM_COL32(10, 5, 22, 210), s(16));
+            fg->AddRect(a, b, tx.talking() ? col::cyan : alpha(col::border, 1.f), s(16), 0, s(tx.talking() ? 2 : 1));
+            iconMic(fg, ImVec2(a.x + s(16), (a.y + b.y) * 0.5f), s(16), c, crossed);
+            text(fg, F.semiSmall, ImVec2(a.x + s(30), (a.y + b.y - ts.y) * 0.5f), c, t.c_str());
+        }
         {
             ImDrawList* fg = ImGui::GetForegroundDrawList();
             for (auto& d : vhost.draws) { // DrawText2D dos scripts (x > 0.5 alinha à direita)
@@ -899,6 +1055,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     scripts.stopAll();
     nui.destroyAll();
     g_nui = nullptr;
+    audio.stop();
+    game.mixer = nullptr;
     net.disconnect();
     for (auto& b : bots) b->net.disconnect();
     if (linksThread.joinable()) linksThread.join();

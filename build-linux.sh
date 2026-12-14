@@ -5,13 +5,21 @@ cd "$(dirname "$0")"
 OUT=build-linux
 mkdir -p "$OUT/obj/lua"
 CXX="${CXX:-g++}"
-FLAGS="-std=c++20 -O2 -DNDEBUG -Ithird_party -Ithird_party/lua -pthread -Wno-deprecated-declarations"
+FLAGS="-std=c++20 -O2 -DNDEBUG -Ithird_party -Ithird_party/lua -Ithird_party/opus/include -pthread -Wno-deprecated-declarations"
 # Lua 5.4 compilado como C++ (erros viram exceções e não pulam destrutores)
 LUA_OBJS=()
 for f in third_party/lua/*.c; do
   o="$OUT/obj/lua/$(basename "${f%.c}").o"
   if [ ! -f "$o" ] || [ "$f" -nt "$o" ]; then $CXX -x c++ -O2 -DNDEBUG -DLUA_USE_POSIX -c "$f" -o "$o"; fi
   LUA_OBJS+=("$o")
+done
+# Opus (C) para o chat de voz
+mkdir -p "$OUT/obj/opus"
+OPUS_OBJS=()
+for f in third_party/opus/celt/*.c third_party/opus/silk/*.c third_party/opus/silk/float/*.c third_party/opus/src/*.c; do
+  o="$OUT/obj/opus/$(echo "${f#third_party/opus/}" | tr '/' '_').o"
+  if [ ! -f "$o" ] || [ "$f" -nt "$o" ]; then ${CC:-gcc} -O2 -DNDEBUG -DOPUS_BUILD -DUSE_ALLOCA -Ithird_party/opus/include -Ithird_party/opus/celt -Ithird_party/opus/silk -Ithird_party/opus/silk/float -c "$f" -o "$o"; fi
+  OPUS_OBJS+=("$o")
 done
 NET="online/net/protocol.cpp online/net/socket.cpp online/net/client.cpp online/net/discord.cpp"
 SCRIPT="online/script/runtime.cpp"
@@ -20,6 +28,7 @@ $CXX $FLAGS $NET $SCRIPT $SERVER online/server/main.cpp "${LUA_OBJS[@]}" -o "$OU
 $CXX $FLAGS $NET online/sim/bots.cpp -o "$OUT/leonida-bots"
 $CXX $FLAGS $NET $SCRIPT $SERVER online/tests/net_tests.cpp "${LUA_OBJS[@]}" -o "$OUT/net_tests"
 $CXX $FLAGS $NET $SCRIPT $SERVER online/script/client_resources.cpp online/tests/script_tests.cpp "${LUA_OBJS[@]}" -o "$OUT/script_tests"
+$CXX $FLAGS $NET $SCRIPT $SERVER online/voice/voice_settings.cpp online/voice/voice_codec.cpp online/tests/voice_tests.cpp "${LUA_OBJS[@]}" "${OPUS_OBJS[@]}" -o "$OUT/voice_tests"
 # recursos de exemplo ao lado do servidor
 rm -rf "$OUT/resources" && cp -r online/server/resources "$OUT/resources"
 ls -la "$OUT"

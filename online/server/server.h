@@ -49,6 +49,9 @@ struct Config {
     std::vector<std::string> resources;          // "ensure" na ordem, ao iniciar
     std::vector<std::string> admins;             // nomes de jogador que podem usar comandos restritos
     std::map<std::string, std::string> convars;  // GetConvar("nome", "padrão")
+    // chat de voz 3D (proximidade)
+    bool voiceEnabled = true;
+    std::vector<float> voiceRanges{3.f, 8.f, 20.f}; // sussurrar, normal, gritar (metros)
 
     static std::string defaultJson();
     // Lê o arquivo; se não existir, cria com os padrões. error recebe a mensagem se o JSON for inválido.
@@ -85,6 +88,9 @@ public:
     void sendChatTo(uint16_t player, const std::string& text);
     void teleportPlayer(uint16_t id, float x, float y, float z, float heading);
     std::string resourcesJson();
+    bool setVoiceMuted(uint16_t id, bool muted);
+    bool isTalking(uint16_t id);
+    uint64_t voiceRelayed() const { return voiceRelayed_; }
 
     // para testes: executa um passo (recebe pacotes e, se for a hora, um tick)
     void step(int waitMs);
@@ -120,6 +126,11 @@ private:
         int64_t teleportGraceUntil = 0;
         int eventsThisSecond = 0;
         int64_t eventWindow = 0;
+        bool voiceMuted = false;   // SetPlayerVoiceMuted
+        int64_t lastVoiceAt = 0;
+        int voiceThisSecond = 0;
+        int64_t voiceWindow = 0;
+        uint8_t voiceRange = 0;
     };
 
     void receive();
@@ -152,6 +163,8 @@ private:
     uint16_t nextEntity_ = kFirstWorldEntity;
     std::unique_ptr<ResourceManager> res_;
     std::atomic<int> httpThreads_{0};
+    uint64_t voiceRelayed_ = 0;
+    void relayVoice(Client& from, uint16_t seq, uint8_t range, const uint8_t* data, int n);
 };
 
 std::string sanitizeName(const std::string& in); // vazio se inválido (3 a 20 caracteres)

@@ -681,6 +681,16 @@ void ResourceManager::registerNatives(Runtime& rt) {
         lua_pushboolean(L, RM(L).isAdmin(idArg(L, 1)));
         return 1;
     });
+    auto muteFn = [](lua_State* L) -> int { // SetPlayerVoiceMuted(id, true): ninguém ouve esse jogador
+        RM(L).srv_.setVoiceMuted((uint16_t)idArg(L, 1), lua_toboolean(L, 2));
+        return 0;
+    };
+    rt.reg("SetPlayerVoiceMuted", muteFn);
+    rt.reg("MumbleSetPlayerMuted", muteFn);
+    rt.reg("IsPlayerTalking", [](lua_State* L) -> int {
+        lua_pushboolean(L, RM(L).srv_.isTalking((uint16_t)idArg(L, 1)));
+        return 1;
+    });
     rt.reg("GetPlayerPed", [](lua_State* L) -> int {
         int id = idArg(L, 1);
         lua_pushinteger(L, RM(L).srv_.clients_.count((uint16_t)id) ? id : 0);
