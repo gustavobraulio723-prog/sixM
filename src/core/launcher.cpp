@@ -101,7 +101,34 @@ Manifest parseManifest(const std::string& text) {
         m.files.push_back(std::move(mf));
     }
     if (!seen.count(toLower(m.executable))) throw Error("O \"executable\" precisa estar na lista de \"files\"");
+    auto lu = j.find("launcher");
+    if (lu != j.end() && lu->is_object()) {
+        LauncherUpdate u;
+        u.version = str(*lu, "version");
+        u.url = str(*lu, "url");
+        int64_t sz = num(*lu, "size", -1);
+        u.sha256 = toLower(str(*lu, "sha256"));
+        if (u.version.empty() || u.url.empty() || sz <= 0 || !isHex64(u.sha256))
+            throw Error("\"launcher\" no manifest precisa de version, url, size e sha256");
+        if (u.url.find("://") == std::string::npos) u.url = m.fileUrl(u.url);
+        checkUrl(u.url);
+        u.size = (uint64_t)sz;
+        m.launcher = u;
+    }
     return m;
+}
+
+int compareVersions(const std::string& a, const std::string& b) {
+    size_t i = 0, k = 0;
+    while (i < a.size() || k < b.size()) {
+        uint64_t x = 0, y = 0;
+        while (i < a.size() && isdigit((unsigned char)a[i])) x = x * 10 + (a[i++] - '0');
+        while (k < b.size() && isdigit((unsigned char)b[k])) y = y * 10 + (b[k++] - '0');
+        if (x != y) return x < y ? -1 : 1;
+        while (i < a.size() && !isdigit((unsigned char)a[i])) ++i;
+        while (k < b.size() && !isdigit((unsigned char)b[k])) ++k;
+    }
+    return 0;
 }
 
 static std::string readStateVersion(const fs::path& dir) {
@@ -164,6 +191,38 @@ static void downloadFile(const std::string& url, const fs::path& dest, uint64_t 
     }
     if (!MoveFileExW(part.c_str(), dest.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
         throw Error("Não foi possível gravar " + pathStr(dest) + " (arquivo em uso?)");
+}
+
+static fs::path selfExe() {
+    std::wstring buf(32768, L'\0');
+    DWORD n = GetModuleFileNameW(nullptr, buf.data(), (DWORD)buf.size());
+    buf.resize(n);
+    return fs::path(buf);
+}
+
+void cleanupSelfUpdate() {
+    fs::path old = selfExe();
+    old += L".old";
+    DeleteFileW(old.c_str());
+}
+
+bool selfUpdate(const Manifest& m, const std::string& current, const std::atomic<bool>& cancel) {
+    if (!m.launcher || compareVersions(m.launcher->version, current) <= 0) return false;
+    const auto& u = *m.launcher;
+    fs::path exe = selfExe(), fresh = exe, old = exe;
+    fresh += L".new";
+    old += L".old";
+    if (fileSize(exe) == (int64_t)u.size && sha256File(exe, &cancel) == u.sha256) return false; // já é este
+    downloadFile(u.url, fresh, u.size, u.sha256, [](uint64_t, bool) {}, cancel);
+    DeleteFileW(old.c_str());
+    // Windows deixa renomear um .exe em execução (mas não sobrescrever).
+    if (!MoveFileExW(exe.c_str(), old.c_str(), MOVEFILE_REPLACE_EXISTING))
+        throw Error("Não foi possível trocar o launcher (pasta sem permissão de escrita?)");
+    if (!MoveFileExW(fresh.c_str(), exe.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        MoveFileExW(old.c_str(), exe.c_str(), MOVEFILE_REPLACE_EXISTING);
+        throw Error("Não foi possível gravar o launcher novo");
+    }
+    return true;
 }
 
 InstallResult install(const Manifest& m, const fs::path& dir, const ProgressFn& onProgress, const std::atomic<bool>& cancel) {

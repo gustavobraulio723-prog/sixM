@@ -15,14 +15,31 @@ struct ManifestFile {
     std::string sha256;
 };
 
+// Auto-atualização do próprio launcher (opcional no manifest): "launcher": {"version","url","size","sha256"}.
+// "url" pode ser absoluta (https) ou relativa ao "baseUrl".
+struct LauncherUpdate {
+    std::string version, url;
+    uint64_t size = 0;
+    std::string sha256;
+};
+
 struct Manifest {
     std::string version, executable, baseUrl;
     std::vector<ManifestFile> files;
+    std::optional<LauncherUpdate> launcher;
     uint64_t totalBytes() const;
     std::string fileUrl(const std::string& rel) const;
 };
 
 Manifest parseManifest(const std::string& json);
+
+// Compara versões "1.2.10" numericamente: <0, 0, >0.
+int compareVersions(const std::string& a, const std::string& b);
+// Se o manifest anuncia um launcher mais novo que current: baixa, confere tamanho e SHA-256 e troca o .exe
+// em execução (o antigo vira "<exe>.old"). Devolve true se trocou (quem chama deve reabrir o launcher).
+bool selfUpdate(const Manifest& m, const std::string& current, const std::atomic<bool>& cancel);
+// Apaga o "<exe>.old" deixado por uma atualização anterior.
+void cleanupSelfUpdate();
 
 enum class InstallStatus { NotInstalled, Update, Repair, Ready };
 InstallStatus checkStatus(const Manifest& m, const fs::path& installDir);

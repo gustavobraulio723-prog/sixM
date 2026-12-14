@@ -160,6 +160,21 @@ int main(int argc, char** argv) {
         CHECK(makeManifest("https://x.com/", Pkg{"p", {{"a b/ç.txt", "x"}}}).fileUrl("a b/ç.txt") == "https://x.com/p/a%20b/%C3%A7.txt");
     });
 
+    test("manifest: auto-atualização do launcher (versão, url relativa, hash)", [&] {
+        std::string base = "{\"version\":\"1\",\"executable\":\"g.exe\",\"baseUrl\":\"https://x.com/c/\","
+                           "\"files\":[{\"path\":\"g.exe\",\"size\":1,\"sha256\":\"" + std::string(64, 'a') + "\"}]";
+        CHECK(!parseManifest(base + "}").launcher);
+        auto m = parseManifest(base + ",\"launcher\":{\"version\":\"1.2.0\",\"url\":\"6M.exe\",\"size\":5,\"sha256\":\"" +
+                               std::string(64, 'C') + "\"}}");
+        CHECK(m.launcher && m.launcher->url == "https://x.com/c/6M.exe" && m.launcher->sha256 == std::string(64, 'c'));
+        CHECK(throwsWith([&] { parseManifest(base + ",\"launcher\":{\"version\":\"2\",\"url\":\"http://e.com/a.exe\",\"size\":5,\"sha256\":\"" +
+                                             std::string(64, 'c') + "\"}}"); }, "HTTPS"));
+        CHECK(throwsWith([&] { parseManifest(base + ",\"launcher\":{\"version\":\"2\",\"url\":\"a.exe\",\"size\":5}}"); }, "sha256"));
+        CHECK(compareVersions("1.0.10", "1.0.9") > 0 && compareVersions("1.0", "1.0.0") == 0 && compareVersions("0.9", "1") < 0);
+        std::atomic<bool> noCancel{false};
+        CHECK(!selfUpdate(m, "1.2.0", noCancel)); // mesma versão: não faz nada
+    });
+
     // ------------------------------------------------ jogo original
     Pkg gameFiles{"", {{"game.exe", rnd(100000)}, {"x64/data.rpf", rnd(250000)}, {"x64/audio/a.rpf", rnd(50000)}}};
     auto makeGame = [&] {

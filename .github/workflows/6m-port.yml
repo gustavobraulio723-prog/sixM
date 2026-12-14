@@ -4,6 +4,7 @@ name: 6M (VODKA + multiplayer)
 # Separado do build.yml (launcher C++ e servidor) para não deixar cada push mais lento.
 on:
   workflow_dispatch:
+  workflow_call: # usado pelo installer.yml
   push:
     branches: [main]
     paths:

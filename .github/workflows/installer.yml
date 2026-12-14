@@ -1,0 +1,88 @@
+name: Instalador do 6M (um arquivo só)
+
+# Junta launcher 6M.exe + VODKA modificado (6m-port.yml) + sixm_client.dll/sixm-core.bin/sixm.ini + servidor
+# num único 6M-Setup-<versão>.exe (Inno Setup). Também gera launcher-update.json com o bloco "launcher"
+# (version, url, size, sha256) para colar em hosting/manifest.json e ligar a auto-atualização.
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  port:
+    uses: ./.github/workflows/6m-port.yml
+
+  setup:
+    needs: port
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compilar launcher, cliente e servidor (Release x64)
+        run: |
+          cmake -B build -A x64
+          cmake --build build --config Release --parallel --target LeonidaVI-Online LeonidaClient leonida-server
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: 6M-windows
+          path: stage/jogo
+
+      - name: Montar a pasta do instalador
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force stage/launcher, stage/servidor | Out-Null
+          Copy-Item build/Release/6M.exe, launcher.config.json, build/Release/LeonidaClient.exe stage/launcher/
+          Copy-Item third_party/webview2/x64/WebView2Loader.dll stage/launcher/
+          # garante os arquivos do multiplayer (o 6m-port já os põe em mods/, aqui só confere)
+          New-Item -ItemType Directory -Force stage/jogo/mods | Out-Null
+          foreach ($f in 'sixm_client.dll','sixm-core.bin','sixm.ini') {
+            if (-not (Test-Path "stage/jogo/mods/$f")) { Copy-Item "multiplayer/bin/$f" stage/jogo/mods/ }
+          }
+          if (-not (Test-Path stage/jogo/LICENSE-VODKA.txt)) { throw "Falta LICENSE-VODKA.txt (saída do 6m-port)" }
+          Copy-Item build/Release/leonida-server.exe stage/servidor/
+          Copy-Item multiplayer/bin/sixm-server.exe, multiplayer/bin/sixm-server.ini stage/servidor/
+          Copy-Item online/server/server.example.json stage/servidor/server.json
+          Copy-Item -Recurse online/server/resources stage/servidor/resources
+          Copy-Item docs/SCRIPTS.md stage/servidor/
+
+      - name: Versão (kVersion do launcher)
+        shell: pwsh
+        run: |
+          $m = Select-String -Path src/ui.cpp -Pattern 'kVersion = "([0-9.]+)"' | Select-Object -First 1
+          if (-not $m) { throw "kVersion não encontrado em src/ui.cpp" }
+          "APP_VERSION=$($m.Matches[0].Groups[1].Value)" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Inno Setup
+        shell: pwsh
+        run: |
+          function Find-Iscc {
+            Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup *\ISCC.exe", "$env:ProgramFiles\Inno Setup *\ISCC.exe" -ErrorAction SilentlyContinue |
+              Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          }
+          $iscc = Find-Iscc
+          if (-not $iscc) { choco install innosetup -y --no-progress; $iscc = Find-Iscc }
+          if (-not $iscc) { throw "ISCC.exe não encontrado" }
+          New-Item -ItemType Directory -Force out | Out-Null
+          & $iscc "/DAppVersion=$env:APP_VERSION" "/DStage=$PWD\stage" installer/6M.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC falhou ($LASTEXITCODE)" }
+
+      - name: Bloco de auto-atualização do launcher
+        shell: pwsh
+        run: |
+          $exe = Get-Item stage/launcher/6M.exe
+          $sha = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLower()
+          [ordered]@{ launcher = [ordered]@{ version = $env:APP_VERSION; url = "6M.exe"; size = $exe.Length; sha256 = $sha } } |
+            ConvertTo-Json | Out-File -Encoding utf8 out/launcher-update.json
+          Copy-Item $exe.FullName out/6M.exe
+          Get-Content out/launcher-update.json
+          Get-ChildItem out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 6M-Setup
+          path: out/*
