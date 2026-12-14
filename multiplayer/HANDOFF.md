@@ -106,3 +106,7 @@ Measured from `sixm-client.log` (client v8, `leonida-server.exe` on 127.0.0.1:30
 - About 0.5 s later the game crashed: `crashes.log` 0xC0000005 read 0x0 at image+0x1852C69, called from image+0x3C12F42 (inside SET_ENTITY_AS_MISSION_ENTITY), called from sixm-core. Disassembly: that function gets "the calling script's handler" (0x140A54D90) in r14 and dereferences it when the entity already has a script owner; the handler is null in our hook. Ambient peds have no owner, which is why the same call was fine on borrowed peds.
 - v13: created peds are not passed to SET_ENTITY_AS_MISSION_ENTITY, SET_BLOCKING_OF_NON_TEMPORARY_EVENTS or DELETE_PED; a ped is adopted only after two sightings 0.5 s apart; when its player leaves it is hidden and kept as a spare for the next player.
 - Whether the created ped was visible before the crash is not known (the user reported only the crash).
+
+## 2026-12-14 14:03 — ped creation works in game (v13)
+- Log: request accepted at 85.14 s (token 3521, pin handle 0xb0003ed2, TLS slot 16), "new ped 0x1df21bf14e4462d8:0x200de6b206797 is in the world" 1.0 s later, then held at the target for 280+ deferred moves with readback == target, no crash. Model = the local player's (0xfbf1dae41545b75d).
+- Visual confirmation by the user: pending at the time of writing.
