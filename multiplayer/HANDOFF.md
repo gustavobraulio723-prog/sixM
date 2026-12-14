@@ -154,3 +154,8 @@ Open decisions / next steps:
 - User: the clone is invisible; he can pick up its dead body. Cause (by reading, matches vi-natives' note that SET_ENTITY_VISIBLE keeps a request map keyed by the calling script): the spare was hidden with SET_ENTITY_VISIBLE(false) from one script's tick and "shown" from another's.
 - v20: spares are hidden with SET_ENTITY_ALPHA 0 only; a reused spare gets "visible + alpha 255" on 200 consecutive ticks (reaches the script that hid it); a dead puppet is dropped and a new ped is created; dead spares are not reused. Loaded with `55 reload`; result not yet reported.
 - Also in this session: `port/` + `.github/workflows/6m-port.yml` (VODKA v0.7.2 + patches built on GitHub Actions); first run 49410134036 in progress at the time of writing.
+
+## 2026-12-14 15:00 — first 6M build on GitHub succeeded
+- Run 49410134036 of `.github/workflows/6m-port.yml`: all steps green (VODKA v0.7.2 + `port/patches/0001`, VODKA's own `build-release.ps1 -SkipInstaller`, multiplayer files added). Artifact `6M-windows`, 65 MB: `vodka.exe`, `vodka-launcher.exe`, `sixm-play.exe`, `mods/` (loader, core, ini), 182 shader files, licence and LEIA-ME.
+- Checked in the artifact: `vodka-launcher.exe` contains the UTF-16 string "6M" and the 6M repository name. Not run on Windows yet.
+- A second run (49412231253) started by a push to `multiplayer/bin` was cancelled; the workflow no longer triggers on that path.
