@@ -169,3 +169,10 @@ Open decisions / next steps:
 ## 2026-12-14 15:12 — the 6M build runs on the user's PC
 - User ran `sixm-play.exe`: "abriu sim, direto". `sixm-play.log`: "ok: started VODKA quick play ...". `sixm-client.log` (new session): host image id 6b2070c1-45f0000 (the exe built by our workflow, different from 0.7.1's 6b1f3747-4444000), game image found, client v20 loaded with the ini settings. So: GitHub-built VODKA 0.7.2 + patches starts the game through quick play with our mod loaded.
 - Not yet confirmed in this session: connection + clone in the new build; the launcher window showing "6M".
+
+## 2026-12-14 15:20 — menu (the repo's C++ launcher) wired to the game
+- User: opening `sixm-play.exe` goes straight into the game; he wants a FiveM-like menu, pick a server, then a custom loading screen while GTA loads.
+- `hosting/` (new): `manifest.json` (client = `cliente/sixm-play.exe`), `gamecheck.json` (game exe, size + SHA-256), served by raw.githubusercontent.com (HTTP 200 checked). `launcher.config.json` now points at them and has a second server entry for the local test (127.0.0.1:30121).
+- On the user's PC: `C:\Users\Oliveira\AppData\Local\VODKA\6M-launcher\6M.exe` (= `LeonidaVI-Online.exe` from build run 49414513173, unchanged) and a `launcher.config.json` with `game.path` set to his game folder. Not opened yet.
+- Not built: custom loading screen; the launcher still says "Leonida VI Online" (the friend's branding, not changed).
+- User also reported the name "americas" showing in the game; source not identified (VODKA's gamertag constant is "Player"; he imported a save pack earlier).
