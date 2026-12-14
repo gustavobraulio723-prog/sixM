@@ -95,14 +95,14 @@ void loadBackground(void* devPtr) {
     tex->Release();
 }
 
-void drawBackground(ImDrawList* dl, ImVec2 a, ImVec2 b, float focusY) {
-    if (!g_bg) { dl->AddRectFilled(a, b, col::bg); return; }
+void drawBackground(ImDrawList* dl, ImVec2 a, ImVec2 b, float focusY, float rounding, ImDrawFlags flags) {
+    if (!g_bg) { dl->AddRectFilled(a, b, col::bg, rounding, flags); return; }
     // "cover": preenche a área inteira cortando o que sobra da imagem
     float aw = b.x - a.x, ah = b.y - a.y, ia = (float)g_bgW / g_bgH, ra = aw / std::max(ah, 1.f);
     ImVec2 uv0(0, 0), uv1(1, 1);
     if (ra > ia) { float vh = ia / ra; uv0.y = (1 - vh) * focusY; uv1.y = uv0.y + vh; }
     else { float uw = ra / ia; uv0.x = (1 - uw) * 0.5f; uv1.x = uv0.x + uw; }
-    dl->AddImage((ImTextureID)(intptr_t)g_bg, a, b, uv0, uv1);
+    dl->AddImageRounded((ImTextureID)(intptr_t)g_bg, a, b, uv0, uv1, IM_COL32_WHITE, rounding, flags);
 }
 
 // ------------------------------------------------------------------ fontes

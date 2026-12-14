@@ -589,6 +589,23 @@ void connectDirect() {
 
 // ================================================================== widgets
 
+// ---- visual 6M: foto de fundo, painéis escuros translúcidos, títulos em Barlow Condensed, uma cor de destaque
+constexpr ImU32 kAccent = IM_COL32(255, 95, 162, 255);   // rosa neon da foto
+constexpr ImU32 kInk = IM_COL32(23, 11, 31, 255);        // texto sobre o destaque
+constexpr ImU32 kPanel = IM_COL32(16, 12, 30, 172);      // painel translúcido
+constexpr ImU32 kPanelHov = IM_COL32(32, 24, 56, 196);
+constexpr ImU32 kSoft = IM_COL32(228, 221, 245, 255);    // texto secundário
+constexpr ImU32 kSofter = IM_COL32(189, 179, 214, 255);
+
+void panel(ImDrawList* dl, ImVec2 a, ImVec2 b, float hover = 0.f) { dl->AddRectFilled(a, b, mix(kPanel, kPanelHov, hover), s(6)); }
+
+std::string upper(std::string t) {
+    for (auto& ch : t)
+        if ((unsigned char)ch < 128) ch = (char)toupper((unsigned char)ch);
+    return t;
+}
+
+
 float anim(ImGuiID id, float target, float speed = 14.f) {
     float* v = ImGui::GetStateStorage()->GetFloatRef(id, target);
     float dt = std::min(ImGui::GetIO().DeltaTime, 0.1f);
@@ -618,31 +635,30 @@ bool button(ImDrawList* dl, const char* id, const char* label, ImVec2 a, ImVec2 
     bool pressed = hit("##b", a, b, &hov, enabled);
     bool held = enabled && ImGui::IsItemActive();
     float h = anim(ImGui::GetID("hv"), hov ? 1.f : 0.f);
-    float r = s(10);
-    font = font ? font : (kind == Btn::Primary ? F.semi : F.semiSmall);
+    float r = s(4);
+    font = font ? font : (kind == Btn::Primary ? F.condMd : F.semiSmall);
     ImU32 tc = col::text;
     if (kind == Btn::Primary) {
-        if (enabled) glowRect(dl, a, b, col::pink, r, 0.55f + 0.6f * h);
-        ImU32 c0 = enabled ? mix(col::pink, IM_COL32_WHITE, 0.12f * h) : mix(col::panel2, col::pink, 0.25f);
-        ImU32 c1 = enabled ? mix(col::orange, IM_COL32_WHITE, 0.12f * h) : mix(col::panel2, col::orange, 0.2f);
-        if (held) { c0 = mix(c0, IM_COL32_BLACK, 0.12f); c1 = mix(c1, IM_COL32_BLACK, 0.12f); }
-        gradRect(dl, a, b, c0, c1, r);
+        ImU32 bg = enabled ? mix(kAccent, IM_COL32_WHITE, 0.14f * h) : alpha(kAccent, 0.4f);
+        if (held) bg = mix(bg, IM_COL32_BLACK, 0.12f);
+        dl->AddRectFilled(a, b, bg, r);
         if (progress >= 0) {
             dl->AddRectFilled(a, b, IM_COL32(10, 6, 20, 150), r);
             float px = a.x + (b.x - a.x) * std::clamp(progress, 0.f, 1.f);
-            if (px > a.x + 2) gradRect(dl, a, ImVec2(px, b.y), col::pink, col::orange, r,
-                                       true, px >= b.x - r ? ImDrawFlags_RoundCornersAll : ImDrawFlags_RoundCornersLeft);
+            if (px > a.x + 2) dl->AddRectFilled(a, ImVec2(px, b.y), kAccent, r,
+                                                px >= b.x - r ? ImDrawFlags_RoundCornersAll : ImDrawFlags_RoundCornersLeft);
         }
-        if (!enabled && progress < 0) tc = alpha(col::text, 0.6f);
-        dl->AddRect(a, b, IM_COL32(255, 255, 255, (int)(40 + 50 * h)), r);
+        tc = progress >= 0 ? IM_COL32_WHITE : enabled ? kInk : alpha(kInk, 0.7f);
     } else if (kind == Btn::Secondary) {
-        dl->AddRectFilled(a, b, mix(col::panel2, col::hover, h), r);
-        dl->AddRect(a, b, mix(col::border, alpha(col::pink, 0.7f), h), r, 0, s(1));
+        dl->AddRectFilled(a, b, IM_COL32(255, 255, 255, (int)(24 + 22 * h)), r);
+        if (held) dl->AddRectFilled(a, b, IM_COL32(0, 0, 0, 40), r);
         if (!enabled) tc = col::dim;
     } else {
-        if (h > 0) dl->AddRectFilled(a, b, alpha(col::hover, h), r);
-        tc = enabled ? mix(col::muted, col::text, h) : col::dim;
+        if (h > 0) dl->AddRectFilled(a, b, IM_COL32(255, 255, 255, (int)(24 * h)), r);
+        tc = enabled ? mix(kSofter, col::text, h) : col::dim;
     }
+    std::string up;
+    if (kind == Btn::Primary) { up = upper(label); label = up.c_str(); }
     ImVec2 ts = textSize(font, label);
     float iconW = icon ? s(16) + s(9) : 0;
     float x = a.x + (size.x - ts.x - iconW) * 0.5f;
@@ -666,15 +682,14 @@ bool pill(ImDrawList* dl, const char* id, const char* label, int count, ImVec2 a
     bool pressed = hit("##p", a, b, &hov);
     float h = anim(ImGui::GetID("hv"), hov ? 1.f : 0.f), on = anim(ImGui::GetID("on"), active ? 1.f : 0.f);
     ImGui::PopID();
-    dl->AddRectFilled(a, b, mix(mix(col::panel, col::hover, h), alpha(col::pink, 0.22f), on), s(17));
-    dl->AddRect(a, b, mix(col::border, col::pink, on), s(17), 0, s(1));
+    dl->AddRectFilled(a, b, mix(mix(kPanel, kPanelHov, h), kAccent, on), s(4));
     float y = a.y + (s(34) - textSize(f, label).y) * 0.5f;
-    text(dl, f, ImVec2(a.x + s(14), y), mix(col::muted, col::text, std::max(on, h)), label);
+    text(dl, f, ImVec2(a.x + s(14), y), mix(mix(kSofter, col::text, h), kInk, on), label);
     if (count >= 0) {
         float cx = a.x + s(14) + textSize(f, label).x + s(8);
         ImVec2 cs = textSize(F.tiny, cnt.c_str());
-        dl->AddRectFilled(ImVec2(cx, a.y + s(9)), ImVec2(cx + cs.x + s(10), a.y + s(25)), mix(col::border, col::pink, on), s(8));
-        text(dl, F.tiny, ImVec2(cx + s(5), a.y + s(17) - cs.y * 0.5f), col::text, cnt.c_str());
+        dl->AddRectFilled(ImVec2(cx, a.y + s(9)), ImVec2(cx + cs.x + s(10), a.y + s(25)), mix(IM_COL32(255, 255, 255, 30), IM_COL32(23, 11, 31, 60), on), s(3));
+        text(dl, F.tiny, ImVec2(cx + s(5), a.y + s(17) - cs.y * 0.5f), mix(col::text, kInk, on), cnt.c_str());
     }
     return pressed;
 }
@@ -689,21 +704,20 @@ bool toggle(ImDrawList* dl, const char* id, const char* label, bool* v, ImVec2 a
     float on = anim(ImGui::GetID("on"), *v ? 1.f : 0.f, 18.f);
     ImGui::PopID();
     ImVec2 ta(a.x, a.y + s(3)), tb(a.x + s(38), a.y + s(21));
-    dl->AddRectFilled(ta, tb, mix(col::panel2, col::pink, on), s(9));
-    dl->AddRect(ta, tb, mix(col::border, col::pink, on), s(9));
+    dl->AddRectFilled(ta, tb, mix(IM_COL32(255, 255, 255, 40), kAccent, on), s(9));
     dl->AddCircleFilled(ImVec2(ta.x + s(9) + on * s(20), a.y + s(12)), s(6.5f), mix(col::muted, IM_COL32_WHITE, on));
-    text(dl, F.sm, ImVec2(a.x + s(48), a.y + (s(24) - textSize(F.sm, label).y) * 0.5f), hov ? col::text : col::muted, label);
+    text(dl, F.sm, ImVec2(a.x + s(48), a.y + (s(24) - textSize(F.sm, label).y) * 0.5f), hov ? col::text : kSoft, label);
     return pressed;
 }
 
 void inputStyle(bool push) {
     if (push) {
-        ImGui::PushStyleColor(ImGuiCol_FrameBg, ImGui::ColorConvertU32ToFloat4(col::panel2));
-        ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImGui::ColorConvertU32ToFloat4(col::hover));
-        ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImGui::ColorConvertU32ToFloat4(col::hover));
-        ImGui::PushStyleColor(ImGuiCol_Border, ImGui::ColorConvertU32ToFloat4(col::border));
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, ImGui::ColorConvertU32ToFloat4(IM_COL32(8, 5, 18, 150)));
+        ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImGui::ColorConvertU32ToFloat4(IM_COL32(20, 14, 38, 170)));
+        ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImGui::ColorConvertU32ToFloat4(IM_COL32(20, 14, 38, 190)));
+        ImGui::PushStyleColor(ImGuiCol_Border, ImGui::ColorConvertU32ToFloat4(IM_COL32(255, 255, 255, 56)));
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(s(12), s(10)));
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, s(10));
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, s(4));
         ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, s(1));
     } else {
         ImGui::PopStyleVar(3);
@@ -718,7 +732,7 @@ bool input(const char* id, const char* hint, char* buf, size_t n, ImVec2 a, floa
     ImGui::SetNextItemWidth(w);
     bool enter = ImGui::InputTextWithHint(id, hint, buf, n, ImGuiInputTextFlags_EnterReturnsTrue);
     if (ImGui::IsItemActive()) {
-        ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), alpha(col::pink, 0.8f), s(10), 0, s(1.5f));
+        ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), kAccent, s(4), 0, s(1.5f));
         g_anim = true; // cursor piscando
     }
     if (leftPad > 0) ImGui::PopStyleVar();
@@ -728,7 +742,7 @@ bool input(const char* id, const char* hint, char* buf, size_t n, ImVec2 a, floa
 
 void chip(ImDrawList* dl, ImVec2 a, const char* t, ImU32 fg, ImU32 bgc) {
     ImVec2 ts = textSize(F.tiny, t);
-    dl->AddRectFilled(a, ImVec2(a.x + ts.x + s(14), a.y + s(20)), bgc, s(10));
+    dl->AddRectFilled(a, ImVec2(a.x + ts.x + s(14), a.y + s(20)), bgc, s(3));
     text(dl, F.tiny, ImVec2(a.x + s(7), a.y + (s(20) - ts.y) * 0.5f), fg, t);
 }
 
@@ -752,22 +766,6 @@ std::string playersText(const Row& r) {
 }
 
 // ================================================================== cabeçalho e barra de status
-
-// ---- visual 6M: foto de fundo, painéis escuros translúcidos, títulos em Barlow Condensed, uma cor de destaque
-constexpr ImU32 kAccent = IM_COL32(255, 95, 162, 255);   // rosa neon da foto
-constexpr ImU32 kInk = IM_COL32(23, 11, 31, 255);        // texto sobre o destaque
-constexpr ImU32 kPanel = IM_COL32(16, 12, 30, 172);      // painel translúcido
-constexpr ImU32 kPanelHov = IM_COL32(32, 24, 56, 196);
-constexpr ImU32 kSoft = IM_COL32(228, 221, 245, 255);    // texto secundário
-constexpr ImU32 kSofter = IM_COL32(189, 179, 214, 255);
-
-void panel(ImDrawList* dl, ImVec2 a, ImVec2 b, float hover = 0.f) { dl->AddRectFilled(a, b, mix(kPanel, kPanelHov, hover), s(6)); }
-
-std::string upper(std::string t) {
-    for (auto& ch : t)
-        if ((unsigned char)ch < 128) ch = (char)toupper((unsigned char)ch);
-    return t;
-}
 
 // Botão chapado na cor de destaque (o principal de cada tela).
 bool flatButton(ImDrawList* dl, const char* id, const char* label, ImVec2 a, ImVec2 size, bool enabled = true) {
@@ -906,7 +904,7 @@ void statusBar(ImDrawList* dl, ImVec2 W) {
         ImVec2 ba(bx, cy - s(3)), bb(bx + bw, cy + s(3));
         dl->AddRectFilled(ba, bb, col::panel2, s(3));
         float fx = bx + bw * std::clamp(A->prog, 0.f, 1.f);
-        if (fx > bx + 2) gradRect(dl, ba, ImVec2(fx, bb.y), col::cyan, col::pink, s(3));
+        if (fx > bx + 2) dl->AddRectFilled(ba, ImVec2(fx, bb.y), kAccent, s(3));
         float dx = bb.x + s(14);
         std::string det = A->progSpeed.empty() ? A->progDetail : A->progSpeed + "   " + A->progDetail;
         det = ellipsize(F.sm, det, W.x - s(20) - rw - s(60) - dx);
@@ -931,8 +929,7 @@ float errorBanner(ImDrawList* dl, ImVec2 a, float right) {
     ImVec2 ts = textSize(F.body, A->error.c_str(), tw);
     float h = std::max(s(46), ts.y + s(26));
     ImVec2 b(right, a.y + h);
-    dl->AddRectFilled(a, b, IM_COL32(60, 14, 36, 235), s(12));
-    dl->AddRect(a, b, alpha(col::bad, 0.55f), s(12), 0, s(1));
+    dl->AddRectFilled(a, b, IM_COL32(60, 14, 36, 225), s(6));
     iconWarn(dl, ImVec2(a.x + s(24), a.y + h * 0.5f), s(18), col::bad);
     text(dl, F.body, ImVec2(a.x + s(44), a.y + (h - ts.y) * 0.5f), col::text, A->error.c_str(), tw);
     ImVec2 ca(right - s(38), a.y + h * 0.5f - s(13)), cb(right - s(12), a.y + h * 0.5f + s(13));
@@ -1319,9 +1316,8 @@ void pageLoading(ImDrawList* dl, ImVec2 W) {
 }
 
 void detailsPanel(ImDrawList* dl, ImVec2 a, ImVec2 b, const Row* r) {
-    dl->AddRectFilled(a, b, col::panel, s(16));
+    panel(dl, a, b);
     if (!r) {
-        dl->AddRect(a, b, col::border, s(16), 0, s(1));
         iconServers(dl, ImVec2((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f - s(30)), s(34), col::dim);
         const char* t = A->sub == Sub::Favorites ? "Nenhum favorito ainda" : "Selecione um servidor";
         textCentered(dl, F.semi, ImVec2(a.x, (a.y + b.y) * 0.5f), ImVec2(b.x, (a.y + b.y) * 0.5f + s(24)), col::muted, t);
@@ -1330,24 +1326,23 @@ void detailsPanel(ImDrawList* dl, ImVec2 a, ImVec2 b, const Row* r) {
     const auto& i = r->info;
     float w = b.x - a.x, bannerH = s(150);
     ImVec2 ba = a, bb(b.x, a.y + bannerH);
-    viceScene(dl, ba, bb, seedOf(i.display()), true, true);
-    dl->AddRectFilledMultiColor(ImVec2(a.x, bb.y - s(60)), bb, IM_COL32(20, 13, 38, 0), IM_COL32(20, 13, 38, 0), col::panel, col::panel);
-    roundMask(dl, ba, ImVec2(bb.x, bb.y + s(16)), s(16), col::bg, 0, true, false);
+    drawBackground(dl, ba, bb, 0.4f, s(6), ImDrawFlags_RoundCornersTop);
+    dl->AddRectFilledMultiColor(ImVec2(a.x, bb.y - s(70)), bb, IM_COL32(16, 12, 30, 0), IM_COL32(16, 12, 30, 0), IM_COL32(16, 12, 30, 230),
+                                IM_COL32(16, 12, 30, 230));
     ImVec2 ta(a.x + s(22), bb.y - s(44)), tb(ta.x + s(68), ta.y + s(68));
-    serverTile(dl, ta, tb, i.display(), s(14), F.h1);
-    dl->AddRect(ta, tb, col::panel, s(14), 0, s(3));
+    serverTile(dl, ta, tb, i.display(), s(4), F.h1);
     if (r->online == 1) {
         ImVec2 la(b.x - s(84), a.y + s(14));
-        dl->AddRectFilled(la, ImVec2(b.x - s(14), la.y + s(24)), IM_COL32(8, 4, 20, 210), s(12));
+        dl->AddRectFilled(la, ImVec2(b.x - s(14), la.y + s(24)), IM_COL32(8, 4, 20, 210), s(3));
         dl->AddCircleFilled(ImVec2(la.x + s(13), la.y + s(12)), s(4), col::cyan);
         text(dl, F.tiny, ImVec2(la.x + s(23), la.y + s(6)), col::text, "ONLINE");
     }
     float y = tb.y + s(14), x = a.x + s(22), cw = w - s(44);
-    text(dl, F.h2, ImVec2(x, y), col::text, ellipsize(F.h2, i.display(), cw).c_str());
-    y += s(28);
+    text(dl, F.condLg, ImVec2(x, y), col::text, ellipsize(F.condLg, upper(i.display()), cw).c_str());
+    y += s(34);
     {
         std::string addr = i.key();
-        text(dl, F.sm, ImVec2(x, y), col::muted, addr.c_str());
+        text(dl, F.sm, ImVec2(x, y), kSoft, addr.c_str());
         float aw = textSize(F.sm, addr.c_str()).x;
         ImVec2 ca(x + aw + s(6), y - s(3)), cb(ca.x + s(22), y + s(19));
         bool hov;
@@ -1362,8 +1357,8 @@ void detailsPanel(ImDrawList* dl, ImVec2 a, ImVec2 b, const Row* r) {
     float gap = s(8), sw = (cw - gap * 2) / 3;
     for (int k = 0; k < 3; k++) {
         ImVec2 sa(x + k * (sw + gap), y), sb(sa.x + sw, y + s(58));
-        dl->AddRectFilled(sa, sb, col::panel2, s(10));
-        textSpaced(dl, F.tiny, ImVec2(sa.x + s(12), sa.y + s(10)), col::dim, st[k].t, s(1.5f));
+        dl->AddRectFilled(sa, sb, IM_COL32(255, 255, 255, 18), s(4));
+        textSpaced(dl, F.tiny, ImVec2(sa.x + s(12), sa.y + s(10)), kSofter, st[k].t, s(1.5f));
         text(dl, F.semi, ImVec2(sa.x + s(12), sa.y + s(28)), st[k].c, ellipsize(F.semi, st[k].v, sw - s(20)).c_str());
     }
     y += s(58) + s(16);
@@ -1375,7 +1370,7 @@ void detailsPanel(ImDrawList* dl, ImVec2 a, ImVec2 b, const Row* r) {
             std::string tt = "#" + t;
             float tw = textSize(F.tiny, tt.c_str()).x + s(14);
             if (tx + tw > x + cw) { tx = x; y += s(26); }
-            chip(dl, ImVec2(tx, y), tt.c_str(), col::cyan, alpha(col::cyan, 0.1f));
+            chip(dl, ImVec2(tx, y), tt.c_str(), col::text, alpha(kAccent, 0.22f));
             tx += tw + s(6);
         }
         y += s(32);
@@ -1419,7 +1414,7 @@ void detailsPanel(ImDrawList* dl, ImVec2 a, ImVec2 b, const Row* r) {
     float descBottom = sy - hintH - s(12);
     if (descBottom > y + s(16)) {
         dl->PushClipRect(ImVec2(x, y), ImVec2(x + cw, descBottom), true);
-        text(dl, F.body, ImVec2(x, y), IM_COL32(205, 194, 230, 255), desc, cw);
+        text(dl, F.body, ImVec2(x, y), kSoft, desc, cw);
         dl->PopClipRect();
     }
     bool fav = A->set.isFavorite(i.key());
@@ -1433,8 +1428,7 @@ void detailsPanel(ImDrawList* dl, ImVec2 a, ImVec2 b, const Row* r) {
         ImGui::SetClipboardText(i.key().c_str());
         showToast("Endereço copiado: " + i.key());
     }
-    actionButton(dl, "connect", ImVec2(x, by), ImVec2(cw, s(52)), r, false, F.h2);
-    dl->AddRect(a, b, col::border, s(16), 0, s(1));
+    actionButton(dl, "connect", ImVec2(x, by), ImVec2(cw, s(52)), r, false, F.condMd);
 }
 
 void pageServers(ImDrawList* dl, ImVec2 a, ImVec2 b) {
@@ -1484,9 +1478,8 @@ void pageServers(ImDrawList* dl, ImVec2 a, ImVec2 b) {
         ImVec2 ca(lx1 - cw, y), cb(lx1, y + s(38));
         bool hov;
         if (hit("sortbtn", ca, cb, &hov)) ImGui::OpenPopup("##sortpop");
-        dl->AddRectFilled(ca, cb, hov ? col::hover : col::panel2, s(10));
-        dl->AddRect(ca, cb, col::border, s(10), 0, s(1));
-        text(dl, F.sm, ImVec2(ca.x + s(12), y + s(11)), col::dim, "Ordenar:");
+        panel(dl, ca, cb, hov ? 1.f : 0.f);
+        text(dl, F.sm, ImVec2(ca.x + s(12), y + s(11)), kSofter, "Ordenar:");
         text(dl, F.semiSmall, ImVec2(ca.x + s(12) + textSize(F.sm, "Ordenar: ").x, y + s(11)), col::text, sorts[A->sort]);
         iconChevronDown(dl, ImVec2(cb.x - s(16), y + s(19)), s(14), col::muted);
         ImGui::SetNextWindowPos(ImVec2(ca.x, cb.y + s(6)));
@@ -1499,9 +1492,9 @@ void pageServers(ImDrawList* dl, ImVec2 a, ImVec2 b) {
                 bool h;
                 if (hit("opt", p, ImVec2(p.x + cw - s(16), p.y + s(34)), &h)) { A->sort = k; ImGui::CloseCurrentPopup(); }
                 ImGui::PopID();
-                if (h) pdl->AddRectFilled(p, ImVec2(p.x + cw - s(16), p.y + s(34)), col::hover, s(8));
-                text(pdl, F.semiSmall, ImVec2(p.x + s(12), p.y + s(9)), A->sort == k ? col::cyan : col::text, sorts[k]);
-                if (A->sort == k) iconCheck(pdl, ImVec2(p.x + cw - s(36), p.y + s(17)), s(14), col::cyan);
+                if (h) pdl->AddRectFilled(p, ImVec2(p.x + cw - s(16), p.y + s(34)), kPanelHov, s(4));
+                text(pdl, F.semiSmall, ImVec2(p.x + s(12), p.y + s(9)), A->sort == k ? kAccent : col::text, sorts[k]);
+                if (A->sort == k) iconCheck(pdl, ImVec2(p.x + cw - s(36), p.y + s(17)), s(14), kAccent);
             }
             ImGui::EndPopup();
         }
@@ -1511,16 +1504,16 @@ void pageServers(ImDrawList* dl, ImVec2 a, ImVec2 b) {
     // lista
     std::vector<Row> rows = visibleRows();
     ImVec2 la(lx0, y), lb(lx1, b.y);
-    dl->AddRectFilled(la, lb, alpha(col::panel, 0.92f), s(16));
-    dl->AddRect(la, lb, col::border, s(16), 0, s(1));
+    panel(dl, la, lb);
     float hh = s(38);
     float lw = lx1 - lx0;
     float colPlayers = lx1 - s(300), colPing = lx1 - s(150), colStar = lx1 - s(48);
     float hy = y + (hh - textSize(F.tiny, "S").y) * 0.5f;
-    textSpaced(dl, F.tiny, ImVec2(lx0 + s(20), hy), col::dim, "SERVIDOR", s(2));
-    textSpaced(dl, F.tiny, ImVec2(colPlayers, hy), col::dim, "JOGADORES", s(2));
-    textSpaced(dl, F.tiny, ImVec2(colPing, hy), col::dim, "PING", s(2));
-    dl->AddLine(ImVec2(lx0 + s(12), y + hh), ImVec2(lx1 - s(12), y + hh), col::border);
+    hy = y + (hh - F.cond->FontSize) * 0.5f;
+    textSpaced(dl, F.cond, ImVec2(lx0 + s(20), hy), kSofter, "SERVIDOR", s(1));
+    textSpaced(dl, F.cond, ImVec2(colPlayers, hy), kSofter, "JOGADORES", s(1));
+    textSpaced(dl, F.cond, ImVec2(colPing, hy), kSofter, "PING", s(1));
+    dl->AddLine(ImVec2(lx0 + s(12), y + hh), ImVec2(lx1 - s(12), y + hh), IM_COL32(255, 255, 255, 30));
 
     ImGui::SetCursorScreenPos(ImVec2(lx0 + s(6), y + hh + s(4)));
     ImGui::BeginChild("list", ImVec2(lw - s(12), b.y - y - hh - s(10)), 0, ImGuiWindowFlags_NoBackground);
@@ -1550,23 +1543,22 @@ void pageServers(ImDrawList* dl, ImVec2 a, ImVec2 b) {
             float hv = anim(ImGui::GetID("h"), hov ? 1.f : 0.f), sv = anim(ImGui::GetID("s"), sel ? 1.f : 0.f);
             ImVec2 ra(p.x, p.y + s(3)), rb(q.x, q.y - s(3));
             if (sv > 0) {
-                gradRect(ldl, ra, rb, alpha(col::pink, 0.22f * sv), alpha(col::purple, 0.06f * sv), s(12));
-                ldl->AddRect(ra, rb, alpha(col::pink, 0.6f * sv), s(12), 0, s(1));
-                gradRect(ldl, ImVec2(ra.x, ra.y + s(12)), ImVec2(ra.x + s(3), rb.y - s(12)), col::pink, col::orange, s(2), false);
+                ldl->AddRectFilled(ra, rb, alpha(kAccent, 0.16f * sv), s(4));
+                ldl->AddRectFilled(ImVec2(ra.x, ra.y + s(10)), ImVec2(ra.x + s(3), rb.y - s(10)), alpha(kAccent, sv), s(2));
             }
-            if (hv > 0 && sv < 1) ldl->AddRectFilled(ra, rb, alpha(col::hover, hv * 0.7f * (1 - sv)), s(12));
-            serverTile(ldl, ImVec2(p.x + s(14), p.y + s(13)), ImVec2(p.x + s(54), p.y + s(53)), r.info.display(), s(10), F.h2);
+            if (hv > 0 && sv < 1) ldl->AddRectFilled(ra, rb, IM_COL32(255, 255, 255, (int)(18 * hv * (1 - sv))), s(4));
+            serverTile(ldl, ImVec2(p.x + s(14), p.y + s(13)), ImVec2(p.x + s(54), p.y + s(53)), r.info.display(), s(4), F.h2);
             float nx = p.x + s(68), nw = colPlayers - nx - s(16);
             text(ldl, F.semi, ImVec2(nx, p.y + s(12)), col::text, ellipsize(F.semi, r.info.display(), nw).c_str());
             if (r.info.tags.empty()) {
-                text(ldl, F.sm, ImVec2(nx, p.y + s(36)), col::dim, r.info.key().c_str());
+                text(ldl, F.sm, ImVec2(nx, p.y + s(36)), kSofter, r.info.key().c_str());
             } else {
                 float tx2 = nx;
                 for (auto& t : r.info.tags) {
                     std::string tt = "#" + t;
                     float tw = textSize(F.tiny, tt.c_str()).x + s(14);
                     if (tx2 + tw > nx + nw) break;
-                    chip(ldl, ImVec2(tx2, p.y + s(35)), tt.c_str(), col::cyan, alpha(col::cyan, 0.09f));
+                    chip(ldl, ImVec2(tx2, p.y + s(35)), tt.c_str(), col::text, alpha(kAccent, 0.2f));
                     tx2 += tw + s(5);
                 }
             }
@@ -1575,9 +1567,8 @@ void pageServers(ImDrawList* dl, ImVec2 a, ImVec2 b) {
             text(ldl, F.semi, ImVec2(colPlayers + s(20), p.y + s(14)), col::text, playersText(r).c_str());
             if (r.info.maxPlayers > 0) {
                 float bx = colPlayers, bw = s(100);
-                ldl->AddRectFilled(ImVec2(bx, p.y + s(40)), ImVec2(bx + bw, p.y + s(44)), col::panel2, s(2));
                 float f = std::min(1.f, (float)r.info.players / r.info.maxPlayers);
-                if (f > 0.02f) gradRect(ldl, ImVec2(bx, p.y + s(40)), ImVec2(bx + bw * f, p.y + s(44)), col::cyan, col::pink, s(2));
+                if (f > 0.02f) ldl->AddRectFilled(ImVec2(bx, p.y + s(40)), ImVec2(bx + bw * f, p.y + s(43)), kAccent, s(2));
             }
             // ping
             iconSignal(ldl, ImVec2(colPing + s(9), p.y + rowH * 0.5f), s(15), pingLevel(r), pingColor(r));
@@ -1589,7 +1580,7 @@ void pageServers(ImDrawList* dl, ImVec2 a, ImVec2 b) {
             bool shov;
             if (hit("star", sa, sb, &shov)) { A->set.toggleFavorite(r.info.key()); A->set.save(); }
             ImGui::SetCursorScreenPos(after);
-            if (shov) ldl->AddRectFilled(sa, sb, col::hover, s(8));
+            if (shov) ldl->AddRectFilled(sa, sb, IM_COL32(255, 255, 255, 24), s(4));
             iconStar(ldl, ImVec2((sa.x + sb.x) * 0.5f, (sa.y + sb.y) * 0.5f), s(18), fav ? col::yellow : (shov ? col::text : col::dim), fav);
             if (pressed && !shov) A->selKey = r.info.key();
             if (dbl && !shov) {
@@ -1616,20 +1607,17 @@ void pageServers(ImDrawList* dl, ImVec2 a, ImVec2 b) {
 
 float settingsCard(ImDrawList* dl, ImVec2 a, float w, float h, IconFn icon, ImU32 accent, const char* title, const char* sub) {
     ImVec2 b(a.x + w, a.y + h);
-    dl->AddRectFilled(a, b, col::panel, s(16));
-    dl->AddRect(a, b, col::border, s(16), 0, s(1));
-    dl->AddCircleFilled(ImVec2(a.x + s(38), a.y + s(38)), s(18), alpha(accent, 0.15f));
-    icon(dl, ImVec2(a.x + s(38), a.y + s(38)), s(18), accent);
-    text(dl, F.h2, ImVec2(a.x + s(68), a.y + s(18)), col::text, title);
-    text(dl, F.sm, ImVec2(a.x + s(68), a.y + s(42)), col::muted, sub);
+    panel(dl, a, b);
+    icon(dl, ImVec2(a.x + s(36), a.y + s(36)), s(18), accent == col::pink || accent == col::purple ? kAccent : accent);
+    textSpaced(dl, F.condMd, ImVec2(a.x + s(62), a.y + s(20)), col::text, upper(title).c_str(), s(1));
+    text(dl, F.sm, ImVec2(a.x + s(62), a.y + s(46)), kSoft, sub);
     return a.y + s(76);
 }
 
 void pathBox(ImDrawList* dl, ImVec2 a, float w, const std::string& p, const char* empty) {
     ImVec2 b(a.x + w, a.y + s(40));
-    dl->AddRectFilled(a, b, col::panel2, s(10));
-    dl->AddRect(a, b, col::border, s(10), 0, s(1));
-    iconFolder(dl, ImVec2(a.x + s(20), a.y + s(20)), s(15), col::dim);
+    dl->AddRectFilled(a, b, IM_COL32(8, 5, 18, 150), s(4));
+    iconFolder(dl, ImVec2(a.x + s(20), a.y + s(20)), s(15), kSofter);
     std::string t = p.empty() ? empty : ellipsize(F.sm, p, w - s(48));
     text(dl, F.sm, ImVec2(a.x + s(38), a.y + (s(40) - textSize(F.sm, "A").y) * 0.5f), p.empty() ? col::dim : col::text, t.c_str());
 }
@@ -1643,9 +1631,9 @@ void pageSettings(ImVec2 a, ImVec2 b) {
     bool two = w > s(980);
     float gap = s(18), cw = two ? (w - gap) * 0.5f : w;
     float y = o.y;
-    text(dl, F.h1, ImVec2(o.x, y), col::text, "Configurações");
-    text(dl, F.body, ImVec2(o.x, y + s(36)), col::muted, "Jogador, pasta do GTA VI, cliente online e preferências do launcher.");
-    y += s(76);
+    textSpaced(dl, F.condXl, ImVec2(o.x, y), col::text, "CONFIGURAÇÕES", s(1));
+    text(dl, F.body, ImVec2(o.x, y + F.condXl->FontSize + s(4)), kSoft, "Jogador, pasta do GTA VI, cliente online e preferências do 6M.");
+    y += F.condXl->FontSize + s(44);
 
     float colY[2] = {y, y};
     auto place = [&](float h) -> ImVec2 {
@@ -1694,7 +1682,7 @@ void pageSettings(ImVec2 a, ImVec2 b) {
     {
         float h = s(244);
         ImVec2 p = place(h);
-        float y2 = settingsCard(dl, p, cw, h, iconDownload, A->st == St::Ready ? col::cyan : col::orange, "Cliente Leonida Online",
+        float y2 = settingsCard(dl, p, cw, h, iconDownload, A->st == St::Ready ? col::cyan : col::orange, "Cliente 6M",
                                 "Arquivos baixados pelo launcher para o modo online.");
         text(dl, F.semiSmall, ImVec2(p.x + s(24), y2), col::text, "Pasta do cliente");
         pathBox(dl, ImVec2(p.x + s(24), y2 + s(24)), cw - s(48), A->set.installDir, "—");
@@ -1736,7 +1724,7 @@ void pageSettings(ImVec2 a, ImVec2 b) {
             pollNow();
             showToast("Atualizando servidores…");
         }
-        std::string about = std::string("Leonida VI Online · Launcher ") + kVersion + " (C++ / DirectX 11)";
+        std::string about = std::string("6M · Launcher ") + kVersion + " (C++ / DirectX 11)";
         text(dl, F.sm, ImVec2(p.x + s(24), by + s(56)), col::muted, about.c_str());
         text(dl, F.sm, ImVec2(p.x + s(24), by + s(76)), col::dim,
              ellipsize(F.sm, "Projeto independente. Não afiliado a nenhuma empresa de jogos.", cw - s(48)).c_str());
@@ -1763,24 +1751,17 @@ void firstRunModal() {
     if (!open) return;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 a = ImGui::GetWindowPos(), b(a.x + sz.x, a.y + sz.y);
-    glowRect(dl, a, b, col::pink, s(18), 0.9f);
-    dl->AddRectFilled(a, b, col::panel, s(18));
-    viceScene(dl, a, ImVec2(b.x, a.y + s(110)), 3, true, true);
-    dl->AddRectFilledMultiColor(ImVec2(a.x, a.y + s(60)), ImVec2(b.x, a.y + s(110)), IM_COL32(20, 13, 38, 0), IM_COL32(20, 13, 38, 0),
-                                col::panel, col::panel);
-    roundMask(dl, a, ImVec2(b.x, a.y + s(130)), s(18), IM_COL32(5, 3, 10, 255), 0, true, false);
-    dl->AddRect(a, b, alpha(col::pink, 0.6f), s(18), 0, s(1));
-    ImVec2 ic(a.x + s(48), a.y + s(110));
-    dl->AddCircleFilled(ic, s(26), col::panel2);
-    dl->AddCircle(ic, s(26), col::pink, 0, s(1.5f));
-    iconFolder(dl, ic, s(24), col::pink);
-    float x = a.x + s(32), y = a.y + s(150);
-    text(dl, F.h1, ImVec2(x, y), col::text, "Onde está o GTA VI?");
+    dl->AddRectFilled(a, b, IM_COL32(16, 12, 30, 245), s(6));
+    drawBackground(dl, a, ImVec2(b.x, a.y + s(120)), 0.45f, s(6), ImDrawFlags_RoundCornersTop);
+    dl->AddRectFilledMultiColor(ImVec2(a.x, a.y + s(60)), ImVec2(b.x, a.y + s(120)), IM_COL32(16, 12, 30, 0), IM_COL32(16, 12, 30, 0),
+                                IM_COL32(16, 12, 30, 245), IM_COL32(16, 12, 30, 245));
+    float x = a.x + s(32), y = a.y + s(140);
+    textSpaced(dl, F.condLg, ImVec2(x, y), col::text, "ONDE ESTÁ O GTA VI?", s(1));
     y += s(40);
     std::string msg = "Para jogar online você precisa do GTA VI original instalado. Selecione a pasta de instalação do jogo"
                       " (a que contém " + (A->gc ? A->gc->executable : std::string("o executável")) + ").\n"
                       "Dá para mudar depois em Configurações ou no campo game.path do launcher.config.json.";
-    text(dl, F.body, ImVec2(x, y), col::muted, msg.c_str(), sz.x - s(64));
+    text(dl, F.body, ImVec2(x, y), kSoft, msg.c_str(), sz.x - s(64));
     float by = b.y - s(32) - s(48);
     if (button(dl, "pick", "Selecionar pasta", ImVec2(x, by), ImVec2(s(220), s(48)), Btn::Primary, true, iconFolder)) {
         ImGui::CloseCurrentPopup();
@@ -1804,13 +1785,13 @@ void updatePresence() {
     }
     lvdiscord::Activity a;
     a.largeImage = A->cfg.discord.largeImage;
-    a.largeText = "Leonida VI Online";
+    a.largeText = "6M";
     a.details = "No launcher";
     a.state = A->busy ? (A->progLabel.find("Baixando") != std::string::npos ? "Baixando o cliente" : "Verificando o GTA VI")
             : A->page == Page::Servers ? "Escolhendo servidor"
             : A->page == Page::Settings ? "Nas configurações" : "Na tela inicial";
     a.startTime = A->menuSince;
-    if (!A->cfg.discord.downloadUrl.empty()) a.buttons.push_back({"Baixar o Leonida VI Online", A->cfg.discord.downloadUrl});
+    if (!A->cfg.discord.downloadUrl.empty()) a.buttons.push_back({"Baixar o 6M", A->cfg.discord.downloadUrl});
     A->presence->set(a);
 }
 
@@ -1823,9 +1804,9 @@ void toastDraw(ImDrawList* dl, ImVec2 W) {
     ImVec2 ts = textSize(F.semiSmall, A->toast.c_str());
     float w = ts.x + s(52), h = s(42);
     ImVec2 a((W.x - w) * 0.5f, W.y - s(kStatus) - s(24) - h + (1 - t) * s(10)), b(a.x + w, a.y + h);
-    dl->AddRectFilled(a, b, alpha(IM_COL32(24, 15, 46, 255), t), s(21));
-    dl->AddRect(a, b, alpha(col::cyan, 0.6f * t), s(21), 0, s(1));
-    iconCheck(dl, ImVec2(a.x + s(22), a.y + h * 0.5f), s(14), alpha(col::cyan, t));
+    dl->AddRectFilled(a, b, alpha(IM_COL32(16, 12, 30, 240), t), s(4));
+    dl->AddRectFilled(a, ImVec2(a.x + s(3), b.y), alpha(kAccent, t), s(2), ImDrawFlags_RoundCornersLeft);
+    iconCheck(dl, ImVec2(a.x + s(22), a.y + h * 0.5f), s(14), alpha(kAccent, t));
     text(dl, F.semiSmall, ImVec2(a.x + s(36), a.y + (h - ts.y) * 0.5f), alpha(col::text, t), A->toast.c_str());
 }
 
@@ -1958,7 +1939,7 @@ void frame() {
     }
     drawBackground(dl, ImVec2(0, 0), W, 0.5f);
     // as outras páginas têm listas e textos longos: fundo mais escuro para ler bem
-    dl->AddRectFilled(ImVec2(0, 0), W, A->page == Page::Home ? IM_COL32(10, 6, 22, 97) : IM_COL32(10, 6, 20, 214));
+    dl->AddRectFilled(ImVec2(0, 0), W, A->page == Page::Home ? IM_COL32(10, 6, 22, 97) : IM_COL32(10, 6, 22, 150));
 
     header(dl, W);
     ImVec2 ca(s(kPad), s(kHeader) + s(20)), cb(W.x - s(kPad), W.y - s(kStatus) - s(20));
