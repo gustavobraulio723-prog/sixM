@@ -156,13 +156,14 @@ fn run(generation: u32) -> bool {
 
     let cfg = std::fs::read_to_string(dir.join("sixm.ini")).map(|t| net::parse_ini(&t)).unwrap_or_default();
     log.line(&format!(
-        "config: server {}, name {:?}, protocol {:?}, probe {}, puppets {}, spawn {}",
+        "config: server {}, name {:?}, protocol {:?}, probe {}, puppets {}, spawn {}, walk {}",
         cfg.server.map_or("not set".to_string(), |a| a.to_string()),
         cfg.name,
         cfg.protocol,
         cfg.probe,
         cfg.puppets,
-        cfg.spawn
+        cfg.spawn,
+        cfg.walk
     ));
     if cfg.probe {
         run_probe(&mem, base, &dir, &mut log);
@@ -337,6 +338,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 if cfg.spawn {
                     puppet::enable_spawn(true);
                 }
+                puppet::enable_walk(cfg.walk);
                 puppet::update_remotes(&remotes);
                 if !remotes.is_empty() && !hook::installed() && !hook_failed {
                     match hook::install(base) {

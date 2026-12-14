@@ -117,3 +117,9 @@ Measured from `sixm-client.log` (client v8, `leonida-server.exe` on 127.0.0.1:30
 - Known flaw seen in that reload: the new client asked for a ped and then adopted the OLD client's ped (same model, within 5 m), so one extra clone is probably left standing there. Fix idea: ignore same-model peds that were already near the spot before the request.
 - v14 moves puppets with `_SET_ENTITY_COORDS_AND_HEADING_NO_OFFSET_DEFERRED` (heading from the direction of travel) and reads GET_ENTITY_HEADING back. While standing: sent 0, read 0. Turning while moving: not yet observed.
 - Earlier experiment (inconclusive): SET_ENTITY_HEADING 0 then 90 on the puppet both left the memory forward vector at atan2 = 90, while the puppet was being moved 20 times a second by the coords-only call.
+
+## 2026-12-14 14:12 — walking with a game task works (v15)
+- `walk = 1`: `motion::decide` chooses teleport / walk / stay; walking uses TASK_GO_STRAIGHT_TO_COORD (packed 80-byte struct decoded from the callee at RVA 0x044E7260; see `motion::go_straight_args`), renewed at most every 400 ms.
+- In game after `53 reload`: 24 walk tasks in 20 s, 0 jumps, readback within ~2 m of the moving target, no crash. Reload adopted a NEW ped this time (the same-model ped already standing there is now ignored).
+- GET_ENTITY_HEADING returned 0..5.x: radians. v14 had sent degrees to the coords-and-heading call; v16 sends radians (built, not yet loaded in the game).
+- Not yet confirmed by the user's eyes: that the legs animate and the clone turns.

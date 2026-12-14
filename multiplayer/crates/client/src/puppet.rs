@@ -8,6 +8,7 @@
 
 use crate::game::native;
 use crate::hook;
+use crate::motion;
 use crate::spawn;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -27,6 +28,12 @@ struct Remote {
     /// Game heading in degrees last sent to the puppet, and the one read back.
     heading: f32,
     heading_readback: Option<f32>,
+    /// When the last walk task was given, and counters for the log.
+    last_task: Option<Instant>,
+    tasks: u64,
+    teleports: u64,
+    /// A same-model ped that already stood at the spawn point before our request (not ours).
+    spawn_ignore: Option<Entity>,
     failed_attempts: u32,
     /// The ped was created by us (and is deleted when the player leaves).
     created: bool,
@@ -53,6 +60,11 @@ struct SpawnReq {
 }
 
 static SPAWN_ENABLED: AtomicBool = AtomicBool::new(false);
+static WALK_ENABLED: AtomicBool = AtomicBool::new(false);
+
+pub fn enable_walk(on: bool) {
+    WALK_ENABLED.store(on, Ordering::Release);
+}
 static SPAWN_PENDING: AtomicBool = AtomicBool::new(false);
 static SPAWN_REQ: Mutex<Option<SpawnReq>> = Mutex::new(None);
 /// Result of the last request: player id, the position asked for, and Ok(log text) or Err(reason).
@@ -85,6 +97,10 @@ pub fn add_test_remote() -> String {
             readback: None,
             heading: 0.0,
             heading_readback: None,
+            last_task: None,
+            tasks: 0,
+            teleports: 0,
+            spawn_ignore: None,
             failed_attempts: 0,
             created: false,
             spawn: SpawnState::Idle,
@@ -207,6 +223,10 @@ pub fn update_remotes(remotes: &[crate::link::Remote]) {
                         readback: None,
                         heading: 0.0,
                         heading_readback: None,
+                        last_task: None,
+                        tasks: 0,
+                        teleports: 0,
+                        spawn_ignore: None,
                         failed_attempts: 0,
                         created: false,
                         spawn: SpawnState::Idle,
@@ -248,13 +268,15 @@ pub fn status() -> Option<String> {
     let mut parts = Vec::new();
     for (id, r) in &shared.remotes {
         parts.push(format!(
-            "#{id} target=({:.1},{:.1},{:.1}) puppet={}{} moves={} readback={} heading={:.0} read={}",
+            "#{id} target=({:.1},{:.1},{:.1}) puppet={}{} ticks={} jumps={} walk-tasks={} readback={} heading={:.0} read={}",
             r.pos[0],
             r.pos[1],
             r.pos[2],
             r.entity.map_or("none".to_string(), |e| format!("{:#x}:{:#x}", e.0, e.1)),
             if r.created { " (created)" } else { "" },
             r.moves,
+            r.teleports,
+            r.tasks,
             r.readback.map_or("?".to_string(), |p| format!("({:.1},{:.1},{:.1})", p[0], p[1], p[2])),
             r.heading,
             r.heading_readback.map_or("?".to_string(), |h| format!("{h:.0}")),
@@ -371,6 +393,21 @@ pub fn script_tick(base: u64, thread: u64) {
                             r.spawn = SpawnState::GaveUp;
                             events.push(format!("player {id}: cannot create a ped (local model {model:#x})"));
                         } else if let Ok(mut req) = SPAWN_REQ.try_lock() {
+                            // Remember a same-model ped already standing there (left by an earlier
+                            // client after a reload), so it is not mistaken for the new one.
+                            let mut out = [0u64; 4];
+                            let (c0, c1) = pack_vec(target);
+                            let found = unsafe {
+                                hook::call_native(
+                                    base,
+                                    native::GET_CLOSEST_PED,
+                                    &[c0, c1, f32_bits(5.0), 1, 1, out.as_mut_ptr() as u64, 0, 0, 0, 0],
+                                )
+                            }[0] & 1 != 0;
+                            let near: Entity = (out[0], out[1]);
+                            r.spawn_ignore = (found && near != (0, 0) && near != me
+                                && unsafe { hook::call_native(base, native::GET_ENTITY_MODEL, &[near.0, near.1]) }[0] == model)
+                                .then_some(near);
                             *req = Some(SpawnReq { id: *id, model, pos: target, deadline: now + Duration::from_secs(15) });
                             SPAWN_PENDING.store(true, Ordering::Release);
                             r.spawn = SpawnState::Wanted;
@@ -411,7 +448,7 @@ pub fn script_tick(base: u64, thread: u64) {
                             )
                         }[0] & 1 != 0;
                         let cand: Entity = (out[0], out[1]);
-                        if found && cand != (0, 0) && cand != me && !used.contains(&cand) {
+                        if found && cand != (0, 0) && cand != me && !used.contains(&cand) && r.spawn_ignore != Some(cand) {
                             let cand_model = unsafe { hook::call_native(base, native::GET_ENTITY_MODEL, &[cand.0, cand.1]) }[0];
                             if cand_model == model {
                                 seen_now = Some(cand);
@@ -506,22 +543,44 @@ pub fn script_tick(base: u64, thread: u64) {
         }
 
         if let Some(e) = r.entity {
-            let (c0, c1) = pack_vec(target);
             if let Some(h) = crate::link::heading_from_velocity(r.vel) {
                 r.heading = h;
             }
-            unsafe {
-                hook::call_native(
-                    base,
-                    native::SET_ENTITY_COORDS_AND_HEADING_NO_OFFSET_DEFERRED,
-                    &[e.0, e.1, c0, c1, f32_bits(r.heading), 1, 1, f32_bits(-1.0)],
-                );
+            let walk = WALK_ENABLED.load(Ordering::Acquire);
+            let actual = walk.then(|| unpack_vec(&unsafe { hook::call_native(base, native::GET_ENTITY_COORDS, &[e.0, e.1, 1]) }));
+            // Without walking every tick is a jump to the (slightly predicted) target, as before.
+            let step = if walk { motion::decide(actual, r.pos, r.vel) } else { motion::Move::Teleport };
+            match step {
+                motion::Move::Teleport => {
+                    let (c0, c1) = pack_vec(target);
+                    unsafe {
+                        hook::call_native(
+                            base,
+                            native::SET_ENTITY_COORDS_AND_HEADING_NO_OFFSET_DEFERRED,
+                            &[e.0, e.1, c0, c1, f32_bits(r.heading.to_radians()), 1, 1, f32_bits(-1.0)],
+                        );
+                    }
+                    r.teleports += 1;
+                    r.last_task = None;
+                }
+                motion::Move::Walk { to, ratio } => {
+                    // A new task restarts the walk, so it is renewed a few times a second, not every tick.
+                    if r.last_task.is_none_or(|t| now.duration_since(t) >= Duration::from_millis(400)) {
+                        let args = motion::go_straight_args(e, to, ratio, -1, 0.25, motion::NO_HEADING);
+                        unsafe { hook::call_native(base, native::TASK_GO_STRAIGHT_TO_COORD, &args) };
+                        r.last_task = Some(now);
+                        r.tasks += 1;
+                    }
+                }
+                motion::Move::Stay => {}
             }
             r.moves += 1;
             if r.moves % 20 == 0 {
-                r.heading_readback =
-                    Some(f32::from_bits(unsafe { hook::call_native(base, native::GET_ENTITY_HEADING, &[e.0, e.1]) }[0] as u32));
-                r.readback = Some(unpack_vec(&unsafe { hook::call_native(base, native::GET_ENTITY_COORDS, &[e.0, e.1, 1]) }));
+                // The game works in radians here; the log shows degrees.
+                r.heading_readback = Some(
+                    f32::from_bits(unsafe { hook::call_native(base, native::GET_ENTITY_HEADING, &[e.0, e.1]) }[0] as u32).to_degrees(),
+                );
+                r.readback = Some(actual.unwrap_or_else(|| unpack_vec(&unsafe { hook::call_native(base, native::GET_ENTITY_COORDS, &[e.0, e.1, 1]) })));
             }
         }
     }

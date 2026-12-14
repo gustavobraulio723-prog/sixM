@@ -15,13 +15,15 @@ pub struct Config {
     pub puppets: bool,
     /// Create a new ped for each remote player instead of borrowing an ambient one (experimental).
     pub spawn: bool,
+    /// Puppets walk to their target with a game task instead of being slid there (experimental).
+    pub walk: bool,
     /// Which server protocol to speak: `lv` (the repository's `online/` server) or `sixm`.
     pub protocol: crate::link::Protocol,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, protocol: crate::link::Protocol::Lv }
+        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, walk: false, protocol: crate::link::Protocol::Lv }
     }
 }
 
@@ -38,6 +40,7 @@ pub fn parse_ini(text: &str) -> Config {
             "probe" => cfg.probe = v == "1",
             "puppets" => cfg.puppets = v == "1",
             "spawn" => cfg.spawn = v == "1",
+            "walk" => cfg.walk = v == "1",
             "protocol" => match v.to_ascii_lowercase().as_str() {
                 "lv" => cfg.protocol = crate::link::Protocol::Lv,
                 "sixm" => cfg.protocol = crate::link::Protocol::Sixm,

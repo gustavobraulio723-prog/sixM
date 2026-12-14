@@ -9,6 +9,7 @@ pub mod game;
 pub mod link;
 pub mod lv;
 pub mod mem;
+pub mod motion;
 pub mod net;
 pub mod pe;
 pub mod probe;
