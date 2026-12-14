@@ -127,3 +127,9 @@ Measured from `sixm-client.log` (client v8, `leonida-server.exe` on 127.0.0.1:30
 ## 2026-12-14 14:16 — user confirms walking; tuning (v17)
 - User: "agora sim ele segue", but the clone jumps forward when it falls a little behind. Log of v15: remote at ~3.5 m/s, puppet 3-7 m behind at ratio 1-2, 7 jumps in 40 s (threshold was 8 m).
 - v17: jump only beyond 20 m (or remote faster than 9 m/s); gait steps up earlier (run above 1.8 m/s, sprint above 3.0, +1 level at 2 m lag, +1 at 6 m); goal 1.0 s ahead of the remote; a task is repeated only when the gait changed, the goal moved 1.5 m or 2 s passed.
+
+## 2026-12-14 14:14 — second crash, same function (while loading v17)
+- `crashes.log`: again read 0x0 at image+0x1852C69 from SET_ENTITY_AS_MISSION_ENTITY (image+0x3C12F42), called from sixm-core (load 3).
+- Sequence from the client log: after the reload the new ped was requested and accepted, but never adopted (the clone left by the previous client was the closest same-model ped and is ignored, so the look-up kept returning it); after 10 s the client fell back to borrowing an ambient ped, GET_CLOSEST_PED returned a leftover clone (script-owned), and the borrow path called SET_ENTITY_AS_MISSION_ENTITY on it.
+- v18: SET_ENTITY_AS_MISSION_ENTITY is not called anywhere any more; the borrow path rejects peds with the local player's model; created peds are handed over a reload through `sixm-peds.txt` (pid + handles) and reused, so reloads no longer leave stray clones.
+- Still open: if another same-model ped stands closer to the spawn point than the new one, the new one is not found (GET_CLOSEST_PED returns only one ped).

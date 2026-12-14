@@ -117,6 +117,23 @@ fn find_game_image(mem: &SelfMem) -> Found {
 const SAMPLE_EVERY: Duration = Duration::from_millis(500);
 const MAX_SAMPLES: u32 = 240;
 
+/// Hand-over file: first line the process id, then one `cell0 cell1` (hex) line per created ped.
+/// A file from another process (an earlier game session) gives nothing.
+fn parse_handover(text: &str, pid: u32) -> Vec<(u64, u64)> {
+    let mut lines = text.lines();
+    if lines.next().and_then(|l| l.trim().parse::<u32>().ok()) != Some(pid) {
+        return Vec::new();
+    }
+    lines
+        .filter_map(|l| {
+            let (a, b) = l.trim().split_once(' ')?;
+            Some((u64::from_str_radix(a, 16).ok()?, u64::from_str_radix(b, 16).ok()?))
+        })
+        .filter(|e| *e != (0, 0))
+        .take(64)
+        .collect()
+}
+
 /// Returns true when the console asked for a reload (the loader then starts the newest client).
 fn run(generation: u32) -> bool {
     let dir = dll_dir();
@@ -172,7 +189,25 @@ fn run(generation: u32) -> bool {
         log.line("position layout is not set in this build of the client: network sync is off.");
         return false;
     }
+    // Peds created by the previous client of this same game process (same pid) are reused.
+    let handover = dir.join("sixm-peds.txt");
+    let pid = std::process::id();
+    if generation > 0 {
+        let peds = std::fs::read_to_string(&handover).map(|t| parse_handover(&t, pid)).unwrap_or_default();
+        if !peds.is_empty() {
+            log.line(&format!("inherited {} created ped(s) from the previous client", peds.len()));
+            puppet::inherit(&peds);
+        }
+    }
     run_sync(&mem, base, &cfg, &dir, &mut log);
+    let peds = puppet::created_peds();
+    let mut text = format!("{pid}\n");
+    for (a, b) in &peds {
+        text.push_str(&format!("{a:x} {b:x}\n"));
+    }
+    if std::fs::write(&handover, text).is_ok() {
+        log.line(&format!("reload: handed over {} created ped(s)", peds.len()));
+    }
     // Only a reload request ends the sync loop. Leave the game as we found it.
     puppet::enable(false);
     match hook::uninstall() {

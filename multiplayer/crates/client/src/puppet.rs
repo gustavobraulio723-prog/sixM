@@ -62,6 +62,25 @@ struct SpawnReq {
 static SPAWN_ENABLED: AtomicBool = AtomicBool::new(false);
 static WALK_ENABLED: AtomicBool = AtomicBool::new(false);
 
+/// Created peds are handed to the next client over a reload through this list: (cell 0, cell 1).
+/// The worker thread writes it to a file; a new client loads it into the spare list.
+static CREATED: Mutex<Vec<Entity>> = Mutex::new(Vec::new());
+
+/// Worker thread: every ped this client created or inherited, for the hand-over file.
+pub fn created_peds() -> Vec<Entity> {
+    CREATED.lock().map(|c| c.clone()).unwrap_or_default()
+}
+
+/// Worker thread, at start: peds created by the previous client in this game session.
+pub fn inherit(peds: &[Entity]) {
+    let Ok(mut guard) = SHARED.lock() else { return };
+    let shared = guard.get_or_insert_with(Shared::default);
+    shared.retired.extend_from_slice(peds);
+    if let Ok(mut c) = CREATED.lock() {
+        c.extend_from_slice(peds);
+    }
+}
+
 pub fn enable_walk(on: bool) {
     WALK_ENABLED.store(on, Ordering::Release);
 }
@@ -463,6 +482,9 @@ pub fn script_tick(base: u64, thread: u64) {
                                 hook::call_native(base, native::SET_ENTITY_ALPHA, &[cand.0, cand.1, 255, 0]);
                             }
                             events.push(format!("player {id}: new ped {:#x}:{:#x} is in the world", cand.0, cand.1));
+                            if let Ok(mut c) = CREATED.try_lock() {
+                                c.push(cand);
+                            }
                             used.push(cand);
                             r.entity = Some(cand);
                             r.created = true;
@@ -502,7 +524,11 @@ pub fn script_tick(base: u64, thread: u64) {
                 let dead = unsafe { hook::call_native(base, native::IS_ENTITY_DEAD, &[cand.0, cand.1]) }[0] & 1 != 0;
                 let driving =
                     unsafe { hook::call_native(base, native::IS_PED_IN_ANY_VEHICLE, &[cand.0, cand.1, 0, 0, 0]) }[0] & 1 != 0;
-                if !human || dead || driving {
+                // A ped with the local player's model is a clone we (or an earlier client) created:
+                // script-owned, not an ambient person.
+                let my_model = unsafe { hook::call_native(base, native::GET_ENTITY_MODEL, &[me.0, me.1]) }[0];
+                let clone = my_model != 0 && unsafe { hook::call_native(base, native::GET_ENTITY_MODEL, &[cand.0, cand.1]) }[0] == my_model;
+                if !human || dead || driving || clone {
                     unsuitable += 1;
                     if rejected.len() < 256 {
                         rejected.push(cand);
@@ -514,10 +540,10 @@ pub fn script_tick(base: u64, thread: u64) {
                     near_me += 1;
                     continue;
                 }
-                unsafe {
-                    hook::call_native(base, native::SET_ENTITY_AS_MISSION_ENTITY, &[cand.0, cand.1, 1, 1]);
-                    hook::call_native(base, native::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS, &[cand.0, cand.1, 1]);
-                }
+                // SET_ENTITY_AS_MISSION_ENTITY is never called: on a ped that already has a script
+                // owner it dereferences the calling script's handler, which is null in our hook
+                // (crashes of 2026-12-14 13:58 and 14:14).
+                unsafe { hook::call_native(base, native::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS, &[cand.0, cand.1, 1]) };
                 events.push(format!(
                     "player {id}: took human ped {:#x}:{:#x} at ({:.1},{:.1},{:.1}), {:.1} m from the target",
                     cand.0,
