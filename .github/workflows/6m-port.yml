@@ -1,0 +1,93 @@
+name: 6M (VODKA + multiplayer)
+
+# Monta o 6M: VODKA (base, GPL-3.0) na versão de port/VODKA_VERSION + port/patches + multiplayer/bin.
+# Separado do build.yml (launcher C++ e servidor) para não deixar cada push mais lento.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'port/**'
+      - 'multiplayer/bin/**'
+      - '.github/workflows/6m-port.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Baixar o VODKA na versão anotada
+        shell: pwsh
+        run: |
+          $tag = (Get-Content port/VODKA_VERSION -Raw).Trim()
+          if ($tag -notmatch '^v\d+\.\d+\.\d+$') { throw "port/VODKA_VERSION inválido: '$tag'" }
+          git clone --depth 1 --branch $tag https://github.com/skuza-oss/vodka.git vodka
+          if ($LASTEXITCODE -ne 0) { throw "git clone falhou ($LASTEXITCODE)" }
+          "VODKA_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Aplicar as mudanças do 6M
+        shell: pwsh
+        working-directory: vodka
+        run: |
+          $patches = Get-ChildItem ../port/patches/*.patch | Sort-Object Name
+          foreach ($p in $patches) {
+            git apply --check $p.FullName
+            if ($LASTEXITCODE -ne 0) { throw "O patch $($p.Name) não aplica no VODKA $env:VODKA_TAG" }
+            git apply $p.FullName
+            Write-Host "aplicado: $($p.Name)"
+          }
+          # O script de release recusa uma pasta com mudanças não salvas.
+          git -c user.name="6M build" -c user.email="noreply@users.noreply.github.com" commit -qam "6M patches"
+          if ($LASTEXITCODE -ne 0) { throw "commit dos patches falhou" }
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: pnpm
+        shell: pwsh
+        run: |
+          corepack enable
+          corepack prepare pnpm@11 --activate
+          pnpm --version
+
+      - name: Rust (versão de vodka/rust-toolchain.toml)
+        shell: pwsh
+        working-directory: vodka
+        run: |
+          rustup show active-toolchain
+          if ($LASTEXITCODE -ne 0) { rustup toolchain install; }
+          rustc --version
+
+      - name: Montar (script de release do VODKA)
+        shell: pwsh
+        working-directory: vodka
+        run: ./scripts/build-release.ps1 -SkipInstaller
+
+      - name: Juntar o multiplayer
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem vodka/dist/*.zip | Select-Object -First 1
+          if (-not $zip) { throw "O script do VODKA não gerou o zip" }
+          $out = "6m"
+          Expand-Archive $zip.FullName -DestinationPath $out
+          New-Item -ItemType Directory -Force "$out/mods" | Out-Null
+          Copy-Item multiplayer/bin/sixm_client.dll, multiplayer/bin/sixm-core.bin, multiplayer/bin/sixm.ini "$out/mods/"
+          Copy-Item multiplayer/bin/sixm-play.exe "$out/"
+          Copy-Item vodka/LICENSE "$out/LICENSE-VODKA.txt"
+          @"
+          6M - multiplayer para GTA VI (versão de Xbox no PC).
+          Baseado no VODKA (https://github.com/skuza-oss/vodka) $env:VODKA_TAG, GPL-3.0-or-later.
+          Código do 6M e as mudanças no VODKA: https://github.com/$env:GITHUB_REPOSITORY (commit $env:GITHUB_SHA).
+          "@ | Out-File -Encoding utf8 "$out/LEIA-ME-6M.txt"
+          Get-ChildItem -Recurse $out | Select-Object -First 60 | ForEach-Object { $_.FullName }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 6M-windows
+          path: 6m/*

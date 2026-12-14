@@ -1,0 +1,81 @@
+diff --git a/launcher/index.html b/launcher/index.html
+index 582d92b..28664b3 100644
+--- a/launcher/index.html
++++ b/launcher/index.html
+@@ -3,7 +3,7 @@
+ <head>
+   <meta charset="UTF-8">
+   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+-  <title>VODKA</title>
++  <title>6M</title>
+ </head>
+ <body>
+   <div id="app"></div>
+diff --git a/launcher/src-tauri/src/updater.rs b/launcher/src-tauri/src/updater.rs
+index eaab0ee..a8b1b2d 100644
+--- a/launcher/src-tauri/src/updater.rs
++++ b/launcher/src-tauri/src/updater.rs
+@@ -20,7 +20,9 @@ mod history;
+ mod install;
+ pub use history::previous_releases;
+ 
+-pub const REPO: &str = "skuza-oss/vodka";
++// 6M: updates come from the 6M repository, never from upstream VODKA (an upstream build
++// would replace 6M). Based on VODKA by skuza-oss, GPL-3.0-or-later.
++pub const REPO: &str = "gustavobraulio723-prog/sixM";
+ 
+ /// Read the release stamp without executing the configured runtime.
+ pub(crate) fn installed_build_id(path: &Path) -> Option<String> {
+@@ -57,15 +59,15 @@ impl Source {
+ 
+     fn api(self) -> &'static str {
+         match self {
+-            Source::GitHub => "https://api.github.com/repos/skuza-oss/vodka/releases",
+-            Source::Mirror => "https://git.gtahub.st/api/v1/repos/skuza/vodka/releases",
++            Source::GitHub => "https://api.github.com/repos/gustavobraulio723-prog/sixM/releases",
++            Source::Mirror => "https://api.github.com/repos/gustavobraulio723-prog/sixM/releases",
+         }
+     }
+ 
+     fn page(self) -> String {
+         match self {
+             Source::GitHub => format!("https://github.com/{REPO}/releases"),
+-            Source::Mirror => "https://git.gtahub.st/skuza/vodka/releases".to_owned(),
++            Source::Mirror => format!("https://github.com/{REPO}/releases"),
+         }
+     }
+ }
+diff --git a/launcher/src-tauri/tauri.conf.json b/launcher/src-tauri/tauri.conf.json
+index 68e3ca8..1a6724e 100644
+--- a/launcher/src-tauri/tauri.conf.json
++++ b/launcher/src-tauri/tauri.conf.json
+@@ -1,6 +1,6 @@
+ {
+   "$schema": "https://schema.tauri.app/config/2",
+-  "productName": "VODKA",
++  "productName": "6M",
+   "version": "0.7.2",
+   "identifier": "app.skuza.vodka",
+   "build": {
+@@ -13,7 +13,7 @@
+     "windows": [{
+       "label": "main",
+       "create": false,
+-      "title": "VODKA",
++      "title": "6M",
+       "decorations": false,
+       "width": 1040,
+       "height": 700,
+diff --git a/launcher/src/shell.ts b/launcher/src/shell.ts
+index 749cad8..11b7bc4 100644
+--- a/launcher/src/shell.ts
++++ b/launcher/src/shell.ts
+@@ -674,7 +674,7 @@ function mountShell(): void {
+       <div class="shell">
+         <aside class="rail" aria-label="${tx('Launcher navigation')}">
+           <div class="wordmark" data-tauri-drag-region aria-label="VODKA ${tx('by skuza')}">
+-            <span class="wordmark-name" data-tauri-drag-region>VODKA</span>
++            <span class="wordmark-name" data-tauri-drag-region>6M</span>
+             <span class="wordmark-by" data-tauri-drag-region>${tx('by skuza')}</span>
+           </div>
+           <nav class="rail-nav" role="tablist" aria-orientation="vertical" aria-label="${tx('Primary views')}">
