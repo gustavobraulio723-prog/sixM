@@ -112,6 +112,34 @@ pub mod native {
     pub const DELETE_PED: u32 = 0x04BC_9280;
 }
 
+/// Natives for entering the map directly (module `entrada`). RVA and hash from the VISE native
+/// catalogue (profiles/natives.1.0.2.1.json); argument and result cell counts from
+/// ragetools/vi-natives. [file] covered by the catalogue-wide check above (handler embeds the hash).
+/// [runtime] NONE of these has been called by us. Notes marked [vi-natives] are that project's
+/// observations, not ours.
+pub mod entry {
+    /// () -> BOOL. 0 args, 1 result cell.
+    pub const GET_IS_LOADING_SCREEN_ACTIVE: u32 = 0x03CC_E040; // 0x6F9A64F38E2B40A7
+    /// () -> BOOL. 0 args, 1 result cell.
+    pub const GET_IS_INITIAL_LOADING_SCREEN_ACTIVE: u32 = 0x03CC_DFF0; // 0x24BA3073F323F757
+    /// () -> BOOL. Named _IS_CUTSCENE_PLAYING in the ANIMSCENE namespace (rage.tools "iter1-medium").
+    pub const IS_CUTSCENE_PLAYING: u32 = 0x04BF_56C0; // 0x5729033625EDA6F2
+    /// () -> BOOL. [vi-natives] idle state observed: true with the world visible.
+    pub const IS_SCREEN_FADED_IN: u32 = 0x03CD_48C0; // 0x0430B50DC8065BD9
+    /// () -> BOOL. [vi-natives] idle state observed: false.
+    pub const IS_SCREEN_FADED_OUT: u32 = 0x03CD_4910; // 0x20D007B80AB8D37F
+    /// () -> BOOL. [vi-natives] idle state observed: false.
+    pub const IS_PLAYER_SWITCH_IN_PROGRESS: u32 = 0x0445_FE00; // 0xAD6886E212DF34E0
+    /// () -> BOOL.
+    pub const IS_LOAD_SCENE_LOADED: u32 = 0x0445_FA60; // 0xA3F8F868F6F608E4
+    /// () -> BOOL. Name is a rage.tools "estimate low"; meaning not trusted.
+    pub const IS_FIRST_GAME_SESSION: u32 = 0x03C0_EB60; // 0x16EB5DC7B31C08F6
+    /// () -> nothing. 0 args. Effect in this game not observed by anyone we know of.
+    pub const SHUTDOWN_LOADING_SCREEN: u32 = 0x0446_2B40; // 0x7779252003E86281
+    /// () -> nothing. [vi-natives] no-op when no switch runs (observed); effect on a running switch not seen.
+    pub const STOP_PLAYER_SWITCH: u32 = 0x0446_4E70; // 0xF96536DD12A0B022
+}
+
 /// Values needed to create a ped. Source: VISE `core/src/core_dll.cpp` and `profiles/1.0.2.1.json`
 /// (same executable hash). What was checked on the user's executable is marked [file]; the rest
 /// is taken from the VISE source and has not been measured by us. Nothing here has run in the game yet.

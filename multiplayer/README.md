@@ -35,7 +35,8 @@ It fills `bin/`. Copy into `<VODKA folder>\mods\`:
 - `sixm_client.dll` — a small loader; VODKA loads it and it stays loaded until the game closes.
 - `sixm-core.bin` — the client itself. It can be replaced while the game runs: write the new file, then put
   `<number> reload` in `sixm-cmd.txt` and the loader starts the new one (old copies stay in memory, idle).
-- `sixm.ini` (`server = ip:port`, `name = ...`, `protocol`, `puppets`, `spawn`, `probe`), read again on every reload.
+- `sixm.ini` (`server = ip:port`, `name = ...`, `protocol`, `puppets`, `spawn`, `probe`, `entrada`), read again on every reload.
+  `entrada = 0|1|2` (default 0) is the direct map entry module; plan and measuring recipe in `docs/entrada-direta.md`.
 
 Logs: `sixm-client.log` (client), `sixm-loader.log` (loader). The loader leaves `sixm-core-run-*.bin` copies and
 removes old ones at the next game start. To remove 6M, delete the DLL and the `.bin` files.

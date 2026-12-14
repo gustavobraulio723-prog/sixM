@@ -19,11 +19,15 @@ pub struct Config {
     pub walk: bool,
     /// Which server protocol to speak: `lv` (the repository's `online/` server) or `sixm`.
     pub protocol: crate::link::Protocol,
+    /// `entrada = 0|1|2`: direct map entry (see `entrada.rs`). Off by default.
+    pub entrada: crate::entrada::Mode,
+    /// `entrada_pos = x, y, z`: where `entrada = 2` puts the player once.
+    pub entrada_pos: Option<[f32; 3]>,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, walk: false, protocol: crate::link::Protocol::Lv }
+        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, walk: false, protocol: crate::link::Protocol::Lv, entrada: crate::entrada::Mode::Off, entrada_pos: None }
     }
 }
 
@@ -41,6 +45,8 @@ pub fn parse_ini(text: &str) -> Config {
             "puppets" => cfg.puppets = v == "1",
             "spawn" => cfg.spawn = v == "1",
             "walk" => cfg.walk = v == "1",
+            "entrada" => cfg.entrada = crate::entrada::Mode::parse(v).unwrap_or(cfg.entrada),
+            "entrada_pos" => cfg.entrada_pos = crate::entrada::parse_pos(v),
             "protocol" => match v.to_ascii_lowercase().as_str() {
                 "lv" => cfg.protocol = crate::link::Protocol::Lv,
                 "sixm" => cfg.protocol = crate::link::Protocol::Sixm,
