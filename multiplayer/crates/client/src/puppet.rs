@@ -29,7 +29,7 @@ struct Remote {
     heading: f32,
     heading_readback: Option<f32>,
     /// When the last walk task was given, and counters for the log.
-    last_task: Option<Instant>,
+    last_task: Option<(Instant, [f32; 3], f32)>,
     tasks: u64,
     teleports: u64,
     /// A same-model ped that already stood at the spawn point before our request (not ours).
@@ -564,11 +564,11 @@ pub fn script_tick(base: u64, thread: u64) {
                     r.last_task = None;
                 }
                 motion::Move::Walk { to, ratio } => {
-                    // A new task restarts the walk, so it is renewed a few times a second, not every tick.
-                    if r.last_task.is_none_or(|t| now.duration_since(t) >= Duration::from_millis(400)) {
+                    let last = r.last_task.map(|(at, goal, gait)| (goal, gait, now.duration_since(at).as_secs_f32()));
+                    if motion::should_retask(last, to, ratio) {
                         let args = motion::go_straight_args(e, to, ratio, -1, 0.25, motion::NO_HEADING);
                         unsafe { hook::call_native(base, native::TASK_GO_STRAIGHT_TO_COORD, &args) };
-                        r.last_task = Some(now);
+                        r.last_task = Some((now, to, ratio));
                         r.tasks += 1;
                     }
                 }

@@ -123,3 +123,7 @@ Measured from `sixm-client.log` (client v8, `leonida-server.exe` on 127.0.0.1:30
 - In game after `53 reload`: 24 walk tasks in 20 s, 0 jumps, readback within ~2 m of the moving target, no crash. Reload adopted a NEW ped this time (the same-model ped already standing there is now ignored).
 - GET_ENTITY_HEADING returned 0..5.x: radians. v14 had sent degrees to the coords-and-heading call; v16 sends radians (built, not yet loaded in the game).
 - Not yet confirmed by the user's eyes: that the legs animate and the clone turns.
+
+## 2026-12-14 14:16 — user confirms walking; tuning (v17)
+- User: "agora sim ele segue", but the clone jumps forward when it falls a little behind. Log of v15: remote at ~3.5 m/s, puppet 3-7 m behind at ratio 1-2, 7 jumps in 40 s (threshold was 8 m).
+- v17: jump only beyond 20 m (or remote faster than 9 m/s); gait steps up earlier (run above 1.8 m/s, sprint above 3.0, +1 level at 2 m lag, +1 at 6 m); goal 1.0 s ahead of the remote; a task is repeated only when the gait changed, the goal moved 1.5 m or 2 s passed.

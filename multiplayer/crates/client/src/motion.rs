@@ -12,11 +12,11 @@ pub enum Move {
 }
 
 /// Beyond this distance the ped is put in place instead of walking.
-pub const TELEPORT_BEYOND_M: f32 = 8.0;
+pub const TELEPORT_BEYOND_M: f32 = 20.0;
 /// Faster than this the remote is not on foot (no vehicles for puppets yet): slide.
 pub const ON_FOOT_MAX_MPS: f32 = 9.0;
 /// How far ahead of the remote the walk target is placed, in seconds of its velocity.
-pub const LEAD_S: f32 = 0.6;
+pub const LEAD_S: f32 = 1.0;
 
 fn hspeed(vel: [f32; 3]) -> f32 {
     (vel[0] * vel[0] + vel[1] * vel[1]).sqrt()
@@ -32,12 +32,29 @@ pub fn decide(actual: Option<[f32; 3]>, target: [f32; 3], vel: [f32; 3]) -> Move
     if speed < 0.3 && err < 1.0 {
         return Move::Stay;
     }
-    let mut ratio: f32 = if speed <= 2.5 { 1.0 } else if speed <= 5.5 { 2.0 } else { 3.0 };
-    if err > 3.0 {
-        ratio = (ratio + 1.0).min(3.0);
+    // In the first game test (2026-12-14) a puppet at "run" fell 3-7 m behind a remote moving
+    // at about 3.5 m/s, so the gait steps up early and again for every few metres of lag.
+    let mut ratio: f32 = if speed <= 1.8 { 1.0 } else if speed <= 3.0 { 2.0 } else { 3.0 };
+    if err > 2.0 {
+        ratio += 1.0;
     }
+    if err > 6.0 {
+        ratio += 1.0;
+    }
+    let ratio = ratio.min(3.0);
     let lead = if speed < 0.3 { 0.0 } else { LEAD_S };
     Move::Walk { to: [target[0] + vel[0] * lead, target[1] + vel[1] * lead, target[2] + vel[2] * lead], ratio }
+}
+
+/// Whether a new task is worth giving: the gait changed, the goal moved, or the old task is stale.
+/// A new task makes the ped start the move again, so identical ones are not repeated.
+pub fn should_retask(last: Option<([f32; 3], f32, f32)>, to: [f32; 3], ratio: f32) -> bool {
+    let Some((last_to, last_ratio, age_s)) = last else { return true };
+    if age_s < 0.25 {
+        return false;
+    }
+    let moved = ((to[0] - last_to[0]).powi(2) + (to[1] - last_to[1]).powi(2) + (to[2] - last_to[2]).powi(2)).sqrt();
+    last_ratio != ratio || moved > 1.5 || age_s > 2.0
 }
 
 /// "No final heading" value; the task function itself uses this constant as its default.
@@ -78,7 +95,8 @@ mod tests {
         let t = [10.0, 0.0, 0.0];
         assert_eq!(decide(None, t, [0.0; 3]), Move::Teleport);
         assert_eq!(decide(Some([f32::NAN, 0.0, 0.0]), t, [0.0; 3]), Move::Teleport);
-        assert_eq!(decide(Some([0.0, 0.0, 0.0]), t, [0.0; 3]), Move::Teleport, "10 m behind");
+        assert_eq!(decide(Some([-11.0, 0.0, 0.0]), t, [0.0; 3]), Move::Teleport, "21 m behind");
+        assert!(matches!(decide(Some([0.0, 0.0, 0.0]), t, [0.0; 3]), Move::Walk { ratio, .. } if ratio == 3.0), "10 m behind: sprint, no jump");
         assert_eq!(decide(Some([9.0, 0.0, 0.0]), t, [20.0, 0.0, 0.0]), Move::Teleport, "vehicle speed");
     }
 
@@ -90,11 +108,22 @@ mod tests {
     #[test]
     fn walking_runs_ahead_of_the_remote_and_picks_a_gait() {
         let t = [10.0, 0.0, 0.0];
-        assert_eq!(decide(Some([9.0, 0.0, 0.0]), t, [1.5, 0.0, 0.0]), Move::Walk { to: [10.9, 0.0, 0.0], ratio: 1.0 });
-        assert!(matches!(decide(Some([9.0, 0.0, 0.0]), t, [4.0, 0.0, 0.0]), Move::Walk { ratio, .. } if ratio == 2.0));
-        assert!(matches!(decide(Some([9.0, 0.0, 0.0]), t, [7.0, 0.0, 0.0]), Move::Walk { ratio, .. } if ratio == 3.0));
-        assert!(matches!(decide(Some([5.0, 0.0, 0.0]), t, [1.5, 0.0, 0.0]), Move::Walk { ratio, .. } if ratio == 2.0), "5 m behind: hurry");
+        assert_eq!(decide(Some([9.0, 0.0, 0.0]), t, [1.5, 0.0, 0.0]), Move::Walk { to: [11.5, 0.0, 0.0], ratio: 1.0 });
+        assert!(matches!(decide(Some([9.0, 0.0, 0.0]), t, [2.5, 0.0, 0.0]), Move::Walk { ratio, .. } if ratio == 2.0));
+        assert!(matches!(decide(Some([9.0, 0.0, 0.0]), t, [4.0, 0.0, 0.0]), Move::Walk { ratio, .. } if ratio == 3.0));
+        assert!(matches!(decide(Some([7.0, 0.0, 0.0]), t, [1.5, 0.0, 0.0]), Move::Walk { ratio, .. } if ratio == 2.0), "3 m behind: hurry");
         assert_eq!(decide(Some([8.0, 0.0, 0.0]), t, [0.0; 3]), Move::Walk { to: t, ratio: 1.0 }, "remote stopped 2 m away: walk to the exact spot");
+    }
+
+    #[test]
+    fn identical_tasks_are_not_repeated() {
+        let to = [1.0, 2.0, 3.0];
+        assert!(should_retask(None, to, 1.0));
+        assert!(!should_retask(Some((to, 1.0, 0.5)), to, 1.0), "same goal, same gait");
+        assert!(should_retask(Some((to, 1.0, 0.5)), to, 2.0), "gait changed");
+        assert!(should_retask(Some((to, 1.0, 0.5)), [3.0, 2.0, 3.0], 1.0), "goal moved 2 m");
+        assert!(!should_retask(Some((to, 1.0, 0.1)), [3.0, 2.0, 3.0], 2.0), "not more often than 4 times a second");
+        assert!(should_retask(Some((to, 1.0, 2.5)), to, 1.0), "refresh a stale task");
     }
 
     #[test]
