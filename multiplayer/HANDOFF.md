@@ -110,3 +110,10 @@ Measured from `sixm-client.log` (client v8, `leonida-server.exe` on 127.0.0.1:30
 ## 2026-12-14 14:03 — ped creation works in game (v13)
 - Log: request accepted at 85.14 s (token 3521, pin handle 0xb0003ed2, TLS slot 16), "new ped 0x1df21bf14e4462d8:0x200de6b206797 is in the world" 1.0 s later, then held at the target for 280+ deferred moves with readback == target, no crash. Model = the local player's (0xfbf1dae41545b75d).
 - Visual confirmation by the user: pending at the time of writing.
+
+## 2026-12-14 14:07 — seen by the user; live reload works; heading added (v14)
+- User screenshot: a clone of the player model (default outfit) standing behind his character. With `6M-teste.bat` running he reported the clone follows, sliding. So created ped + friend's server + ghost works end to end.
+- Live reload confirmed: `52 reload` -> "script hook removed", loader log "client 0 asked for a reload", new log header "load 1, built v14", reconnected and hooked again within 0.5 s, game kept running.
+- Known flaw seen in that reload: the new client asked for a ped and then adopted the OLD client's ped (same model, within 5 m), so one extra clone is probably left standing there. Fix idea: ignore same-model peds that were already near the spot before the request.
+- v14 moves puppets with `_SET_ENTITY_COORDS_AND_HEADING_NO_OFFSET_DEFERRED` (heading from the direction of travel) and reads GET_ENTITY_HEADING back. While standing: sent 0, read 0. Turning while moving: not yet observed.
+- Earlier experiment (inconclusive): SET_ENTITY_HEADING 0 then 90 on the puppet both left the memory forward vector at atan2 = 90, while the puppet was being moved 20 times a second by the coords-only call.

@@ -24,6 +24,9 @@ struct Remote {
     next_acquire: Instant,
     moves: u64,
     readback: Option<[f32; 3]>,
+    /// Game heading in degrees last sent to the puppet, and the one read back.
+    heading: f32,
+    heading_readback: Option<f32>,
     failed_attempts: u32,
     /// The ped was created by us (and is deleted when the player leaves).
     created: bool,
@@ -80,6 +83,8 @@ pub fn add_test_remote() -> String {
             next_acquire: now,
             moves: 0,
             readback: None,
+            heading: 0.0,
+            heading_readback: None,
             failed_attempts: 0,
             created: false,
             spawn: SpawnState::Idle,
@@ -200,6 +205,8 @@ pub fn update_remotes(remotes: &[crate::link::Remote]) {
                         next_acquire: now,
                         moves: 0,
                         readback: None,
+                        heading: 0.0,
+                        heading_readback: None,
                         failed_attempts: 0,
                         created: false,
                         spawn: SpawnState::Idle,
@@ -241,7 +248,7 @@ pub fn status() -> Option<String> {
     let mut parts = Vec::new();
     for (id, r) in &shared.remotes {
         parts.push(format!(
-            "#{id} target=({:.1},{:.1},{:.1}) puppet={}{} moves={} readback={}",
+            "#{id} target=({:.1},{:.1},{:.1}) puppet={}{} moves={} readback={} heading={:.0} read={}",
             r.pos[0],
             r.pos[1],
             r.pos[2],
@@ -249,6 +256,8 @@ pub fn status() -> Option<String> {
             if r.created { " (created)" } else { "" },
             r.moves,
             r.readback.map_or("?".to_string(), |p| format!("({:.1},{:.1},{:.1})", p[0], p[1], p[2])),
+            r.heading,
+            r.heading_readback.map_or("?".to_string(), |h| format!("{h:.0}")),
         ));
     }
     Some(format!("puppets: {}", parts.join(" | ")))
@@ -498,15 +507,20 @@ pub fn script_tick(base: u64, thread: u64) {
 
         if let Some(e) = r.entity {
             let (c0, c1) = pack_vec(target);
+            if let Some(h) = crate::link::heading_from_velocity(r.vel) {
+                r.heading = h;
+            }
             unsafe {
                 hook::call_native(
                     base,
-                    native::SET_ENTITY_COORDS_NO_OFFSET_DEFERRED,
-                    &[e.0, e.1, c0, c1, 0, 1, 1, f32_bits(-1.0)],
+                    native::SET_ENTITY_COORDS_AND_HEADING_NO_OFFSET_DEFERRED,
+                    &[e.0, e.1, c0, c1, f32_bits(r.heading), 1, 1, f32_bits(-1.0)],
                 );
             }
             r.moves += 1;
             if r.moves % 20 == 0 {
+                r.heading_readback =
+                    Some(f32::from_bits(unsafe { hook::call_native(base, native::GET_ENTITY_HEADING, &[e.0, e.1]) }[0] as u32));
                 r.readback = Some(unpack_vec(&unsafe { hook::call_native(base, native::GET_ENTITY_COORDS, &[e.0, e.1, 1]) }));
             }
         }

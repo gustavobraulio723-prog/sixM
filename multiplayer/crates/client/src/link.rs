@@ -108,3 +108,27 @@ impl Link for SixmLink {
         self.session.disconnect();
     }
 }
+/// Game heading in degrees for a body moving with `vel`, or None when it is (almost) standing.
+/// Convention measured on build 1.0.2.1: heading 0 faces +y, and the forward vector we read
+/// from memory then has atan2(y, x) = 90; counter-clockwise positive is assumed, as in GTA V.
+pub fn heading_from_velocity(vel: [f32; 3]) -> Option<f32> {
+    let speed = (vel[0] * vel[0] + vel[1] * vel[1]).sqrt();
+    if !speed.is_finite() || speed < 0.5 {
+        return None;
+    }
+    Some((vel[1].atan2(vel[0]).to_degrees() - 90.0).rem_euclid(360.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn heading_follows_the_direction_of_travel() {
+        assert_eq!(heading_from_velocity([0.0, 0.2, 0.0]), None, "standing");
+        assert!((heading_from_velocity([0.0, 3.0, 0.0]).unwrap() - 0.0).abs() < 1e-3, "+y is heading 0");
+        assert!((heading_from_velocity([-3.0, 0.0, 0.0]).unwrap() - 90.0).abs() < 1e-3);
+        assert!((heading_from_velocity([3.0, 0.0, 9.0]).unwrap() - 270.0).abs() < 1e-3, "vertical speed is ignored");
+        assert_eq!(heading_from_velocity([f32::NAN, 1.0, 0.0]), None);
+    }
+}

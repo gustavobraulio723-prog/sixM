@@ -67,6 +67,12 @@ pub mod native {
     pub const PLAYER_PED_ID: u32 = 0x0450_4480;
     pub const GET_ENTITY_COORDS: u32 = 0x03C0_9D00;
     pub const SET_ENTITY_COORDS_NO_OFFSET_DEFERRED: u32 = 0x03CD_7220;
+    /// (Entity, Vector3, f32 heading, BOOL, BOOL, f32) queued like the call above; shape from
+    /// ragetools/vi-natives. We pass (heading in degrees, 1, 1, -1.0): the two flags and the last
+    /// float mirror the call above; their meaning here is not measured.
+    pub const SET_ENTITY_COORDS_AND_HEADING_NO_OFFSET_DEFERRED: u32 = 0x03CD_7190;
+    /// (Entity) -> f32 degrees.
+    pub const GET_ENTITY_HEADING: u32 = 0x03C0_9ED0;
     pub const CREATE_PED_WITH_FLAGS: u32 = 0x04BC_9040;
     /// (Entity) -> BOOL. Not called by us yet.
     pub const DOES_ENTITY_EXIST: u32 = 0x03C0_7510;
