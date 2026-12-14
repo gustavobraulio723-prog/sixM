@@ -64,3 +64,12 @@ Not yet run in the game with this protocol.
 ## Next verifiable step
 Implement ped creation in the client (item 1), swap the DLL with the game closed, then from the console create one
 ped 3 m from the player and confirm it appears and survives 60 s.
+
+## 2026-12-14 13:28 — lv path confirmed in game
+Measured from `sixm-client.log` (client v8, `leonida-server.exe` on 127.0.0.1:30121, `sixm-ghost.exe --offset 4`) plus the user's "foi":
+- Connected as player 2, protocol lv, 30 snapshots/s; saw remote "Fantasma".
+- Puppet: human ped taken at 102.8 s, 1565+ moves, readback equals target within ~1–5 m while moving, exact when still.
+- Open issues seen in this run:
+  - 5 s after the first connect the server kicked the client: "Movimento inválido (velocidade acima do permitido)". The client reconnected by itself. Cause not yet confirmed (probably the position jump when the save finishes loading).
+  - 55 s passed before a usable person was found (46 attempts, mostly "6 empty spots"). Borrowing ambient peds depends on people being nearby; real ped creation is still the fix.
+  - The ghost's first position was a stale one (-2782,-2094), 180 m away, before it started following.
