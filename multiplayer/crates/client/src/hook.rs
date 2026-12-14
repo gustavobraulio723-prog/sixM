@@ -1,0 +1,297 @@
+//! Script-thread bridge: an inline hook on the game's script interpreter entry,
+//! used to run native handlers on a game script thread.
+//!
+//! The hook is installed only on request. Every other thread is suspended while
+//! the first bytes of the function are replaced, and the patch is retried if any
+//! thread is executing inside those bytes.
+
+use crate::game;
+use std::ffi::c_void;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+#[repr(C)]
+struct ThreadEntry32 {
+    size: u32,
+    usage: u32,
+    thread_id: u32,
+    owner_process_id: u32,
+    base_pri: i32,
+    delta_pri: i32,
+    flags: u32,
+}
+
+#[repr(C, align(16))]
+struct Context([u8; 0x4D0]);
+const CONTEXT_FLAGS_OFF: usize = 0x30;
+const CONTEXT_RIP_OFF: usize = 0xF8;
+const CONTEXT_CONTROL: u32 = 0x0010_0001;
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> *mut c_void;
+    fn Thread32First(snap: *mut c_void, e: *mut ThreadEntry32) -> i32;
+    fn Thread32Next(snap: *mut c_void, e: *mut ThreadEntry32) -> i32;
+    fn OpenThread(access: u32, inherit: i32, tid: u32) -> *mut c_void;
+    fn SuspendThread(h: *mut c_void) -> u32;
+    fn ResumeThread(h: *mut c_void) -> u32;
+    fn GetThreadContext(h: *mut c_void, ctx: *mut Context) -> i32;
+    fn CloseHandle(h: *mut c_void) -> i32;
+    fn GetCurrentThreadId() -> u32;
+    fn GetCurrentProcessId() -> u32;
+    fn GetCurrentProcess() -> *mut c_void;
+    fn VirtualAlloc(addr: *mut c_void, size: usize, ty: u32, protect: u32) -> *mut c_void;
+    fn VirtualProtect(addr: *mut c_void, size: usize, new: u32, old: *mut u32) -> i32;
+    fn FlushInstructionCache(p: *mut c_void, addr: *const c_void, size: usize) -> i32;
+}
+
+const PATCH_LEN: usize = game::SCRIPT_INTERP_PROLOGUE.len();
+
+static TRAMPOLINE: AtomicUsize = AtomicUsize::new(0);
+static INSTALLED: AtomicBool = AtomicBool::new(false);
+pub static TICKS: AtomicU64 = AtomicU64::new(0);
+static BASE: AtomicU64 = AtomicU64::new(0);
+
+/// Calls one native handler right now. Only valid on a game script thread
+/// (inside the interpreter hook).
+///
+/// # Safety
+/// `rva` must be a native handler of the validated build and `args` must follow its cell layout.
+pub unsafe fn call_native(base: u64, rva: u32, args: &[u64]) -> [u64; 4] {
+    let mut cells = [0u64; 32];
+    let n = args.len().min(32);
+    cells[..n].copy_from_slice(&args[..n]);
+    let mut results = [0u64; 8];
+    let mut ctx = NativeCtx { args: cells.as_mut_ptr(), result: results.as_mut_ptr(), arg_count: n as i32, reserved: 0 };
+    let handler: unsafe extern "system" fn(*mut NativeCtx) = unsafe { std::mem::transmute((base + rva as u64) as usize) };
+    unsafe { handler(&mut ctx) };
+    [results[0], results[1], results[2], results[3]]
+}
+
+pub fn installed() -> bool {
+    INSTALLED.load(Ordering::Acquire)
+}
+
+/// The engine's native call frame. Layout from the VISE source (core_dll.cpp,
+/// Gta6NativeCallCtx); every handler starts with `cmp dword ptr [rcx+10h], 0`.
+#[repr(C)]
+struct NativeCtx {
+    args: *mut u64,
+    result: *mut u64,
+    arg_count: i32,
+    reserved: i32,
+}
+
+pub struct Job {
+    pub handler: usize,
+    pub args: Vec<u64>,
+    /// How many more times to run it (one per script tick that takes it).
+    pub remaining: u32,
+    /// Minimum time between runs.
+    pub every: Duration,
+    pub next: Instant,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct JobResult {
+    pub runs: u32,
+    pub script_thread: usize,
+    pub os_thread: u32,
+    pub results: [u64; 4],
+}
+
+static JOB: Mutex<Option<Job>> = Mutex::new(None);
+static RESULT: Mutex<Option<JobResult>> = Mutex::new(None);
+static PENDING: AtomicBool = AtomicBool::new(false);
+
+unsafe extern "system" fn detour(a: usize, b: usize, c: usize, d: usize) -> u64 {
+    TICKS.fetch_add(1, Ordering::Relaxed);
+    if PENDING.load(Ordering::Acquire) {
+        // try_lock: script threads run in parallel; only one takes the job, none waits.
+        if let Ok(mut slot) = JOB.try_lock() {
+            let now = Instant::now();
+            if let Some(job) = slot.as_mut().filter(|j| now >= j.next) {
+                let mut args = [0u64; 32];
+                let n = job.args.len().min(32);
+                args[..n].copy_from_slice(&job.args[..n]);
+                let mut results = [0u64; 8];
+                let mut ctx = NativeCtx { args: args.as_mut_ptr(), result: results.as_mut_ptr(), arg_count: n as i32, reserved: 0 };
+                // SAFETY: `handler` is a native handler RVA checked against the image by the caller.
+                let handler: unsafe extern "system" fn(*mut NativeCtx) = unsafe { std::mem::transmute(job.handler) };
+                unsafe { handler(&mut ctx) };
+                job.remaining -= 1;
+                job.next = now + job.every;
+                let finished = job.remaining == 0;
+                if let Ok(mut r) = RESULT.lock() {
+                    let prev_runs = r.as_ref().map_or(0, |r| r.runs);
+                    *r = Some(JobResult {
+                        runs: prev_runs + 1,
+                        script_thread: a,
+                        os_thread: unsafe { GetCurrentThreadId() },
+                        results: [results[0], results[1], results[2], results[3]],
+                    });
+                }
+                if finished {
+                    *slot = None;
+                    PENDING.store(false, Ordering::Release);
+                }
+            }
+        }
+    }
+    crate::puppet::script_tick(BASE.load(Ordering::Relaxed));
+    // SAFETY: the trampoline holds the original first bytes and jumps back into the function.
+    let original: unsafe extern "system" fn(usize, usize, usize, usize) -> u64 =
+        unsafe { std::mem::transmute(TRAMPOLINE.load(Ordering::Acquire)) };
+    unsafe { original(a, b, c, d) }
+}
+
+fn abs_jump(to: u64) -> [u8; 14] {
+    let mut j = [0xFF, 0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    j[6..].copy_from_slice(&to.to_le_bytes());
+    j
+}
+
+/// Installs the hook. `Ok` also when it was already installed.
+pub fn install(base: u64) -> Result<(), String> {
+    if INSTALLED.load(Ordering::Acquire) {
+        return Ok(());
+    }
+    BASE.store(base, Ordering::Release);
+    let target = (base + game::SCRIPT_INTERP as u64) as *mut u8;
+    // SAFETY: target is inside the validated game image; reading PATCH_LEN bytes of code.
+    let live = unsafe { std::slice::from_raw_parts(target, PATCH_LEN) };
+    if live != game::SCRIPT_INTERP_PROLOGUE {
+        return Err("script interpreter prologue does not match this build (already hooked by something else?)".into());
+    }
+
+    // SAFETY: plain allocation of one executable page for the trampoline.
+    let tramp = unsafe { VirtualAlloc(std::ptr::null_mut(), 0x1000, 0x3000, 0x40) } as *mut u8;
+    if tramp.is_null() {
+        return Err("VirtualAlloc for the trampoline failed".into());
+    }
+    unsafe {
+        std::ptr::copy_nonoverlapping(game::SCRIPT_INTERP_PROLOGUE.as_ptr(), tramp, PATCH_LEN);
+        let back = abs_jump(target as u64 + PATCH_LEN as u64);
+        std::ptr::copy_nonoverlapping(back.as_ptr(), tramp.add(PATCH_LEN), back.len());
+    }
+    TRAMPOLINE.store(tramp as usize, Ordering::Release);
+
+    let mut patch = [0x90u8; PATCH_LEN];
+    patch[..14].copy_from_slice(&abs_jump(detour as *const () as usize as u64));
+
+    // Collect thread ids and open handles first: nothing may allocate while threads are suspended.
+    let (pid, me) = unsafe { (GetCurrentProcessId(), GetCurrentThreadId()) };
+    let mut handles: Vec<*mut c_void> = Vec::with_capacity(4096);
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(4, 0);
+        if snap as isize == -1 {
+            return Err("thread snapshot failed".into());
+        }
+        let mut e: ThreadEntry32 = std::mem::zeroed();
+        e.size = size_of::<ThreadEntry32>() as u32;
+        let mut ok = Thread32First(snap, &mut e);
+        while ok != 0 && handles.len() < handles.capacity() {
+            if e.owner_process_id == pid && e.thread_id != me {
+                let h = OpenThread(0x0002 | 0x0008, 0, e.thread_id);
+                if !h.is_null() {
+                    handles.push(h);
+                }
+            }
+            ok = Thread32Next(snap, &mut e);
+        }
+        CloseHandle(snap);
+    }
+
+    let (lo, hi) = (target as u64, target as u64 + PATCH_LEN as u64);
+    let mut done = false;
+    let mut protect_failed = false;
+    for _attempt in 0..50 {
+        let mut inside = false;
+        // SAFETY: handles are valid thread handles; no allocation happens until every thread is resumed.
+        unsafe {
+            for &h in &handles {
+                SuspendThread(h);
+            }
+            let mut ctx: Context = std::mem::zeroed();
+            for &h in &handles {
+                ctx.0[CONTEXT_FLAGS_OFF..CONTEXT_FLAGS_OFF + 4].copy_from_slice(&CONTEXT_CONTROL.to_le_bytes());
+                if GetThreadContext(h, &mut ctx) != 0 {
+                    let rip = u64::from_le_bytes(ctx.0[CONTEXT_RIP_OFF..CONTEXT_RIP_OFF + 8].try_into().unwrap());
+                    if rip >= lo && rip < hi {
+                        inside = true;
+                    }
+                }
+            }
+            if !inside {
+                let mut old = 0u32;
+                if VirtualProtect(target.cast(), PATCH_LEN, 0x40, &mut old) != 0 {
+                    std::ptr::copy_nonoverlapping(patch.as_ptr(), target, PATCH_LEN);
+                    let mut ignored = 0u32;
+                    VirtualProtect(target.cast(), PATCH_LEN, old, &mut ignored);
+                    FlushInstructionCache(GetCurrentProcess(), target.cast(), PATCH_LEN);
+                    done = true;
+                } else {
+                    protect_failed = true;
+                }
+            }
+            for &h in &handles {
+                ResumeThread(h);
+            }
+        }
+        if done || protect_failed {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(3));
+    }
+    for h in handles {
+        unsafe { CloseHandle(h) };
+    }
+    if done {
+        INSTALLED.store(true, Ordering::Release);
+        Ok(())
+    } else if protect_failed {
+        Err("VirtualProtect on the interpreter entry failed".into())
+    } else {
+        Err("a thread was inside the first bytes on every attempt".into())
+    }
+}
+
+/// Queues a native call for the script thread and waits for it to finish.
+/// `runs` > 1 repeats the same call, at most `hz` times per second.
+pub fn run_native(base: u64, rva: u32, args: &[u64], runs: u32, hz: u32, timeout: Duration) -> Result<JobResult, String> {
+    if rva < game::BUILD.text_rva.0 || rva >= game::BUILD.text_rva.1 {
+        return Err("rva is outside the code section".into());
+    }
+    install(base)?;
+    if PENDING.load(Ordering::Acquire) {
+        return Err("another native job is still running".into());
+    }
+    *RESULT.lock().map_err(|_| "result lock poisoned")? = None;
+    let every = if runs > 1 { Duration::from_millis(1000 / hz.max(1) as u64) } else { Duration::ZERO };
+    *JOB.lock().map_err(|_| "job lock poisoned")? = Some(Job {
+        handler: (base + rva as u64) as usize,
+        args: args.to_vec(),
+        remaining: runs.max(1),
+        every,
+        next: Instant::now(),
+    });
+    PENDING.store(true, Ordering::Release);
+    let end = Instant::now() + timeout;
+    while PENDING.load(Ordering::Acquire) {
+        if Instant::now() > end {
+            // Withdraw the job so it cannot run later, unexpectedly.
+            if let Ok(mut j) = JOB.lock() {
+                *j = None;
+            }
+            PENDING.store(false, Ordering::Release);
+            let partial = RESULT.lock().ok().and_then(|r| r.clone());
+            return match partial {
+                Some(r) => Err(format!("timeout after {} run(s); last result {:x?}", r.runs, r.results)),
+                None => Err(format!("timeout: no script tick took the job ({} ticks seen so far)", TICKS.load(Ordering::Relaxed))),
+            };
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    RESULT.lock().ok().and_then(|r| r.clone()).ok_or_else(|| "job finished without a result".to_string())
+}

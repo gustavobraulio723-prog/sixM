@@ -1,0 +1,47 @@
+# 6M handoff (2026-12-14)
+
+## Request
+The two authors want their own FiveM-style multiplayer ("6M") for GTA VI running under VODKA/larp:
+dedicated server, server list launcher, 32 to 64 players, players enter the map directly (no story,
+no cutscenes), written by them (not a fork of VI:MP / ReVIvedMP), portable to a native PC release later.
+Keep game restarts to a minimum.
+
+## Machine and build
+- Game: `<game folder>\game_scarlett_master.exe`
+  version 1.0.2.1, SHA-256 e95020b2fa4a721db3df59fdecf75621730ac559d8835252f6c3b658d5a08993,
+  BLAKE3 b99f876b74d4a77f..., PE timestamp 0x6AF783D4, SizeOfImage 0xB06D000.
+- Layer: `%LOCALAPPDATA%\VODKA` (vodka.exe). Mods are DLLs in `VODKA\mods`, loaded with
+  LoadLibraryW before the game image is mapped; the game image is found by PE id.
+- In `VODKA\mods`: `sixm_client.dll` (current build, with script hook and console), `sixm.ini`,
+  `sixm-server.exe`, `sixm-cmd.txt` (console input), `sixm-out-<n>.txt/.bin` (console output), `sixm-client.log`.
+- The DLL cannot be replaced while the game runs (file locked). Close the game before swapping it.
+- Console: write one line `<seq> <command>` to `sixm-cmd.txt`; sequence numbers must increase.
+
+## Measured (see crates/client/src/game.rs for provenance of every value)
+- Local player global, ped pool, ECS component tables: RVAs from the Vodka source, confirmed live.
+- Position f32 xyz at component 0x32 +0x70; forward vector at +0x50; z up. Confirmed live (boat run).
+- Ped pool: element 0x100, capacity read as 600, used 147 (one dump).
+- Writing the position field of an ambient ped does not move it.
+- Native call frame {args*, result*, i32 argc}; handlers by RVA from the VISE catalogue; all 6829 handlers
+  in the user's file embed the catalogued hash. Script interpreter entry RVA 0x03DE2550 hooked live without a crash.
+- Live native calls that worked: PLAYER_PED_ID, GET_ENTITY_COORDS, _SET_ENTITY_COORDS_NO_OFFSET_DEFERRED (moved the player).
+
+## Built and tested
+- `cargo test --release`: 37 tests, exit 0. `cargo zigbuild --release -p sixm-client -p sixm-server --target x86_64-pc-windows-gnu`: exit 0.
+- Server load test (Linux loopback): 64 bots, 1-2% CPU, no loss.
+- In game: client loads, reads position/heading, connected to the local server (first run), console works, natives work.
+- Not verified: second run did not log "connected" (server window may have been closed); Windows server under load.
+
+## Not done
+1. Create a ped for a remote player. References: VISE `core/src/ped_spawn.cpp` and `profiles/1.0.2.1.json`
+   (`ped_spawn.locate` patterns for pin_task / unpin_task). REQUEST_MODEL, then _CREATE_PED_OUTFIT (13 cells,
+   RVA 0x04BC8DC0), then pin the returned task object; an unpinned task crashed for them. A model hash can
+   come from GET_ENTITY_MODEL(player). Needs a new DLL (the console can only call one-argument handlers).
+2. Drive that ped from server snapshots with _SET_ENTITY_COORDS_NO_OFFSET_DEFERRED each tick (interpolated).
+3. Enter the map without the story (how the game starts a session: not investigated).
+4. Reliable channel, delta compression, master server, launcher page, integration with the launcher in this repository.
+5. "Skip all missions" key: no known game function; public research reports crashes when skipping. Declined for now.
+
+## Next verifiable step
+Implement ped creation in the client (item 1), swap the DLL with the game closed, then from the console create one
+ped 3 m from the player and confirm it appears and survives 60 s.

@@ -1,0 +1,16 @@
+[package]
+name = "sixm-client"
+description = "6M in-game client: a DLL loaded from the mods folder of larp/VODKA. Game adapter + probe."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[lib]
+name = "sixm_client"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+sixm-proto = { path = "../proto" }
+
+[dev-dependencies]
+sixm-server = { path = "../server" }

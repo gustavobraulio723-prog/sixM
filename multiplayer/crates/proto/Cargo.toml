@@ -1,0 +1,8 @@
+[package]
+name = "sixm-proto"
+description = "Wire format and pure math for the 6M multiplayer protocol. No I/O, no game knowledge."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]

@@ -1,0 +1,107 @@
+//! Live console: commands written to `sixm-cmd.txt` while the game runs, so
+//! investigation does not need a game restart. One line: `<seq> <command> [args]`.
+//! A command runs once, when its sequence number is higher than the last one run.
+//! Numbers are hexadecimal with or without `0x`, except `seq`, seconds and hz (decimal).
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Command {
+    /// Dump `len` bytes at an absolute address.
+    Read { addr: u64, len: u32 },
+    /// Dump `len` bytes at image base + rva.
+    Rva { rva: u64, len: u32 },
+    /// List every ped in the pool with its position.
+    Peds,
+    /// List the ECS components of a ped handle.
+    Comps { handle: u32 },
+    /// Record the local ped (probe format) for `seconds` at `hz` samples per second.
+    Probe { seconds: u32, hz: u32 },
+    /// Write bytes at an absolute address. Changes the game.
+    Write { addr: u64, bytes: Vec<u8> },
+    /// Call a native handler (image-relative address) on a script thread with raw 64-bit
+    /// argument cells, `runs` times at most `hz` per second. Installs the script hook on first use.
+    Native { rva: u32, runs: u32, hz: u32, args: Vec<u64> },
+    /// How many script ticks the hook has seen (0 when not installed).
+    Ticks,
+}
+
+pub const MAX_READ: u32 = 16 * 1024 * 1024;
+
+fn hex(s: &str) -> Option<u64> {
+    u64::from_str_radix(s.trim_start_matches("0x").trim_start_matches("0X"), 16).ok()
+}
+
+pub fn parse(line: &str) -> Option<(u64, Command)> {
+    let mut it = line.split_whitespace();
+    let seq: u64 = it.next()?.parse().ok()?;
+    let name = it.next()?.to_ascii_lowercase();
+    let args: Vec<&str> = it.collect();
+    let cmd = match (name.as_str(), args.as_slice()) {
+        ("read", [a, l]) => Command::Read { addr: hex(a)?, len: u32::try_from(hex(l)?).ok().filter(|l| (1..=MAX_READ).contains(l))? },
+        ("rva", [a, l]) => Command::Rva { rva: hex(a)?, len: u32::try_from(hex(l)?).ok().filter(|l| (1..=MAX_READ).contains(l))? },
+        ("peds", []) => Command::Peds,
+        ("comps", [h]) => Command::Comps { handle: u32::try_from(hex(h)?).ok()? },
+        ("probe", [s, h]) => {
+            let (seconds, hz): (u32, u32) = (s.parse().ok()?, h.parse().ok()?);
+            if !(1..=600).contains(&seconds) || !(1..=20).contains(&hz) {
+                return None;
+            }
+            Command::Probe { seconds, hz }
+        }
+        ("write", [a, b]) => {
+            if b.len() % 2 != 0 || b.is_empty() || b.len() > 512 {
+                return None;
+            }
+            let bytes = (0..b.len()).step_by(2).map(|i| u8::from_str_radix(&b[i..i + 2], 16).ok()).collect::<Option<Vec<u8>>>()?;
+            Command::Write { addr: hex(a)?, bytes }
+        }
+        ("ticks", []) => Command::Ticks,
+        ("native", [rva, rest @ ..]) => {
+            let args = rest.iter().map(|a| hex(a)).collect::<Option<Vec<u64>>>()?;
+            if args.len() > 32 {
+                return None;
+            }
+            Command::Native { rva: u32::try_from(hex(rva)?).ok()?, runs: 1, hz: 1, args }
+        }
+        ("nativeloop", [rva, runs, hz, rest @ ..]) => {
+            let (runs, hz): (u32, u32) = (runs.parse().ok()?, hz.parse().ok()?);
+            let args = rest.iter().map(|a| hex(a)).collect::<Option<Vec<u64>>>()?;
+            if args.len() > 32 || !(1..=2000).contains(&runs) || !(1..=60).contains(&hz) {
+                return None;
+            }
+            Command::Native { rva: u32::try_from(hex(rva)?).ok()?, runs, hz, args }
+        }
+        _ => return None,
+    };
+    Some((seq, cmd))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_valid_commands() {
+        assert_eq!(parse("1 read 0x100030100 800"), Some((1, Command::Read { addr: 0x1_0003_0100, len: 0x800 })));
+        assert_eq!(parse("2 rva ab56e38 8"), Some((2, Command::Rva { rva: 0xab56e38, len: 8 })));
+        assert_eq!(parse("  3   PEDS "), Some((3, Command::Peds)));
+        assert_eq!(parse("4 comps 460001"), Some((4, Command::Comps { handle: 0x460001 })));
+        assert_eq!(parse("5 probe 30 10"), Some((5, Command::Probe { seconds: 30, hz: 10 })));
+        assert_eq!(parse("6 write 1000 0000803f"), Some((6, Command::Write { addr: 0x1000, bytes: vec![0, 0, 0x80, 0x3f] })));
+        assert_eq!(parse("7 native 4504480"), Some((7, Command::Native { rva: 0x4504480, runs: 1, hz: 1, args: vec![] })));
+        assert_eq!(
+            parse("8 nativeloop 3cd7220 100 20 1 2 0xffffffffffffffff"),
+            Some((8, Command::Native { rva: 0x3cd7220, runs: 100, hz: 20, args: vec![1, 2, u64::MAX] }))
+        );
+        assert_eq!(parse("9 ticks"), Some((9, Command::Ticks)));
+    }
+
+    #[test]
+    fn rejects_bad_commands() {
+        for bad in [
+            "", "peds", "x peds", "1 nope", "1 read 10", "1 read zz 10", "1 read 10 0", "1 read 10 2000000",
+            "1 probe 0 10", "1 probe 10 100", "1 write 10 abc", "1 write 10 zz", "1 write 10", "1 peds extra", "1 comps 1ffffffff", "1 native", "1 native zz", "1 native 1ffffffff", "1 nativeloop 10 0 20", "1 nativeloop 10 5 100",
+        ] {
+            assert_eq!(parse(bad), None, "{bad:?}");
+        }
+    }
+}

@@ -1,0 +1,19 @@
+//! 6M in-game client. Loaded as a DLL from the `mods` folder of larp/VODKA.
+//!
+//! `game.rs` is the only file that knows build-specific values. The client is read-only towards the
+//! game: it reads the local ped position and sends it to the server. Showing
+//! remote players in the game is not implemented yet.
+
+pub mod cmd;
+pub mod game;
+pub mod mem;
+pub mod net;
+pub mod pe;
+pub mod probe;
+
+#[cfg(windows)]
+mod hook;
+#[cfg(windows)]
+mod puppet;
+#[cfg(windows)]
+mod win;

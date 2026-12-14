@@ -1,0 +1,429 @@
+//! Everything that depends on one exact game build lives in this file.
+//!
+//! All offsets are RVAs (relative to the mapped image base, preferred base
+//! 0x140000000). `None` means "not measured yet", which is different from 0.
+//!
+//! Provenance key:
+//!  [file]   measured from the user's game_scarlett_master.exe on 2026-12-14
+//!  [vodka]  taken from skuza-oss/vodka commit eeb86aee, crates/larp-hle/src/vehicle.rs,
+//!           which targets this same build (same BLAKE3). Not yet observed at runtime by us.
+
+use crate::mem::Mem;
+
+pub struct Build {
+    pub version: &'static str,
+    /// BLAKE3 of the original executable. [file]
+    pub blake3: &'static str,
+    /// PE TimeDateStamp. [file]
+    pub timestamp: u32,
+    /// PE SizeOfImage. [file]
+    pub size_of_image: u32,
+    /// `.data` section RVA range; every global below must fall inside it. [file]
+    pub data_rva: (u32, u32),
+    /// `.text` section RVA range. [file]
+    pub text_rva: (u32, u32),
+}
+
+pub const BUILD: Build = Build {
+    version: "1.0.2.1 (Xbox Series, game_scarlett_master.exe)",
+    blake3: "b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93",
+    timestamp: 0x6AF7_83D4,
+    size_of_image: 0x0B06_D000,
+    data_rva: (0x067E_2000, 0x067E_2000 + 0x043E_C398),
+    text_rva: (0x0000_1000, 0x0000_1000 + 0x05F3_F966),
+};
+
+/// Entry of the script interpreter, `void interp(scrThread*)`, called for every script thread.
+/// RVA and prologue from the VISE profile for this same file (profiles/1.0.2.1.json, same SHA-256).
+/// [file] the 19 bytes match in the user's executable. [runtime] 2026-12-14: the live bytes in
+/// the running game were identical, so the layer does not patch this spot.
+/// The bytes are pushes and a stack adjustment only, so they can be moved to a trampoline.
+pub const SCRIPT_INTERP: u32 = 0x03DE_2550;
+pub const SCRIPT_INTERP_PROLOGUE: [u8; 19] =
+    [0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0xD8, 0x04, 0x00, 0x00];
+
+/// Native handlers used so far. RVAs and hashes from the VISE native catalogue
+/// (profiles/natives.1.0.2.1.json). [file] every one of the 6829 catalogue entries was
+/// checked against the user's executable: the hash embedded in each handler matches.
+/// Argument shapes from ragetools/vi-natives; an Entity and a Vector3 take two cells each.
+/// [runtime] 2026-12-14, called through the script-thread hook in the running game:
+///  - PLAYER_PED_ID returned a two-cell Entity (0xf36b53de8926a188 : 0x000200036b2024d0).
+///  - GET_ENTITY_COORDS(entity, 1) returned (-1766.38, -4374.56, 1.25) while our own memory
+///    read gave (-1766.42, -4374.53, 1.26). Vector result: cell 0 = x | y << 32, cell 1 low half = z.
+///  - _SET_ENTITY_COORDS_NO_OFFSET_DEFERRED(player, coords, 0, 1, 1, -1.0) moved the player:
+///    asked for +3 m in x, the position 1.5 s later was 2.3 m further in x (and the ped had
+///    dropped off the boat into the water, so the end point is not exact).
+///  - The same native called 240 times at 20 per second on an ambient ped ran without a crash;
+///    whether the ped was visibly held next to the player is NOT confirmed, and afterwards
+///    GET_ENTITY_COORDS for that ped returned zeros.
+///  - CREATE_PED_WITH_FLAGS has NOT been called. Per the VISE source, ped creation returns an
+///    async task object that must be pinned or the game crashes.
+pub mod native {
+    pub const PLAYER_PED_ID: u32 = 0x0450_4480;
+    pub const GET_ENTITY_COORDS: u32 = 0x03C0_9D00;
+    pub const SET_ENTITY_COORDS_NO_OFFSET_DEFERRED: u32 = 0x03CD_7220;
+    pub const CREATE_PED_WITH_FLAGS: u32 = 0x04BC_9040;
+    /// (Entity) -> BOOL. Not called by us yet.
+    pub const DOES_ENTITY_EXIST: u32 = 0x03C0_7510;
+    /// (Vector3, f32 radius, 1, 1, Entity* out, 0, 0, 0, 0) -> BOOL; flag values from the VISE
+    /// npc_director script. [runtime] 2026-12-14: returned 1 and wrote a two-cell Entity to the
+    /// out buffer with these flags; with the sixth flag set to 1 it returned 0.
+    pub const GET_CLOSEST_PED: u32 = 0x04BC_A8C0;
+    /// (Entity, BOOL, BOOL). Not called by us yet.
+    pub const SET_ENTITY_AS_MISSION_ENTITY: u32 = 0x03C1_2F00;
+    /// (Ped, BOOL). Not called by us yet.
+    pub const SET_BLOCKING_OF_NON_TEMPORARY_EVENTS: u32 = 0x04BD_5CB0;
+}
+
+/// Global holding a pointer to the local player's ped. [vodka]
+/// [file]: inside .data, referenced RIP-relative 1787 times from .text.
+pub const LOCAL_PLAYER: u32 = 0x0AB5_6E38;
+/// Byte in an entity that tells its type. [vodka]
+pub const ENTITY_TYPE_OFF: u64 = 0x30;
+pub const ENTITY_TYPE_PED: u8 = 3;
+/// u32 entity handle inside the entity. [vodka]
+pub const ENTITY_HANDLE_OFF: u64 = 0x9C;
+/// Low 17 bits of a handle are the entity index; `(handle & 0x3E0000) == 0x60000` marks a ped. [vodka]
+pub const HANDLE_INDEX_MASK: u32 = 0x0001_FFFF;
+pub const HANDLE_KIND_MASK: u32 = 0x003E_0000;
+pub const HANDLE_KIND_PED: u32 = 0x0006_0000;
+/// Ped component tables (ECS): u32 stride, u16 map pointer, pools pointer. [vodka]
+pub const PED_COMP_STRIDE: u32 = 0x0ABB_EECC;
+pub const PED_COMP_MAP: u32 = 0x0ABB_EED8;
+pub const PED_COMP_POOLS: u32 = 0x0ABB_EEE8;
+
+/// Where the ped's world position is stored: three f32 (x, y, z) at +0x70 of
+/// ped ECS component 0x32. Looks like the translation row of a 4x4 matrix
+/// whose rotation rows start at +0x40 (rotation rows NOT confirmed).
+/// [runtime] measured 2026-12-14 from one probe recording on this build
+/// (239 samples): values are map-scale (x -2755..1834, y -2918..399, z 1.9..12.3),
+/// move 0.3-0.6 m per half second while walking, freeze while standing, and
+/// match the copy behind the pointer at ped+0xF0 within 0.18 m. The third
+/// value stays near ground height, so z is taken as "up" (assumption).
+/// [runtime] confirmed 2026-12-14 with the live client: straight boat run, 11
+/// consecutive seconds, speed 19-25 m/s, position advancing along one line.
+pub const PED_POSITION: Option<PositionLayout> =
+    Some(PositionLayout { source: PositionSource::PedComponent(0x32), offset: 0x70, double_precision: false });
+
+/// Offset, inside the same block as the position, of the ped's forward vector
+/// (f32 x, y): row 1 of the 3x3 rotation that precedes the position.
+/// [runtime] from the same recording: rows at +0x40/+0x50/+0x60 are unit length,
+/// row 2 is (0,0,1) on flat ground (so z is up), and row 1 points along the
+/// walking direction (dot product 0.97-0.99 on 1 m steps).
+/// [runtime] confirmed 2026-12-14 with the live client: during a straight boat run
+/// the heading read here (239-240 deg) equalled the direction of travel (239-240 deg)
+/// for 11 consecutive seconds. On foot it follows the body, which can differ from
+/// the direction of travel while turning.
+pub const PED_FORWARD_OFFSET: Option<u32> = Some(0x50);
+
+/// Ped pool globals. [vodka] Layout used: [pool]=storage, u32 [pool+8]=element size,
+/// [pool+0x28]=flags array (u32 per slot), u32 [pool+0x30]=occupied mask.
+/// [runtime] consistent with the two local peds seen (0x100 bytes apart, handle index 0 and 1).
+/// [runtime] 2026-12-14 pool header dump: u32 [pool+0x0C] = 600 and u32 [pool+0x10] = 147 while the
+/// scan below accepted 112 peds. Read as capacity 600 / used 147 (assumption from one dump; the 35
+/// slots the scan rejected are not explained yet). Scans stay bounded by the caller.
+pub const PED_POOL: u32 = 0x0ABB_6918;
+pub const ENTITY_POOL_PED: u32 = 0x0ABB_E7D8;
+
+#[derive(Clone, Copy, Debug)]
+pub struct PositionLayout {
+    pub source: PositionSource,
+    pub offset: u32,
+    pub double_precision: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum PositionSource {
+    PedObject,
+    PedComponent(u16),
+}
+
+pub fn ptr_ok(p: u64) -> bool {
+    p >= 0x1_0000 && (p >> 47) == 0 && (p & 3) == 0
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LocalPed {
+    pub addr: u64,
+    pub handle: u32,
+}
+
+/// Reads and validates the local player ped. `None` when there is no player
+/// yet (menus, loading) or anything looks wrong.
+pub fn local_ped(mem: &dyn Mem, base: u64) -> Option<LocalPed> {
+    let addr = mem.u64(base + LOCAL_PLAYER as u64)?;
+    if !ptr_ok(addr) || mem.u8(addr + ENTITY_TYPE_OFF)? != ENTITY_TYPE_PED {
+        return None;
+    }
+    let handle = mem.u32(addr + ENTITY_HANDLE_OFF)?;
+    Some(LocalPed { addr, handle })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Component {
+    pub id: u16,
+    pub addr: u64,
+    pub size: u32,
+}
+
+/// Lists the ECS components attached to a ped handle. Empty if the tables
+/// are not plausible. Bounded: at most 0x400 components.
+pub fn ped_components(mem: &dyn Mem, base: u64, handle: u32) -> Vec<Component> {
+    let mut out = Vec::new();
+    if handle & HANDLE_KIND_MASK != HANDLE_KIND_PED {
+        return out;
+    }
+    let idx = (handle & HANDLE_INDEX_MASK) as u64;
+    let (Some(stride), Some(map), Some(pools)) = (
+        mem.u32(base + PED_COMP_STRIDE as u64),
+        mem.u64(base + PED_COMP_MAP as u64),
+        mem.u64(base + PED_COMP_POOLS as u64),
+    ) else {
+        return out;
+    };
+    let stride = stride as u64;
+    if idx >= 0x1_0000 || stride == 0 || stride > 0x400 || map < 0x1_0000 || (map >> 47) != 0 || !ptr_ok(pools) {
+        return out;
+    }
+    for id in 0..stride {
+        let Some(slot) = mem.u16(map + (idx * stride + id) * 2) else { continue };
+        if slot == 0xFFFF {
+            continue;
+        }
+        let (Some(pool), Some(elem)) = (mem.u64(pools + id * 16), mem.u64(pools + id * 16 + 8)) else { continue };
+        if !ptr_ok(pool) || !(1..=0x4_0000).contains(&elem) {
+            continue;
+        }
+        let addr = pool + slot as u64 * elem;
+        if ptr_ok(addr) {
+            out.push(Component { id: id as u16, addr, size: elem as u32 });
+        }
+    }
+    out
+}
+
+/// World position of the ped in the game's own units and axes. `None` when the
+/// layout is unset, the memory is unreadable, or a value is not finite.
+pub fn read_position(mem: &dyn Mem, base: u64, ped: &LocalPed) -> Option<[f64; 3]> {
+    let (origin, layout) = position_block(mem, base, ped)?;
+    let width = if layout.double_precision { 8 } else { 4 };
+    let raw = mem.bytes(origin + layout.offset as u64, width * 3)?;
+    let mut out = [0f64; 3];
+    for (i, v) in out.iter_mut().enumerate() {
+        let b = &raw[i * width..(i + 1) * width];
+        *v = if layout.double_precision {
+            f64::from_le_bytes(b.try_into().unwrap())
+        } else {
+            f32::from_le_bytes(b.try_into().unwrap()) as f64
+        };
+        if !v.is_finite() {
+            return None;
+        }
+    }
+    Some(out)
+}
+
+fn position_block(mem: &dyn Mem, base: u64, ped: &LocalPed) -> Option<(u64, PositionLayout)> {
+    let layout = PED_POSITION?;
+    let origin = match layout.source {
+        PositionSource::PedObject => ped.addr,
+        PositionSource::PedComponent(id) => ped_components(mem, base, ped.handle).into_iter().find(|c| c.id == id)?.addr,
+    };
+    Some((origin, layout))
+}
+
+/// Heading of the ped in degrees, counter-clockwise from the game's +x axis,
+/// in 0..360. `None` when unset, unreadable or degenerate.
+pub fn read_heading_deg(mem: &dyn Mem, base: u64, ped: &LocalPed) -> Option<f32> {
+    let off = PED_FORWARD_OFFSET?;
+    let (origin, layout) = position_block(mem, base, ped)?;
+    if layout.double_precision {
+        return None;
+    }
+    let raw = mem.bytes(origin + off as u64, 8)?;
+    let x = f32::from_le_bytes(raw[0..4].try_into().unwrap());
+    let y = f32::from_le_bytes(raw[4..8].try_into().unwrap());
+    if !x.is_finite() || !y.is_finite() || (x * x + y * y) < 0.01 {
+        return None;
+    }
+    Some(y.atan2(x).to_degrees().rem_euclid(360.0))
+}
+
+/// Every occupied ped slot, scanning at most `max_slots` slots. Each entry is
+/// (slot index, ped). A slot is accepted only if its flag has the occupied
+/// mask, the object says it is a ped, and its handle index equals the slot.
+pub fn all_peds(mem: &dyn Mem, base: u64, max_slots: u32) -> Vec<(u32, LocalPed)> {
+    let mut out = Vec::new();
+    let mut pool = mem.u64(base + PED_POOL as u64).unwrap_or(0);
+    if !ptr_ok(pool) {
+        pool = mem.u64(base + ENTITY_POOL_PED as u64).unwrap_or(0);
+    }
+    if !ptr_ok(pool) {
+        return out;
+    }
+    let (Some(storage), Some(elem), Some(flags), Some(occ)) =
+        (mem.u64(pool), mem.u32(pool + 8), mem.u64(pool + 0x28), mem.u32(pool + 0x30))
+    else {
+        return out;
+    };
+    if !ptr_ok(storage) || !ptr_ok(flags) || occ == 0 || !(1..=0x4_0000).contains(&elem) {
+        return out;
+    }
+    for idx in 0..max_slots.min(0x1_0000) {
+        let Some(flag) = mem.u32(flags + idx as u64 * 4) else { break };
+        if flag & occ != occ {
+            continue;
+        }
+        let addr = storage + idx as u64 * elem as u64;
+        if mem.u8(addr + ENTITY_TYPE_OFF) != Some(ENTITY_TYPE_PED) {
+            continue;
+        }
+        let Some(handle) = mem.u32(addr + ENTITY_HANDLE_OFF) else { continue };
+        if handle & HANDLE_INDEX_MASK == idx && handle & HANDLE_KIND_MASK == HANDLE_KIND_PED {
+            out.push((idx, LocalPed { addr, handle }));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mem::FakeMem;
+
+    #[test]
+    fn all_peds_validates_each_slot() {
+        let base = 0x7ff6_0000_0000u64;
+        let (pool, storage, flags) = (0x4_0000_0000u64, 0x1_0003_0000u64, 0x4_1000_0000u64);
+        let mut m = FakeMem::default();
+        m.put_u64(base + PED_POOL as u64, pool);
+        let mut hdr = vec![0u8; 0x40];
+        hdr[0..8].copy_from_slice(&storage.to_le_bytes());
+        hdr[8..12].copy_from_slice(&0x100u32.to_le_bytes());
+        hdr[0x28..0x30].copy_from_slice(&flags.to_le_bytes());
+        hdr[0x30..0x34].copy_from_slice(&0x8000_0000u32.to_le_bytes());
+        m.put(pool, hdr);
+        // slots: 0 ok, 1 free, 2 occupied but a vehicle, 3 occupied but handle index mismatch, 4 ok
+        let fl: [u32; 5] = [0x8000_0000, 0, 0x8000_0000, 0x8000_0000, 0x8046_0000];
+        m.put(flags, fl.iter().flat_map(|f| f.to_le_bytes()).collect());
+        let mut objs = vec![0u8; 0x500];
+        for (i, (ty, handle)) in [(3u8, 0x0046_0000u32), (3, 0x0046_0001), (2, 0x0046_0002), (3, 0x0046_0009), (3, 0x0046_0004)]
+            .iter()
+            .enumerate()
+        {
+            objs[i * 0x100 + 0x30] = *ty;
+            objs[i * 0x100 + 0x9C..i * 0x100 + 0xA0].copy_from_slice(&handle.to_le_bytes());
+        }
+        m.put(storage, objs);
+        let peds = all_peds(&m, base, 4096);
+        assert_eq!(peds.iter().map(|p| p.0).collect::<Vec<_>>(), vec![0, 4], "scan stops where flags become unreadable");
+        assert_eq!(peds[1].1, LocalPed { addr: storage + 0x400, handle: 0x0046_0004 });
+        assert!(all_peds(&FakeMem::default(), base, 4096).is_empty());
+    }
+
+    #[test]
+    fn position_is_read_from_the_configured_component() {
+        let base = 0x7ff6_0000_0000u64;
+        let (map, pools, pool) = (0x3_0000_0000u64, 0x3_1000_0000u64, 0x3_2000_0000u64);
+        let stride = 0x40u32;
+        let idx = 1u64;
+        let build = |xyz: [f32; 3]| {
+            let mut m = FakeMem::default();
+            m.put(base + PED_COMP_STRIDE as u64, stride.to_le_bytes().to_vec());
+            m.put_u64(base + PED_COMP_MAP as u64, map);
+            m.put_u64(base + PED_COMP_POOLS as u64, pools);
+            let mut row = vec![0xFFu8; stride as usize * 2];
+            row[0x32 * 2..0x32 * 2 + 2].copy_from_slice(&3u16.to_le_bytes());
+            m.put(map + idx * stride as u64 * 2, row);
+            let mut p = vec![0u8; stride as usize * 16];
+            p[0x32 * 16..0x32 * 16 + 8].copy_from_slice(&pool.to_le_bytes());
+            p[0x32 * 16 + 8..0x32 * 16 + 16].copy_from_slice(&0x200u64.to_le_bytes());
+            m.put(pools, p);
+            let mut comp = vec![0u8; 0x200];
+            for (i, v) in xyz.iter().enumerate() {
+                comp[0x70 + i * 4..0x74 + i * 4].copy_from_slice(&v.to_le_bytes());
+            }
+            m.put(pool + 3 * 0x200, comp);
+            m
+        };
+        let ped = LocalPed { addr: 0x2_0000_0000, handle: HANDLE_KIND_PED | idx as u32 };
+        let m = build([-2754.8, -2917.39, 12.29]);
+        let p = read_position(&m, base, &ped).unwrap();
+        assert!((p[0] + 2754.8).abs() < 1e-3 && (p[1] + 2917.39).abs() < 1e-3 && (p[2] - 12.29).abs() < 1e-3);
+        assert_eq!(read_heading_deg(&m, base, &ped), None, "zero forward vector is degenerate");
+        let mut m2 = build([1.0, 2.0, 3.0]);
+        // forward vector (0, 1) at +0x50 of the component -> 90 degrees; overlay region is searched first
+        let mut fwd = Vec::new();
+        fwd.extend_from_slice(&0f32.to_le_bytes());
+        fwd.extend_from_slice(&1f32.to_le_bytes());
+        m2.put_front(pool + 3 * 0x200 + 0x50, fwd);
+        assert!((read_heading_deg(&m2, base, &ped).unwrap() - 90.0).abs() < 1e-3);
+        assert_eq!(read_position(&build([f32::NAN, 0.0, 0.0]), base, &ped), None);
+        assert_eq!(read_position(&FakeMem::default(), base, &ped), None);
+    }
+
+    #[test]
+    fn globals_are_inside_data_section() {
+        for rva in [LOCAL_PLAYER, PED_COMP_STRIDE, PED_COMP_MAP, PED_COMP_POOLS] {
+            assert!(rva >= BUILD.data_rva.0 && rva + 8 <= BUILD.data_rva.1, "{rva:#x}");
+            assert!(rva < BUILD.size_of_image);
+        }
+    }
+
+    #[test]
+    fn local_ped_requires_ped_type_and_sane_pointer() {
+        let base = 0x7ff6_0000_0000u64;
+        let ped = 0x2_0000_1000u64;
+        let mut m = FakeMem::default();
+        m.put_u64(base + LOCAL_PLAYER as u64, 0);
+        assert_eq!(local_ped(&m, base), None, "null player");
+
+        let mut m = FakeMem::default();
+        m.put_u64(base + LOCAL_PLAYER as u64, ped);
+        let mut obj = vec![0u8; 0x100];
+        obj[0x30] = 2; // a vehicle, not a ped
+        m.put(ped, obj.clone());
+        assert_eq!(local_ped(&m, base), None, "wrong entity type");
+
+        obj[0x30] = ENTITY_TYPE_PED;
+        obj[0x9C..0xA0].copy_from_slice(&0x0006_0005u32.to_le_bytes());
+        let mut m = FakeMem::default();
+        m.put_u64(base + LOCAL_PLAYER as u64, ped);
+        m.put(ped, obj);
+        assert_eq!(local_ped(&m, base), Some(LocalPed { addr: ped, handle: 0x0006_0005 }));
+
+        let mut m = FakeMem::default();
+        m.put_u64(base + LOCAL_PLAYER as u64, 0x1234_5677); // misaligned
+        assert_eq!(local_ped(&m, base), None);
+        let mut m = FakeMem::default();
+        m.put_u64(base + LOCAL_PLAYER as u64, ped); // pointer to unreadable memory
+        assert_eq!(local_ped(&m, base), None);
+    }
+
+    #[test]
+    fn components_follow_map_and_pools() {
+        let base = 0x7ff6_0000_0000u64;
+        let (map, pools, pool1) = (0x3_0000_0000u64, 0x3_1000_0000u64, 0x3_2000_0000u64);
+        let stride = 3u32;
+        let idx = 5u64;
+        let mut m = FakeMem::default();
+        m.put(base + PED_COMP_STRIDE as u64, stride.to_le_bytes().to_vec());
+        m.put_u64(base + PED_COMP_MAP as u64, map);
+        m.put_u64(base + PED_COMP_POOLS as u64, pools);
+        // map row for entity 5: comp0 absent, comp1 slot 2, comp2 slot 7 (but its pool is bogus)
+        let mut row = Vec::new();
+        for s in [0xFFFFu16, 2, 7] {
+            row.extend_from_slice(&s.to_le_bytes());
+        }
+        m.put(map + idx * stride as u64 * 2, row);
+        let mut p = Vec::new();
+        for (b, e) in [(0u64, 0u64), (pool1, 0x40), (0x13, 0x40)] {
+            p.extend_from_slice(&b.to_le_bytes());
+            p.extend_from_slice(&e.to_le_bytes());
+        }
+        m.put(pools, p);
+        let comps = ped_components(&m, base, HANDLE_KIND_PED | idx as u32);
+        assert_eq!(comps, vec![Component { id: 1, addr: pool1 + 2 * 0x40, size: 0x40 }]);
+        assert!(ped_components(&m, base, 0x0004_0005).is_empty(), "vehicle handle is not a ped");
+    }
+}

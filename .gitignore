@@ -4,3 +4,5 @@ dist/
 out/
 *.part
 .leonida-state.json
+multiplayer/target/
+__pycache__/

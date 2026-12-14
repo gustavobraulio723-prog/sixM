@@ -1,0 +1,433 @@
+//! Windows side: DLL entry, safe process-memory reads, game image lookup, probe loop.
+//! The DLL is loaded by the layer's mods loader before the game image is mapped,
+//! so the worker thread waits for the image to appear.
+
+use crate::game::{self, BUILD};
+use crate::mem::Mem;
+use crate::cmd::{self, Command};
+use crate::{hook, net, pe, probe, puppet};
+use std::ffi::c_void;
+use std::fs::File;
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+#[repr(C)]
+struct Mbi {
+    base: usize,
+    alloc_base: usize,
+    alloc_protect: u32,
+    partition: u16,
+    _pad: u16,
+    size: usize,
+    state: u32,
+    protect: u32,
+    ty: u32,
+    _pad2: u32,
+}
+
+const MEM_COMMIT: u32 = 0x1000;
+const MEM_IMAGE: u32 = 0x100_0000;
+const DLL_PROCESS_ATTACH: u32 = 1;
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn CreateThread(
+        attr: *mut c_void,
+        stack: usize,
+        start: unsafe extern "system" fn(*mut c_void) -> u32,
+        param: *mut c_void,
+        flags: u32,
+        id: *mut u32,
+    ) -> *mut c_void;
+    fn CloseHandle(h: *mut c_void) -> i32;
+    fn GetCurrentProcess() -> *mut c_void;
+    fn ReadProcessMemory(p: *mut c_void, addr: *const c_void, buf: *mut c_void, n: usize, got: *mut usize) -> i32;
+    fn VirtualQuery(addr: *const c_void, mbi: *mut Mbi, len: usize) -> usize;
+    fn GetModuleFileNameW(m: *mut c_void, buf: *mut u16, n: u32) -> u32;
+    fn WriteProcessMemory(p: *mut c_void, addr: *mut c_void, buf: *const c_void, n: usize, done: *mut usize) -> i32;
+}
+
+static MODULE: AtomicUsize = AtomicUsize::new(0);
+
+/// Reads this process through ReadProcessMemory, so a bad pointer is a failed read, not a crash.
+struct SelfMem;
+
+impl Mem for SelfMem {
+    fn read(&self, addr: u64, out: &mut [u8]) -> bool {
+        let mut got = 0usize;
+        // SAFETY: the kernel validates the source range; `out` is a valid buffer of that length.
+        let ok = unsafe {
+            ReadProcessMemory(GetCurrentProcess(), addr as *const c_void, out.as_mut_ptr().cast(), out.len(), &mut got)
+        };
+        ok != 0 && got == out.len()
+    }
+}
+
+fn dll_dir() -> PathBuf {
+    let mut buf = [0u16; 1024];
+    // SAFETY: valid buffer; MODULE is this DLL's handle from DllMain.
+    let n = unsafe { GetModuleFileNameW(MODULE.load(Ordering::Acquire) as *mut c_void, buf.as_mut_ptr(), buf.len() as u32) };
+    let path = PathBuf::from(String::from_utf16_lossy(&buf[..n as usize]));
+    path.parent().map(|p| p.to_path_buf()).unwrap_or_default()
+}
+
+struct Log {
+    file: Option<File>,
+    start: Instant,
+}
+
+impl Log {
+    fn line(&mut self, text: &str) {
+        if let Some(f) = &mut self.file {
+            let _ = writeln!(f, "[{:>8.2}s] {}", self.start.elapsed().as_secs_f64(), text);
+            let _ = f.flush();
+        }
+    }
+}
+
+enum Found {
+    Game(u64),
+    /// A large image that looks like a game executable but is another build.
+    OtherBuild(u64, (u32, u32)),
+    Nothing,
+}
+
+fn find_game_image(mem: &SelfMem) -> Found {
+    let mut other = Found::Nothing;
+    let mut addr = 0x1_0000usize;
+    // SAFETY: Mbi matches MEMORY_BASIC_INFORMATION on x64; zeroed is a valid value.
+    let mut m: Mbi = unsafe { std::mem::zeroed() };
+    while addr < 0x7FFF_FFFF_0000
+        && unsafe { VirtualQuery(addr as *const c_void, &mut m, size_of::<Mbi>()) } != 0
+    {
+        if m.state == MEM_COMMIT && m.ty == MEM_IMAGE && m.base == m.alloc_base {
+            if let Some(id) = pe::image_id(mem, m.base as u64) {
+                if id == (BUILD.timestamp, BUILD.size_of_image) {
+                    return Found::Game(m.base as u64);
+                }
+                // Same heuristic size floor the layer uses: nothing else it maps is this big.
+                if id.1 >= 0x400_0000 && id.1 < 0x1000_0000 {
+                    other = Found::OtherBuild(m.base as u64, id);
+                }
+            }
+        }
+        let next = m.base.saturating_add(m.size.max(0x1000));
+        if next <= addr {
+            break;
+        }
+        addr = next;
+    }
+    other
+}
+
+const SAMPLE_EVERY: Duration = Duration::from_millis(500);
+const MAX_SAMPLES: u32 = 240;
+
+fn run() {
+    let dir = dll_dir();
+    let mut log = Log { file: File::create(dir.join("sixm-client.log")).ok(), start: Instant::now() };
+    log.line(&format!("sixm-client {} loaded. Expecting game build {}", env!("CARGO_PKG_VERSION"), BUILD.version));
+    let mem = SelfMem;
+
+    let deadline = Instant::now() + Duration::from_secs(1800);
+    let mut warned_other = false;
+    let base = loop {
+        match find_game_image(&mem) {
+            Found::Game(b) => break b,
+            Found::OtherBuild(b, id) if !warned_other => {
+                warned_other = true;
+                log.line(&format!(
+                    "image at {b:#x} has id {:08x}-{:x}, not the supported build {:08x}-{:x}; still waiting",
+                    id.0, id.1, BUILD.timestamp, BUILD.size_of_image
+                ));
+            }
+            _ => {}
+        }
+        if Instant::now() > deadline {
+            log.line("game image not found after 30 minutes; giving up");
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    };
+    log.line(&format!("game image found at {base:#x} (build id matches)"));
+
+    let cfg = std::fs::read_to_string(dir.join("sixm.ini")).map(|t| net::parse_ini(&t)).unwrap_or_default();
+    log.line(&format!(
+        "config: server {}, name {:?}, probe {}, puppets {}",
+        cfg.server.map_or("not set".to_string(), |a| a.to_string()),
+        cfg.name,
+        cfg.probe,
+        cfg.puppets
+    ));
+    if cfg.probe {
+        run_probe(&mem, base, &dir, &mut log);
+    }
+    if game::PED_POSITION.is_none() {
+        log.line("position layout is not set in this build of the client: network sync is off.");
+        return;
+    }
+    run_sync(&mem, base, &cfg, &dir, &mut log);
+}
+
+fn run_probe(mem: &SelfMem, base: u64, dir: &std::path::Path, log: &mut Log) {
+    let mut out = match File::create(dir.join("sixm-probe.bin")) {
+        Ok(f) => f,
+        Err(e) => {
+            log.line(&format!("cannot create sixm-probe.bin: {e}"));
+            return;
+        }
+    };
+    let _ = out.write_all(probe::MAGIC);
+    let mut had_player = false;
+    let mut taken = 0u32;
+    let t0 = Instant::now();
+    while taken < MAX_SAMPLES {
+        std::thread::sleep(SAMPLE_EVERY);
+        match probe::sample(mem, base) {
+            Some(s) => {
+                if !had_player {
+                    had_player = true;
+                    log.line(&format!(
+                        "probe: local player ped at {:#x}, handle {:#010x}; recording {} samples (2 per second)",
+                        s.ped.addr, s.ped.handle, MAX_SAMPLES
+                    ));
+                }
+                let rec = probe::encode(t0.elapsed().as_millis() as u64, &s);
+                if out.write_all(&rec).and_then(|_| out.flush()).is_err() {
+                    log.line("write to sixm-probe.bin failed; stopping probe");
+                    return;
+                }
+                taken += 1;
+            }
+            None => had_player = false,
+        }
+    }
+    log.line("probe finished: sixm-probe.bin is complete");
+}
+
+const TICK: Duration = Duration::from_millis(50);
+const RECONNECT_EVERY: Duration = Duration::from_secs(5);
+const SERVER_SILENCE: Duration = Duration::from_secs(8);
+
+/// Reads the local ped position 20 times per second, sends it to the server
+/// when one is configured, and logs what it sees. Read-only towards the game.
+fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, log: &mut Log) {
+    let mut session: Option<net::Session> = None;
+    let mut next_connect = Instant::now();
+    let mut prev: Option<([f64; 3], Instant)> = None;
+    let mut had_player = false;
+    let mut next_pos_log = Instant::now();
+    let started = Instant::now();
+    let mut remote_players = usize::MAX;
+    // A command file left over from an earlier run must not run again on this start.
+    let mut last_seq = std::fs::read_to_string(dir.join("sixm-cmd.txt"))
+        .ok()
+        .and_then(|t| t.split_whitespace().next().and_then(|s| s.parse::<u64>().ok()))
+        .unwrap_or(0);
+    log.line(&format!("console ready; commands must have a number above {last_seq}"));
+    let mut next_cmd_check = Instant::now();
+    let mut hook_failed = false;
+    let mut next_puppet_log = Instant::now();
+    loop {
+        std::thread::sleep(TICK);
+        let now = Instant::now();
+
+        if now >= next_cmd_check {
+            next_cmd_check = now + Duration::from_millis(500);
+            if let Some((seq, command)) = std::fs::read_to_string(dir.join("sixm-cmd.txt")).ok().and_then(|t| cmd::parse(t.lines().next().unwrap_or("")))
+            {
+                if seq > last_seq {
+                    last_seq = seq;
+                    let summary = execute(mem, base, seq, &command, dir);
+                    log.line(&format!("cmd {seq} {command:?}: {summary}"));
+                }
+            }
+        }
+
+        for event in puppet::drain_report() {
+            log.line(&event);
+        }
+        if now >= next_puppet_log {
+            next_puppet_log = now + Duration::from_secs(2);
+            if let Some(line) = puppet::status() {
+                log.line(&line);
+            }
+        }
+        let ped = game::local_ped(mem, base);
+        let pos = ped.and_then(|ped| game::read_position(mem, base, &ped));
+        let heading = ped.and_then(|ped| game::read_heading_deg(mem, base, &ped));
+        if pos.is_some() != had_player {
+            had_player = pos.is_some();
+            log.line(if had_player { "local player position available" } else { "local player not available (menu or loading)" });
+        }
+        if let Some(p) = pos {
+            if now >= next_pos_log {
+                log.line(&format!("pos x={:.2} y={:.2} z={:.2} heading={}", p[0], p[1], p[2], heading.map_or("?".to_string(), |h| format!("{h:.0}"))));
+                // every second for the first 5 minutes, then every 10 s
+                next_pos_log = now + Duration::from_secs(if started.elapsed() < Duration::from_secs(300) { 1 } else { 10 });
+            }
+        }
+
+        let Some(server) = cfg.server else { continue };
+        if session.as_ref().is_some_and(|s| now.duration_since(s.last_rx) > SERVER_SILENCE) {
+            log.line("server went silent; reconnecting");
+            session = None;
+        }
+        if session.is_none() && pos.is_some() && now >= next_connect {
+            next_connect = now + RECONNECT_EVERY;
+            match net::Session::connect(server, &cfg.name, Duration::from_millis(600)) {
+                Ok(s) => {
+                    log.line(&format!("connected to {server} as session {} ({} snapshots/s)", s.session, s.snapshot_hz));
+                    session = Some(s);
+                    remote_players = usize::MAX;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => log.line(&format!("{server}: {e}")),
+                Err(_) => {}
+            }
+        }
+        let Some(s) = session.as_mut() else { continue };
+        if let Some(p) = pos {
+            let before = prev.map(|(pp, t)| (pp, now.duration_since(t).as_secs_f64()));
+            if let Some(state) = net::make_state_with_heading(p, before, heading) {
+                s.send_state(state);
+            }
+            prev = Some((p, now));
+        }
+        for packet in s.poll() {
+            if let sixm_proto::ServerPacket::Snapshot { entries, .. } = &packet {
+                if cfg.puppets {
+                    puppet::update_from_snapshot(s.session, entries);
+                    if !entries.is_empty() && !hook::installed() && !hook_failed {
+                        match hook::install(base) {
+                            Ok(()) => {
+                                puppet::enable(true);
+                                log.line("script hook installed; puppets on");
+                            }
+                            Err(e) => {
+                                hook_failed = true;
+                                log.line(&format!("script hook failed: {e}; puppets off"));
+                            }
+                        }
+                    } else if hook::installed() {
+                        puppet::enable(true);
+                    }
+                }
+            }
+            if let sixm_proto::ServerPacket::Roster { entries } = packet {
+                let others = entries.iter().filter(|(id, _)| *id != s.session).count();
+                if others != remote_players {
+                    remote_players = others;
+                    let names: Vec<&str> = entries.iter().filter(|(id, _)| *id != s.session).map(|(_, n)| n.as_str()).collect();
+                    log.line(&format!("{others} other player(s) on the server: {}", names.join(", ")));
+                }
+            }
+        }
+    }
+}
+
+/// Writes `data` to `<name>` through a temporary file, so a reader never sees half a file.
+fn write_output(dir: &std::path::Path, name: &str, data: &[u8]) -> std::io::Result<()> {
+    let tmp = dir.join(format!("{name}.tmp"));
+    std::fs::write(&tmp, data)?;
+    std::fs::rename(&tmp, dir.join(name))
+}
+
+/// Runs one console command. Returns a one-line summary for the log.
+fn execute(mem: &SelfMem, base: u64, seq: u64, command: &Command, dir: &std::path::Path) -> String {
+    let done = |name: String, data: &[u8]| match write_output(dir, &name, data) {
+        Ok(()) => format!("ok, {} bytes in {name}", data.len()),
+        Err(e) => format!("could not write {name}: {e}"),
+    };
+    match command {
+        Command::Read { addr, len } => match mem.bytes(*addr, *len as usize) {
+            Some(b) => done(format!("sixm-out-{seq}.bin"), &b),
+            None => "unreadable".to_string(),
+        },
+        Command::Rva { rva, len } => match mem.bytes(base + rva, *len as usize) {
+            Some(b) => done(format!("sixm-out-{seq}.bin"), &b),
+            None => "unreadable".to_string(),
+        },
+        Command::Peds => {
+            let local = game::local_ped(mem, base);
+            let mut text = format!("base {base:#x}\nlocal {}\n", local.map_or("none".to_string(), |p| format!("{:#x}", p.addr)));
+            let peds = game::all_peds(mem, base, 4096);
+            for (idx, ped) in &peds {
+                let pos = game::read_position(mem, base, ped);
+                let heading = game::read_heading_deg(mem, base, ped);
+                text.push_str(&format!(
+                    "{idx} addr={:#x} handle={:#010x} pos={} heading={}\n",
+                    ped.addr,
+                    ped.handle,
+                    pos.map_or("?".to_string(), |p| format!("{:.2},{:.2},{:.2}", p[0], p[1], p[2])),
+                    heading.map_or("?".to_string(), |h| format!("{h:.0}")),
+                ));
+            }
+            text.push_str(&format!("count {}\n", peds.len()));
+            done(format!("sixm-out-{seq}.txt"), text.as_bytes())
+        }
+        Command::Comps { handle } => {
+            let mut text = String::new();
+            for c in game::ped_components(mem, base, *handle) {
+                text.push_str(&format!("{:#04x} addr={:#x} size={:#x}\n", c.id, c.addr, c.size));
+            }
+            done(format!("sixm-out-{seq}.txt"), text.as_bytes())
+        }
+        Command::Probe { seconds, hz } => {
+            let mut data = probe::MAGIC.to_vec();
+            let t0 = Instant::now();
+            let every = Duration::from_millis(1000 / *hz as u64);
+            let mut taken = 0u32;
+            while t0.elapsed() < Duration::from_secs(*seconds as u64) && data.len() < 64 * 1024 * 1024 {
+                if let Some(s) = probe::sample(mem, base) {
+                    data.extend_from_slice(&probe::encode(t0.elapsed().as_millis() as u64, &s));
+                    taken += 1;
+                }
+                std::thread::sleep(every);
+            }
+            format!("{taken} samples; {}", done(format!("sixm-out-{seq}.bin"), &data))
+        }
+        Command::Ticks => format!("{} script ticks seen", hook::TICKS.load(std::sync::atomic::Ordering::Relaxed)),
+        Command::Native { rva, runs, hz, args } => {
+            let timeout = Duration::from_secs(5 + (*runs as u64) / (*hz as u64).max(1) * 2);
+            let text = match hook::run_native(base, *rva, args, *runs, *hz, timeout) {
+                Ok(r) => format!(
+                    "ok runs={} script_thread={:#x} os_thread={} results={:#018x} {:#018x} {:#018x} {:#018x}\n",
+                    r.runs, r.script_thread, r.os_thread, r.results[0], r.results[1], r.results[2], r.results[3]
+                ),
+                Err(e) => format!("error {e}\n"),
+            };
+            let _ = write_output(dir, &format!("sixm-out-{seq}.txt"), text.as_bytes());
+            text.trim_end().to_string()
+        }
+        Command::Write { addr, bytes } => {
+            let mut written = 0usize;
+            // SAFETY: the kernel validates the destination; a bad address is a failed call, not a crash here.
+            let ok = unsafe {
+                WriteProcessMemory(GetCurrentProcess(), *addr as *mut c_void, bytes.as_ptr().cast(), bytes.len(), &mut written)
+            };
+            if ok != 0 && written == bytes.len() { format!("wrote {written} bytes") } else { "write failed".to_string() }
+        }
+    }
+}
+
+unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
+    let _ = std::panic::catch_unwind(run);
+    0
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn DllMain(module: *mut c_void, reason: u32, _reserved: *mut c_void) -> i32 {
+    if reason == DLL_PROCESS_ATTACH {
+        MODULE.store(module as usize, Ordering::Release);
+        // SAFETY: plain Win32 calls with valid arguments; the worker takes no parameter.
+        unsafe {
+            let h = CreateThread(std::ptr::null_mut(), 0, worker, std::ptr::null_mut(), 0, std::ptr::null_mut());
+            if !h.is_null() {
+                CloseHandle(h);
+            }
+        }
+    }
+    1
+}

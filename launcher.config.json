@@ -6,7 +6,8 @@
     {
       "name": "Leonida Online #1",
       "host": "127.0.0.1",
-      "port": 30120
+      "port": 30120,
+      "infoUrl": "http://127.0.0.1:30120/info.json"
     }
   ],
   "launchArgs": [

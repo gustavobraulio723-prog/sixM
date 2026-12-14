@@ -1,0 +1,9 @@
+[package]
+name = "sixm-server"
+description = "6M dedicated server: UDP relay with validation, rate limiting, interest culling and snapshots."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+sixm-proto = { path = "../proto" }

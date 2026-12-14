@@ -83,10 +83,29 @@ cmake --build build --config Release
 
 O GitHub Actions compila e roda os testes a cada push; com uma tag `v*` ele publica o `.exe` na Release.
 
+## Multiplayer (pasta `multiplayer/`)
+
+O servidor e o cliente que entra no jogo ficam em `multiplayer/` (Rust). Detalhes técnicos em [`multiplayer/README.md`](multiplayer/README.md) e o estado atual em [`multiplayer/HANDOFF.md`](multiplayer/HANDOFF.md).
+
+- **`multiplayer/bin/sixm-server.exe`** — servidor. Escuta em UDP **30120** (jogo) e TCP **30120** (ping do launcher e `http://IP:30120/info.json` com nome, jogadores e lotação). Configuração opcional em `sixm-server.ini` ao lado do `.exe`.
+- **`multiplayer/bin/sixm_client.dll`** — cliente. Vai na pasta `mods` do VODKA junto com o `sixm.ini` (endereço do servidor e nome do jogador). Hoje ele lê a posição do jogador, envia ao servidor e, de forma experimental, mostra outro jogador movendo um personagem do próprio jogo.
+- Testado só no GTA VI 1.0.2.1 (Xbox Series) rodando pelo VODKA. O cliente confere a build antes de fazer qualquer coisa.
+
+**Como o launcher e o servidor conversam hoje:** o navegador de servidores já enxerga o `sixm-server.exe` (ping e `infoUrl`). **Ainda falta** o botão Conectar abrir o jogo já no servidor escolhido: hoje o endereço é lido do `sixm.ini`, não dos argumentos `-connect`.
+
+Compilar e testar o multiplayer:
+
+```
+cd multiplayer
+cargo test --release
+cargo zigbuild --release -p sixm-client -p sixm-server --target x86_64-pc-windows-gnu
+```
+
 ## Estrutura
 
 - `src/core/` — núcleo sem interface: download, hash, verificação, localização do jogo, config, ping e abertura do jogo.
 - `src/ui.cpp`, `src/art.cpp` — telas, componentes e a arte de Vice City (tudo vetorial, sem imagens).
 - `src/main.cpp` — janela Win32 sem borda, DirectX 11 e o loop que só desenha quando precisa.
 - `tests/` — 13 testes do núcleo (`tests.exe <url> <pasta> <fakegame.exe>` com `tests/server.py`).
+- `multiplayer/` — servidor, protocolo e cliente do jogo (Rust). Binários prontos em `multiplayer/bin/`.
 - `third_party/` — Dear ImGui 1.91.9 e nlohmann/json (MIT). Fonte Inter (OFL) embutida em `res/`.

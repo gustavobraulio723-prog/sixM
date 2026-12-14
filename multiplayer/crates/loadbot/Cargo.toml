@@ -1,0 +1,9 @@
+[package]
+name = "sixm-loadbot"
+description = "Simulates N game clients against a 6M server and measures bandwidth, loss and correctness."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+sixm-proto = { path = "../proto" }

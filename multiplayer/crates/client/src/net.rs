@@ -1,0 +1,163 @@
+//! Network side of the client: config file, session with the server, and the
+//! conversion from a game position to a wire state. No game or Windows code here.
+
+use sixm_proto::{self as proto, ClientPacket, PlayerState, ServerPacket};
+use std::io;
+use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Config {
+    pub server: Option<SocketAddr>,
+    pub name: String,
+    pub probe: bool,
+    /// Show remote players by moving nearby ambient peds (experimental).
+    pub puppets: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config { server: None, name: "player".into(), probe: false, puppets: false }
+    }
+}
+
+/// `key = value` lines; `#` starts a comment. Unknown keys and bad values are ignored.
+pub fn parse_ini(text: &str) -> Config {
+    let mut cfg = Config::default();
+    for line in text.lines() {
+        let line = line.split('#').next().unwrap_or("").trim();
+        let Some((k, v)) = line.split_once('=') else { continue };
+        let (k, v) = (k.trim().to_ascii_lowercase(), v.trim());
+        match k.as_str() {
+            "server" => cfg.server = v.to_socket_addrs().ok().and_then(|mut a| a.next()),
+            "name" if proto::name_is_valid(v) => cfg.name = v.to_string(),
+            "probe" => cfg.probe = v == "1",
+            "puppets" => cfg.puppets = v == "1",
+            _ => {}
+        }
+    }
+    cfg
+}
+
+/// Builds the wire state from a position in meters. Velocity comes from the
+/// previous position.
+pub fn make_state(pos: [f64; 3], prev: Option<([f64; 3], f64)>) -> Option<PlayerState> {
+    make_state_with_heading(pos, prev, None)
+}
+
+/// Same, with the heading in degrees when the adapter could read it (0 otherwise).
+pub fn make_state_with_heading(pos: [f64; 3], prev: Option<([f64; 3], f64)>, heading_deg: Option<f32>) -> Option<PlayerState> {
+    let mut s = PlayerState::default();
+    s.yaw = heading_deg.and_then(proto::quantize_yaw_deg).unwrap_or(0);
+    for i in 0..3 {
+        s.pos[i] = proto::quantize_meters(pos[i] as f32)?;
+    }
+    if let Some((p, dt)) = prev {
+        if dt > 0.001 {
+            for i in 0..3 {
+                s.vel[i] = proto::quantize_velocity(((pos[i] - p[i]) / dt) as f32)?;
+            }
+        }
+    }
+    Some(s)
+}
+
+pub struct Session {
+    sock: UdpSocket,
+    pub session: u8,
+    seq: u16,
+    pub snapshot_hz: u8,
+    pub last_rx: Instant,
+}
+
+impl Session {
+    /// Sends Connect every 200 ms until Accept, Reject or `timeout`.
+    pub fn connect(server: SocketAddr, name: &str, timeout: Duration) -> io::Result<Session> {
+        let bind: SocketAddr = if server.is_ipv4() { "0.0.0.0:0".parse().unwrap() } else { "[::]:0".parse().unwrap() };
+        let sock = UdpSocket::bind(bind)?;
+        sock.connect(server)?;
+        sock.set_read_timeout(Some(Duration::from_millis(200)))?;
+        let clock = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
+        let nonce = clock ^ std::process::id().rotate_left(13) ^ 0x6D36_0001;
+        let mut out = Vec::new();
+        proto::encode_client(&ClientPacket::Connect { nonce, name: name.to_string() }, &mut out)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid player name"))?;
+        let end = Instant::now() + timeout;
+        let mut buf = [0u8; 2048];
+        while Instant::now() < end {
+            // A send error here usually means nothing is listening (ICMP port unreachable); keep trying.
+            let _ = sock.send(&out);
+            let Ok(n) = sock.recv(&mut buf) else { continue };
+            match proto::decode_server(&buf[..n]) {
+                Ok(ServerPacket::Accept { nonce: n2, session, snapshot_hz, .. }) if n2 == nonce => {
+                    sock.set_nonblocking(true)?;
+                    return Ok(Session { sock, session, seq: 0, snapshot_hz, last_rx: Instant::now() });
+                }
+                Ok(ServerPacket::Reject { nonce: n2, reason }) if n2 == nonce => {
+                    return Err(io::Error::new(io::ErrorKind::ConnectionRefused, format!("server rejected: reason {reason}")));
+                }
+                _ => {}
+            }
+        }
+        Err(io::Error::new(io::ErrorKind::TimedOut, "no answer from server"))
+    }
+
+    pub fn send_state(&mut self, state: PlayerState) {
+        self.seq = self.seq.wrapping_add(1);
+        let mut out = Vec::with_capacity(40);
+        if proto::encode_client(&ClientPacket::State { session: self.session, seq: self.seq, state }, &mut out).is_ok() {
+            let _ = self.sock.send(&out);
+        }
+    }
+
+    /// Drains everything the server sent since the last call.
+    pub fn poll(&mut self) -> Vec<ServerPacket> {
+        let mut packets = Vec::new();
+        let mut buf = [0u8; 2048];
+        while let Ok(n) = self.sock.recv(&mut buf) {
+            if let Ok(p) = proto::decode_server(&buf[..n]) {
+                self.last_rx = Instant::now();
+                packets.push(p);
+            }
+            if packets.len() >= 256 {
+                break;
+            }
+        }
+        packets
+    }
+
+    pub fn disconnect(&self) {
+        let mut out = Vec::new();
+        if proto::encode_client(&ClientPacket::Disconnect { session: self.session }, &mut out).is_ok() {
+            let _ = self.sock.send(&out);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ini_parsing() {
+        let c = parse_ini("# 6M\nserver = 127.0.0.1:7788\nname = Ana # me\nprobe=1\npuppets = 1\njunk\nname=\n");
+        assert!(c.puppets);
+        assert_eq!(c.server, Some("127.0.0.1:7788".parse().unwrap()));
+        assert_eq!(c.name, "Ana");
+        assert!(c.probe);
+        let c = parse_ini("server = not-an-address\nname = this-name-is-way-too-long-for-the-protocol");
+        assert_eq!(c, Config::default());
+    }
+
+    #[test]
+    fn state_from_position() {
+        let s = make_state([-2754.8, -2917.39, 12.29], None).unwrap();
+        assert_eq!(s.pos, [-275480, -291739, 1229]);
+        assert_eq!(s.vel, [0, 0, 0]);
+        let s = make_state([10.0, 0.0, 0.0], Some(([9.0, 0.0, 0.0], 0.5))).unwrap();
+        assert_eq!(s.vel, [32, 0, 0]); // 2 m/s in 1/16 m/s units
+        assert_eq!(make_state_with_heading([0.0; 3], None, Some(90.0)).unwrap().yaw, 16384);
+        assert!(make_state([f64::NAN, 0.0, 0.0], None).is_none());
+        assert!(make_state([5.0e7, 0.0, 0.0], None).is_none(), "outside the plausibility bound");
+    }
+}
