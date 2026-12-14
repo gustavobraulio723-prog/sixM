@@ -21,6 +21,9 @@ target_link_libraries(lvcore PUBLIC winhttp bcrypt ws2_32 ole32 shell32 uuid adv
 
 add_executable(LeonidaVI-Online WIN32 src/main.cpp src/ui.cpp src/art.cpp src/platform.cpp res/app.rc)
 target_link_libraries(LeonidaVI-Online PRIVATE lvcore imgui d3d11 dxgi d3dcompiler dwmapi gdi32 imm32 user32)
+if(MSVC)
+  target_link_options(LeonidaVI-Online PRIVATE /MANIFEST:NO) # o manifest (DPI, controles) já vem do app.rc
+endif()
 if(MINGW)
   target_link_options(LeonidaVI-Online PRIVATE -municode -static -static-libgcc -static-libstdc++)
 endif()
