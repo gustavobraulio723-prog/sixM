@@ -99,3 +99,10 @@ Measured from `sixm-client.log` (client v8, `leonida-server.exe` on 127.0.0.1:30
 - Not carried over a reload: puppets held by the old client (a created ped stays in the world, a borrowed one stays where it was), pinned-holder count (each copy has its own 32).
 - Checked: both DLLs build (exit 0); `sixm_run` is in the export table of the client DLL. The loader could not be executed here (no Windows); first real run is in the game.
 - `build-windows.sh` fills `bin/`.
+
+## 2026-12-14 13:58 — first real creation (v12): accepted, then crash
+- Loader worked: log line "load 0, built v12".
+- Log: "the game accepted the request (token 3521, task 0x1302949c8, pin handle 0xb0003c92; ... game TLS slot 16; thread pointer in TLS: same 29 / different 0 / empty 0)". So token search, TLS slot lookup, the create native and the pin helper all ran.
+- About 0.5 s later the game crashed: `crashes.log` 0xC0000005 read 0x0 at image+0x1852C69, called from image+0x3C12F42 (inside SET_ENTITY_AS_MISSION_ENTITY), called from sixm-core. Disassembly: that function gets "the calling script's handler" (0x140A54D90) in r14 and dereferences it when the entity already has a script owner; the handler is null in our hook. Ambient peds have no owner, which is why the same call was fine on borrowed peds.
+- v13: created peds are not passed to SET_ENTITY_AS_MISSION_ENTITY, SET_BLOCKING_OF_NON_TEMPORARY_EVENTS or DELETE_PED; a ped is adopted only after two sightings 0.5 s apart; when its player leaves it is hidden and kept as a spare for the next player.
+- Whether the created ped was visible before the crash is not known (the user reported only the crash).

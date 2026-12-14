@@ -38,7 +38,7 @@ enum SpawnState {
     /// Request handed to the script threads; waiting for one whose script can create peds.
     Wanted,
     /// The game accepted the request; looking for the new ped at `pos`.
-    Waiting { pos: [f32; 3], model: u64, until: Instant, next_look: Instant },
+    Waiting { pos: [f32; 3], model: u64, until: Instant, next_look: Instant, seen: Option<Entity> },
     GaveUp,
 }
 
@@ -120,8 +120,12 @@ struct Shared {
     /// Peds already checked and found unsuitable (animals, drivers, the dead).
     rejected: Vec<Entity>,
     probe: usize,
-    /// Peds we created whose player left; deleted on the next script tick.
-    to_delete: Vec<Entity>,
+    /// Peds we created whose player left: `retired` waits to be hidden on the next script tick,
+    /// `spare` is hidden and ready for the next player. They are not deleted: DELETE_PED and
+    /// SET_ENTITY_AS_MISSION_ENTITY look up the calling script's handler, which is null in our
+    /// hook (that null was the crash of 2026-12-14 13:58 on a freshly created ped).
+    retired: Vec<Entity>,
+    spare: Vec<Entity>,
 }
 
 static SHARED: Mutex<Option<Shared>> = Mutex::new(None);
@@ -206,7 +210,7 @@ pub fn update_remotes(remotes: &[crate::link::Remote]) {
         }
     }
     let before = shared.remotes.len();
-    let mut to_delete = std::mem::take(&mut shared.to_delete);
+    let mut to_delete = std::mem::take(&mut shared.retired);
     shared.remotes.retain(|_, r| {
         let keep = now.duration_since(r.at) < Duration::from_secs(5);
         if !keep && r.created {
@@ -214,7 +218,7 @@ pub fn update_remotes(remotes: &[crate::link::Remote]) {
         }
         keep
     });
-    shared.to_delete = to_delete;
+    shared.retired = to_delete;
     if shared.remotes.len() != before {
         shared.events.push(format!("{} remote player(s) left or timed out", before - shared.remotes.len()));
     }
@@ -271,7 +275,7 @@ pub fn script_tick(base: u64, thread: u64) {
     }
     let Ok(mut guard) = SHARED.try_lock() else { return };
     let Some(shared) = guard.as_mut() else { return };
-    if shared.remotes.is_empty() && shared.to_delete.is_empty() {
+    if shared.remotes.is_empty() && shared.retired.is_empty() {
         return;
     }
 
@@ -288,16 +292,14 @@ pub fn script_tick(base: u64, thread: u64) {
     }
     shared.local = Some(my_pos);
 
-    for e in std::mem::take(&mut shared.to_delete) {
-        let mut cells = [e.0, e.1];
-        unsafe {
-            if hook::call_native(base, native::DOES_ENTITY_EXIST, &[e.0, e.1])[0] & 1 != 0 {
-                hook::call_native(base, native::SET_ENTITY_AS_MISSION_ENTITY, &[e.0, e.1, 1, 1]);
-                hook::call_native(base, native::DELETE_PED, &[cells.as_mut_ptr() as u64]);
-            }
+    for e in std::mem::take(&mut shared.retired) {
+        if unsafe { hook::call_native(base, native::DOES_ENTITY_EXIST, &[e.0, e.1]) }[0] & 1 != 0 {
+            unsafe { hook::call_native(base, native::SET_ENTITY_VISIBLE, &[e.0, e.1, 0]) };
+            shared.spare.push(e);
+            shared.events.push(format!("hid the created ped {:#x}:{:#x} of a player who left; kept for the next player", e.0, e.1));
         }
-        shared.events.push(format!("deleted the created ped {:#x}:{:#x} of a player who left", e.0, e.1));
     }
+    let mut spare = std::mem::take(&mut shared.spare);
     let spawn_on = SPAWN_ENABLED.load(Ordering::Acquire);
     let mut spawn_result = SPAWN_RESULT.try_lock().ok().and_then(|mut r| r.take());
 
@@ -334,6 +336,18 @@ pub fn script_tick(base: u64, thread: u64) {
         }
 
         if r.entity.is_none() && spawn_on {
+            while let Some(e) = spare.pop() {
+                if unsafe { hook::call_native(base, native::DOES_ENTITY_EXIST, &[e.0, e.1]) }[0] & 1 != 0 {
+                    unsafe { hook::call_native(base, native::SET_ENTITY_VISIBLE, &[e.0, e.1, 1]) };
+                    events.push(format!("player {id}: reusing the created ped {:#x}:{:#x}", e.0, e.1));
+                    used.push(e);
+                    r.entity = Some(e);
+                    r.created = true;
+                    break;
+                }
+            }
+        }
+        if r.entity.is_none() && spawn_on {
             match r.spawn {
                 SpawnState::Idle => {
                     if !spawn::pin_helper_matches(base) {
@@ -362,7 +376,7 @@ pub fn script_tick(base: u64, thread: u64) {
                     if let Some((_, pos, model, outcome)) = spawn_result.take_if(|(rid, ..)| rid == id) {
                         match outcome {
                             Ok(text) => {
-                                r.spawn = SpawnState::Waiting { pos, model, until: now + Duration::from_secs(10), next_look: now };
+                                r.spawn = SpawnState::Waiting { pos, model, until: now + Duration::from_secs(10), next_look: now + Duration::from_millis(500), seen: None };
                                 events.push(format!("player {id}: the game accepted the request ({text})"));
                             }
                             Err(why) => {
@@ -372,12 +386,12 @@ pub fn script_tick(base: u64, thread: u64) {
                         }
                     }
                 }
-                SpawnState::Waiting { pos, model, until, next_look } => {
+                SpawnState::Waiting { pos, model, until, next_look, seen } => {
                     if now > until {
                         r.spawn = SpawnState::GaveUp;
                         events.push(format!("player {id}: the new ped did not show up in 10 s; borrowing a person instead"));
                     } else if now >= next_look {
-                        r.spawn = SpawnState::Waiting { pos, model, until, next_look: now + Duration::from_millis(250) };
+                        let mut seen_now = None;
                         let mut out = [0u64; 4];
                         let (c0, c1) = pack_vec(pos);
                         let found = unsafe {
@@ -391,18 +405,22 @@ pub fn script_tick(base: u64, thread: u64) {
                         if found && cand != (0, 0) && cand != me && !used.contains(&cand) {
                             let cand_model = unsafe { hook::call_native(base, native::GET_ENTITY_MODEL, &[cand.0, cand.1]) }[0];
                             if cand_model == model {
-                                unsafe {
-                                    hook::call_native(base, native::SET_ENTITY_VISIBLE, &[cand.0, cand.1, 1]);
-                                    hook::call_native(base, native::SET_ENTITY_ALPHA, &[cand.0, cand.1, 255, 0]);
-                                    hook::call_native(base, native::SET_ENTITY_AS_MISSION_ENTITY, &[cand.0, cand.1, 1, 1]);
-                                    hook::call_native(base, native::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS, &[cand.0, cand.1, 1]);
-                                }
-                                events.push(format!("player {id}: new ped {:#x}:{:#x} is in the world", cand.0, cand.1));
-                                used.push(cand);
-                                r.entity = Some(cand);
-                                r.created = true;
-                                r.spawn = SpawnState::Idle;
+                                seen_now = Some(cand);
                             }
+                        }
+                        r.spawn = SpawnState::Waiting { pos, model, until, next_look: now + Duration::from_millis(500), seen: seen_now };
+                        // Adopt the ped only when two looks half a second apart found the same one,
+                        // so it is not touched in the frame it appears.
+                        if let Some(cand) = seen_now.filter(|c| seen == Some(*c)) {
+                            unsafe {
+                                hook::call_native(base, native::SET_ENTITY_VISIBLE, &[cand.0, cand.1, 1]);
+                                hook::call_native(base, native::SET_ENTITY_ALPHA, &[cand.0, cand.1, 255, 0]);
+                            }
+                            events.push(format!("player {id}: new ped {:#x}:{:#x} is in the world", cand.0, cand.1));
+                            used.push(cand);
+                            r.entity = Some(cand);
+                            r.created = true;
+                            r.spawn = SpawnState::Idle;
                         }
                     }
                 }
@@ -497,6 +515,7 @@ pub fn script_tick(base: u64, thread: u64) {
         // The result belongs to a player not reached in this pass; keep it unless a newer one arrived.
         slot.get_or_insert(unclaimed);
     }
+    shared.spare = spare;
     shared.rejected = rejected;
     shared.probe = probe;
     shared.events.extend(events);

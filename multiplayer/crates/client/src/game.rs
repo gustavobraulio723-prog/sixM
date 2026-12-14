@@ -96,7 +96,9 @@ pub mod native {
     pub const SET_ENTITY_VISIBLE: u32 = 0x03C1_4F80;
     /// (Entity, int alpha, BOOL). [runtime] not called yet.
     pub const SET_ENTITY_ALPHA: u32 = 0x03C1_2E30;
-    /// (Entity* in/out). [runtime] not called yet.
+    /// (Entity* in/out). Not called: [file] it fetches the calling script's handler (0x140A54D90)
+    /// like SET_ENTITY_AS_MISSION_ENTITY, which crashed on a created ped because that handler
+    /// is null in our hook.
     pub const DELETE_PED: u32 = 0x04BC_9280;
 }
 
