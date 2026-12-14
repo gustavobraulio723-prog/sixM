@@ -83,7 +83,7 @@ pub use live::*;
 #[cfg(windows)]
 mod live {
     use super::*;
-    use crate::game::{self, native};
+    use crate::game::native;
     use crate::hook;
     use crate::win::SelfMem;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -97,6 +97,9 @@ mod live {
     static NEXT_HOLDER: AtomicUsize = AtomicUsize::new(0);
     /// Token per script program (0 = that program has no ped task type).
     static TOKENS: Mutex<Vec<(u64, u32)>> = Mutex::new(Vec::new());
+    static TLS_SAME: AtomicUsize = AtomicUsize::new(0);
+    static TLS_DIFF: AtomicUsize = AtomicUsize::new(0);
+    static TLS_NULL: AtomicUsize = AtomicUsize::new(0);
 
     pub fn holders_left() -> usize {
         HOLDERS.saturating_sub(NEXT_HOLDER.load(Ordering::Relaxed))
@@ -112,32 +115,26 @@ mod live {
         SelfMem.u64(tls_array).unwrap_or(0)
     }
 
-    /// The script program the current thread is running, or 0.
-    ///
-    /// # Safety
-    /// Must run on a game script thread; calls a game virtual function.
-    unsafe fn current_program(base: u64) -> u64 {
+    /// The script program the interpreter is about to run for `thread` (its first argument), or 0.
+    /// Same read the interpreter entry does: running flag, current frame, program in the frame.
+    fn program_of(thread: u64) -> u64 {
         let mem = SelfMem;
-        let block = tls_block0();
-        if block < 0x10000 {
+        if thread < 0x10000 || mem.u8(thread + cfg::THREAD_RUNNING) != Some(1) {
             return 0;
         }
-        let Some(ctx) = mem.u64(block + cfg::TLS_SCRIPT_THREAD).filter(|c| *c >= 0x10000) else { return 0 };
-        let (Some(frame_base), Some(cur_frame), Some(vtbl)) = (mem.u64(ctx + 0x40), mem.u64(ctx + 0x48), mem.u64(ctx)) else { return 0 };
-        if frame_base < 0x10000 || cur_frame < frame_base {
-            return 0;
-        }
-        let image_end = base + game::BUILD.size_of_image as u64;
-        if vtbl < base || vtbl >= image_end {
-            return 0;
-        }
-        let Some(get_program) = mem.u64(vtbl + cfg::THREAD_VTBL_GET_PROGRAM) else { return 0 };
-        let text = (base + game::BUILD.text_rva.0 as u64, base + game::BUILD.text_rva.1 as u64);
-        if get_program < text.0 || get_program >= text.1 {
-            return 0;
-        }
-        let f: unsafe extern "system" fn(u64) -> u64 = unsafe { std::mem::transmute(get_program as usize) };
-        unsafe { f(ctx) }
+        let Some(frame) = mem.u64(thread + cfg::THREAD_CUR_FRAME).filter(|f| *f >= 0x10000) else { return 0 };
+        mem.u64(frame + cfg::FRAME_PROGRAM).filter(|p| *p >= 0x10000).unwrap_or(0)
+    }
+
+    /// What the script threads looked like while a request was waiting (for the log).
+    pub fn survey() -> String {
+        let (with, total) = TOKENS.lock().map(|c| (c.iter().filter(|(_, t)| *t != 0).count(), c.len())).unwrap_or((0, 0));
+        format!(
+            "{total} script program(s) seen, {with} can create peds; thread pointer in TLS: same {} / different {} / empty {}",
+            TLS_SAME.load(Ordering::Relaxed),
+            TLS_DIFF.load(Ordering::Relaxed),
+            TLS_NULL.load(Ordering::Relaxed)
+        )
     }
 
     /// Checks once that the pin helper still has the bytes measured for this build.
@@ -153,21 +150,27 @@ mod live {
         Refused(&'static str),
     }
 
-    /// Asks the game to create a ped of `model` at `pos`.
+    /// Asks the game to create a ped of `model` at `pos`. `thread` is the interpreter's first argument.
     ///
     /// # Safety
-    /// Must run on a game script thread of the validated build.
-    pub unsafe fn create(base: u64, model: u64, pos: [f32; 3], heading_rad: f32) -> Outcome {
+    /// Must run on a game script thread of the validated build, inside the interpreter hook.
+    pub unsafe fn create(base: u64, thread: u64, model: u64, pos: [f32; 3], heading_rad: f32) -> Outcome {
         if model == 0 || !position_ok(pos) || !heading_rad.is_finite() {
             return Outcome::Refused("bad model or position");
         }
         if holders_left() == 0 {
             return Outcome::Refused("no free task holder left in this session");
         }
-        let program = unsafe { current_program(base) };
+        let program = program_of(thread);
         if program < 0x10000 {
             return Outcome::NoToken;
         }
+        let tls_thread = match tls_block0() {
+            0 => 0,
+            block => SelfMem.u64(block + cfg::TLS_SCRIPT_THREAD).unwrap_or(0),
+        };
+        let counter = if tls_thread == 0 { &TLS_NULL } else if tls_thread == thread { &TLS_SAME } else { &TLS_DIFF };
+        counter.fetch_add(1, Ordering::Relaxed);
         let token = {
             let Ok(mut cache) = TOKENS.try_lock() else { return Outcome::NoToken };
             match cache.iter().find(|(p, _)| *p == program) {
@@ -183,6 +186,11 @@ mod live {
             }
         };
         if token == 0 {
+            return Outcome::NoToken;
+        }
+        if tls_thread == 0 {
+            // The pin helper silently does nothing without the thread pointer in TLS, and an
+            // unpinned task is the known crash. Wait for a tick where it is set.
             return Outcome::NoToken;
         }
         unsafe { hook::call_native(base, native::REQUEST_MODEL, &[model]) };

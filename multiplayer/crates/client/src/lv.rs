@@ -333,6 +333,20 @@ pub struct Session {
     last_rx: Instant,
     seen_chat: Vec<u16>,
     closed: Option<String>,
+    /// Last position sent and when, to tell the server about legitimate jumps.
+    last_sent: Option<([f32; 3], Instant)>,
+    /// Packets that still carry the teleport flag (repeated because UDP can lose one).
+    teleport_packets: u8,
+}
+
+/// The server's `flags` bit for a legitimate jump (spawn, load, teleport): `kTeleportFlag` in `online/server/server.cpp`.
+pub const FLAG_TELEPORT: u16 = 2;
+/// The server ignores a move longer than `maxSpeed * dt + 5` (and removes the client after 60 of
+/// them) unless the flag is set. Uses the server's default `maxSpeed` of 150 m/s with a margin,
+/// so the flag is sent slightly more often than strictly needed.
+pub fn is_jump(from: [f32; 3], to: [f32; 3], dt: f32) -> bool {
+    let d = ((to[0] - from[0]).powi(2) + (to[1] - from[1]).powi(2) + (to[2] - from[2]).powi(2)).sqrt();
+    d > 100.0 * dt.max(0.05) + 4.0
 }
 
 impl Session {
@@ -366,6 +380,8 @@ impl Session {
                             server_name: w.server_name,
                             tick_rate: w.tick_rate.max(1),
                             snaps: Snapshots::default(),
+                            last_sent: None,
+                            teleport_packets: 0,
                             start: Instant::now(),
                             last_rx: Instant::now(),
                             seen_chat: Vec::new(),
@@ -394,7 +410,16 @@ impl Link for Session {
             return;
         }
         let vel = [vel[0] as f32, vel[1] as f32, vel[2] as f32];
-        let packet = encode_state(self.token, self.client_time(), self.snaps.last_tick, 0, pos, heading_deg.unwrap_or(0.0), vel, 0);
+        let now = Instant::now();
+        if let Some((prev, at)) = self.last_sent {
+            if is_jump(prev, pos, now.duration_since(at).as_secs_f32()) {
+                self.teleport_packets = 10;
+            }
+        }
+        self.last_sent = Some((pos, now));
+        let flags = if self.teleport_packets > 0 { FLAG_TELEPORT } else { 0 };
+        self.teleport_packets = self.teleport_packets.saturating_sub(1);
+        let packet = encode_state(self.token, self.client_time(), self.snaps.last_tick, 0, pos, heading_deg.unwrap_or(0.0), vel, flags);
         let _ = self.sock.send(&packet);
     }
 
@@ -502,6 +527,14 @@ mod tests {
         e.extend_from_slice(&2u16.to_le_bytes());
         e.extend_from_slice(&1u16.to_le_bytes());
         e
+    }
+
+    #[test]
+    fn jumps_are_flagged_but_fast_driving_is_not() {
+        assert!(!is_jump([0.0; 3], [3.0, 0.0, 0.0], 0.05), "running");
+        assert!(!is_jump([0.0; 3], [8.0, 0.0, 0.0], 0.1), "80 m/s vehicle");
+        assert!(is_jump([0.0; 3], [200.0, 0.0, 0.0], 0.1), "position changed when the save loaded");
+        assert!(is_jump([0.0; 3], [0.0, 0.0, 30.0], 0.0), "zero dt is clamped");
     }
 
     #[test]

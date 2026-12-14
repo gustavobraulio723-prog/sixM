@@ -112,9 +112,16 @@ pub mod spawn {
         [0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x38, 0x48, 0x89, 0xD7];
     /// Offset of the current script thread pointer in TLS block 0. [file] seen in PIN_TASK.
     pub const TLS_SCRIPT_THREAD: u64 = 0x1478;
-    /// Script thread vtable slot that returns the running program. [VISE source]
-    pub const THREAD_VTBL_GET_PROGRAM: u64 = 0x20;
+    /// Script thread (the interpreter's first argument): running flag, current frame pointer;
+    /// frame: program pointer. [file] the interpreter entry reads exactly these.
+    /// [runtime] 2026-12-14: frames are 0x38 bytes, frame +0 = code position, +8 = program.
+    pub const THREAD_RUNNING: u64 = 0x10;
+    pub const THREAD_CUR_FRAME: u64 = 0x48;
+    pub const FRAME_PROGRAM: u64 = 0x08;
     /// Program: u32 count of type ranges and pointer to the range table. [VISE source]
+    /// [runtime] 2026-12-14, one program read through the console: count 1, one range
+    /// {module = the program itself, tokens 0..1451}, records at module+0x30 with sorted 64-bit
+    /// hashes at +0x10 of each 136-byte record. That program did not contain PED_TASK_TYPE_HASH.
     pub const PROGRAM_RANGE_COUNT: u64 = 0x144;
     pub const PROGRAM_RANGE_TABLE: u64 = 0x148;
     /// Range entry: module pointer, reserved u64, u32 first token, u32 end token. [VISE source]

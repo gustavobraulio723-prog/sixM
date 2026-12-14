@@ -90,17 +90,17 @@ pub fn add_test_remote() -> String {
 }
 
 /// Script thread, any script: hands a pending creation request to the game if this script can.
-fn try_spawn(base: u64) {
+fn try_spawn(base: u64, thread: u64) {
     let Ok(mut slot) = SPAWN_REQ.try_lock() else { return };
     let Some(req) = slot.as_ref() else { return };
     let outcome = if Instant::now() > req.deadline {
-        Err("no running script could create a ped within 5 s".to_string())
+        Err(format!("no running script could create a ped within 15 s ({})", spawn::survey()))
     } else {
         // SAFETY: on a script thread of the validated build (interpreter hook).
-        match unsafe { spawn::create(base, req.model, req.pos, 0.0) } {
+        match unsafe { spawn::create(base, thread, req.model, req.pos, 0.0) } {
             spawn::Outcome::NoToken => return,
             spawn::Outcome::Queued { token, task, holder0 } => {
-                Ok(format!("token {token}, task {task:#x}, pin handle {holder0:#x}"))
+                Ok(format!("token {token}, task {task:#x}, pin handle {holder0:#x}; {}", spawn::survey()))
             }
             spawn::Outcome::Refused(why) => Err(why.to_string()),
         }
@@ -252,12 +252,12 @@ pub fn status() -> Option<String> {
 
 /// Script thread, called from the interpreter hook on every script tick.
 /// Returns quickly unless enabled, due, and the state is free.
-pub fn script_tick(base: u64) {
+pub fn script_tick(base: u64, thread: u64) {
     if !ENABLED.load(Ordering::Acquire) {
         return;
     }
     if SPAWN_PENDING.load(Ordering::Acquire) {
-        try_spawn(base);
+        try_spawn(base, thread);
     }
     let start = {
         let Ok(mut s) = START.try_lock() else { return };
@@ -348,7 +348,7 @@ pub fn script_tick(base: u64) {
                             r.spawn = SpawnState::GaveUp;
                             events.push(format!("player {id}: cannot create a ped (local model {model:#x})"));
                         } else if let Ok(mut req) = SPAWN_REQ.try_lock() {
-                            *req = Some(SpawnReq { id: *id, model, pos: target, deadline: now + Duration::from_secs(5) });
+                            *req = Some(SpawnReq { id: *id, model, pos: target, deadline: now + Duration::from_secs(15) });
                             SPAWN_PENDING.store(true, Ordering::Release);
                             r.spawn = SpawnState::Wanted;
                             events.push(format!(
