@@ -165,3 +165,7 @@ Open decisions / next steps:
 - Files of 0.7.1 that 0.7.2 no longer ships were left in `shader-replace` (this channel cannot delete); VODKA has its own retired-shader list (`crates/larp-gpu/src/retired_shaders.rs`).
 - To undo: copy the two files from `backup-vodka-0.7.1` back over the ones in the VODKA folder.
 - Next verifiable step: user opens `vodka-launcher.exe` (window should say 6M), then `sixm-play.exe` (game should start without the launcher window and connect).
+
+## 2026-12-14 15:12 — the 6M build runs on the user's PC
+- User ran `sixm-play.exe`: "abriu sim, direto". `sixm-play.log`: "ok: started VODKA quick play ...". `sixm-client.log` (new session): host image id 6b2070c1-45f0000 (the exe built by our workflow, different from 0.7.1's 6b1f3747-4444000), game image found, client v20 loaded with the ini settings. So: GitHub-built VODKA 0.7.2 + patches starts the game through quick play with our mod loaded.
+- Not yet confirmed in this session: connection + clone in the new build; the launcher window showing "6M".
