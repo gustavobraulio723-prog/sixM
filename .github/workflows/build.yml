@@ -32,12 +32,19 @@ jobs:
         run: ./build/Release/net_tests.exe
       - name: Testes dos scripts (Lua, recursos, download)
         run: ./build/Release/script_tests.exe
+      - name: NUI (WebView2) — página de teste, fetch e SendNUIMessage
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $p = Start-Process ./build/Release/LeonidaClient.exe -ArgumentList '-nuiselftest' -Wait -PassThru
+          Get-Content ./build/Release/nui-selftest.txt
+          exit $p.ExitCode
       - name: Separar arquivos
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist/jogador, dist/servidor-windows | Out-Null
           Copy-Item build/Release/LeonidaVI-Online.exe, launcher.config.json dist/jogador/
-          Copy-Item build/Release/LeonidaClient.exe dist/jogador/
+          Copy-Item build/Release/LeonidaClient.exe, third_party/webview2/x64/WebView2Loader.dll dist/jogador/
           Copy-Item build/Release/leonida-server.exe, build/Release/leonida-bots.exe dist/servidor-windows/
           Copy-Item online/server/server.example.json dist/servidor-windows/server.json
           Copy-Item -Recurse online/server/resources dist/servidor-windows/resources

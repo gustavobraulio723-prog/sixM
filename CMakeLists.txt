@@ -62,10 +62,13 @@ target_link_libraries(lvcore PUBLIC winhttp bcrypt ws2_32 ole32 shell32 uuid adv
 add_executable(LeonidaVI-Online WIN32 src/main.cpp src/ui.cpp src/art.cpp src/platform.cpp res/app.rc)
 target_link_libraries(LeonidaVI-Online PRIVATE lvcore imgui d3d11 dxgi d3dcompiler dwmapi gdi32 imm32 user32)
 
-add_executable(LeonidaClient WIN32 online/sim/viewer.cpp src/art.cpp res/app.rc)
-target_include_directories(LeonidaClient PRIVATE src)
+add_executable(LeonidaClient WIN32 online/sim/viewer.cpp online/sim/nui_win.cpp src/art.cpp res/app.rc)
+target_include_directories(LeonidaClient PRIVATE src third_party/webview2)
 target_compile_definitions(LeonidaClient PRIVATE UNICODE _UNICODE)
-target_link_libraries(LeonidaClient PRIVATE lvnet lvclientres imgui d3d11 dxgi d3dcompiler gdi32 imm32 user32 shell32)
+target_link_libraries(LeonidaClient PRIVATE lvnet lvclientres imgui d3d11 dxgi d3dcompiler gdi32 imm32 user32 shell32 dcomp ole32 uuid)
+# NUI: o WebView2Loader.dll vai ao lado do LeonidaClient.exe
+add_custom_command(TARGET LeonidaClient POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                   ${CMAKE_SOURCE_DIR}/third_party/webview2/x64/WebView2Loader.dll $<TARGET_FILE_DIR:LeonidaClient>)
 
 foreach(t LeonidaVI-Online LeonidaClient)
   if(MSVC)

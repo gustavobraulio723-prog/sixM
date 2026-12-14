@@ -7,7 +7,7 @@ CXX=x86_64-w64-mingw32-g++-posix
 WINDRES=x86_64-w64-mingw32-windres
 OUT=build-mingw
 mkdir -p "$OUT/obj"
-CXXFLAGS="${EXTRA:-} -std=c++20 -O2 -DNDEBUG -DUNICODE -D_UNICODE -D_WIN32_WINNT=0x0A00 -Ithird_party -Ithird_party/lua -Ithird_party/imgui -Ithird_party/imgui/backends -Isrc -ffunction-sections -fdata-sections -Wno-deprecated-declarations"
+CXXFLAGS="${EXTRA:-} -std=c++20 -O2 -DNDEBUG -DUNICODE -D_UNICODE -D_WIN32_WINNT=0x0A00 -Ithird_party -Ithird_party/lua -Ithird_party/webview2 -Ithird_party/imgui -Ithird_party/imgui/backends -Isrc -ffunction-sections -fdata-sections -Wno-deprecated-declarations"
 LDFLAGS="-static -static-libgcc -static-libstdc++ -s -Wl,--gc-sections"
 LIBS="-lwinhttp -lbcrypt -lws2_32 -lole32 -lshell32 -luuid -ladvapi32"
 
@@ -52,8 +52,9 @@ $CXX $(obj online/sim/bots.cpp) $NET -o "$OUT/leonida-bots.exe" $LDFLAGS -mconso
 $CXX $(obj online/tests/net_tests.cpp) $SRV $NET -o "$OUT/net_tests.exe" $LDFLAGS -mconsole -lws2_32
 $CXX $(obj online/tests/script_tests.cpp) $SRV $CRES $NET -o "$OUT/script_tests.exe" $LDFLAGS -mconsole -lws2_32
 rm -rf "$OUT/resources" && cp -r online/server/resources "$OUT/resources"
-$CXX $(obj online/sim/viewer.cpp) $(obj src/art.cpp) $IMGUI $NET $CRES $SCRIPT "$OUT/obj/app.res.o" -o "$OUT/LeonidaClient.exe" $LDFLAGS -mwindows -municode \
-  -lws2_32 -ld3d11 -ldxgi -ld3dcompiler_47 -lgdi32 -limm32 -luser32 -lshell32 -ldwmapi
+$CXX $(obj online/sim/viewer.cpp) $(obj online/sim/nui_win.cpp) $(obj src/art.cpp) $IMGUI $NET $CRES $SCRIPT "$OUT/obj/app.res.o" -o "$OUT/LeonidaClient.exe" $LDFLAGS -mwindows -municode \
+  -ldcomp -lole32 -luuid -lws2_32 -ld3d11 -ldxgi -ld3dcompiler_47 -lgdi32 -limm32 -luser32 -lshell32 -ldwmapi
 $CXX $APP $IMGUI $CORE $(obj online/net/discord.cpp) "$OUT/obj/app.res.o" -o "$OUT/LeonidaVI-Online.exe" $LDFLAGS -mwindows -municode \
   $LIBS -ld3d11 -ldxgi -ld3dcompiler_47 -ldwmapi -lgdi32 -limm32 -luser32 -lshcore
+cp third_party/webview2/x64/WebView2Loader.dll "$OUT/"
 ls -la "$OUT"/*.exe

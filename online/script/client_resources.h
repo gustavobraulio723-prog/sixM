@@ -29,10 +29,17 @@ struct ClientHost {
     virtual void chatMessage(const std::string& author, const std::string& text, uint32_t rgb) = 0; // chat:addMessage
     virtual void notify(const std::string& text) = 0;         // ShowNotification
     virtual void drawText(float x, float y, const std::string& text, float scale, uint32_t rgba) = 0; // DrawText2D (por frame)
+
+    // NUI (ui_page do recurso: página HTML/CSS/JS por cima do jogo). Padrão: sem NUI.
+    virtual void nuiCreate(const std::string& resource, const std::string& folder, const std::string& page) {}
+    virtual void nuiDestroy(const std::string& resource) {}
+    virtual void nuiSend(const std::string& resource, const std::string& json) {}       // SendNUIMessage
+    virtual void nuiFocus(const std::string& resource, bool focus, bool cursor) {}     // SetNuiFocus
 };
 
 struct ClientResource {
-    std::string name, version, description;
+    std::string name, version, description, uiPage;
+    std::map<std::string, int> nuiCallbacks; // RegisterNUICallback: nome -> função
     std::vector<std::string> shared, client;
     std::unique_ptr<Runtime> rt;
 };
@@ -66,6 +73,16 @@ public:
     size_t localCommandCount() const { return commands_.size(); }
 
     ClientHost& host() { return host_; }
+
+    // fetch('https://<recurso>/<nome>', {body}) vindo da página: chama o RegisterNUICallback e responde com reply(json)
+    using NuiReply = std::function<void(bool ok, const std::string& json)>;
+    void nuiCallback(const std::string& resource, const std::string& name, const std::string& bodyJson, NuiReply reply);
+    bool nuiFocused() const { return nuiFocus_; }
+    std::string cacheDir() const { return cacheDir_; }
+    ClientResource* find(const std::string& name);
+    void setNuiFocus(const std::string& resource, bool focus, bool cursor);
+    int addNuiReply(NuiReply r) { int id = nextReply_++; replies_[id] = std::move(r); return id; }
+    void finishNuiReply(int id, bool ok, const std::string& json);
     void addCommand(const std::string& name, Runtime* rt, int ref);
 
 private:
@@ -83,6 +100,9 @@ private:
     };
     std::map<std::string, Command> commands_;
     int64_t now_ = 0;
+    bool nuiFocus_ = false;
+    std::map<int, NuiReply> replies_;
+    int nextReply_ = 1;
 
     std::thread worker_;
     std::mutex m_;

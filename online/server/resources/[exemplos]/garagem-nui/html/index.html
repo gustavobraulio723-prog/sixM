@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <title>Garagem</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- HUD: sempre na tela -->
+  <div id="hud">
+    <img src="img/logo.svg" alt="">
+    <div>
+      <b>LEONIDA</b><span>VI</span>
+      <small id="hud-info">—</small>
+    </div>
+  </div>
+
+  <!-- menu: aparece com /garagem -->
+  <main id="menu" class="hidden">
+    <header>
+      <div>
+        <h1>Garagem</h1>
+        <p id="ola">Escolha um carro</p>
+      </div>
+      <button id="fechar" title="Fechar (Esc)">✕</button>
+    </header>
+    <div class="filtros">
+      <input id="busca" placeholder="Buscar carro…" autocomplete="off">
+      <div id="cats"></div>
+    </div>
+    <section id="lista"></section>
+    <footer>Enter: pegar o selecionado · Esc: fechar · F8: volta para o jogo</footer>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

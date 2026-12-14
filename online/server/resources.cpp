@@ -250,6 +250,20 @@ end })
     r.clientScripts = expand(all, client);
     r.sharedScripts = expand(all, shared);
     r.maps = expand(all, maps);
+    {
+        json ui = directive(m, {"ui_page"});
+        if (!ui.empty() && ui[0].is_string()) {
+            std::string pg = ui[0].get<std::string>();
+            size_t q = pg.find_first_of("?#");
+            std::string file = pg.substr(0, q);
+            if (!safeRelPath(file)) {
+                *err = "ui_page inválida: " + pg;
+                return false;
+            }
+            if (std::find(all.begin(), all.end(), file) == all.end()) log_("[" + r.name + "] aviso: ui_page " + file + " não existe");
+            r.uiPage = pg;
+        }
+    }
     for (auto& d : directive(m, {"dependency", "dependencies"}))
         if (d.is_string()) r.dependencies.push_back(d.get<std::string>());
     for (auto* l : {&server, &client, &shared, &maps})
@@ -266,6 +280,7 @@ end })
     };
     for (auto& f : r.sharedScripts) add(f);
     for (auto& f : r.clientScripts) add(f);
+    if (!r.uiPage.empty()) add(r.uiPage.substr(0, r.uiPage.find_first_of("?#"))); // a página entra sozinha; CSS/JS/imagens vão em files
     for (auto& f : expand(all, files)) add(f);
     for (auto& f : all)
         if (f.rfind("stream/", 0) == 0) add(f);
@@ -563,6 +578,7 @@ void ResourceManager::rebuildIndex() {
                        {"description", first("description")},
                        {"sharedScripts", r->sharedScripts},
                        {"clientScripts", r->clientScripts},
+                       {"uiPage", r->uiPage},
                        {"files", fl}});
     }
     {

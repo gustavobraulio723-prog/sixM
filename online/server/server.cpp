@@ -43,7 +43,7 @@ std::string Config::defaultJson() {
                {"maxSpeed", c.maxSpeed},
                {"timeoutSeconds", c.timeoutSeconds},
                {"resourcesDir", c.resourcesDir},
-               {"resources", {"comandos", "praia-props", "meu-hud", "carro-custom"}},
+               {"resources", {"comandos", "praia-props", "meu-hud", "carro-custom", "garagem-nui"}},
                {"admins", ojson::array()},
                {"convars", {{"sv_hostname_curto", "Leonida"}}}};
     return j.dump(2) + "\n";

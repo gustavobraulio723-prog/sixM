@@ -17,6 +17,10 @@
 #include "../net/discord.h"
 #include "../script/client_resources.h"
 #include "bot.h"
+#include "nui_win.h"
+#include <objbase.h>
+#include <filesystem>
+#include <fstream>
 
 #include <algorithm>
 #include <cmath>
@@ -140,7 +144,101 @@ struct ViewerHost : lvscript::ClientHost {
     void drawText(float x, float y, const std::string& t, float scale, uint32_t rgba) override {
         if (draws.size() < 200) draws.push_back({x, y, t, scale, rgba});
     }
+    NuiManager* nui = nullptr;
+    void nuiCreate(const std::string& r, const std::string& folder, const std::string& page) override {
+        if (nui) nui->create(r, folder, page);
+    }
+    void nuiDestroy(const std::string& r) override {
+        if (nui) nui->destroy(r);
+    }
+    void nuiSend(const std::string& r, const std::string& j) override {
+        if (nui) nui->send(r, j);
+    }
+    void nuiFocus(const std::string& r, bool f, bool c) override {
+        if (!nui) return;
+        nui->focus(r, f, c);
+        if (f && !nui->focused()) notify(r + " usa uma página HTML (NUI), mas a NUI está desligada neste PC: " + nui->status());
+    }
 };
+
+// LeonidaClient.exe -nuiselftest: abre uma página de teste no WebView2 e confere a ida e volta
+// (fetch -> RegisterNUICallback -> resposta -> SendNUIMessage -> window 'message'). Resultado em nui-selftest.txt.
+static int nuiSelfTest(HINSTANCE inst) {
+    wchar_t exe[MAX_PATH];
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    std::wstring dir = exe;
+    dir = dir.substr(0, dir.find_last_of(L"\\/") + 1);
+    std::string result = "falhou: tempo esgotado";
+    auto finish = [&](const std::string& r) {
+        result = r;
+        PostQuitMessage(0);
+    };
+    wchar_t tmp[MAX_PATH];
+    GetTempPathW(MAX_PATH, tmp);
+    std::wstring page = std::wstring(tmp) + L"leonida-nui-selftest";
+    CreateDirectoryW(page.c_str(), nullptr);
+    {
+        std::ofstream(std::filesystem::path(page + L"\\index.html")) << R"(<!doctype html><html><body style="background:transparent">
+<div id="t" style="color:#ff4fd8;font:32px sans-serif">NUI ok</div>
+<script>
+window.addEventListener('message', (e) => {
+  if (e.data && e.data.x === 5)
+    fetch(`https://${GetParentResourceName()}/got`, { method: 'POST', body: JSON.stringify({ x: e.data.x }) });
+});
+window.addEventListener('load', () => {
+  fetch(`https://${GetParentResourceName()}/ping`, { method: 'POST', body: JSON.stringify({ a: 1 }) })
+    .then((r) => r.json())
+    .then((d) => fetch(`https://${GetParentResourceName()}/log`, { method: 'POST', body: JSON.stringify({ pong: d.pong }) }));
+});
+</script></body></html>)";
+    }
+    WNDCLASSEXW wc{sizeof wc, CS_CLASSDC, DefWindowProcW, 0, 0, inst, nullptr, nullptr, nullptr, nullptr, L"LeonidaNuiTest", nullptr};
+    RegisterClassExW(&wc);
+    HWND hwnd = CreateWindowW(wc.lpszClassName, L"NUI selftest", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 50, 50, 800, 600, nullptr, nullptr, inst, nullptr);
+    NuiManager nui;
+    bool pinged = false;
+    nui.log = [&](const std::string& m) { result = "log: " + m; };
+    nui.onCallback = [&](const std::string& res, const std::string& name, const std::string& body, NuiManager::Reply reply) {
+        nlohmann::json b = nlohmann::json::parse(body, nullptr, false);
+        if (name == "ping" && res == "selftest" && b.is_object() && b.value("a", 0) == 1) {
+            reply(true, R"({"pong":2})");
+            pinged = true;
+        } else if (name == "log") {
+            reply(true, "true");
+            if (b.is_object() && b.value("pong", 0) == 2) nui.send("selftest", R"({"x":5})");
+            else finish("falhou: resposta do callback não chegou certa na página (" + body + ")");
+        } else if (name == "got") {
+            reply(true, "true");
+            finish(pinged && b.is_object() && b.value("x", 0) == 5 ? "ok" : "falhou: SendNUIMessage (" + body + ")");
+        } else {
+            reply(false, "null");
+        }
+    };
+    const char* la = getenv("LOCALAPPDATA");
+    std::string ud = std::string(la ? la : ".") + "\\LeonidaVI\\nui-selftest";
+    if (!nui.init(hwnd, std::wstring(ud.begin(), ud.end()))) {
+        result = "sem NUI: " + nui.status();
+    } else {
+        int n = WideCharToMultiByte(CP_UTF8, 0, page.c_str(), -1, nullptr, 0, nullptr, nullptr);
+        std::string pageU8(n - 1, '\0');
+        WideCharToMultiByte(CP_UTF8, 0, page.c_str(), -1, pageU8.data(), n, nullptr, nullptr);
+        nui.create("selftest", pageU8, "index.html");
+        SetTimer(hwnd, 1, 60000, nullptr);
+        MSG msg;
+        while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+            if (msg.message == WM_TIMER) {
+                if (!nui.ready()) result = "falhou: " + nui.status();
+                break;
+            }
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+    std::ofstream(std::filesystem::path(dir + L"nui-selftest.txt")) << result << "\n";
+    nui.destroyAll();
+    DestroyWindow(hwnd);
+    return result == "ok" ? 0 : 1;
+}
 
 struct BotPlayer {
     lvnet::Client net;
@@ -175,7 +273,13 @@ static bool createDevice(HWND hwnd) {
     return true;
 }
 
+static NuiManager* g_nui = nullptr;
+
 static LRESULT WINAPI WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (g_nui) {
+        LRESULT r = 0;
+        if (g_nui->handle(h, m, w, l, r)) return r; // página da NUI com foco: mouse vai para ela
+    }
     if (ImGui_ImplWin32_WndProcHandler(h, m, w, l)) return true;
     switch (m) {
     case WM_SIZE:
@@ -231,6 +335,8 @@ static bool parseHostPort(const std::string& t, std::string& host, int& port) {
 }
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED); // o WebView2 (NUI) precisa de STA
+    if (wcsstr(GetCommandLineW(), L"-nuiselftest")) return nuiSelfTest(inst);
     // argumentos do launcher
     std::string host = "127.0.0.1", name;
     std::string discordId, discordImage = "logo", discordDownload;
@@ -298,12 +404,20 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     ImGui_ImplWin32_Init(hwnd);
     ImGui_ImplDX11_Init(g_dev, g_ctx);
     ShowWindow(hwnd, SW_SHOWDEFAULT);
+    NuiManager nui;
+    {
+        const char* la = getenv("LOCALAPPDATA");
+        std::string ud = std::string(la ? la : ".") + "\\LeonidaVI\\nui";
+        nui.init(hwnd, std::wstring(ud.begin(), ud.end()));
+        g_nui = &nui;
+    }
 
     lvnet::Client net;
     LocalGame game;
     ViewerHost vhost;
     vhost.net = &net;
     vhost.game = &game;
+    vhost.nui = &nui;
     std::string cacheDir;
     {
         const char* la = getenv("LOCALAPPDATA");
@@ -317,6 +431,15 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     lvscript::ClientResources scripts(vhost, cacheDir, [&](const std::string& m) {
         con.print(m, m.find("erro") != std::string::npos ? col::bad : col::text);
     });
+    con.print(nui.status(), nui.status().find("desligada") != std::string::npos ? col::orange : col::muted);
+    nui.log = [&](const std::string& m) { con.print(m, col::orange); };
+    nui.onCallback = [&](const std::string& res, const std::string& name, const std::string& body, NuiManager::Reply reply) {
+        scripts.nuiCallback(res, name, body, reply);
+    };
+    nui.onForceUnfocus = [&] {
+        scripts.setNuiFocus("", false, false);
+        vhost.notify("F8: o controle voltou para o jogo");
+    };
     std::mt19937 rng(GetTickCount());
     game.me.x = (float)(rng() % 60) - 30;
     game.me.y = (float)(rng() % 60) - 30;
@@ -379,6 +502,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         } else if (cmd == "status") {
             auto st = net.stats();
             con.print(net.statusText() + fmt(" · ping %d ms · %d online · %zu entidades no raio", st.rttMs, st.online, game.world.size() + game.others.size()));
+        } else if (cmd == "nui") {
+            con.print(nui.status() + fmt(" · %zu página(s) aberta(s)", nui.frames()) + (nui.focused() ? " · com foco" : ""));
         } else if (cmd == "resources") {
             auto names = scripts.running();
             std::string l;
@@ -389,7 +514,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
             con.print("disconnect           sai do servidor", col::text);
             con.print("name <nome>          muda seu nome (vale na próxima conexão)", col::text);
             con.print("say <texto>          manda mensagem no chat", col::text);
-            con.print("status · resources · clear · quit", col::text);
+            con.print("status · resources · nui · clear · quit", col::text);
             con.print("qualquer outro comando é dos scripts: primeiro os client_scripts (ex.: hud, ajuda), depois o servidor (ex.: car adder, dv, pos)", col::muted);
         } else if (net.status() == lvnet::Client::Status::Connected) {
             if (!scripts.runLocalCommand(line)) net.sendChat("/" + line); // comando do servidor; a resposta aparece aqui
@@ -772,6 +897,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         g_swap->Present(1, 0); // vsync
     }
     scripts.stopAll();
+    nui.destroyAll();
+    g_nui = nullptr;
     net.disconnect();
     for (auto& b : bots) b->net.disconnect();
     if (linksThread.joinable()) linksThread.join();

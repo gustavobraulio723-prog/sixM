@@ -5,6 +5,8 @@ com um `fxmanifest.lua`, scripts em **Lua 5.4** e, se quiser, mapas, arquivos e 
 baixarem. Quem já fez script de FiveM vai reconhecer quase tudo: `RegisterCommand`, `AddEventHandler`,
 `TriggerClientEvent`, `Citizen.CreateThread`, `Wait`, `CreateVehicle`…
 
+> **NUI (HTML/CSS/JS na tela):** suportada no cliente com o WebView2 — veja a [seção 6](#6-nui-páginas-htmlcssjs).
+>
 > **O que funciona hoje e o que depende do jogo.** Tudo que é do servidor funciona de verdade: scripts,
 > comandos, eventos, veículos/props/peds sincronizados por proximidade, mapas, download dos arquivos
 > para os jogadores (com conferência de SHA-256). O **cliente de teste** (`LeonidaClient.exe`) roda os
@@ -129,7 +131,7 @@ files { 'html/**', 'data/*.meta' }       -- arquivos extras enviados aos jogador
 dependency 'comandos'                    -- inicia esse antes
 
 this_is_a_map 'yes'
-map 'map.json'                           -- mapa (veja a seção 6)
+map 'map.json'                           -- mapa (veja a seção 7)
 ```
 
 - Globs: `*` = qualquer nome numa pasta, `**` = qualquer coisa, inclusive subpastas.
@@ -248,7 +250,48 @@ ou a NUI.
 
 ---
 
-## 6. Mapas (props, veículos e peds fixos)
+## 6. NUI (páginas HTML/CSS/JS)
+
+Igual ao FiveM: cada recurso pode ter uma página web desenhada por cima do jogo, com fundo
+transparente. Serve para menus, HUD, celular, inventário, loja, tela de login, etc.
+
+```lua
+-- fxmanifest.lua
+ui_page 'html/index.html'                       -- entra no download sozinha
+files { 'html/style.css', 'html/app.js', 'html/img/*.png' }   -- o resto (CSS, JS, imagens, fontes)
+client_script 'client.lua'
+```
+
+| Lua (client_script) | Página (JS) |
+|---|---|
+| `SendNUIMessage({ action = 'abrir', carros = lista })` | `window.addEventListener('message', (e) => e.data.action)` |
+| `RegisterNUICallback('spawn', function(data, cb) ... cb({ ok = true }) end)` | `` fetch(`https://${GetParentResourceName()}/spawn`, { method: 'POST', body: JSON.stringify({ modelo: 'adder' }) }) `` |
+| `SetNuiFocus(true, true)` | a página recebe mouse e teclado (e mostra o cursor) |
+| `SetNuiFocus(false, false)` | volta tudo para o jogo; a página continua visível (HUD) |
+| `IsNuiFocused()` · `GetParentResourceName()` | `GetParentResourceName()` também existe na página |
+
+- `$.post` do jQuery (XMLHttpRequest) também funciona, como nos scripts de FiveM.
+- Pode usar bibliotecas de CDN (`<script src="https://...">`), Vue, React, fontes do Google, etc.
+- O `data` do callback chega como tabela Lua (o JSON do `body`); o que você passa para `cb(...)` volta
+  como JSON para a página. O callback pode usar `Wait`.
+- **F8 sempre devolve o controle ao jogo**, mesmo se o script esquecer de tirar o foco.
+- **F12** com a página em foco abre o DevTools (console do navegador) para depurar o HTML/JS.
+- Os recursos iniciados depois ficam por cima dos anteriores.
+- Precisa do **Microsoft Edge WebView2 Runtime**, que já vem no Windows 10 e 11 (se faltar, o F8 avisa
+  "NUI desligada" e o resto do jogo funciona normalmente). O `WebView2Loader.dll` fica ao lado do
+  `LeonidaClient.exe`.
+- Digite `nui` no F8 para ver o estado.
+
+Exemplo pronto: `resources/[exemplos]/garagem-nui` (adicione `"garagem-nui"` em `"resources"` no `server.json`) — `/garagem` abre um menu com busca, categorias e
+teclado (Enter, setas, Esc); o servidor confere o modelo pedido antes de criar o carro. Tem também um
+HUD em HTML no canto, sempre visível.
+
+> No GTA VI, a página aparece por cima da janela do jogo. Desenhar dentro da imagem do próprio jogo
+> (tela cheia exclusiva) depende da integração com o jogo.
+
+---
+
+## 7. Mapas (props, veículos e peds fixos)
 
 No `fxmanifest.lua`: `map 'map.json'`. O arquivo aceita comentários `//`:
 
@@ -267,7 +310,7 @@ No `fxmanifest.lua`: `map 'map.json'`. O arquivo aceita comentários `//`:
 
 ---
 
-## 7. Carros e props "add-on" (stream)
+## 8. Carros e props "add-on" (stream)
 
 Igual ao FiveM: coloque os arquivos do modelo em `stream/` e os metadados em `files`:
 
@@ -286,7 +329,7 @@ do GTA VI ainda não são públicos).
 
 ---
 
-## 8. Limites e segurança
+## 9. Limites e segurança
 
 - Cada recurso roda num Lua isolado: sem `io`, `os.execute`, `require`, `dofile` nem bytecode.
 - Limite de memória por recurso: 256 MB no servidor, 128 MB no cliente.
@@ -299,11 +342,12 @@ do GTA VI ainda não são públicos).
   testes, até existir login com conta.
 - `/files/` só serve o que o `fxmanifest` publicou.
 
-## 9. Diferenças em relação ao FiveM
+## 10. Diferenças em relação ao FiveM
 
 - Não há `server.cfg`: a configuração é o `server.json`.
 - Não há ACE/principals: `restricted` e `IsPlayerAceAllowed` usam a lista `"admins"`.
 - Mapas em JSON (o FiveM usa `.lua`/`.ymap`).
-- Sem NUI (HTML na tela) por enquanto: use `DrawText2D` e `ShowNotification`.
+- NUI: uma página por recurso (o FiveM usa iframes numa página só); `SendNUIMessage`, `RegisterNUICallback`,
+  `SetNuiFocus`, `fetch`/`$.post` funcionam igual. `SetNuiFocusKeepInput` e `nui://` ainda não existem.
 - Natives do jogo (`GetHashKey`, `TaskWarpPedIntoVehicle`, armas, animações…) dependem da integração com o
   GTA VI e ainda não existem.

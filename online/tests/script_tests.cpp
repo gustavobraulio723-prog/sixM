@@ -286,6 +286,19 @@ RegisterCommand('local', function(_, args) print('comando local', args[1]) end)
   "vehicles": [ { "model": "cheetah", "x": 510, "y": 500, "z": 10, "heading": 90 } ],
   "peds": [ { "model": "a_f_y_beach_01", "x": 500, "y": 510, "z": 10 } ]
 })");
+    writeFile(dir / "nui" / "fxmanifest.lua", "fx_version 'cerulean'\nui_page 'html/index.html'\nfiles { 'html/app.js' }\nclient_script 'cl.lua'\n");
+    writeFile(dir / "nui" / "html" / "index.html", "<html><script src=app.js></script></html>");
+    writeFile(dir / "nui" / "html" / "app.js", "console.log(1)");
+    writeFile(dir / "nui" / "cl.lua", R"(
+SendNUIMessage({ action = 'iniciou', lista = { 1, 2 } })
+RegisterNUICallback('comprar', function(data, cb)
+    print('comprar', data.item, data.qtd)
+    Wait(10)
+    cb({ ok = true, total = data.qtd * 5 })
+end)
+RegisterCommand('abrirmenu', function() SetNuiFocus(true, true) end)
+RegisterCommand('fecharmenu', function() SetNuiFocus(false, false) end)
+)");
     writeFile(dir / "quebrado" / "fxmanifest.lua", "fx_version 'cerulean'\nserver_script '../fora.lua'\n");
 }
 
@@ -294,7 +307,7 @@ static void serverTests() {
     makeResources(dir);
     lvserver::Config cfg;
     cfg.resourcesDir = dir.string();
-    cfg.resources = {"base", "mapa"};
+    cfg.resources = {"base", "mapa", "nui"};
     cfg.admins = {"Chefe"};
     cfg.tickRate = 60;
 
@@ -313,7 +326,10 @@ static void serverTests() {
     test("resources.json e /files: só o que foi publicado, com SHA-256 certo", [&] {
         Harness h(cfg);
         json idx = json::parse(httpGet(h.port, "/resources.json"));
-        CHECK(idx["resources"].size() == 2);
+        CHECK(idx["resources"].size() == 3);
+        json nr = idx["resources"][2];
+        CHECK(nr["name"] == "nui" && nr["uiPage"] == "html/index.html");
+        CHECK(nr["files"].size() == 3); // cl.lua, a ui_page (entra sozinha) e files
         json base = idx["resources"][0];
         CHECK(base["name"] == "base");
         CHECK(base["sharedScripts"] == json::array({"shared.lua"}));
@@ -410,6 +426,18 @@ static void serverTests() {
             void chatMessage(const std::string& a, const std::string& t, uint32_t) override { chat.push_back(a + ": " + t); }
             void notify(const std::string&) override {}
             void drawText(float, float, const std::string&, float, uint32_t) override {}
+            std::vector<std::string> nuiLog;
+            void nuiCreate(const std::string& r, const std::string& folder, const std::string& page) override {
+                nuiLog.push_back("create " + r + " " + page + " " + (fs::exists(fs::path(folder) / page) ? "existe" : "FALTA"));
+            }
+            void nuiDestroy(const std::string& r) override { nuiLog.push_back("destroy " + r); }
+            void nuiSend(const std::string& r, const std::string& j) override { nuiLog.push_back("send " + r + " " + j); }
+            void nuiFocus(const std::string& r, bool f, bool c) override { nuiLog.push_back("focus " + r + " " + std::to_string(f) + std::to_string(c)); }
+            bool nuiHas(const std::string& s) {
+                for (auto& l : nuiLog)
+                    if (l == s) return true;
+                return false;
+            }
         } host;
         Client c;
         TestGame g;
@@ -421,9 +449,24 @@ static void serverTests() {
         CHECK(c.connect("127.0.0.1", h.port, "Baixador", &err));
         CHECK(pumpUntil(c, g, [&] { return c.status() == Client::Status::Connected; }));
         cr.sync(c.serverAddress());
-        CHECK(pumpUntil(c, g, [&] { cr.poll(nowMs()); return cr.running().size() == 2; }, 8000));
+        CHECK(pumpUntil(c, g, [&] { cr.poll(nowMs()); return cr.running().size() == 3; }, 8000));
         auto pr = cr.progress();
-        CHECK(pr.error.empty() && pr.filesDone == 5 && pr.bytesDone == pr.bytesTotal);
+        CHECK(pr.error.empty() && pr.filesDone == 8 && pr.bytesDone == pr.bytesTotal);
+        // NUI: a página foi criada antes dos scripts, e o SendNUIMessage do início chegou
+        CHECK(host.nuiHas("create nui html/index.html existe"));
+        CHECK(host.nuiHas("send nui {\"action\":\"iniciou\",\"lista\":[1,2]}"));
+        // fetch da página -> RegisterNUICallback -> cb (depois de um Wait)
+        std::string replyJson;
+        bool replyOk = false, replied = false;
+        cr.nuiCallback("nui", "comprar", R"({"item":"pizza","qtd":3})", [&](bool ok, const std::string& j) { replied = true, replyOk = ok, replyJson = j; });
+        CHECK(logs.has("comprar\tpizza\t3") && !replied);
+        CHECK(pumpUntil(c, g, [&] { cr.poll(nowMs()); return replied; }));
+        CHECK(replyOk && json::parse(replyJson) == json({{"ok", true}, {"total", 15}}));
+        bool notOk = true;
+        cr.nuiCallback("nui", "naoexiste", "{}", [&](bool ok, const std::string&) { notOk = ok; });
+        CHECK(!notOk);
+        CHECK(cr.runLocalCommand("/abrirmenu") && host.nuiHas("focus nui 11") && cr.nuiFocused());
+        CHECK(cr.runLocalCommand("/fecharmenu") && host.nuiHas("focus nui 00") && !cr.nuiFocused());
         CHECK(logs.has("cliente\t42"));
         std::string key = c.serverAddress().str();
         std::replace(key.begin(), key.end(), ':', '_');
@@ -443,7 +486,7 @@ static void serverTests() {
         // segunda vez: tudo vem do cache (arquivo adulterado é baixado de novo)
         writeFile(cache / key / "base" / "html" / "index.html", "adulterado");
         cr.sync(c.serverAddress());
-        CHECK(pumpUntil(c, g, [&] { cr.poll(nowMs()); return !cr.progress().busy && cr.running().size() == 2; }, 8000));
+        CHECK(pumpUntil(c, g, [&] { cr.poll(nowMs()); return !cr.progress().busy && cr.running().size() == 3 && host.nuiHas("destroy nui"); }, 8000));
         CHECK(slurp(cache / key / "base" / "html" / "index.html") == "<h1>oi</h1>");
         c.disconnect();
     });

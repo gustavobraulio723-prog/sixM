@@ -34,7 +34,7 @@ struct SpawnPoint {
 };
 
 struct Resource {
-    std::string name, dir;
+    std::string name, dir, uiPage; // ui_page: página da NUI (HTML/CSS/JS)
     lvscript::json manifest; // diretiva -> lista de valores
     std::vector<std::string> serverScripts, clientScripts, sharedScripts, maps, dependencies;
     std::vector<ResourceFile> files; // o que os clientes baixam

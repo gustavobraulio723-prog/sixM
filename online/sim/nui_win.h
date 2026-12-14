@@ -1,0 +1,53 @@
+#pragma once
+// NUI do Leonida VI Online: a ui_page (HTML/CSS/JS) de cada recurso, desenhada por cima da janela com
+// fundo transparente, como no FiveM. Usa o WebView2 (Chromium do Edge, já vem no Windows 10/11) em modo
+// "visual hosting" (DirectComposition): a página não rouba o mouse nem o teclado até o script chamar
+// SetNuiFocus(true, true).
+//
+// Na página:  window.addEventListener('message', e => e.data)             ← SendNUIMessage(...)
+//             fetch(`https://${GetParentResourceName()}/nome`, { method: 'POST', body: JSON.stringify(dados) })
+//                                                                          → RegisterNUICallback('nome', function(data, cb) ... end)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+
+#include <functional>
+#include <map>
+#include <memory>
+#include <string>
+
+class NuiManager {
+public:
+    using Reply = std::function<void(bool ok, const std::string& json)>;
+    std::function<void(const std::string& resource, const std::string& name, const std::string& body, Reply reply)> onCallback;
+    std::function<void(const std::string&)> log;
+    std::function<void()> onForceUnfocus; // F8 com a página em foco: devolve o controle ao jogo
+
+    NuiManager();
+    ~NuiManager();
+
+    // Carrega o WebView2Loader.dll e cria o ambiente (assíncrono). false = sem NUI neste PC (motivo em status()).
+    bool init(HWND hwnd, const std::wstring& userDataDir);
+    const std::string& status() const { return status_; }
+    bool ready() const;
+
+    void create(const std::string& resource, const std::string& folder, const std::string& page);
+    void destroy(const std::string& resource);
+    void destroyAll();
+    void send(const std::string& resource, const std::string& json);
+    void focus(const std::string& resource, bool focus, bool cursor);
+    bool focused() const { return focused_; }
+    size_t frames() const;
+    bool loaded(const std::string& resource) const;
+
+    // Chamar no WndProc antes de tudo; true = a mensagem foi da NUI.
+    bool handle(HWND hwnd, UINT msg, WPARAM w, LPARAM l, LRESULT& result);
+    void resize();
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> d_;
+    std::string status_;
+    bool focused_ = false, cursor_ = false;
+    std::string focusRes_;
+};

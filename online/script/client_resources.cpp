@@ -146,8 +146,67 @@ void ClientResources::syncThread(lvnet::Address server) {
 void ClientResources::stopAll() {
     for (auto it = res_.rbegin(); it != res_.rend(); ++it)
         if (it->rt) it->rt->dispatch("onClientResourceStop", json::array({it->name}), 0);
+    if (nuiFocus_) setNuiFocus("", false, false);
+    for (auto& r : res_)
+        if (!r.uiPage.empty()) host_.nuiDestroy(r.name);
+    for (auto& [id, r] : replies_) r(false, "null"); // a página não fica esperando para sempre
+    replies_.clear();
     commands_.clear();
     res_.clear();
+}
+
+ClientResource* ClientResources::find(const std::string& name) {
+    for (auto& r : res_)
+        if (r.name == name) return &r;
+    return nullptr;
+}
+
+void ClientResources::setNuiFocus(const std::string& resource, bool focus, bool cursor) {
+    nuiFocus_ = focus;
+    host_.nuiFocus(resource, focus, cursor);
+}
+
+void ClientResources::finishNuiReply(int id, bool ok, const std::string& json) {
+    auto it = replies_.find(id);
+    if (it == replies_.end()) return; // cb chamado duas vezes
+    auto fn = std::move(it->second);
+    replies_.erase(it);
+    fn(ok, json);
+}
+
+static int l_nuiCb(lua_State* L); // o "cb" que o RegisterNUICallback recebe
+
+void ClientResources::nuiCallback(const std::string& resource, const std::string& name, const std::string& bodyJson, NuiReply reply) {
+    ClientResource* r = find(resource);
+    auto it = r ? r->nuiCallbacks.find(name) : decltype(r->nuiCallbacks.end()){};
+    if (!r || !r->rt || it == r->nuiCallbacks.end()) {
+        reply(false, "{\"error\":\"RegisterNUICallback('" + name + "') não existe em " + resource + "\"}");
+        return;
+    }
+    json body = json::parse(bodyJson.empty() ? "null" : bodyJson, nullptr, false);
+    if (body.is_discarded()) body = bodyJson; // texto puro
+    int id = addNuiReply(std::move(reply));
+    lua_State* L = r->rt->L();
+    // wrapper = function() __lv_nuicall(fn, cb, dados) end, rodado numa corrotina (o callback pode usar Wait)
+    luaL_loadstring(L, "local fn, cb, d = ... return function() __lv_nuicall(fn, cb, d) end");
+    lua_rawgeti(L, LUA_REGISTRYINDEX, it->second);
+    lua_pushinteger(L, id);
+    lua_pushcclosure(L, l_nuiCb, 1);
+    std::string d = body.dump();
+    lua_pushlstring(L, d.data(), d.size());
+    lua_call(L, 3, 1);
+    int wrapRef = luaL_ref(L, LUA_REGISTRYINDEX);
+    r->rt->nowMs = now_;
+    r->rt->callRef(wrapRef, json::array(), -1, "NUI callback '" + name + "'");
+    luaL_unref(L, LUA_REGISTRYINDEX, wrapRef);
+}
+
+static int l_nuiCb(lua_State* L) {
+    int id = (int)lua_tointeger(L, lua_upvalueindex(1));
+    json data = Runtime::from(L)->toJson(L, 1);
+    auto* cr = (ClientResources*)Runtime::from(L)->host;
+    cr->finishNuiReply(id, true, data.dump());
+    return 0;
 }
 
 void ClientResources::startScripts() {
@@ -165,6 +224,8 @@ void ClientResources::startScripts() {
         cr.description = r.value("description", "");
         for (auto& s : r.value("sharedScripts", json::array())) cr.shared.push_back(s.get<std::string>());
         for (auto& s : r.value("clientScripts", json::array())) cr.client.push_back(s.get<std::string>());
+        cr.uiPage = r.value("uiPage", "");
+        if (!cr.uiPage.empty() && !safeRel(cr.uiPage)) cr.uiPage.clear();
         res_.push_back(std::move(cr));
     }
     for (auto& cr : res_) {
@@ -174,6 +235,8 @@ void ClientResources::startScripts() {
         cr.rt->onTriggerLocal = [this](const std::string& n, const json& a) { triggerLocal(n, a); };
         registerNatives(*cr.rt);
         cr.rt->finishSetup();
+        luaL_dostring(cr.rt->L(), "function __lv_nuicall(fn, cb, d) fn(json.decode(d), cb) end");
+        if (!cr.uiPage.empty()) host_.nuiCreate(cr.name, (P(cacheDir_) / P(cr.name)).string(), cr.uiPage); // antes dos scripts: SendNUIMessage já funciona
         std::vector<std::string> files = cr.shared;
         for (auto& c : cr.client)
             if (std::find(files.begin(), files.end(), c) == files.end()) files.push_back(c);
@@ -359,6 +422,36 @@ void ClientResources::registerNatives(Runtime& rt) {
     rt.reg("ShowNotification", [](lua_State* L) -> int {
         CR(L).host().notify(luaL_checkstring(L, 1));
         return 0;
+    });
+    rt.reg("SendNUIMessage", [](lua_State* L) -> int { // SendNUIMessage({ action = 'abrir', ... }) -> window 'message' na página
+        Runtime* rt = Runtime::from(L);
+        std::string j = rt->toJson(L, 1).dump();
+        if (j.size() > 1u << 20) return luaL_error(L, "SendNUIMessage: mensagem grande demais (máx. 1 MB)");
+        CR(L).host().nuiSend(rt->resource(), j);
+        return 0;
+    });
+    rt.reg("RegisterNUICallback", [](lua_State* L) -> int { // RegisterNUICallback('nome', function(data, cb) cb({ ok = true }) end)
+        std::string name = luaL_checkstring(L, 1);
+        luaL_checktype(L, 2, LUA_TFUNCTION);
+        ClientResource* r = CR(L).find(Runtime::from(L)->resource());
+        if (!r) return 0;
+        lua_pushvalue(L, 2);
+        int ref = luaL_ref(L, LUA_REGISTRYINDEX);
+        if (auto it = r->nuiCallbacks.find(name); it != r->nuiCallbacks.end()) luaL_unref(L, LUA_REGISTRYINDEX, it->second);
+        r->nuiCallbacks[name] = ref;
+        return 0;
+    });
+    rt.reg("SetNuiFocus", [](lua_State* L) -> int { // SetNuiFocus(teclado/mouse vão para a página, mostra o cursor)
+        CR(L).setNuiFocus(Runtime::from(L)->resource(), lua_toboolean(L, 1), lua_gettop(L) >= 2 ? lua_toboolean(L, 2) : lua_toboolean(L, 1));
+        return 0;
+    });
+    rt.reg("IsNuiFocused", [](lua_State* L) -> int {
+        lua_pushboolean(L, CR(L).nuiFocused());
+        return 1;
+    });
+    rt.reg("GetParentResourceName", [](lua_State* L) -> int {
+        lua_pushstring(L, Runtime::from(L)->resource().c_str());
+        return 1;
     });
     rt.reg("DrawText2D", [](lua_State* L) -> int { // DrawText2D(x 0..1, y 0..1, texto, escala, r, g, b, a) — chame a cada frame
         float x = (float)luaL_checknumber(L, 1), y = (float)luaL_checknumber(L, 2);
