@@ -29,7 +29,14 @@ enum class Msg : uint8_t {
     Chat = 6,     // ambos (confiável) rid u16, de u16, texto str16
     RelAck = 7,   // ambos rid u16
     Bye = 8,      // ambos motivo str8
+    Event = 9,    // ambos (confiável) rid u16, nome str8, argumentos JSON str16 — TriggerServerEvent / TriggerClientEvent
 };
+
+// Tipo da entidade, guardado nos 4 bits altos de "flags" (os 12 de baixo ficam para o jogo/adaptador).
+enum class EntityKind : uint8_t { Player = 0, Vehicle = 1, Object = 2, Ped = 3 };
+inline EntityKind kindOf(uint16_t flags) { return (EntityKind)(flags >> 12); }
+inline uint16_t withKind(uint16_t flags, EntityKind k) { return (uint16_t)((flags & 0x0FFF) | ((uint16_t)k << 12)); }
+// Em entidades que não são jogadores, vx/vy carregam a rotação (pitch/roll em graus) e heading é o yaw.
 
 // Estado de um jogador como o jogo o vê (unidades do mundo = metros, graus).
 struct PlayerState {

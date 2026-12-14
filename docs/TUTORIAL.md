@@ -123,6 +123,8 @@ Digite na janela do servidor:
 | `say Bem-vindos!` | Mensagem para todos no chat |
 | `kick 3 motivo` | Expulsa o jogador de id 3 |
 | `quit` | Desliga o servidor avisando os jogadores |
+| `resources` · `ensure/start/stop/restart <recurso>` · `refresh` · `entities` | Recursos e scripts ([SCRIPTS.md](SCRIPTS.md)) |
+| `anunciar texto` (e outros) | Comandos criados pelos scripts com `RegisterCommand` |
 
 ### 1.6 Testar com jogadores falsos
 
@@ -224,6 +226,7 @@ Não existe conta nem senha: você entra com um **nome de jogador**. Se o nome j
 5. **Escolha o servidor.** Em **Servidores**, clique num servidor e veja quem está jogando agora no painel da direita. Clique em **Conectar** (ou dê duplo clique no servidor).
 6. **Ou conecte direto.** Digite `IP:porta` no campo **conexão direta** (ex.: `203.0.113.10:30120`) e clique em **Conectar**.
 7. **No cliente:** WASD ou setas para andar, Shift para correr, roda do mouse para zoom, **T** ou **Enter** para o chat.
+8. **Console F8 (igual ao FiveM).** Aperte **F8** no launcher ou no cliente e digite `connect 203.0.113.10:30120`. No cliente, o F8 também roda os comandos dos scripts sem a barra (`car adder`, `pos`, `dv`…) e mostra os `print` dos client_scripts. Para jogar com um amigo pelo **Radmin VPN**, use o IP `26.x.x.x` que aparece no Radmin de quem hospeda (passo a passo em [SCRIPTS.md](SCRIPTS.md#jogar-com-um-amigo-pelo-radmin-vpn)).
 
 ---
 

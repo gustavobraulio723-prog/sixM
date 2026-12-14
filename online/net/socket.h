@@ -47,6 +47,6 @@ std::string tcpReadRequestLine(intptr_t c, int timeoutMs);
 void tcpSendAll(intptr_t c, const std::string& data);
 void tcpClose(intptr_t c);
 // GET simples em http://host:porta/caminho (status público do servidor). Corpo da resposta ou vazio.
-std::string httpGetPlain(const Address& addr, const std::string& path, int timeoutMs);
+std::string httpGetPlain(const Address& addr, const std::string& path, int timeoutMs, size_t maxBytes = 256u << 10);
 
 } // namespace lvnet

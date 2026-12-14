@@ -207,7 +207,7 @@ void tcpSendAll(intptr_t c, const std::string& data) {
 
 void tcpClose(intptr_t c) { closeSock(c); }
 
-std::string httpGetPlain(const Address& addr, const std::string& path, int timeoutMs) {
+std::string httpGetPlain(const Address& addr, const std::string& path, int timeoutMs, size_t maxBytes) {
     netInit();
     sock_t s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if ((intptr_t)s < 0) return {};
@@ -225,7 +225,7 @@ std::string httpGetPlain(const Address& addr, const std::string& path, int timeo
         ::send(s, req.data(), (int)req.size(), 0);
         char buf[4096];
         int n;
-        while ((n = (int)::recv(s, buf, sizeof buf, 0)) > 0 && out.size() < (256u << 10)) out.append(buf, n);
+        while ((n = (int)::recv(s, buf, sizeof buf, 0)) > 0 && out.size() < maxBytes + 1024) out.append(buf, n);
     }
     closeSock((intptr_t)s);
     size_t b = out.find("\r\n\r\n");

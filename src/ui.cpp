@@ -2,6 +2,7 @@
 #include "ui.h"
 
 #include "art.h"
+#include "f8console.h"
 #include "core/launcher.h"
 #include "core/net.h"
 #include "../online/net/discord.h"
@@ -1701,6 +1702,52 @@ void toastDraw(ImDrawList* dl, ImVec2 W) {
     text(dl, F.semiSmall, ImVec2(a.x + s(36), a.y + (h - ts.y) * 0.5f), alpha(col::text, t), A->toast.c_str());
 }
 
+// ================================================================== console F8 (igual ao FiveM)
+
+art::F8Console g_con;
+
+void consoleCommand(const std::string& line) {
+    std::string cmd = line.substr(0, line.find(' '));
+    std::string arg = line.find(' ') == std::string::npos ? "" : line.substr(line.find(' ') + 1);
+    for (auto& ch : cmd) ch = (char)tolower((unsigned char)ch);
+    if (cmd == "connect") {
+        if (arg.empty()) return g_con.print("uso: connect ip[:porta]   (ex.: connect 26.12.34.56:30120)", col::bad);
+        snprintf(A->direct, sizeof A->direct, "%s", arg.c_str());
+        A->error.clear();
+        connectDirect();
+        if (!A->error.empty()) g_con.print("erro: " + A->error, col::bad);
+        else g_con.print("abrindo o jogo e conectando em " + arg + "…", col::cyan);
+    } else if (cmd == "name" || cmd == "nome") {
+        std::string n = lv::sanitizePlayer(arg);
+        if (n.empty()) return g_con.print("uso: name <seu nome> (3 a 20 letras, números, espaço, - ou _)", col::bad);
+        A->set.player = n;
+        snprintf(A->player, sizeof A->player, "%s", n.c_str());
+        A->set.save();
+        g_con.print("nome de jogador: " + n, col::cyan);
+    } else if (cmd == "servers" || cmd == "list") {
+        if (A->rows.empty()) g_con.print("nenhum servidor na lista", col::muted);
+        for (auto& r : A->rows)
+            g_con.print(r.info.key() + "  " + r.info.display() +
+                            (r.online == 1 ? "  · " + std::to_string(r.info.players) + "/" + std::to_string(r.info.maxPlayers) + " · " + std::to_string(r.ms) + " ms"
+                                           : r.online == 0 ? "  · offline" : ""),
+                        r.online == 0 ? col::muted : col::text);
+    } else if (cmd == "refresh") {
+        startJob([] { doRefresh(true); });
+        g_con.print("verificando o jogo e atualizando a lista…", col::muted);
+    } else if (cmd == "status") {
+        g_con.print(A->status + (A->gameLine.empty() ? "" : " · " + A->gameLine));
+    } else if (cmd == "quit" || cmd == "exit") {
+        plat::close();
+    } else if (cmd == "help" || cmd == "ajuda") {
+        g_con.print("connect <ip:porta>   abre o jogo já conectado nesse servidor (porta padrão 30120)");
+        g_con.print("name <nome>          muda seu nome de jogador");
+        g_con.print("servers · refresh · status · clear · quit");
+        g_con.print("Comandos dos scripts (car, dv, pos…) são digitados no F8 do jogo, depois de entrar no servidor.", col::muted);
+    } else {
+        g_con.print("comando desconhecido: " + cmd + " (digite help)", col::bad);
+    }
+}
+
 void setupStyle() {
     ImGuiStyle& st = ImGui::GetStyle();
     st = ImGuiStyle();
@@ -1793,6 +1840,11 @@ void frame() {
     toastDraw(ImGui::GetForegroundDrawList(), W);
     firstRunModal();
     ImGui::End();
+    if (!g_con.onCommand) {
+        g_con.onCommand = consoleCommand;
+        g_con.print("Leonida VI Online — console (F8). Digite help.", col::pink);
+    }
+    if (g_con.draw(W)) g_anim = true;
 }
 
 void afterFrame() {

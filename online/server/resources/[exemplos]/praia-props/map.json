@@ -1,0 +1,309 @@
+{
+  "_comentario": "Coordenadas em metros; heading em graus (0 = norte). Use /pos no jogo para descobrir posições.",
+  "spawnpoints": [
+    {
+      "x": -10,
+      "y": 30,
+      "z": 7.5,
+      "heading": 0
+    },
+    {
+      "x": 10,
+      "y": 30,
+      "z": 7.5,
+      "heading": 0
+    },
+    {
+      "x": 0,
+      "y": 20,
+      "z": 7.5,
+      "heading": 0
+    }
+  ],
+  "objects": [
+    {
+      "model": "prop_beach_parasol_01",
+      "x": -60,
+      "y": 70,
+      "z": 6.5,
+      "heading": 0
+    },
+    {
+      "model": "prop_beach_lounge_chair",
+      "x": -57,
+      "y": 66,
+      "z": 6.2,
+      "heading": 180
+    },
+    {
+      "model": "prop_beach_parasol_01",
+      "x": -46,
+      "y": 70,
+      "z": 6.5,
+      "heading": 0
+    },
+    {
+      "model": "prop_beach_lounge_chair",
+      "x": -43,
+      "y": 66,
+      "z": 6.2,
+      "heading": 180
+    },
+    {
+      "model": "prop_beach_parasol_01",
+      "x": -32,
+      "y": 70,
+      "z": 6.5,
+      "heading": 0
+    },
+    {
+      "model": "prop_beach_lounge_chair",
+      "x": -29,
+      "y": 66,
+      "z": 6.2,
+      "heading": 180
+    },
+    {
+      "model": "prop_beach_parasol_01",
+      "x": -18,
+      "y": 70,
+      "z": 6.5,
+      "heading": 0
+    },
+    {
+      "model": "prop_beach_lounge_chair",
+      "x": -15,
+      "y": 66,
+      "z": 6.2,
+      "heading": 180
+    },
+    {
+      "model": "prop_beach_parasol_01",
+      "x": -4,
+      "y": 70,
+      "z": 6.5,
+      "heading": 0
+    },
+    {
+      "model": "prop_beach_lounge_chair",
+      "x": -1,
+      "y": 66,
+      "z": 6.2,
+      "heading": 180
+    },
+    {
+      "model": "prop_beach_parasol_01",
+      "x": 10,
+      "y": 70,
+      "z": 6.5,
+      "heading": 0
+    },
+    {
+      "model": "prop_beach_lounge_chair",
+      "x": 13,
+      "y": 66,
+      "z": 6.2,
+      "heading": 180
+    },
+    {
+      "model": "prop_beach_parasol_01",
+      "x": 24,
+      "y": 70,
+      "z": 6.5,
+      "heading": 0
+    },
+    {
+      "model": "prop_beach_lounge_chair",
+      "x": 27,
+      "y": 66,
+      "z": 6.2,
+      "heading": 180
+    },
+    {
+      "model": "prop_beach_parasol_01",
+      "x": 38,
+      "y": 70,
+      "z": 6.5,
+      "heading": 0
+    },
+    {
+      "model": "prop_beach_lounge_chair",
+      "x": 41,
+      "y": 66,
+      "z": 6.2,
+      "heading": 180
+    },
+    {
+      "model": "prop_kiosk_bar_01",
+      "x": 0,
+      "y": 92,
+      "z": 6.8,
+      "heading": 180
+    },
+    {
+      "model": "prop_beach_volball01",
+      "x": 35,
+      "y": 104,
+      "z": 6.2,
+      "heading": 0
+    },
+    {
+      "model": "prop_lifeguard_tower",
+      "x": -80,
+      "y": 110,
+      "z": 6.0,
+      "heading": 90
+    },
+    {
+      "model": "prop_palm_med_01",
+      "x": -30,
+      "y": 40,
+      "z": 7.0,
+      "heading": 0
+    },
+    {
+      "model": "prop_palm_med_01",
+      "x": 30,
+      "y": 40,
+      "z": 7.0,
+      "heading": 0
+    },
+    {
+      "model": "prop_beach_fire",
+      "x": 60,
+      "y": 82,
+      "z": 6.0,
+      "heading": 0
+    },
+    {
+      "model": "prop_barrier_work05",
+      "x": 132.0,
+      "y": 20.0,
+      "z": 7.0,
+      "heading": 0.0
+    },
+    {
+      "model": "prop_barrier_work05",
+      "x": 127.8,
+      "y": 32.93,
+      "z": 7.0,
+      "heading": 36.0
+    },
+    {
+      "model": "prop_barrier_work05",
+      "x": 116.8,
+      "y": 40.92,
+      "z": 7.0,
+      "heading": 72.0
+    },
+    {
+      "model": "prop_barrier_work05",
+      "x": 103.2,
+      "y": 40.92,
+      "z": 7.0,
+      "heading": 108.0
+    },
+    {
+      "model": "prop_barrier_work05",
+      "x": 92.2,
+      "y": 32.93,
+      "z": 7.0,
+      "heading": 144.0
+    },
+    {
+      "model": "prop_barrier_work05",
+      "x": 88.0,
+      "y": 20.0,
+      "z": 7.0,
+      "heading": 180.0
+    },
+    {
+      "model": "prop_barrier_work05",
+      "x": 92.2,
+      "y": 7.07,
+      "z": 7.0,
+      "heading": 216.0
+    },
+    {
+      "model": "prop_barrier_work05",
+      "x": 103.2,
+      "y": -0.92,
+      "z": 7.0,
+      "heading": 252.0
+    },
+    {
+      "model": "prop_barrier_work05",
+      "x": 116.8,
+      "y": -0.92,
+      "z": 7.0,
+      "heading": 288.0
+    },
+    {
+      "model": "prop_barrier_work05",
+      "x": 127.8,
+      "y": 7.07,
+      "z": 7.0,
+      "heading": 324.0
+    }
+  ],
+  "vehicles": [
+    {
+      "model": "infernus",
+      "x": -40,
+      "y": 20,
+      "z": 7.2,
+      "heading": 90
+    },
+    {
+      "model": "cheetah",
+      "x": -40,
+      "y": 26,
+      "z": 7.2,
+      "heading": 90
+    },
+    {
+      "model": "faggio",
+      "x": -40,
+      "y": 32,
+      "z": 7.0,
+      "heading": 90
+    },
+    {
+      "model": "bodhi",
+      "x": -40,
+      "y": 38,
+      "z": 7.4,
+      "heading": 90
+    },
+    {
+      "model": "seashark",
+      "x": 20,
+      "y": 140,
+      "z": 0.5,
+      "heading": 0
+    }
+  ],
+  "peds": [
+    {
+      "model": "a_f_y_beach_01",
+      "x": 2,
+      "y": 88,
+      "z": 6.8,
+      "heading": 180
+    },
+    {
+      "model": "s_m_y_baywatch_01",
+      "x": -80,
+      "y": 106,
+      "z": 6.0,
+      "heading": 90
+    },
+    {
+      "model": "a_m_y_beach_02",
+      "x": 36,
+      "y": 100,
+      "z": 6.2,
+      "heading": 200
+    }
+  ]
+}

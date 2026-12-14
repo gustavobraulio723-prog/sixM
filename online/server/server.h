@@ -10,12 +10,24 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
 
 namespace lvserver {
+
+class ResourceManager;
+
+// Veículo, prop ou ped criado por script (CreateVehicle/CreateObject/CreatePed) ou por um mapa.
+struct WorldEntity {
+    lvnet::EntityKind kind = lvnet::EntityKind::Object;
+    std::string model;
+    std::string owner; // recurso que criou (some quando ele para)
+    float x = 0, y = 0, z = 0, pitch = 0, roll = 0, yaw = 0;
+};
+constexpr uint16_t kFirstWorldEntity = 1024;
 
 struct Config {
     std::string name = "Meu servidor Leonida VI";
@@ -29,9 +41,14 @@ struct Config {
     int maxPlayers = 64;
     int tickRate = 30;          // snapshots por segundo
     float cullRadius = 424.f;   // metros: só sincroniza quem está dentro desse raio
-    int maxEntitiesPerPlayer = 128;
+    int maxEntitiesPerPlayer = 512; // jogadores primeiro, depois veículos/props/peds
     float maxSpeed = 150.f;     // m/s; acima disso o movimento é recusado (anti-teleporte)
     int timeoutSeconds = 15;
+    // recursos (estilo FiveM): pasta com os recursos, quais iniciar, quem pode usar comandos restritos
+    std::string resourcesDir = "resources";
+    std::vector<std::string> resources;          // "ensure" na ordem, ao iniciar
+    std::vector<std::string> admins;             // nomes de jogador que podem usar comandos restritos
+    std::map<std::string, std::string> convars;  // GetConvar("nome", "padrão")
 
     static std::string defaultJson();
     // Lê o arquivo; se não existir, cria com os padrões. error recebe a mensagem se o JSON for inválido.
@@ -41,6 +58,7 @@ struct Config {
 class Server {
 public:
     using LogFn = std::function<void(const std::string&)>;
+    friend class ResourceManager;
     explicit Server(LogFn log = {});
     ~Server();
 
@@ -57,6 +75,16 @@ public:
     std::string playersJson();
     size_t playerCount();
     uint16_t port() const { return udp_.localPort(); }
+
+    // recursos e scripts
+    ResourceManager& resources() { return *res_; }
+    std::string console(const std::string& line); // comandos do console (ensure, stop, restart, refresh, resources, comandos dos scripts…)
+    uint16_t createEntity(const WorldEntity& e);  // 0 se o limite estourou
+    bool deleteEntity(uint16_t id);
+    void sendEventTo(uint16_t player, const std::string& name, const std::string& argsJson); // 0xFFFF = todos
+    void sendChatTo(uint16_t player, const std::string& text);
+    void teleportPlayer(uint16_t id, float x, float y, float z, float heading);
+    std::string resourcesJson();
 
     // para testes: executa um passo (recebe pacotes e, se for a hora, um tick)
     void step(int waitMs);
@@ -89,6 +117,9 @@ private:
         uint16_t nextRid = 1;
         std::deque<uint16_t> relSeen;
         uint64_t bytesOut = 0, bytesIn = 0;
+        int64_t teleportGraceUntil = 0;
+        int eventsThisSecond = 0;
+        int64_t eventWindow = 0;
     };
 
     void receive();
@@ -103,6 +134,7 @@ private:
     void removeClient(uint16_t id, const std::string& reason, bool notify);
     std::string uniqueName(const std::string& wanted);
     void httpLoop();
+    void serveHttp(intptr_t c);
     void log(const std::string& s);
 
     Config cfg_;
@@ -116,6 +148,10 @@ private:
     uint32_t tick_ = 0;
     int64_t nextTick_ = 0, startedAt_ = 0;
     uint64_t rng_ = 0;
+    std::map<uint16_t, WorldEntity> world_;
+    uint16_t nextEntity_ = kFirstWorldEntity;
+    std::unique_ptr<ResourceManager> res_;
+    std::atomic<int> httpThreads_{0};
 };
 
 std::string sanitizeName(const std::string& in); // vazio se inválido (3 a 20 caracteres)

@@ -1,6 +1,9 @@
 #include "server.h"
+#include "resources.h"
 
 #include <nlohmann/json.hpp>
+#include <filesystem>
+#include <thread>
 
 #include <algorithm>
 #include <chrono>
@@ -9,10 +12,12 @@
 #include <ctime>
 #include <fstream>
 #include <random>
+#include <set>
 #include <sstream>
 
 using namespace lvnet;
 using ojson = nlohmann::ordered_json;
+using json = nlohmann::json;
 
 namespace lvserver {
 
@@ -36,21 +41,30 @@ std::string Config::defaultJson() {
                {"cullRadius", c.cullRadius},
                {"maxEntitiesPerPlayer", c.maxEntitiesPerPlayer},
                {"maxSpeed", c.maxSpeed},
-               {"timeoutSeconds", c.timeoutSeconds}};
+               {"timeoutSeconds", c.timeoutSeconds},
+               {"resourcesDir", c.resourcesDir},
+               {"resources", {"comandos", "praia-props", "meu-hud", "carro-custom"}},
+               {"admins", ojson::array()},
+               {"convars", {{"sv_hostname_curto", "Leonida"}}}};
     return j.dump(2) + "\n";
 }
 
 Config Config::load(const std::string& path, std::string* error) {
     Config c;
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
-        std::ofstream out(path, std::ios::binary);
-        out << defaultJson();
-        return c;
+    std::string text;
+    {
+        std::ifstream in(path, std::ios::binary);
+        if (in) {
+            std::stringstream ss;
+            ss << in.rdbuf();
+            text = ss.str();
+        } else { // primeira execução: cria o arquivo com os padrões (e já inicia os recursos de exemplo)
+            text = defaultJson();
+            std::ofstream out(path, std::ios::binary);
+            out << text;
+        }
     }
-    std::stringstream ss;
-    ss << in.rdbuf();
-    ojson j = ojson::parse(ss.str(), nullptr, false);
+    ojson j = ojson::parse(text, nullptr, false);
     if (j.is_discarded() || !j.is_object()) {
         if (error) *error = path + " não é um JSON válido";
         return c;
@@ -85,6 +99,18 @@ Config Config::load(const std::string& path, std::string* error) {
     num("maxEntitiesPerPlayer", c.maxEntitiesPerPlayer, 1, 1024);
     num("maxSpeed", c.maxSpeed, 1, 10000);
     num("timeoutSeconds", c.timeoutSeconds, 3, 600);
+    str("resourcesDir", c.resourcesDir);
+    auto strList = [&](const char* k, std::vector<std::string>& v) {
+        if (!j.contains(k) || !j[k].is_array()) return;
+        v.clear();
+        for (auto& t : j[k])
+            if (t.is_string()) v.push_back(t.get<std::string>());
+    };
+    if (!j.contains("resources")) c.resources = {};
+    strList("resources", c.resources);
+    strList("admins", c.admins);
+    if (j.contains("convars") && j["convars"].is_object())
+        for (auto& [k, v] : j["convars"].items()) c.convars[k] = v.is_string() ? v.get<std::string>() : v.dump();
     if (c.name.size() > 80) c.name.resize(80);
     return c;
 }
@@ -147,6 +173,11 @@ Server::Server(LogFn log) : log_(std::move(log)) {
 Server::~Server() {
     stopping_ = true;
     if (http_.joinable()) http_.join();
+    while (httpThreads_ > 0) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    if (res_) {
+        std::lock_guard lk(m_);
+        res_->stopAll();
+    }
 }
 
 void Server::log(const std::string& s) {
@@ -164,6 +195,16 @@ bool Server::start(const Config& cfg, std::string* err) {
     }
     startedAt_ = nowMs();
     nextTick_ = startedAt_;
+    {
+        std::lock_guard lk(m_);
+        res_ = std::make_unique<ResourceManager>(*this, cfg.resourcesDir, [this](const std::string& s) { log(s); });
+        log(res_->refresh());
+        res_->tick(startedAt_);
+        for (auto& name : cfg.resources) {
+            std::string e;
+            if (!res_->ensure(name, &e)) log("erro: " + e);
+        }
+    }
     log("servidor \"" + cfg.name + "\" ouvindo na porta " + std::to_string(udp_.localPort()) + " (UDP jogo + TCP status) · " +
         std::to_string(cfg.tickRate) + " ticks/s · raio " + std::to_string((int)cfg.cullRadius) + " m · até " +
         std::to_string(cfg.maxPlayers) + " jogadores");
@@ -177,6 +218,7 @@ void Server::step(int waitMs) {
     std::lock_guard lk(m_);
     receive();
     now = nowMs();
+    if (res_) res_->tick(now);
     if (now >= nextTick_) {
         tick();
         nextTick_ += 1000 / cfg_.tickRate;
@@ -190,6 +232,7 @@ void Server::run(const std::atomic<bool>& stop) {
 
 void Server::shutdown(const std::string& reason) {
     std::lock_guard lk(m_);
+    if (res_) res_->stopAll();
     for (auto& [id, c] : clients_) sendBye(c.addr, c.token, reason);
     clients_.clear();
     stopping_ = true;
@@ -238,7 +281,8 @@ void Server::handlePacket(const Address& from, const uint8_t* data, int n) {
             c->echoAt = now;
             c->rtt = rtt;
             if (ack > c->ackTick && ack <= tick_) c->ackTick = ack;
-            if (c->hasState && !(p.flags & kTeleportFlag)) {
+            p.flags &= 0x0FFF; // os 4 bits altos são do servidor (tipo de entidade)
+            if (c->hasState && !(p.flags & kTeleportFlag) && now >= c->teleportGraceUntil) {
                 float dt = std::max(0.05f, (now - c->lastStateAt) / 1000.f);
                 float dx = p.x - c->state.x, dy = p.y - c->state.y, dz = p.z - c->state.z;
                 float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
@@ -272,8 +316,48 @@ void Server::handlePacket(const Address& from, const uint8_t* data, int n) {
             if (text.size() > 200) text.resize(200);
             text.erase(std::remove_if(text.begin(), text.end(), [](char ch) { return (unsigned char)ch < 0x20; }), text.end());
             if (text.empty()) break;
-            log(c->name + ": " + text);
-            broadcastChat(c->id, text);
+            uint16_t src = c->id;
+            std::string author = c->name;
+            if (text[0] == '/') { // comando de script (RegisterCommand)
+                log(author + " usou " + text);
+                bool found = false;
+                std::string denied;
+                res_->runCommand(src, text, &found, &denied);
+                if (!found) sendChatTo(src, "Comando desconhecido: " + text.substr(0, text.find(' ')));
+                else if (!denied.empty()) sendChatTo(src, denied);
+            } else if (res_->trigger("chatMessage", json::array({src, author, text}), src)) {
+                log(author + " (bloqueado por script): " + text);
+            } else if (clients_.count(src)) {
+                log(author + ": " + text);
+                broadcastChat(src, text);
+            }
+            if (!clients_.count(src)) return; // o script pode ter derrubado o jogador
+            break;
+        }
+        case Msg::Event: {
+            uint16_t rid = b.u16();
+            std::string name = b.str8(), args = b.str16();
+            if (!b.ok()) break;
+            Writer w(32);
+            writeHeader(w, c->token);
+            size_t at = beginMsg(w, Msg::RelAck);
+            w.u16(rid);
+            endMsg(w, at);
+            udp_.send(c->addr, w.data(), (int)w.size());
+            if (std::find(c->relSeen.begin(), c->relSeen.end(), rid) != c->relSeen.end()) break;
+            c->relSeen.push_back(rid);
+            if (c->relSeen.size() > 64) c->relSeen.pop_front();
+            if (now - c->eventWindow >= 1000) c->eventWindow = now, c->eventsThisSecond = 0;
+            if (++c->eventsThisSecond > 60) break; // flood
+            json a = json::parse(args, nullptr, false);
+            if (a.is_discarded()) break;
+            if (!a.is_array()) a = json::array({a});
+            uint16_t src = c->id;
+            if (!res_->triggerNet(name, a, src)) {
+                log("evento \"" + name + "\" de " + c->name + " ignorado (nenhum recurso fez RegisterNetEvent)");
+                break;
+            }
+            if (!clients_.count(src)) return; // o handler pode ter derrubado o jogador
             break;
         }
         case Msg::RelAck: {
@@ -331,6 +415,10 @@ void Server::handleHello(const Address& from, Reader& r) {
     log(ref.name + " entrou (id " + std::to_string(id) + ", " + from.str() + ", cliente " + version + ") · " +
         std::to_string(clients_.size()) + "/" + std::to_string(cfg_.maxPlayers));
     broadcastChat(kServerId, ref.name + " entrou no servidor");
+    SpawnPoint sp;
+    if (res_->randomSpawn(sp)) teleportPlayer(id, sp.x, sp.y, sp.z, sp.heading);
+    sendEventTo(id, "__lv:resources", json::array({res_->revision()}).dump());
+    res_->trigger("playerJoining", json::array({id}), id);
 }
 
 std::string Server::uniqueName(const std::string& wanted) {
@@ -372,7 +460,7 @@ void Server::queueReliable(Client& c, Msg type, const std::function<void(Writer&
     body(w);
     endMsg(w, at);
     c.relOut.push_back({rid, w.bytes(), 0});
-    if (c.relOut.size() > 64) c.relOut.pop_front();
+    if (c.relOut.size() > 256) c.relOut.pop_front();
 }
 
 void Server::broadcastChat(uint16_t from, const std::string& text) {
@@ -397,6 +485,9 @@ void Server::removeClient(uint16_t id, const std::string& reason, bool notify) {
     if (it == clients_.end()) return;
     std::string name = it->second.name;
     if (notify) sendBye(it->second.addr, it->second.token, reason);
+    if (res_) res_->trigger("playerDropped", json::array({reason}), id); // GetPlayerName ainda funciona aqui
+    it = clients_.find(id);
+    if (it == clients_.end()) return;
     clients_.erase(it);
     log(name + " saiu (" + reason + ") · " + std::to_string(clients_.size()) + "/" + std::to_string(cfg_.maxPlayers));
     broadcastChat(kServerId, name + " saiu do servidor");
@@ -423,17 +514,31 @@ void Server::sendSnapshot(Client& c) {
     static const View empty;
     const View& bv = base ? base->view : empty;
 
-    // interesse: quem está dentro do raio, do mais perto para o mais longe
-    std::vector<std::pair<float, const Client*>> near;
+    // interesse: quem está dentro do raio, do mais perto para o mais longe; jogadores antes das entidades do mundo
+    struct Cand {
+        float d2;
+        uint16_t id;
+        bool player;
+    };
+    std::vector<Cand> near;
     if (c.hasState) {
         float r2 = cfg_.cullRadius * cfg_.cullRadius;
+        auto dist2 = [&](float x, float y, float z) {
+            float dx = x - c.state.x, dy = y - c.state.y, dz = z - c.state.z;
+            return dx * dx + dy * dy + dz * dz;
+        };
         for (auto& [id, o] : clients_) {
             if (id == c.id || !o.hasState) continue;
-            float dx = o.state.x - c.state.x, dy = o.state.y - c.state.y, dz = o.state.z - c.state.z;
-            float d2 = dx * dx + dy * dy + dz * dz;
-            if (d2 <= r2) near.push_back({d2, &o});
+            float d2 = dist2(o.state.x, o.state.y, o.state.z);
+            if (d2 <= r2) near.push_back({d2, id, true});
         }
-        std::sort(near.begin(), near.end(), [](auto& a, auto& b) { return a.first < b.first; });
+        size_t players = near.size();
+        for (auto& [id, e] : world_) {
+            float d2 = dist2(e.x, e.y, e.z);
+            if (d2 <= r2) near.push_back({d2, id, false});
+        }
+        std::sort(near.begin(), near.begin() + players, [](auto& a, auto& b) { return a.d2 < b.d2; });
+        std::sort(near.begin() + players, near.end(), [](auto& a, auto& b) { return a.d2 < b.d2; });
         if ((int)near.size() > cfg_.maxEntitiesPerPlayer) near.resize(cfg_.maxEntitiesPerPlayer);
     }
 
@@ -450,21 +555,32 @@ void Server::sendSnapshot(Client& c) {
     uint16_t count = 0;
     const size_t budget = kMaxPacket - 64;
     View sent; // o que o cliente terá depois deste snapshot
-    std::vector<uint16_t> inScope;
-    for (auto& [d2, o] : near) {
-        EntityState cur = EntityState::from(o->state, o->name);
-        auto bit = bv.find(o->id);
+    std::set<uint16_t> inScope;
+    for (auto& cand : near) {
+        EntityState cur;
+        if (cand.player) {
+            const Client& o = clients_.at(cand.id);
+            cur = EntityState::from(o.state, o.name);
+            cur.flags = withKind(cur.flags, EntityKind::Player);
+        } else {
+            const WorldEntity& e = world_.at(cand.id);
+            PlayerState ps;
+            ps.x = e.x, ps.y = e.y, ps.z = e.z, ps.heading = e.yaw, ps.vx = e.pitch, ps.vy = e.roll;
+            cur = EntityState::from(ps, e.model);
+            cur.flags = withKind(0, e.kind);
+        }
+        auto bit = bv.find(cand.id);
         const EntityState* b = bit == bv.end() ? nullptr : &bit->second;
-        inScope.push_back(o->id);
-        if (w.size() + 48 > budget) { // sem espaço: fica como estava no baseline (se existia)
-            if (b) sent[o->id] = *b;
+        inScope.insert(cand.id);
+        if (w.size() + 48 + (b ? 0 : cur.name.size()) > budget) { // sem espaço: fica como estava no baseline (se existia)
+            if (b) sent[cand.id] = *b;
             continue;
         }
-        if (writeEntityDelta(w, o->id, b, cur)) count++;
-        sent[o->id] = cur;
+        if (writeEntityDelta(w, cand.id, b, cur)) count++;
+        sent[cand.id] = cur;
     }
     for (auto& [id, e] : bv) {
-        if (std::find(inScope.begin(), inScope.end(), id) != inScope.end()) continue;
+        if (inScope.count(id)) continue;
         if (w.size() + 3 > budget) { sent[id] = e; continue; } // remove no próximo
         writeEntityRemoved(w, id);
         count++;
@@ -475,7 +591,17 @@ void Server::sendSnapshot(Client& c) {
     // mensagens confiáveis pendentes (reenviadas a cada 250 ms até a confirmação)
     for (auto& rel : c.relOut) {
         if (now - rel.lastSend < 250) continue;
-        if (w.size() + rel.msg.size() > kMaxPacket) break;
+        if (w.size() + rel.msg.size() > kMaxPacket) {
+            if (rel.msg.size() + 8 > kMaxPacket) { // evento grande: vai num pacote só dele
+                Writer big(rel.msg.size() + 16);
+                writeHeader(big, c.token);
+                big.raw(rel.msg.data(), rel.msg.size());
+                c.bytesOut += big.size();
+                udp_.send(c.addr, big.data(), (int)big.size());
+                rel.lastSend = now;
+            }
+            continue;
+        }
         w.raw(rel.msg.data(), rel.msg.size());
         rel.lastSend = now;
     }
@@ -484,6 +610,78 @@ void Server::sendSnapshot(Client& c) {
     slot.view = std::move(sent);
     c.bytesOut += w.size();
     udp_.send(c.addr, w.data(), (int)w.size());
+}
+
+// ------------------------------------------------------------------ entidades, eventos e recursos
+
+uint16_t Server::createEntity(const WorldEntity& e) {
+    if (world_.size() >= 60000) return 0;
+    for (int tries = 0; tries < 65536; tries++) {
+        uint16_t id = nextEntity_++;
+        if (nextEntity_ == 0 || nextEntity_ == 0xFFFF) nextEntity_ = kFirstWorldEntity;
+        if (id < kFirstWorldEntity || id == 0xFFFF || world_.count(id)) continue;
+        world_[id] = e;
+        return id;
+    }
+    return 0;
+}
+
+bool Server::deleteEntity(uint16_t id) { return world_.erase(id) > 0; }
+
+void Server::sendEventTo(uint16_t player, const std::string& name, const std::string& argsJson) {
+    for (auto& [id, c] : clients_)
+        if (player == 0xFFFF || id == player)
+            queueReliable(c, Msg::Event, [&](Writer& w) {
+                w.str8(name.substr(0, 255));
+                w.str16(argsJson);
+            });
+}
+
+void Server::sendChatTo(uint16_t player, const std::string& text) {
+    auto it = clients_.find(player);
+    if (it == clients_.end()) return;
+    queueReliable(it->second, Msg::Chat, [&](Writer& w) {
+        w.u16(kServerId);
+        w.str16(text.substr(0, 400));
+    });
+}
+
+void Server::teleportPlayer(uint16_t id, float x, float y, float z, float heading) {
+    auto it = clients_.find(id);
+    if (it == clients_.end()) return;
+    Client& c = it->second;
+    c.state.x = x, c.state.y = y, c.state.z = z, c.state.heading = heading;
+    c.hasState = true;
+    c.lastStateAt = nowMs();
+    c.teleportGraceUntil = c.lastStateAt + 3000; // o cliente ainda manda posições antigas até processar o teleporte
+    sendEventTo(id, "__lv:teleport", json::array({x, y, z, heading}).dump());
+}
+
+std::string Server::resourcesJson() { return res_ ? res_->resourcesJson() : "{\"revision\":0,\"resources\":[]}"; }
+
+std::string Server::console(const std::string& line) {
+    std::lock_guard lk(m_);
+    std::string cmd = line.substr(0, line.find(' '));
+    std::string arg = line.find(' ') == std::string::npos ? "" : line.substr(line.find(' ') + 1);
+    while (!arg.empty() && arg.back() == ' ') arg.pop_back();
+    std::string err;
+    if (cmd == "ensure" || cmd == "start" || cmd == "stop" || cmd == "restart") {
+        if (arg.empty()) return "uso: " + cmd + " <recurso>";
+        bool ok = cmd == "ensure" ? res_->ensure(arg, &err) : cmd == "start" ? res_->start(arg, &err) : cmd == "stop" ? res_->stop(arg, &err) : res_->restart(arg, &err);
+        return ok ? cmd + " " + arg + ": ok" : "erro: " + err;
+    }
+    if (cmd == "refresh") return res_->refresh();
+    if (cmd == "resources") return "recursos em " + cfg_.resourcesDir + ":\n" + res_->list();
+    if (cmd == "entities") {
+        int n[4] = {0, 0, 0, 0};
+        for (auto& [id, e] : world_) n[(int)e.kind & 3]++;
+        return std::to_string(world_.size()) + " entidades: " + std::to_string(n[1]) + " veículos, " + std::to_string(n[2]) + " props, " + std::to_string(n[3]) + " peds";
+    }
+    bool found = false;
+    std::string denied;
+    res_->runCommand(0, line, &found, &denied);
+    if (found) return "";
+    return "comando desconhecido: " + cmd;
 }
 
 // ------------------------------------------------------------------ console e status
@@ -527,7 +725,7 @@ std::string Server::infoJson() {
            "\",\"players\":" + std::to_string(clients_.size()) + ",\"maxPlayers\":" + std::to_string(cfg_.maxPlayers) +
            ",\"tags\":[" + tags + "],\"version\":\"" + jsonEscape(cfg_.version) + "\",\"website\":\"" + jsonEscape(cfg_.website) + "\",\"discord\":\"" + jsonEscape(cfg_.discord) +
            "\",\"protocol\":" + std::to_string(kProtocol) +
-           ",\"tickRate\":" + std::to_string(cfg_.tickRate) + "}";
+           ",\"tickRate\":" + std::to_string(cfg_.tickRate) + ",\"resources\":" + std::to_string(res_ ? res_->revision() : 0) + "}";
 }
 
 std::string Server::playersJson() {
@@ -544,18 +742,61 @@ void Server::httpLoop() {
     while (!stopping_) {
         intptr_t c = tcp_.accept(250);
         if (c < 0) continue;
-        std::string line = tcpReadRequestLine(c, 2000);
-        std::string path;
-        if (line.rfind("GET ", 0) == 0) path = line.substr(4, line.find(' ', 4) - 4);
-        std::string body, status = "200 OK";
-        if (path == "/info.json") body = infoJson();
-        else if (path == "/players.json") body = playersJson();
-        else { status = "404 Not Found"; body = "{\"error\":\"not found\"}"; }
-        if (!line.empty())
-            tcpSendAll(c, "HTTP/1.0 " + status + "\r\nContent-Type: application/json; charset=utf-8\r\nAccess-Control-Allow-Origin: *\r\n"
-                          "Cache-Control: no-cache\r\nContent-Length: " + std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
-        tcpClose(c);
+        if (httpThreads_ >= 32) { // muitos downloads ao mesmo tempo
+            tcpSendAll(c, "HTTP/1.0 503 Service Unavailable\r\nRetry-After: 1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            tcpClose(c);
+            continue;
+        }
+        httpThreads_++;
+        std::thread([this, c] {
+            serveHttp(c);
+            httpThreads_--;
+        }).detach();
     }
+}
+
+static std::string urlDecode(const std::string& s) {
+    std::string o;
+    for (size_t i = 0; i < s.size(); i++) {
+        if (s[i] == '%' && i + 2 < s.size() && isxdigit((unsigned char)s[i + 1]) && isxdigit((unsigned char)s[i + 2])) {
+            o += (char)std::stoi(s.substr(i + 1, 2), nullptr, 16);
+            i += 2;
+        } else o += s[i];
+    }
+    return o;
+}
+
+void Server::serveHttp(intptr_t c) {
+    std::string line = tcpReadRequestLine(c, 4000);
+    std::string path;
+    if (line.rfind("GET ", 0) == 0) path = line.substr(4, line.find(' ', 4) - 4);
+    std::string body, status = "200 OK", type = "application/json; charset=utf-8";
+    if (path == "/info.json") body = infoJson();
+    else if (path == "/players.json") body = playersJson();
+    else if (path == "/resources.json") body = resourcesJson();
+    else if (path.rfind("/files/", 0) == 0) {
+        // /files/<recurso>/<caminho> — só arquivos que o recurso publicou (client_script, shared_script, files, stream/)
+        std::string rest = urlDecode(path.substr(7));
+        size_t slash = rest.find('/');
+        std::string abs;
+        if (slash != std::string::npos && res_ && res_->fileFor(rest.substr(0, slash), rest.substr(slash + 1), abs)) {
+            std::ifstream in(std::filesystem::u8path(abs), std::ios::binary);
+            std::stringstream ss;
+            ss << in.rdbuf();
+            body = ss.str();
+            type = "application/octet-stream";
+        } else {
+            status = "404 Not Found";
+            body = "{\"error\":\"arquivo não publicado\"}";
+        }
+    } else {
+        status = "404 Not Found";
+        body = "{\"error\":\"not found\"}";
+    }
+    if (!line.empty())
+        tcpSendAll(c, "HTTP/1.0 " + status + "\r\nContent-Type: " + type + "\r\nAccess-Control-Allow-Origin: *\r\n"
+                      "Cache-Control: no-cache\r\nContent-Length: " + std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
+    tcpClose(c);
 }
 
 } // namespace lvserver

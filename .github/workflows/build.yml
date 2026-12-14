@@ -30,6 +30,8 @@ jobs:
           exit $code
       - name: Testes da rede
         run: ./build/Release/net_tests.exe
+      - name: Testes dos scripts (Lua, recursos, download)
+        run: ./build/Release/script_tests.exe
       - name: Separar arquivos
         shell: pwsh
         run: |
@@ -38,6 +40,8 @@ jobs:
           Copy-Item build/Release/LeonidaClient.exe dist/jogador/
           Copy-Item build/Release/leonida-server.exe, build/Release/leonida-bots.exe dist/servidor-windows/
           Copy-Item online/server/server.example.json dist/servidor-windows/server.json
+          Copy-Item -Recurse online/server/resources dist/servidor-windows/resources
+          Copy-Item docs/SCRIPTS.md dist/servidor-windows/
       - uses: actions/upload-artifact@v4
         with:
           name: LeonidaVI-Online-Windows
@@ -53,11 +57,15 @@ jobs:
           cmake --build build --parallel
       - name: Testes da rede
         run: ./build/net_tests
+      - name: Testes dos scripts
+        run: ./build/script_tests
       - name: Separar arquivos
         run: |
           mkdir -p dist/servidor-linux
           cp build/leonida-server build/leonida-bots online/server/leonida-server.service dist/servidor-linux/
           cp online/server/server.example.json dist/servidor-linux/server.json
+          cp -r online/server/resources dist/servidor-linux/resources
+          cp docs/SCRIPTS.md dist/servidor-linux/
       - uses: actions/upload-artifact@v4
         with:
           name: LeonidaVI-Online-Servidor-Linux

@@ -18,16 +18,30 @@ if(WIN32)
   target_link_libraries(lvnet PUBLIC ws2_32)
 endif()
 
-add_executable(leonida-server online/server/main.cpp online/server/server.cpp)
-target_include_directories(leonida-server PRIVATE third_party)
-target_link_libraries(leonida-server PRIVATE lvnet)
+# Lua 5.4 (compilado como C++: erro de script vira exceção e não pula destrutores) + runtime de scripts
+file(GLOB LUA_SRC third_party/lua/*.c)
+set_source_files_properties(${LUA_SRC} PROPERTIES LANGUAGE CXX)
+add_library(lvscript STATIC ${LUA_SRC} online/script/runtime.cpp)
+target_include_directories(lvscript PUBLIC third_party third_party/lua online)
+if(MSVC)
+  target_compile_options(lvscript PRIVATE /wd4244 /wd4267 /wd4996)
+endif()
+add_library(lvserver STATIC online/server/server.cpp online/server/resources.cpp)
+target_link_libraries(lvserver PUBLIC lvnet lvscript)
+add_library(lvclientres STATIC online/script/client_resources.cpp)
+target_link_libraries(lvclientres PUBLIC lvnet lvscript)
+
+add_executable(leonida-server online/server/main.cpp)
+target_link_libraries(leonida-server PRIVATE lvserver)
 
 add_executable(leonida-bots online/sim/bots.cpp)
 target_link_libraries(leonida-bots PRIVATE lvnet)
 
-add_executable(net_tests online/tests/net_tests.cpp online/server/server.cpp)
-target_include_directories(net_tests PRIVATE third_party)
-target_link_libraries(net_tests PRIVATE lvnet)
+add_executable(net_tests online/tests/net_tests.cpp)
+target_link_libraries(net_tests PRIVATE lvserver)
+
+add_executable(script_tests online/tests/script_tests.cpp)
+target_link_libraries(script_tests PRIVATE lvserver lvclientres)
 
 if(NOT WIN32)
   return()
@@ -51,7 +65,7 @@ target_link_libraries(LeonidaVI-Online PRIVATE lvcore imgui d3d11 dxgi d3dcompil
 add_executable(LeonidaClient WIN32 online/sim/viewer.cpp src/art.cpp res/app.rc)
 target_include_directories(LeonidaClient PRIVATE src)
 target_compile_definitions(LeonidaClient PRIVATE UNICODE _UNICODE)
-target_link_libraries(LeonidaClient PRIVATE lvnet imgui d3d11 dxgi d3dcompiler gdi32 imm32 user32 shell32)
+target_link_libraries(LeonidaClient PRIVATE lvnet lvclientres imgui d3d11 dxgi d3dcompiler gdi32 imm32 user32 shell32)
 
 foreach(t LeonidaVI-Online LeonidaClient)
   if(MSVC)

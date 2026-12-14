@@ -8,6 +8,7 @@
 #include "socket.h"
 
 #include <deque>
+#include <functional>
 #include <map>
 #include <string>
 #include <vector>
@@ -25,6 +26,12 @@ public:
     virtual void onPlayerLeft(uint16_t id) = 0;
     virtual void onChat(uint16_t fromId, const std::string& fromName, const std::string& text) {}
     virtual void onDisconnected(const std::string& reason) {}
+    // entidades do servidor (veículos, props, peds criados por scripts ou mapas)
+    virtual void onEntityCreated(uint16_t id, EntityKind kind, const std::string& model, const PlayerState& s) {}
+    virtual void onEntityUpdate(uint16_t id, const PlayerState& s) {}
+    virtual void onEntityRemoved(uint16_t id) {}
+    // TriggerClientEvent do servidor (args = array JSON). "__lv:teleport" = [x, y, z, heading].
+    virtual void onServerEvent(const std::string& name, const std::string& argsJson) {}
 };
 
 class Client {
@@ -38,14 +45,16 @@ public:
         int entities = 0, online = 0;
     };
     struct Remote {
-        std::string name;
+        EntityKind kind = EntityKind::Player;
+        std::string name; // nome do jogador ou modelo da entidade
         PlayerState state; // interpolado
         int64_t lastSeen = 0;
     };
 
     bool connect(const std::string& host, uint16_t port, const std::string& name, std::string* err);
     void update(IGameAdapter* game); // chamar a cada frame
-    void sendChat(const std::string& text);
+    void sendChat(const std::string& text); // texto começando com "/" vira comando no servidor
+    bool sendEvent(const std::string& name, const std::string& argsJson); // TriggerServerEvent
     void disconnect(const std::string& reason = "saiu");
 
     Status status() const { return status_; }
@@ -84,6 +93,7 @@ private:
     void handle(const uint8_t* data, int n, IGameAdapter* game);
     void onSnapshot(Reader& r, IGameAdapter* game);
     void sendPacket(Writer& w);
+    void queueReliable(Msg type, const std::function<void(Writer&)>& body);
     void fail(const std::string& reason, IGameAdapter* game);
     uint32_t clientTime() const { return (uint32_t)(nowMs() - epoch_); }
 

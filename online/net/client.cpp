@@ -64,7 +64,10 @@ void Client::fail(const std::string& reason, IGameAdapter* game) {
     status_ = Status::Disconnected;
     statusText_ = reason;
     for (auto& [id, r] : remotes_)
-        if (game) game->onPlayerLeft(id);
+        if (game) {
+            if (r.kind == EntityKind::Player) game->onPlayerLeft(id);
+            else game->onEntityRemoved(id);
+        }
     remotes_.clear();
     samples_.clear();
     if (game) game->onDisconnected(reason);
@@ -82,17 +85,32 @@ std::string Client::nameOf(uint16_t id) const {
     return it == remotes_.end() ? "#" + std::to_string(id) : it->second.name;
 }
 
-void Client::sendChat(const std::string& text) {
-    if (status_ != Status::Connected || text.empty()) return;
-    Writer w(256);
-    size_t at = beginMsg(w, Msg::Chat);
+void Client::queueReliable(Msg type, const std::function<void(Writer&)>& body) {
+    Writer w(512);
+    size_t at = beginMsg(w, type);
     uint16_t rid = nextRid_++;
     if (!nextRid_) nextRid_ = 1;
     w.u16(rid);
-    w.u16(myId_);
-    w.str16(text.substr(0, 200));
+    body(w);
     endMsg(w, at);
     relOut_.push_back({rid, w.bytes(), 0});
+}
+
+void Client::sendChat(const std::string& text) {
+    if (status_ != Status::Connected || text.empty()) return;
+    queueReliable(Msg::Chat, [&](Writer& w) {
+        w.u16(myId_);
+        w.str16(text.substr(0, 200));
+    });
+}
+
+bool Client::sendEvent(const std::string& name, const std::string& argsJson) {
+    if (status_ != Status::Connected || name.empty() || name.size() > 255 || argsJson.size() > 4000) return false;
+    queueReliable(Msg::Event, [&](Writer& w) {
+        w.str8(name);
+        w.str16(argsJson);
+    });
+    return true;
 }
 
 void Client::update(IGameAdapter* game) {
@@ -133,7 +151,17 @@ void Client::update(IGameAdapter* game) {
             endMsg(w, at);
         }
         for (auto& rel : relOut_) {
-            if (now - rel.lastSend < 250 || w.size() + rel.msg.size() > kMaxPacket) continue;
+            if (now - rel.lastSend < 250) continue;
+            if (w.size() + rel.msg.size() > kMaxPacket) {
+                if (rel.msg.size() + 8 > kMaxPacket) { // evento grande: vai num pacote só dele
+                    Writer big(rel.msg.size() + 16);
+                    writeHeader(big, token_);
+                    big.raw(rel.msg.data(), rel.msg.size());
+                    sendPacket(big);
+                    rel.lastSend = now;
+                }
+                continue;
+            }
             w.raw(rel.msg.data(), rel.msg.size());
             rel.lastSend = now;
         }
@@ -151,6 +179,11 @@ void Client::update(IGameAdapter* game) {
         if (renderT <= buf.front().t) {
             out = buf.front().s;
         } else if (renderT >= buf.back().t) {
+            auto rk = remotes_.find(id);
+            if (rk != remotes_.end() && rk->second.kind != EntityKind::Player) { // props/veículos: sem extrapolar (vx/vy são rotação)
+                if (game) { rk->second.state = out; game->onEntityUpdate(id, out); }
+                continue;
+            }
             float dt = std::min<int64_t>(renderT - buf.back().t, 250) / 1000.f; // extrapola até 250 ms
             out.x += out.vx * dt;
             out.y += out.vy * dt;
@@ -171,7 +204,10 @@ void Client::update(IGameAdapter* game) {
         auto it = remotes_.find(id);
         if (it != remotes_.end()) {
             it->second.state = out;
-            if (game) game->onPlayerUpdate(id, out);
+            if (game) {
+                if (it->second.kind == EntityKind::Player) game->onPlayerUpdate(id, out);
+                else game->onEntityUpdate(id, out);
+            }
         }
     }
 
@@ -263,6 +299,22 @@ void Client::handle(const uint8_t* data, int n, IGameAdapter* game) {
             if (game) game->onChat(from, nameOf(from), text);
             break;
         }
+        case Msg::Event: {
+            uint16_t rid = b.u16();
+            std::string name = b.str8(), args = b.str16();
+            if (!b.ok()) break;
+            Writer w(32);
+            writeHeader(w, token_);
+            size_t at = beginMsg(w, Msg::RelAck);
+            w.u16(rid);
+            endMsg(w, at);
+            sendPacket(w);
+            if (std::find(relSeen_.begin(), relSeen_.end(), rid) != relSeen_.end()) break;
+            relSeen_.push_back(rid);
+            if (relSeen_.size() > 64) relSeen_.pop_front();
+            if (game) game->onServerEvent(name, args);
+            break;
+        }
         case Msg::RelAck: {
             uint16_t rid = b.u16();
             relOut_.erase(std::remove_if(relOut_.begin(), relOut_.end(), [&](const RelOut& o) { return o.rid == rid; }), relOut_.end());
@@ -304,7 +356,10 @@ void Client::onSnapshot(Reader& r, IGameAdapter* game) {
     int64_t t = (int64_t)tick * (1000 / std::max(tickRate_, 1));
     for (auto it = remotes_.begin(); it != remotes_.end();) {
         if (!view.count(it->first)) {
-            if (game) game->onPlayerLeft(it->first);
+            if (game) {
+                if (it->second.kind == EntityKind::Player) game->onPlayerLeft(it->first);
+                else game->onEntityRemoved(it->first);
+            }
             samples_.erase(it->first);
             it = remotes_.erase(it);
         } else ++it;
@@ -315,9 +370,13 @@ void Client::onSnapshot(Reader& r, IGameAdapter* game) {
         if (buf.empty() || buf.back().t < t) buf.push_back({t, ps});
         while (buf.size() > 32) buf.pop_front();
         auto it = remotes_.find(id);
+        EntityKind kind = kindOf(e.flags);
         if (it == remotes_.end()) {
-            remotes_[id] = {e.name, ps, now};
-            if (game) game->onPlayerJoined(id, e.name, ps);
+            remotes_[id] = {kind, e.name, ps, now};
+            if (game) {
+                if (kind == EntityKind::Player) game->onPlayerJoined(id, e.name, ps);
+                else game->onEntityCreated(id, kind, e.name, ps);
+            }
         } else {
             it->second.name = e.name;
             it->second.lastSeen = now;

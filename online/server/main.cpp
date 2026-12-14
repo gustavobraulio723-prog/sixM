@@ -66,7 +66,9 @@ int main(int argc, char** argv) {
         say("erro: " + err);
         return 1;
     }
-    say("comandos: status | say <mensagem> | kick <id> [motivo] | quit");
+    const char* help = "comandos: status | say <mensagem> | kick <id> [motivo] | resources | ensure/start/stop/restart <recurso> | refresh | entities | quit\n"
+                       "          (comandos criados com RegisterCommand também funcionam aqui, sem a barra)";
+    say(help);
 
     // console (se não houver terminal, o servidor segue rodando normalmente)
     std::thread console([&] {
@@ -81,8 +83,9 @@ int main(int argc, char** argv) {
                 std::string id = arg.substr(0, arg.find(' '));
                 std::string why = arg.find(' ') == std::string::npos ? "" : arg.substr(arg.find(' ') + 1);
                 say(server.kick((uint16_t)std::atoi(id.c_str()), why) ? "expulso" : "id não encontrado");
-            } else if (cmd == "quit" || cmd == "exit" || cmd == "stop") g_stop = true;
-            else say("comandos: status | say <mensagem> | kick <id> [motivo] | quit");
+            } else if (cmd == "quit" || cmd == "exit") g_stop = true;
+            else if (cmd == "help" || cmd == "ajuda") say(help);
+            else if (std::string out = server.console(line); !out.empty()) say(out);
         }
     });
     console.detach();

@@ -8,12 +8,15 @@ Launcher no estilo FiveM, com cores de Vice City, para **ver servidores e entrar
 ![Servidores ao vivo](docs/7-Servidores_ao_vivo.png)
 
 **Como abrir um servidor e entrar para jogar: [docs/TUTORIAL.md](docs/TUTORIAL.md).**
+**Scripts Lua, comandos, mapas e props (estilo FiveM): [docs/SCRIPTS.md](docs/SCRIPTS.md).**
 
 ## Online (servidor + sincronização)
 
 - `leonida-server` (Windows e Linux): servidor dedicado com sincronização no estilo do OneSync: autoritativo, 30 ticks/s, culling por raio (424 m), snapshots delta, chat, anti-teleporte, `status`/`say`/`kick` no console e `/info.json` e `/players.json` para o launcher.
 - Biblioteca do cliente com interpolação e o `IGameAdapter`, o ponto de integração com o jogo.
 - `LeonidaClient.exe`: cliente **de teste** (mapa 2D, sem o jogo) que o launcher abre já conectado. `leonida-bots`: jogadores falsos para teste de carga.
+- **Recursos estilo FiveM**: pastas com `fxmanifest.lua` em `resources/`, scripts Lua 5.4 no servidor e no cliente (`RegisterCommand`, eventos, `TriggerClientEvent`/`TriggerServerEvent`, `Citizen.CreateThread`/`Wait`), `CreateVehicle`/`CreateObject`/`CreatePed` sincronizados por proximidade, mapas em JSON com props/veículos/spawnpoints, `stream/` e `files` baixados pelos jogadores com SHA-256, `ensure/start/stop/restart/refresh` no console. Exemplos em `online/server/resources/[exemplos]` ([docs/SCRIPTS.md](docs/SCRIPTS.md)).
+- **Console F8** no launcher e no cliente: `connect ip:porta`, `disconnect`, `name`, `quit` e os comandos dos scripts.
 - **Presença no Discord** (como o FiveM): "Jogando Leonida VI Online" com servidor, jogadores (ex.: 15 de 64), tempo e botões para o Discord/site do servidor; no launcher, "Escolhendo servidor". Configure `discord.applicationId` no `launcher.config.json` ([tutorial, 2.5](docs/TUTORIAL.md)); logo pronto em `res/discord-logo.png`.
 - Detalhes do protocolo em [online/README.md](online/README.md). A parte de dentro do GTA VI não está incluída.
 

@@ -1,0 +1,3 @@
+Coloque aqui os arquivos do modelo (por exemplo vicecruiser.yft, vicecruiser_hi.yft, vicecruiser.ytd).
+Tudo que estiver em stream/ é enviado automaticamente para os jogadores, como no FiveM.
+Os formatos de modelo do GTA VI ainda não são públicos: este exemplo só mostra a estrutura.

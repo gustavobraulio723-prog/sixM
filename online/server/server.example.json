@@ -13,7 +13,18 @@
   "maxPlayers": 64,
   "tickRate": 30,
   "cullRadius": 424.0,
-  "maxEntitiesPerPlayer": 128,
+  "maxEntitiesPerPlayer": 512,
   "maxSpeed": 150.0,
-  "timeoutSeconds": 15
+  "timeoutSeconds": 15,
+  "resourcesDir": "resources",
+  "resources": [
+    "comandos",
+    "praia-props",
+    "meu-hud",
+    "carro-custom"
+  ],
+  "admins": [],
+  "convars": {
+    "sv_hostname_curto": "Leonida"
+  }
 }

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Exemplo de metadados no formato usado pelos add-ons do FiveM/GTA V. -->
+<CVehicleModelInfo__InitDataList>
+  <InitDatas>
+    <Item>
+      <modelName>vicecruiser</modelName>
+      <txdName>vicecruiser</txdName>
+      <handlingId>POLICE</handlingId>
+      <gameName>VICECRUISER</gameName>
+      <vehicleMakeName>LEONIDA</vehicleMakeName>
+      <type>VEHICLE_TYPE_CAR</type>
+      <vehicleClass>VC_EMERGENCY</vehicleClass>
+    </Item>
+  </InitDatas>
+</CVehicleModelInfo__InitDataList>

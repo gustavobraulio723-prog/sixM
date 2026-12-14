@@ -1,0 +1,462 @@
+// Testes dos recursos/scripts: Lua isolado, fxmanifest, comandos, eventos, mapas, download para o cliente.
+#include "../net/client.h"
+#include "../net/sha256.h"
+#include "../script/client_resources.h"
+#include "../script/runtime.h"
+#include "../server/resources.h"
+#include "../server/server.h"
+
+#include "lua.h"
+
+#include <atomic>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <mutex>
+#include <stdexcept>
+#include <thread>
+#include <set>
+#include <sstream>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
+
+using namespace lvnet;
+namespace fs = std::filesystem;
+using json = nlohmann::json;
+
+static int passed = 0, failed = 0;
+#define CHECK(c) do { if (!(c)) throw std::runtime_error("falhou: " #c " (linha " + std::to_string(__LINE__) + ")"); } while (0)
+
+template <class F>
+static void test(const char* name, F f) {
+    try { f(); passed++; printf("ok   - %s\n", name); }
+    catch (const std::exception& e) { failed++; printf("FAIL - %s: %s\n", name, e.what()); }
+    fflush(stdout);
+}
+
+static fs::path tmpRoot() {
+    static fs::path p = fs::temp_directory_path() / ("lvscript-" + std::to_string(nowMs() ^ (int64_t)std::hash<std::thread::id>{}(std::this_thread::get_id())));
+    return p;
+}
+
+static void writeFile(const fs::path& p, const std::string& s) {
+    fs::create_directories(p.parent_path());
+    std::ofstream(p, std::ios::binary) << s;
+}
+
+static std::string slurp(const fs::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    std::stringstream ss;
+    ss << in.rdbuf();
+    return ss.str();
+}
+
+struct Logs {
+    std::mutex m;
+    std::vector<std::string> v;
+    void add(const std::string& s) { std::lock_guard l(m); v.push_back(s); }
+    bool has(const std::string& needle) {
+        std::lock_guard l(m);
+        for (auto& s : v)
+            if (s.find(needle) != std::string::npos) return true;
+        return false;
+    }
+    std::string dump() {
+        std::lock_guard l(m);
+        std::string o;
+        for (auto& s : v) o += "    " + s + "\n";
+        return o;
+    }
+};
+
+// ------------------------------------------------------------------ Lua puro
+
+static void runtimeTests() {
+    test("sandbox: sem io/os.execute/dofile/package, load só texto", [] {
+        Logs logs;
+        lvscript::Runtime rt("t", [&](const std::string& s) { logs.add(s); });
+        rt.finishSetup();
+        rt.runChunk(R"(
+            print(io == nil, os.execute == nil, dofile == nil, package == nil, require == nil, debug == nil)
+            local f, err = load(string.dump(function() end))
+            print('bytecode', f == nil)
+            print('clock', type(os.clock()), type(os.time()))
+        )", "sb.lua");
+        CHECK(logs.has("true\ttrue\ttrue\ttrue\ttrue\ttrue"));
+        CHECK(logs.has("bytecode\ttrue"));
+        CHECK(logs.has("clock\tnumber\tnumber"));
+    });
+
+    test("vector3, json e GetCurrentResourceName", [] {
+        Logs logs;
+        lvscript::Runtime rt("meurecurso", [&](const std::string& s) { logs.add(s); });
+        rt.finishSetup();
+        rt.runChunk(R"(
+            local a, b = vector3(1, 2, 3), vector3(4, 6, 3)
+            print(#(b - a), tostring(a + b), (a * 2).z)
+            local t = json.decode(json.encode({ x = 1, lista = { 1, 2, 3 }, nome = 'olá' }))
+            print(t.x, #t.lista, t.nome, GetCurrentResourceName())
+        )", "v.lua");
+        CHECK(logs.has("5.0\tvector3(5.00, 8.00, 6.00)\t6.0"));
+        CHECK(logs.has("1\t3\tolá\tmeurecurso"));
+    });
+
+    test("Citizen.CreateThread + Wait, SetTimeout e eventos com CancelEvent", [] {
+        Logs logs;
+        lvscript::Runtime rt("t", [&](const std::string& s) { logs.add(s); });
+        rt.finishSetup();
+        rt.nowMs = 1000;
+        rt.runChunk(R"(
+            Citizen.CreateThread(function()
+                print('a')
+                Wait(500)
+                print('b', GetGameTimer())
+            end)
+            SetTimeout(200, function() print('timeout') end)
+            AddEventHandler('teste', function(x, y) print('evento', x + y, source) CancelEvent() end)
+        )", "w.lua");
+        CHECK(logs.has("[t] a") && !logs.has("[t] b"));
+        rt.tick(1300);
+        CHECK(logs.has("timeout") && !logs.has("[t] b"));
+        rt.tick(1600);
+        CHECK(logs.has("b\t1600"));
+        CHECK(rt.dispatch("teste", json::array({2, 3}), 7));
+        CHECK(logs.has("evento\t5\t7"));
+    });
+
+    test("loop infinito é interrompido e o servidor segue", [] {
+        Logs logs;
+        lvscript::Runtime rt("t", [&](const std::string& s) { logs.add(s); });
+        rt.finishSetup();
+        int64_t t0 = nowMs();
+        rt.runChunk("while true do end", "loop.lua");
+        CHECK(nowMs() - t0 < 20000);
+        CHECK(logs.has("loop infinito"));
+        rt.runChunk("print('ainda vivo')", "ok.lua");
+        CHECK(logs.has("ainda vivo"));
+    });
+
+    test("limite de memória por recurso", [] {
+        Logs logs;
+        lvscript::Runtime rt("t", [&](const std::string& s) { logs.add(s); }, 8u << 20);
+        rt.finishSetup();
+        rt.runChunk("local t = {} for i = 1, 1e8 do t[i] = ('x'):rep(64) .. i end", "mem.lua");
+        CHECK(logs.has("memory"));
+        CHECK(rt.memoryUsed() < (8u << 20));
+        rt.runChunk("collectgarbage() print('depois', 1 + 1)", "ok.lua");
+        CHECK(logs.has("depois\t2"));
+    });
+
+    test("erro de script mostra arquivo e linha", [] {
+        Logs logs;
+        lvscript::Runtime rt("t", [&](const std::string& s) { logs.add(s); });
+        rt.finishSetup();
+        rt.runChunk("\n\nlocal x = nil + 1", "quebrado.lua");
+        CHECK(logs.has("quebrado.lua:3"));
+    });
+}
+
+// ------------------------------------------------------------------ servidor com recursos
+
+struct Harness {
+    Logs logs; // antes do servidor: ele ainda escreve no log ao ser destruído
+    std::unique_ptr<lvserver::Server> server;
+    std::atomic<bool> stop{false};
+    std::thread th;
+    uint16_t port = 0;
+    explicit Harness(lvserver::Config cfg) {
+        cfg.port = 0;
+        server = std::make_unique<lvserver::Server>([this](const std::string& s) { logs.add(s); });
+        std::string err;
+        if (!server->start(cfg, &err)) throw std::runtime_error(err);
+        port = server->port();
+        th = std::thread([this] { server->run(stop); });
+    }
+    ~Harness() {
+        stop = true;
+        th.join();
+    }
+};
+
+struct TestGame : IGameAdapter {
+    PlayerState me;
+    std::map<uint16_t, std::pair<EntityKind, std::string>> ents;
+    std::vector<std::pair<std::string, std::string>> events;
+    std::vector<std::string> chat;
+    bool getLocalPlayer(PlayerState& out) override {
+        out = me;
+        return true;
+    }
+    void onPlayerJoined(uint16_t, const std::string&, const PlayerState&) override {}
+    void onPlayerUpdate(uint16_t, const PlayerState&) override {}
+    void onPlayerLeft(uint16_t) override {}
+    void onChat(uint16_t, const std::string& name, const std::string& text) override { chat.push_back(name + ": " + text); }
+    void onEntityCreated(uint16_t id, EntityKind k, const std::string& model, const PlayerState&) override { ents[id] = {k, model}; }
+    void onEntityRemoved(uint16_t id) override { ents.erase(id); }
+    void onServerEvent(const std::string& n, const std::string& a) override {
+        events.push_back({n, a});
+        if (n == "__lv:teleport") {
+            json j = json::parse(a);
+            me.x = j[0], me.y = j[1], me.z = j[2];
+        }
+    }
+    bool hasChat(const std::string& s) {
+        for (auto& c : chat)
+            if (c.find(s) != std::string::npos) return true;
+        return false;
+    }
+    std::string eventArgs(const std::string& n) {
+        for (auto& [k, v] : events)
+            if (k == n) return v;
+        return "";
+    }
+    int count(EntityKind k, const std::string& model = "") {
+        int n = 0;
+        for (auto& [id, e] : ents) n += e.first == k && (model.empty() || e.second == model);
+        return n;
+    }
+};
+
+template <class C>
+static bool pumpUntil(Client& c, TestGame& g, C cond, int ms = 4000) {
+    int64_t end = nowMs() + ms;
+    while (nowMs() < end) {
+        c.update(&g);
+        if (cond()) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return false;
+}
+
+static std::string httpGet(uint16_t port, const std::string& path) {
+    Address a;
+    Address::resolve("127.0.0.1", port, a);
+    return httpGetPlain(a, path, 3000, 8u << 20);
+}
+
+static void makeResources(const fs::path& dir) {
+    fs::remove_all(dir);
+    writeFile(dir / "[teste]" / "base" / "fxmanifest.lua", R"(
+fx_version 'cerulean'
+game 'leonida'
+description 'recurso de teste'
+version '2.0.1'
+shared_script 'shared.lua'
+server_scripts { 'server/*.lua' }
+client_script 'client.lua'
+files { 'html/**' }
+)");
+    writeFile(dir / "[teste]" / "base" / "shared.lua", "Compartilhado = 42\n");
+    writeFile(dir / "[teste]" / "base" / "server" / "main.lua", R"(
+print('shared no servidor', Compartilhado)
+RegisterCommand('spawn', function(source, args)
+    local p = GetEntityCoords(GetPlayerPed(source))
+    local v = CreateVehicle(args[1] or 'infernus', p.x + 3, p.y, p.z, 90.0, true, false)
+    TriggerClientEvent('chat:addMessage', source, { args = { 'Servidor', 'criado ' .. v } })
+end)
+RegisterCommand('segredo', function(source) TriggerClientEvent('base:segredo', source, 'ok') end, true)
+RegisterNetEvent('base:ping', function(x)
+    TriggerClientEvent('base:pong', source, x * 2, GetPlayerName(source))
+end)
+AddEventHandler('chatMessage', function(src, autor, texto)
+    if texto:find('bloqueia') then CancelEvent() end
+end)
+AddEventHandler('playerJoining', function() print('entrou', GetPlayerName(source)) end)
+AddEventHandler('base:interno', function() print('nunca pelo cliente') end)
+)");
+    writeFile(dir / "[teste]" / "base" / "server" / "dados.lua", "print('segundo server_script')\n");
+    writeFile(dir / "[teste]" / "base" / "client.lua", R"(
+print('cliente', Compartilhado)
+RegisterNetEvent('base:pong', function(v) print('pong no cliente', v) end)
+RegisterCommand('local', function(_, args) print('comando local', args[1]) end)
+)");
+    writeFile(dir / "[teste]" / "base" / "html" / "index.html", "<h1>oi</h1>");
+    writeFile(dir / "[teste]" / "base" / "html" / "img" / "logo.png", std::string(5000, 'P'));
+    writeFile(dir / "[teste]" / "base" / "stream" / "carro.yft", std::string(70000, 'M'));
+    writeFile(dir / "[teste]" / "base" / "segredo.txt", "nao publicado");
+
+    writeFile(dir / "mapa" / "fxmanifest.lua", "fx_version 'cerulean'\nthis_is_a_map 'yes'\nmap 'map.json'\n");
+    writeFile(dir / "mapa" / "map.json", R"({
+  // comentários são permitidos
+  "spawnpoints": [ { "x": 500, "y": 500, "z": 10, "heading": 45 } ],
+  "objects": [ { "model": "prop_cone", "x": 505, "y": 500, "z": 10 }, { "model": "prop_cone", "x": 506, "y": 500, "z": 10 } ],
+  "vehicles": [ { "model": "cheetah", "x": 510, "y": 500, "z": 10, "heading": 90 } ],
+  "peds": [ { "model": "a_f_y_beach_01", "x": 500, "y": 510, "z": 10 } ]
+})");
+    writeFile(dir / "quebrado" / "fxmanifest.lua", "fx_version 'cerulean'\nserver_script '../fora.lua'\n");
+}
+
+static void serverTests() {
+    fs::path dir = tmpRoot() / "resources";
+    makeResources(dir);
+    lvserver::Config cfg;
+    cfg.resourcesDir = dir.string();
+    cfg.resources = {"base", "mapa"};
+    cfg.admins = {"Chefe"};
+    cfg.tickRate = 60;
+
+    test("fxmanifest: categorias, globs, shared antes do server, caminho inválido recusado", [&] {
+        Harness h(cfg);
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        CHECK(h.logs.has("shared no servidor\t42"));
+        CHECK(h.logs.has("segundo server_script"));
+        CHECK(h.logs.has("erro no fxmanifest de quebrado"));
+        std::string list = h.server->console("resources");
+        CHECK(list.find("[rodando] base 2.0.1") != std::string::npos);
+        CHECK(list.find("[rodando] mapa") != std::string::npos);
+        CHECK(h.server->console("entities").find("1 veículos, 2 props, 1 peds") != std::string::npos);
+    });
+
+    test("resources.json e /files: só o que foi publicado, com SHA-256 certo", [&] {
+        Harness h(cfg);
+        json idx = json::parse(httpGet(h.port, "/resources.json"));
+        CHECK(idx["resources"].size() == 2);
+        json base = idx["resources"][0];
+        CHECK(base["name"] == "base");
+        CHECK(base["sharedScripts"] == json::array({"shared.lua"}));
+        CHECK(base["clientScripts"] == json::array({"client.lua"}));
+        std::set<std::string> paths;
+        for (auto& f : base["files"]) paths.insert(f["path"].get<std::string>());
+        CHECK(paths == std::set<std::string>({"shared.lua", "client.lua", "html/index.html", "html/img/logo.png", "stream/carro.yft"}));
+        for (auto& f : base["files"]) {
+            std::string data = httpGet(h.port, "/files/base/" + f["path"].get<std::string>());
+            CHECK(data.size() == f["size"].get<size_t>());
+            CHECK(Sha256::of(data) == f["sha256"].get<std::string>());
+        }
+        CHECK(httpGet(h.port, "/files/base/server/main.lua").empty()); // 404
+        CHECK(httpGet(h.port, "/files/base/segredo.txt").empty()); // 404
+        CHECK(httpGet(h.port, "/files/base/../mapa/map.json").empty()); // 404
+    });
+
+    test("comando de script, chat:addMessage, entidade criada chega ao cliente", [&] {
+        Harness h(cfg);
+        Client c;
+        TestGame g;
+        std::string err;
+        CHECK(c.connect("127.0.0.1", h.port, "Jogadora", &err));
+        CHECK(pumpUntil(c, g, [&] { return c.status() == Client::Status::Connected; }));
+        // spawnpoint do mapa: o servidor teleporta ao entrar
+        CHECK(pumpUntil(c, g, [&] { return g.me.x == 500.f && g.me.y == 500.f; }));
+        CHECK(h.logs.has("entrou\tJogadora"));
+        CHECK(pumpUntil(c, g, [&] { return g.count(EntityKind::Vehicle, "cheetah") == 1 && g.count(EntityKind::Object, "prop_cone") == 2 && g.count(EntityKind::Ped) == 1; }));
+        c.sendChat("/spawn adder");
+        CHECK(pumpUntil(c, g, [&] { return g.count(EntityKind::Vehicle, "adder") == 1; }));
+        CHECK(pumpUntil(c, g, [&] { return g.eventArgs("chat:addMessage").find("criado") != std::string::npos; }));
+        c.sendChat("/naoexiste");
+        CHECK(pumpUntil(c, g, [&] { return g.hasChat("Comando desconhecido: /naoexiste"); }));
+        c.sendChat("/segredo");
+        CHECK(pumpUntil(c, g, [&] { return g.hasChat("não tem permissão"); }));
+        CHECK(g.eventArgs("base:segredo").empty());
+        c.sendChat("isto bloqueia");
+        c.sendChat("mensagem normal");
+        CHECK(pumpUntil(c, g, [&] { return g.hasChat("Jogadora: mensagem normal"); }));
+        CHECK(!g.hasChat("isto bloqueia"));
+        c.disconnect();
+    });
+
+    test("TriggerServerEvent / TriggerClientEvent e evento não registrado ignorado", [&] {
+        Harness h(cfg);
+        Client c;
+        TestGame g;
+        std::string err;
+        CHECK(c.connect("127.0.0.1", h.port, "Chefe", &err));
+        CHECK(pumpUntil(c, g, [&] { return c.status() == Client::Status::Connected; }));
+        CHECK(c.sendEvent("base:ping", "[21]"));
+        CHECK(pumpUntil(c, g, [&] { return !g.eventArgs("base:pong").empty(); }));
+        CHECK(json::parse(g.eventArgs("base:pong")) == json::array({42, "Chefe"}));
+        c.sendEvent("base:interno", "[]");
+        c.sendChat("/segredo"); // admin pode
+        CHECK(pumpUntil(c, g, [&] { return !g.eventArgs("base:segredo").empty(); }));
+        CHECK(h.logs.has("\"base:interno\" de Chefe ignorado"));
+        CHECK(!h.logs.has("nunca pelo cliente"));
+        c.disconnect();
+    });
+
+    test("stop remove as entidades do recurso; ensure recria; comando some com o recurso", [&] {
+        Harness h(cfg);
+        Client c;
+        TestGame g;
+        std::string err;
+        CHECK(c.connect("127.0.0.1", h.port, "Teste", &err));
+        CHECK(pumpUntil(c, g, [&] { return g.count(EntityKind::Vehicle, "cheetah") == 1; }));
+        CHECK(h.server->console("stop mapa").find("ok") != std::string::npos);
+        CHECK(pumpUntil(c, g, [&] { return g.ents.empty(); }));
+        CHECK(h.server->console("ensure mapa").find("ok") != std::string::npos);
+        CHECK(pumpUntil(c, g, [&] { return g.count(EntityKind::Object) == 2; }));
+        CHECK(h.server->console("stop base").find("ok") != std::string::npos);
+        c.sendChat("/spawn");
+        CHECK(pumpUntil(c, g, [&] { return g.hasChat("Comando desconhecido: /spawn"); }));
+        CHECK(h.server->console("stop base").find("não está rodando") != std::string::npos);
+        c.disconnect();
+    });
+
+    test("cliente baixa os recursos, confere o hash, usa o cache e roda os client_scripts", [&] {
+        Harness h(cfg);
+        struct Host : lvscript::ClientHost {
+            Client* c;
+            std::vector<std::string> chat;
+            void sendServerEvent(const std::string& n, const std::string& a) override { c->sendEvent(n, a); }
+            void sendChat(const std::string& t) override { c->sendChat(t); }
+            int localId() override { return c->myId(); }
+            bool entityPos(int, float& x, float& y, float& z, float& hd) override { x = y = z = hd = 0; return true; }
+            void teleportLocal(float, float, float, float) override {}
+            std::string playerName(int) override { return "eu"; }
+            std::vector<int> players() override { return {}; }
+            std::vector<int> entities(int) override { return {}; }
+            std::string entityModel(int) override { return ""; }
+            void chatMessage(const std::string& a, const std::string& t, uint32_t) override { chat.push_back(a + ": " + t); }
+            void notify(const std::string&) override {}
+            void drawText(float, float, const std::string&, float, uint32_t) override {}
+        } host;
+        Client c;
+        TestGame g;
+        host.c = &c;
+        Logs logs;
+        fs::path cache = tmpRoot() / "cache";
+        lvscript::ClientResources cr(host, cache.string(), [&](const std::string& s) { logs.add(s); });
+        std::string err;
+        CHECK(c.connect("127.0.0.1", h.port, "Baixador", &err));
+        CHECK(pumpUntil(c, g, [&] { return c.status() == Client::Status::Connected; }));
+        cr.sync(c.serverAddress());
+        CHECK(pumpUntil(c, g, [&] { cr.poll(nowMs()); return cr.running().size() == 2; }, 8000));
+        auto pr = cr.progress();
+        CHECK(pr.error.empty() && pr.filesDone == 5 && pr.bytesDone == pr.bytesTotal);
+        CHECK(logs.has("cliente\t42"));
+        std::string key = c.serverAddress().str();
+        std::replace(key.begin(), key.end(), ':', '_');
+        CHECK(slurp(cache / key / "base" / "stream" / "carro.yft").size() == 70000);
+        CHECK(cr.runLocalCommand("/local teste"));
+        CHECK(logs.has("comando local\tteste"));
+        CHECK(!cr.runLocalCommand("/spawn"));
+        // evento do servidor chega ao script de cliente
+        c.sendEvent("base:ping", "[5]");
+        CHECK(pumpUntil(c, g, [&] {
+            if (auto a = g.eventArgs("base:pong"); !a.empty()) cr.onServerEvent("base:pong", json::parse(a));
+            return logs.has("pong no cliente\t10");
+        }));
+        // chat:addMessage disparado localmente
+        cr.triggerLocal("chat:addMessage", json::array({{{"args", {"Sistema", "olá"}}}}));
+        CHECK(!host.chat.empty() && host.chat.back() == "Sistema: olá");
+        // segunda vez: tudo vem do cache (arquivo adulterado é baixado de novo)
+        writeFile(cache / key / "base" / "html" / "index.html", "adulterado");
+        cr.sync(c.serverAddress());
+        CHECK(pumpUntil(c, g, [&] { cr.poll(nowMs()); return !cr.progress().busy && cr.running().size() == 2; }, 8000));
+        CHECK(slurp(cache / key / "base" / "html" / "index.html") == "<h1>oi</h1>");
+        c.disconnect();
+    });
+}
+
+int main() {
+#ifdef _WIN32
+    SetConsoleOutputCP(65001);
+#endif
+    runtimeTests();
+    serverTests();
+    std::error_code ec;
+    fs::remove_all(tmpRoot(), ec);
+    printf("\n%d ok, %d falharam\n", passed, failed);
+    return failed ? 1 : 0;
+}
