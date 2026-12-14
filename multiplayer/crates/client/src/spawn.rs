@@ -77,6 +77,32 @@ pub fn position_ok(pos: [f32; 3]) -> bool {
     pos.iter().all(|v| v.is_finite()) && pos[0].abs() < 32768.0 && pos[1].abs() < 32768.0
 }
 
+/// Which slot of a thread's TLS array holds the game's own thread-local block.
+///
+/// In a normal exe it is slot 0 and the game reads it as `mov r, gs:[0x58]` then `[r]`. VODKA maps
+/// the game as a DLL, so the slot differs; its loader (`larp-loader/src/tls.rs`) rewrites every
+/// such load into a call to a thunk `mov r, gs:[0x58]; lea r, [r + slot*8]; ret`. This reads the
+/// load at `site` (address of a known `mov rax, gs:[0x58]` in the game) and returns the slot:
+/// 0 when the instruction is untouched, the thunk's slot when it was rewritten, None otherwise.
+pub fn title_tls_slot(mem: &dyn Mem, site: u64) -> Option<u32> {
+    const LOAD_RAX: [u8; 9] = [0x65, 0x48, 0x8B, 0x04, 0x25, 0x58, 0x00, 0x00, 0x00];
+    let at = mem.bytes(site, 9)?;
+    if at == LOAD_RAX {
+        return Some(0);
+    }
+    if at[0] != 0xE8 || at[5..] != [0x0F, 0x1F, 0x40, 0x00] {
+        return None;
+    }
+    let rel = i32::from_le_bytes(at[1..5].try_into().unwrap()) as i64;
+    let thunk = (site as i64 + 5 + rel) as u64;
+    let code = mem.bytes(thunk, 17)?;
+    if code[..9] != LOAD_RAX || code[9..12] != [0x48, 0x8D, 0x80] || code[16] != 0xC3 {
+        return None;
+    }
+    let disp = u32::from_le_bytes(code[12..16].try_into().unwrap());
+    (disp % 8 == 0 && disp / 8 < 1088).then_some(disp / 8)
+}
+
 #[cfg(windows)]
 pub use live::*;
 
@@ -105,14 +131,29 @@ mod live {
         HOLDERS.saturating_sub(NEXT_HOLDER.load(Ordering::Relaxed))
     }
 
-    fn tls_block0() -> u64 {
+    /// Title TLS slot + 1 (0 = not looked up yet, u32::MAX = lookup failed).
+    static TLS_SLOT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+    fn tls_block0(base: u64) -> u64 {
+        let slot = match TLS_SLOT.load(Ordering::Relaxed) {
+            0 => {
+                let found = title_tls_slot(&SelfMem, base + cfg::TLS_LOAD_SITE as u64);
+                TLS_SLOT.store(found.map_or(u32::MAX, |s| s + 1), Ordering::Relaxed);
+                match found {
+                    Some(s) => s,
+                    None => return 0,
+                }
+            }
+            u32::MAX => return 0,
+            s => s - 1,
+        };
         let tls_array: u64;
         // SAFETY: reads the thread's TLS array pointer from the TEB.
         unsafe { std::arch::asm!("mov {}, gs:[0x58]", out(reg) tls_array, options(nostack, readonly, preserves_flags)) };
         if tls_array < 0x10000 {
             return 0;
         }
-        SelfMem.u64(tls_array).unwrap_or(0)
+        SelfMem.u64(tls_array + slot as u64 * 8).unwrap_or(0)
     }
 
     /// The script program the interpreter is about to run for `thread` (its first argument), or 0.
@@ -130,7 +171,12 @@ mod live {
     pub fn survey() -> String {
         let (with, total) = TOKENS.lock().map(|c| (c.iter().filter(|(_, t)| *t != 0).count(), c.len())).unwrap_or((0, 0));
         format!(
-            "{total} script program(s) seen, {with} can create peds; thread pointer in TLS: same {} / different {} / empty {}",
+            "{total} script program(s) seen, {with} can create peds; game TLS slot {}; thread pointer in TLS: same {} / different {} / empty {}",
+            match TLS_SLOT.load(Ordering::Relaxed) {
+                0 => "not looked up".to_string(),
+                u32::MAX => "NOT FOUND".to_string(),
+                s => (s - 1).to_string(),
+            },
             TLS_SAME.load(Ordering::Relaxed),
             TLS_DIFF.load(Ordering::Relaxed),
             TLS_NULL.load(Ordering::Relaxed)
@@ -165,10 +211,9 @@ mod live {
         if program < 0x10000 {
             return Outcome::NoToken;
         }
-        let tls_thread = match tls_block0() {
-            0 => 0,
-            block => SelfMem.u64(block + cfg::TLS_SCRIPT_THREAD).unwrap_or(0),
-        };
+        let block = tls_block0(base);
+        let tls_thread = if block < 0x10000 { 0 } else { SelfMem.u64(block + cfg::TLS_SCRIPT_THREAD).unwrap_or(0) };
+        let collector = if block < 0x10000 { 0 } else { SelfMem.u64(block + cfg::TLS_COLLECTOR).unwrap_or(0) };
         let counter = if tls_thread == 0 { &TLS_NULL } else if tls_thread == thread { &TLS_SAME } else { &TLS_DIFF };
         counter.fetch_add(1, Ordering::Relaxed);
         let token = {
@@ -188,9 +233,10 @@ mod live {
         if token == 0 {
             return Outcome::NoToken;
         }
-        if tls_thread == 0 {
-            // The pin helper silently does nothing without the thread pointer in TLS, and an
-            // unpinned task is the known crash. Wait for a tick where it is set.
+        if tls_thread != thread || collector < 0x10000 {
+            // The pin helper takes the script thread and the collector from TLS: without the
+            // thread it silently does nothing (an unpinned task is the known crash), without
+            // the collector it would fault. The game sets both before it runs a script.
             return Outcome::NoToken;
         }
         unsafe { hook::call_native(base, native::REQUEST_MODEL, &[model]) };
@@ -260,6 +306,39 @@ mod tests {
         add_module(&mut m, 0x6_1000_0000, 0x7_1000_0000, &second);
         assert_eq!(find_task_token(&m, program, hash), Some(630));
         assert_eq!(find_task_token(&m, program, 0xDEAD), None);
+    }
+
+    #[test]
+    fn tls_slot_is_read_from_the_rewritten_load() {
+        let load = vec![0x65, 0x48, 0x8B, 0x04, 0x25, 0x58, 0, 0, 0];
+        let site = 0x7ff9_cf74_25c7u64;
+        let mut m = FakeMem::default();
+        m.put(site, load.clone());
+        assert_eq!(title_tls_slot(&m, site), Some(0), "untouched exe");
+
+        let thunk = site - 0x0400_0000;
+        let rel = (thunk as i64 - (site as i64 + 5)) as i32;
+        let mut call = vec![0xE8];
+        call.extend_from_slice(&rel.to_le_bytes());
+        call.extend_from_slice(&[0x0F, 0x1F, 0x40, 0x00]);
+        let mut code = load.clone();
+        code.extend_from_slice(&[0x48, 0x8D, 0x80]);
+        code.extend_from_slice(&(7u32 * 8).to_le_bytes());
+        code.push(0xC3);
+        let mut m = FakeMem::default();
+        m.put(site, call.clone());
+        m.put(thunk, code.clone());
+        assert_eq!(title_tls_slot(&m, site), Some(7), "VODKA thunk for rax");
+
+        code[16] = 0x90;
+        let mut m = FakeMem::default();
+        m.put(site, call);
+        m.put(thunk, code);
+        assert_eq!(title_tls_slot(&m, site), None, "not the expected thunk");
+        let mut m = FakeMem::default();
+        m.put(site, vec![0x90; 9]);
+        assert_eq!(title_tls_slot(&m, site), None, "unknown bytes");
+        assert_eq!(title_tls_slot(&FakeMem::default(), site), None);
     }
 
     #[test]

@@ -110,8 +110,16 @@ pub mod spawn {
     pub const PIN_TASK: u32 = 0x0381_A110;
     pub const PIN_TASK_PROLOGUE: [u8; 16] =
         [0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x38, 0x48, 0x89, 0xD7];
-    /// Offset of the current script thread pointer in TLS block 0. [file] seen in PIN_TASK.
+    /// Offsets in the game's own TLS block: collector and current script thread.
+    /// [file] PIN_TASK reads both; the only caller of the interpreter (RVA 0x3DE2048) stores the
+    /// thread at +0x1478 before the call and restores the old value after.
+    pub const TLS_COLLECTOR: u64 = 0x1470;
     pub const TLS_SCRIPT_THREAD: u64 = 0x1478;
+    /// A `mov rax, gs:[0x58]` inside the script interpreter. [file] bytes 65 48 8B 04 25 58 00 00 00.
+    /// VODKA rewrites these loads (the game's TLS block is not slot 0 there); the slot is read
+    /// from the rewritten instruction. [runtime] 2026-12-14: reading slot 0 directly found no
+    /// thread pointer on 37896 script ticks.
+    pub const TLS_LOAD_SITE: u32 = 0x03DE_25C7;
     /// Script thread (the interpreter's first argument): running flag, current frame pointer;
     /// frame: program pointer. [file] the interpreter entry reads exactly these.
     /// [runtime] 2026-12-14: frames are 0x38 bytes, frame +0 = code position, +8 = program.
