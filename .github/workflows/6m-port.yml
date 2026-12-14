@@ -8,8 +8,13 @@ on:
     branches: [main]
     paths:
       - 'port/**'
-      - 'multiplayer/bin/**'
       - '.github/workflows/6m-port.yml'
+
+# Uma montagem demora muito: só a mais nova de cada vez (mudanças só em multiplayer/bin não disparam;
+# use "Run workflow" quando quiser um pacote com o multiplayer mais recente).
+concurrency:
+  group: 6m-port
+  cancel-in-progress: false
 
 permissions:
   contents: read
