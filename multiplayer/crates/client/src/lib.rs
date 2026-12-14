@@ -14,6 +14,7 @@ pub mod net;
 pub mod pe;
 pub mod probe;
 pub mod spawn;
+pub mod vehicle;
 
 #[cfg(windows)]
 mod hook;
