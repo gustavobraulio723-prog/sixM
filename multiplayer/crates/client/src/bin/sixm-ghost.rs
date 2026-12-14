@@ -61,6 +61,9 @@ fn main() {
     let mut me: Option<[f64; 3]> = at;
     let mut following: Option<u16> = None;
     let mut last_status = Instant::now() - Duration::from_secs(10);
+    // With nobody in view the ghost is in the wrong place (it started before the save finished
+    // loading, or the player went far away): look the player up in the game's log again.
+    let mut last_reseed = Instant::now();
     loop {
         std::thread::sleep(Duration::from_millis(50));
         if me.is_none() {
@@ -109,8 +112,21 @@ fn main() {
                 }
                 None => {
                     if following.take().is_some() {
-                        println!("the player left my view; staying here");
+                        println!("the player left my view");
                     }
+                }
+            }
+        }
+        if following.is_some() {
+            last_reseed = Instant::now();
+        } else if at.is_none() && last_reseed.elapsed() > Duration::from_secs(3) {
+            last_reseed = Instant::now();
+            let logged = log_path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| last_logged_position(&t));
+            if let Some(p) = logged {
+                let there = [p[0] + offset, p[1], p[2]];
+                if me.is_none_or(|m| (m[0] - there[0]).abs() + (m[1] - there[1]).abs() > 50.0) {
+                    println!("nobody in view; going to the player's last logged position ({:.1}, {:.1}, {:.1})", p[0], p[1], p[2]);
+                    me = Some(there);
                 }
             }
         }
