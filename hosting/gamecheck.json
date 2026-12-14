@@ -1,0 +1,11 @@
+{
+  "gameVersion": "1.0.2.1",
+  "executable": "game_scarlett_master.exe",
+  "files": [
+    {
+      "path": "game_scarlett_master.exe",
+      "size": 120181760,
+      "sha256": "e95020b2fa4a721db3df59fdecf75621730ac559d8835252f6c3b658d5a08993"
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 {
   "name": "Leonida VI Online",
-  "manifestUrl": "https://SEU-DOMINIO.com/leonida/manifest.json",
+  "manifestUrl": "https://raw.githubusercontent.com/gustavobraulio723-prog/sixM/main/hosting/manifest.json",
   "serverListUrl": "",
   "servers": [
     {
@@ -8,6 +8,12 @@
       "host": "127.0.0.1",
       "port": 30120,
       "infoUrl": "http://127.0.0.1:30120/info.json"
+    },
+    {
+      "name": "Teste local (6M-teste.bat)",
+      "host": "127.0.0.1",
+      "port": 30121,
+      "infoUrl": "http://127.0.0.1:30121/info.json"
     }
   ],
   "launchArgs": [
@@ -22,7 +28,7 @@
   "game": {
     "name": "Grand Theft Auto VI",
     "path": "",
-    "checkUrl": "https://SEU-DOMINIO.com/leonida/gamecheck.json",
+    "checkUrl": "https://raw.githubusercontent.com/gustavobraulio723-prog/sixM/main/hosting/gamecheck.json",
     "steamFolderName": "",
     "epicDisplayName": "",
     "searchPaths": [],
