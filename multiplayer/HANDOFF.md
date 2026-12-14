@@ -176,3 +176,11 @@ Open decisions / next steps:
 - On the user's PC: `C:\Users\Oliveira\AppData\Local\VODKA\6M-launcher\6M.exe` (= `LeonidaVI-Online.exe` from build run 49414513173, unchanged) and a `launcher.config.json` with `game.path` set to his game folder. Not opened yet.
 - Not built: custom loading screen; the launcher still says "Leonida VI Online" (the friend's branding, not changed).
 - User also reported the name "americas" showing in the game; source not identified (VODKA's gamertag constant is "Player"; he imported a save pack earlier).
+
+## 2026-12-14 15:25 — launcher redesigned and renamed 6M (friend's C++ launcher, src/)
+- Approved design: claude.ai canvas "6M launcher - opções de design" (FiveM layout, user's city photo, translucent panels, Barlow / Barlow Condensed, pink accent #ff5fa2).
+- Code: `res/fundo.jpg` (user's photo) as RCDATA 110, decoded with WIC into a D3D11 texture (`art::loadBackground/drawBackground`); Barlow fonts replace Inter in resources 101-105 (OFL licence in `res/Barlow-LICENSE.txt`); new `pageHome` (Jogar, Favoritos/Histórico/Por IP, featured server, Modo história, Meu servidor, 4 shortcuts, Novidades); header restyled; exe renamed `6M.exe` (CMake OUTPUT_NAME, build.yml, build-mingw.sh, app.rc strings).
+- New `Page::Loading`: after a successful Conectar the window maximizes and stays on top, shows the server name, description, players, and a 4-step bar driven by `%LOCALAPPDATA%\VODKA\mods\sixm-client.log` ("game image found" / "local player position available" / "connected to"); on connection it un-tops and minimizes; Cancelar or 20 min also exit.
+- Marked not done: "Modo história" and "Meu servidor" tiles only show a toast saying they are not ready.
+- Build: GitHub Actions run (MSVC) success; also linked locally with zig (x86_64-windows-gnu). Never rendered on Windows by me.
+- On the user's PC: `...\VODKA\6M-launcher\6M-novo.exe` (the old 6M.exe was open).
