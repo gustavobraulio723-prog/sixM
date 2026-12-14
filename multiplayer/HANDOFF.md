@@ -159,3 +159,9 @@ Open decisions / next steps:
 - Run 49410134036 of `.github/workflows/6m-port.yml`: all steps green (VODKA v0.7.2 + `port/patches/0001`, VODKA's own `build-release.ps1 -SkipInstaller`, multiplayer files added). Artifact `6M-windows`, 65 MB: `vodka.exe`, `vodka-launcher.exe`, `sixm-play.exe`, `mods/` (loader, core, ini), 182 shader files, licence and LEIA-ME.
 - Checked in the artifact: `vodka-launcher.exe` contains the UTF-16 string "6M" and the 6M repository name. Not run on Windows yet.
 - A second run (49412231253) started by a push to `multiplayer/bin` was cancelled; the workflow no longer triggers on that path.
+
+## 2026-12-14 15:05 — 6M build installed on the user's PC (not opened yet)
+- With the user's OK ("fechei" after the question): backup of the 0.7.1 `vodka.exe` (28,335,616 bytes) and `vodka-launcher.exe` (15,437,824) in `C:\Users\Oliveira\AppData\Local\VODKA\backup-vodka-0.7.1\`; then the artifact's `vodka.exe` (30,080,000), `vodka-launcher.exe` (18,304,000), all 182 `shader-replace` files, `LEIA-ME-6M.txt`, `LICENSE-VODKA.txt` written into the VODKA folder. Sizes checked by listing.
+- Files of 0.7.1 that 0.7.2 no longer ships were left in `shader-replace` (this channel cannot delete); VODKA has its own retired-shader list (`crates/larp-gpu/src/retired_shaders.rs`).
+- To undo: copy the two files from `backup-vodka-0.7.1` back over the ones in the VODKA folder.
+- Next verifiable step: user opens `vodka-launcher.exe` (window should say 6M), then `sixm-play.exe` (game should start without the launcher window and connect).
