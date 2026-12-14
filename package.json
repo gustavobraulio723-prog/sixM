@@ -1,0 +1,41 @@
+{
+  "name": "leonida-vi-online-launcher",
+  "productName": "Leonida VI Online",
+  "version": "0.1.0",
+  "description": "Launcher e instalador do Leonida VI Online: baixa o jogo, mantém atualizado e entra no modo online.",
+  "main": "main.js",
+  "author": "gustavobraulio723-prog",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/core.test.js",
+    "dist": "electron-builder --win nsis --x64"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.leonida.online.launcher",
+    "productName": "Leonida VI Online",
+    "files": [
+      "main.js",
+      "preload.js",
+      "launcher.config.json",
+      "src/**/*",
+      "renderer/**/*"
+    ],
+    "directories": { "output": "dist" },
+    "win": {
+      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "artifactName": "Leonida-VI-Online-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "Leonida VI Online"
+    }
+  }
+}

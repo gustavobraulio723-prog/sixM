@@ -1,0 +1,6 @@
+{
+  "name": "Leonida VI Online",
+  "manifestUrl": "https://SEU-DOMINIO.com/leonida/manifest.json",
+  "server": { "host": "127.0.0.1", "port": 30120 },
+  "launchArgs": ["-online", "-connect", "{host}:{port}", "-name", "{player}"]
+}
