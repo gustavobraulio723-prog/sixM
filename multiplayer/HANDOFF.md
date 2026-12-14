@@ -184,3 +184,8 @@ Open decisions / next steps:
 - Marked not done: "Modo história" and "Meu servidor" tiles only show a toast saying they are not ready.
 - Build: GitHub Actions run (MSVC) success; also linked locally with zig (x86_64-windows-gnu). Never rendered on Windows by me.
 - On the user's PC: `...\VODKA\6M-launcher\6M-novo.exe` (the old 6M.exe was open).
+
+## 2026-12-14 — direct map entry: module `entrada` (off by default, never run in the game)
+- `crates/client/src/entrada.rs` (decision logic, unit-tested), `win.rs::entry_tick`, `game::entry` (10 catalogue RVAs, none called by us yet). `sixm.ini`: `entrada = 0|1|2` (default 0), `entrada_pos = x, y, z`.
+- 1 = only reads state natives (loading screen, cutscene, fade, player switch) every 500 ms and logs changes; 2 = also SHUTDOWN_LOADING_SCREEN, STOP_PLAYER_SWITCH and one teleport with the measured deferred-coords native.
+- UNKNOWN, no code: starting without a save/menu, stopping a cutscene, fade in, SET_PLAYER_CONTROL arguments. Plan and exact measuring recipe (strings, xrefs, breakpoints): `docs/entrada-direta.md`.
