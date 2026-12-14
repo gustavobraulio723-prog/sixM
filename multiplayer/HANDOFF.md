@@ -44,7 +44,12 @@ Keep game restarts to a minimum.
 ## Two servers in this repository
 `online/` (C++, by the launcher's author: delta snapshots, chat, launcher integration, `IGameAdapter`) and
 `multiplayer/crates/server` (Rust). They use different protocols. The in-game client here speaks only the Rust one.
-Open decision: make the in-game client speak the `online/` protocol and retire the Rust server.
+Decision (2026-12-14): the in-game client moves to the `online/` protocol; the Rust server stays only until that is
+confirmed in the game. Done so far: `crates/client/src/lv.rs` implements the protocol (Hello/Welcome/State/delta
+Snapshot/Chat ack/Bye), `link.rs` hides which server is used, `sixm.ini` selects it with `protocol = lv|sixm`
+(default lv). `cargo test` runs the client against the real `leonida-server` when `./build-linux.sh` was run:
+two clients see each other, and `sixm-ghost` (a fake second player that follows the real one) stays 4 m away.
+Not yet run in the game with this protocol.
 
 ## Not done
 1. Create a ped for a remote player. References: VISE `core/src/ped_spawn.cpp` and `profiles/1.0.2.1.json`

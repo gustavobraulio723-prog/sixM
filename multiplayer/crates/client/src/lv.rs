@@ -1,0 +1,595 @@
+//! Client side of the `online/` protocol of this repository ("LV", protocol 1): the
+//! dedicated server in `online/server` and the launcher speak it. Wire format mirrors
+//! `online/net/protocol.h` and `online/net/client.cpp`; keep the two in step.
+//!
+//! Packet: magic u16 'LV' | protocol u8 | reserved u8 | token u32 | messages...
+//! Message: type u8 | length u16 | body. Everything little-endian.
+
+use crate::link::{Events, Link, Remote};
+use std::collections::BTreeMap;
+use std::io;
+use std::net::{SocketAddr, UdpSocket};
+use std::time::{Duration, Instant};
+
+pub const MAGIC: u16 = 0x564C;
+pub const PROTOCOL: u8 = 1;
+pub const VERSION: &str = "1.0.0";
+pub const MAX_PACKET: usize = 1200;
+
+const MSG_HELLO: u8 = 1;
+const MSG_WELCOME: u8 = 2;
+const MSG_REJECT: u8 = 3;
+const MSG_STATE: u8 = 4;
+const MSG_SNAPSHOT: u8 = 5;
+const MSG_CHAT: u8 = 6;
+const MSG_REL_ACK: u8 = 7;
+const MSG_BYE: u8 = 8;
+
+const ENT_REMOVED: u8 = 1;
+const ENT_NAME: u8 = 2;
+const ENT_POS: u8 = 4;
+const ENT_HEADING: u8 = 8;
+const ENT_VEL: u8 = 16;
+const ENT_MODEL: u8 = 32;
+const ENT_ANIM: u8 = 64;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Entity {
+    pub pos: [f32; 3],
+    /// 0..65535 maps to 0..360 degrees.
+    pub heading: u16,
+    /// Velocity in 1/50 m/s.
+    pub vel: [i16; 3],
+    pub model: u32,
+    pub anim: u16,
+    pub flags: u16,
+    pub name: String,
+}
+
+pub type View = BTreeMap<u16, Entity>;
+
+struct Reader<'a> {
+    buf: &'a [u8],
+    pos: usize,
+    ok: bool,
+}
+
+impl<'a> Reader<'a> {
+    fn new(buf: &'a [u8]) -> Self {
+        Reader { buf, pos: 0, ok: true }
+    }
+    fn take(&mut self, n: usize) -> &'a [u8] {
+        if !self.ok || n > self.buf.len() - self.pos {
+            self.ok = false;
+            return &[];
+        }
+        let s = &self.buf[self.pos..self.pos + n];
+        self.pos += n;
+        s
+    }
+    fn left(&self) -> usize {
+        if self.ok { self.buf.len() - self.pos } else { 0 }
+    }
+    fn u8(&mut self) -> u8 {
+        self.take(1).first().copied().unwrap_or(0)
+    }
+    fn u16(&mut self) -> u16 {
+        self.take(2).try_into().map(u16::from_le_bytes).unwrap_or(0)
+    }
+    fn i16(&mut self) -> i16 {
+        self.take(2).try_into().map(i16::from_le_bytes).unwrap_or(0)
+    }
+    fn u32(&mut self) -> u32 {
+        self.take(4).try_into().map(u32::from_le_bytes).unwrap_or(0)
+    }
+    fn f32(&mut self) -> f32 {
+        self.take(4).try_into().map(f32::from_le_bytes).unwrap_or(0.0)
+    }
+    fn str8(&mut self) -> String {
+        let n = self.u8() as usize;
+        String::from_utf8_lossy(self.take(n)).into_owned()
+    }
+    fn str16(&mut self) -> String {
+        let n = self.u16() as usize;
+        String::from_utf8_lossy(self.take(n)).into_owned()
+    }
+}
+
+fn header(out: &mut Vec<u8>, token: u32) {
+    out.extend_from_slice(&MAGIC.to_le_bytes());
+    out.push(PROTOCOL);
+    out.push(0);
+    out.extend_from_slice(&token.to_le_bytes());
+}
+
+fn message(out: &mut Vec<u8>, kind: u8, body: &[u8]) {
+    out.push(kind);
+    out.extend_from_slice(&(body.len() as u16).to_le_bytes());
+    out.extend_from_slice(body);
+}
+
+fn put_str8(out: &mut Vec<u8>, s: &str) {
+    let b = &s.as_bytes()[..s.len().min(255)];
+    out.push(b.len() as u8);
+    out.extend_from_slice(b);
+}
+
+pub fn encode_hello(nonce: u32, name: &str) -> Vec<u8> {
+    let mut body = nonce.to_le_bytes().to_vec();
+    put_str8(&mut body, name);
+    put_str8(&mut body, VERSION);
+    let mut out = Vec::new();
+    header(&mut out, 0);
+    message(&mut out, MSG_HELLO, &body);
+    out
+}
+
+fn quantize_vel(v: f32) -> i16 {
+    if !v.is_finite() {
+        return 0;
+    }
+    (v * 50.0).round().clamp(-32767.0, 32767.0) as i16
+}
+
+pub fn quantize_heading(deg: f32) -> u16 {
+    if !deg.is_finite() {
+        return 0;
+    }
+    ((deg.rem_euclid(360.0) / 360.0 * 65536.0).round() as u32 & 0xFFFF) as u16
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn encode_state(token: u32, client_time: u32, ack_tick: u32, ping_ms: u16, pos: [f32; 3], heading_deg: f32, vel: [f32; 3], flags: u16) -> Vec<u8> {
+    let mut body = Vec::with_capacity(40);
+    body.extend_from_slice(&client_time.to_le_bytes());
+    body.extend_from_slice(&ack_tick.to_le_bytes());
+    body.extend_from_slice(&ping_ms.to_le_bytes());
+    for c in pos {
+        body.extend_from_slice(&c.to_le_bytes());
+    }
+    body.extend_from_slice(&quantize_heading(heading_deg).to_le_bytes());
+    for v in vel {
+        body.extend_from_slice(&quantize_vel(v).to_le_bytes());
+    }
+    body.extend_from_slice(&0u32.to_le_bytes()); // model: not read from the game yet
+    body.extend_from_slice(&0u16.to_le_bytes()); // anim: not read from the game yet
+    body.extend_from_slice(&flags.to_le_bytes());
+    let mut out = Vec::new();
+    header(&mut out, token);
+    message(&mut out, MSG_STATE, &body);
+    out
+}
+
+/// Applies one entity entry of a snapshot to `view`. False when the packet is malformed.
+fn read_entity_delta(r: &mut Reader, view: &mut View) -> bool {
+    let id = r.u16();
+    let mask = r.u8();
+    if !r.ok {
+        return false;
+    }
+    if mask & ENT_REMOVED != 0 {
+        view.remove(&id);
+        return true;
+    }
+    if !view.contains_key(&id) && mask & ENT_NAME == 0 {
+        return false; // a new entity must arrive complete
+    }
+    let e = view.entry(id).or_default();
+    if mask & ENT_NAME != 0 {
+        e.name = r.str8();
+    }
+    if mask & ENT_POS != 0 {
+        e.pos = [r.f32(), r.f32(), r.f32()];
+    }
+    if mask & ENT_HEADING != 0 {
+        e.heading = r.u16();
+    }
+    if mask & ENT_VEL != 0 {
+        e.vel = [r.i16(), r.i16(), r.i16()];
+    }
+    if mask & ENT_MODEL != 0 {
+        e.model = r.u32();
+    }
+    if mask & ENT_ANIM != 0 {
+        e.anim = r.u16();
+        e.flags = r.u16();
+    }
+    r.ok && e.pos.iter().all(|c| c.is_finite())
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Welcome {
+    pub nonce: u32,
+    pub id: u16,
+    pub token: u32,
+    pub tick_rate: u8,
+    pub cull_radius: f32,
+    pub max_players: u16,
+    pub my_name: String,
+    pub server_name: String,
+    pub motd: String,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Incoming {
+    Welcome(Welcome),
+    Reject { nonce: u32, reason: String },
+    /// Raw snapshot body, applied by `Snapshots::apply`.
+    Snapshot(Vec<u8>),
+    Chat { rid: u16, from: u16, text: String },
+    RelAck(u16),
+    Bye(String),
+}
+
+/// Splits a datagram into messages. `None` when the header is not ours.
+pub fn parse_packet(data: &[u8]) -> Option<(u32, Vec<Incoming>)> {
+    let mut r = Reader::new(data);
+    let (magic, proto) = (r.u16(), r.u8());
+    r.u8();
+    let token = r.u32();
+    if !r.ok || magic != MAGIC || proto != PROTOCOL {
+        return None;
+    }
+    let mut out = Vec::new();
+    while r.left() >= 3 {
+        let kind = r.u8();
+        let len = r.u16() as usize;
+        let body = r.take(len);
+        if !r.ok {
+            break;
+        }
+        let mut b = Reader::new(body);
+        let msg = match kind {
+            MSG_WELCOME => {
+                let w = Welcome {
+                    nonce: b.u32(),
+                    id: b.u16(),
+                    token: b.u32(),
+                    tick_rate: b.u8(),
+                    cull_radius: b.f32(),
+                    max_players: b.u16(),
+                    my_name: b.str8(),
+                    server_name: b.str8(),
+                    motd: b.str16(),
+                };
+                b.ok.then_some(Incoming::Welcome(w))
+            }
+            MSG_REJECT => {
+                let (nonce, reason) = (b.u32(), b.str8());
+                b.ok.then_some(Incoming::Reject { nonce, reason })
+            }
+            MSG_SNAPSHOT => Some(Incoming::Snapshot(body.to_vec())),
+            MSG_CHAT => {
+                let (rid, from, text) = (b.u16(), b.u16(), b.str16());
+                b.ok.then_some(Incoming::Chat { rid, from, text })
+            }
+            MSG_REL_ACK => {
+                let rid = b.u16();
+                b.ok.then_some(Incoming::RelAck(rid))
+            }
+            MSG_BYE => {
+                let why = b.str8();
+                b.ok.then_some(Incoming::Bye(why))
+            }
+            _ => None,
+        };
+        out.extend(msg);
+    }
+    Some((token, out))
+}
+
+/// Delta-snapshot state: the last 32 views, indexed by tick like the reference client.
+pub struct Snapshots {
+    history: Vec<(u32, View)>,
+    pub last_tick: u32,
+    pub online: u16,
+}
+
+impl Default for Snapshots {
+    fn default() -> Self {
+        Snapshots { history: vec![(0, View::new()); 32], last_tick: 0, online: 0 }
+    }
+}
+
+impl Snapshots {
+    /// Applies a snapshot body. Returns the new view, or `None` when it is old, malformed,
+    /// or based on a tick we no longer have (the server then resends from our last ack).
+    pub fn apply(&mut self, body: &[u8]) -> Option<&View> {
+        let mut r = Reader::new(body);
+        let (tick, base_tick, _echo) = (r.u32(), r.u32(), r.u32());
+        let (_hold, online, count) = (r.u16(), r.u16(), r.u16());
+        if !r.ok || tick <= self.last_tick {
+            return None;
+        }
+        let mut view = View::new();
+        if base_tick != 0 {
+            let (t, v) = &self.history[base_tick as usize % self.history.len()];
+            if *t != base_tick {
+                return None;
+            }
+            view = v.clone();
+        }
+        for _ in 0..count {
+            if !read_entity_delta(&mut r, &mut view) {
+                return None;
+            }
+        }
+        self.last_tick = tick;
+        self.online = online;
+        let slot = tick as usize % self.history.len();
+        self.history[slot] = (tick, view);
+        Some(&self.history[slot].1)
+    }
+}
+
+pub struct Session {
+    sock: UdpSocket,
+    pub id: u16,
+    token: u32,
+    pub server_name: String,
+    pub tick_rate: u8,
+    snaps: Snapshots,
+    start: Instant,
+    last_rx: Instant,
+    seen_chat: Vec<u16>,
+    closed: Option<String>,
+}
+
+impl Session {
+    /// Sends Hello every 500 ms until Welcome, Reject or `timeout`.
+    pub fn connect(server: SocketAddr, name: &str, timeout: Duration) -> io::Result<Session> {
+        let bind: SocketAddr = if server.is_ipv4() { "0.0.0.0:0".parse().unwrap() } else { "[::]:0".parse().unwrap() };
+        let sock = UdpSocket::bind(bind)?;
+        sock.connect(server)?;
+        sock.set_read_timeout(Some(Duration::from_millis(100)))?;
+        let clock = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
+        let nonce = (clock ^ std::process::id().rotate_left(13) ^ 0x4C56_0001) | 1;
+        let hello = encode_hello(nonce, name);
+        let start = Instant::now();
+        let mut last_hello: Option<Instant> = None;
+        let mut buf = [0u8; 2048];
+        while start.elapsed() < timeout {
+            if last_hello.is_none_or(|t| t.elapsed() >= Duration::from_millis(500)) {
+                let _ = sock.send(&hello);
+                last_hello = Some(Instant::now());
+            }
+            let Ok(n) = sock.recv(&mut buf) else { continue };
+            let Some((_, msgs)) = parse_packet(&buf[..n]) else { continue };
+            for m in msgs {
+                match m {
+                    Incoming::Welcome(w) if w.nonce == nonce => {
+                        sock.set_nonblocking(true)?;
+                        return Ok(Session {
+                            sock,
+                            id: w.id,
+                            token: w.token,
+                            server_name: w.server_name,
+                            tick_rate: w.tick_rate.max(1),
+                            snaps: Snapshots::default(),
+                            start: Instant::now(),
+                            last_rx: Instant::now(),
+                            seen_chat: Vec::new(),
+                            closed: None,
+                        });
+                    }
+                    Incoming::Reject { nonce: n2, reason } if n2 == nonce => {
+                        return Err(io::Error::new(io::ErrorKind::ConnectionRefused, format!("server rejected: {reason}")));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Err(io::Error::new(io::ErrorKind::TimedOut, "no answer from server"))
+    }
+
+    fn client_time(&self) -> u32 {
+        (self.start.elapsed().as_millis() as u32).max(1)
+    }
+}
+
+impl Link for Session {
+    fn send_position(&mut self, pos: [f64; 3], vel: [f64; 3], heading_deg: Option<f32>) {
+        let pos = [pos[0] as f32, pos[1] as f32, pos[2] as f32];
+        if !pos.iter().all(|c| c.is_finite()) {
+            return;
+        }
+        let vel = [vel[0] as f32, vel[1] as f32, vel[2] as f32];
+        let packet = encode_state(self.token, self.client_time(), self.snaps.last_tick, 0, pos, heading_deg.unwrap_or(0.0), vel, 0);
+        let _ = self.sock.send(&packet);
+    }
+
+    fn poll(&mut self) -> Events {
+        let mut events = Events::default();
+        let mut buf = [0u8; 2048];
+        let mut got_snapshot = false;
+        for _ in 0..256 {
+            let Ok(n) = self.sock.recv(&mut buf) else { break };
+            let Some((token, msgs)) = parse_packet(&buf[..n]) else { continue };
+            if token != 0 && token != self.token {
+                continue;
+            }
+            self.last_rx = Instant::now();
+            for m in msgs {
+                match m {
+                    Incoming::Snapshot(body) => got_snapshot |= self.snaps.apply(&body).is_some(),
+                    Incoming::Chat { rid, from, text } => {
+                        let mut ack = Vec::new();
+                        header(&mut ack, self.token);
+                        message(&mut ack, MSG_REL_ACK, &rid.to_le_bytes());
+                        let _ = self.sock.send(&ack);
+                        if !self.seen_chat.contains(&rid) {
+                            self.seen_chat.push(rid);
+                            if self.seen_chat.len() > 64 {
+                                self.seen_chat.remove(0);
+                            }
+                            events.chat.push(if from == 0 { format!("[server] {text}") } else { format!("[{from}] {text}") });
+                        }
+                    }
+                    Incoming::Bye(why) => self.closed = Some(why),
+                    _ => {}
+                }
+            }
+        }
+        if got_snapshot {
+            let view = &self.snaps.history[self.snaps.last_tick as usize % self.snaps.history.len()].1;
+            let remotes: Vec<Remote> = view
+                .iter()
+                .filter(|(id, _)| **id != self.id)
+                .map(|(id, e)| Remote {
+                    id: *id,
+                    pos: e.pos,
+                    vel: [e.vel[0] as f32 / 50.0, e.vel[1] as f32 / 50.0, e.vel[2] as f32 / 50.0],
+                    name: e.name.clone(),
+                })
+                .collect();
+            events.remotes = Some(remotes);
+        }
+        events
+    }
+
+    fn last_rx(&self) -> Instant {
+        self.last_rx
+    }
+
+    fn closed(&self) -> Option<&str> {
+        self.closed.as_deref()
+    }
+
+    fn label(&self) -> String {
+        format!("\"{}\" as player {} ({} snapshots/s, protocol lv)", self.server_name, self.id, self.tick_rate)
+    }
+
+    fn close(&mut self) {
+        let mut out = Vec::new();
+        header(&mut out, self.token);
+        let mut body = Vec::new();
+        put_str8(&mut body, "saiu");
+        message(&mut out, MSG_BYE, &body);
+        let _ = self.sock.send(&out);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn snapshot_body(tick: u32, base: u32, entries: &[Vec<u8>]) -> Vec<u8> {
+        let mut b = Vec::new();
+        b.extend_from_slice(&tick.to_le_bytes());
+        b.extend_from_slice(&base.to_le_bytes());
+        b.extend_from_slice(&0u32.to_le_bytes());
+        b.extend_from_slice(&0u16.to_le_bytes());
+        b.extend_from_slice(&3u16.to_le_bytes());
+        b.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+        for e in entries {
+            b.extend_from_slice(e);
+        }
+        b
+    }
+
+    fn full_entity(id: u16, name: &str, pos: [f32; 3]) -> Vec<u8> {
+        let mut e = id.to_le_bytes().to_vec();
+        e.push(ENT_NAME | ENT_POS | ENT_HEADING | ENT_VEL | ENT_MODEL | ENT_ANIM);
+        put_str8(&mut e, name);
+        for c in pos {
+            e.extend_from_slice(&c.to_le_bytes());
+        }
+        e.extend_from_slice(&16384u16.to_le_bytes());
+        for v in [50i16, 0, -50] {
+            e.extend_from_slice(&v.to_le_bytes());
+        }
+        e.extend_from_slice(&7u32.to_le_bytes());
+        e.extend_from_slice(&2u16.to_le_bytes());
+        e.extend_from_slice(&1u16.to_le_bytes());
+        e
+    }
+
+    #[test]
+    fn hello_and_state_layout() {
+        let h = encode_hello(0x11223344, "Ian");
+        assert_eq!(&h[..8], &[0x4C, 0x56, 1, 0, 0, 0, 0, 0]);
+        assert_eq!(h[8], MSG_HELLO);
+        let len = u16::from_le_bytes([h[9], h[10]]) as usize;
+        assert_eq!(len, h.len() - 11);
+        assert_eq!(&h[11..15], &0x11223344u32.to_le_bytes());
+        assert_eq!(&h[15..19], &[3, b'I', b'a', b'n']);
+        assert_eq!(&h[19..], &[5, b'1', b'.', b'0', b'.', b'0']);
+
+        let s = encode_state(0xAABBCCDD, 1000, 42, 0, [1.0, 2.0, 3.0], 90.0, [2.0, 0.0, -1.0], 0);
+        assert_eq!(&s[4..8], &0xAABBCCDDu32.to_le_bytes());
+        assert_eq!(s[8], MSG_STATE);
+        let body = &s[11..];
+        assert_eq!(body.len(), 4 + 4 + 2 + 12 + 2 + 6 + 4 + 2 + 2);
+        assert_eq!(&body[4..8], &42u32.to_le_bytes());
+        assert_eq!(&body[22..24], &16384u16.to_le_bytes());
+        assert_eq!(&body[24..26], &100i16.to_le_bytes());
+        assert_eq!(&body[28..30], &(-50i16).to_le_bytes());
+    }
+
+    #[test]
+    fn snapshots_apply_full_then_delta_then_remove() {
+        let mut s = Snapshots::default();
+        let v = s.apply(&snapshot_body(10, 0, &[full_entity(5, "Ana", [1.0, 2.0, 3.0]), full_entity(6, "Bo", [9.0, 9.0, 9.0])])).unwrap();
+        assert_eq!(v.len(), 2);
+        assert_eq!(v[&5].name, "Ana");
+        assert_eq!(v[&5].vel, [50, 0, -50]);
+
+        // delta on tick 10: only the position of 5 changes, 6 is removed
+        let mut d = 5u16.to_le_bytes().to_vec();
+        d.push(ENT_POS);
+        for c in [4.0f32, 5.0, 6.0] {
+            d.extend_from_slice(&c.to_le_bytes());
+        }
+        let mut rm = 6u16.to_le_bytes().to_vec();
+        rm.push(ENT_REMOVED);
+        let v = s.apply(&snapshot_body(11, 10, &[d.clone(), rm])).unwrap();
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[&5].pos, [4.0, 5.0, 6.0]);
+        assert_eq!(v[&5].name, "Ana", "unchanged fields come from the base");
+        assert_eq!(s.online, 3);
+
+        assert!(s.apply(&snapshot_body(11, 10, &[])).is_none(), "repeated tick");
+        assert!(s.apply(&snapshot_body(12, 7, &[])).is_none(), "base we do not have");
+        assert!(s.apply(&snapshot_body(13, 11, &[d[..5].to_vec()])).is_none(), "truncated entity");
+        let mut partial_new = 9u16.to_le_bytes().to_vec();
+        partial_new.push(ENT_POS);
+        partial_new.extend_from_slice(&[0u8; 12]);
+        assert!(s.apply(&snapshot_body(14, 11, &[partial_new])).is_none(), "new entity without a name");
+        assert_eq!(s.last_tick, 11);
+    }
+
+    #[test]
+    fn packets_parse_and_reject_garbage() {
+        let mut p = Vec::new();
+        header(&mut p, 77);
+        let mut w = Vec::new();
+        w.extend_from_slice(&9u32.to_le_bytes());
+        w.extend_from_slice(&4u16.to_le_bytes());
+        w.extend_from_slice(&77u32.to_le_bytes());
+        w.push(30);
+        w.extend_from_slice(&424.0f32.to_le_bytes());
+        w.extend_from_slice(&64u16.to_le_bytes());
+        put_str8(&mut w, "Ian");
+        put_str8(&mut w, "Servidor");
+        w.extend_from_slice(&2u16.to_le_bytes());
+        w.extend_from_slice(b"oi");
+        message(&mut p, MSG_WELCOME, &w);
+        message(&mut p, 200, &[1, 2, 3]); // unknown message types are skipped
+        let mut bye = Vec::new();
+        put_str8(&mut bye, "kick");
+        message(&mut p, MSG_BYE, &bye);
+        let (token, msgs) = parse_packet(&p).unwrap();
+        assert_eq!(token, 77);
+        assert_eq!(msgs.len(), 2);
+        assert!(matches!(&msgs[0], Incoming::Welcome(w) if w.id == 4 && w.tick_rate == 30 && w.server_name == "Servidor" && w.motd == "oi"));
+        assert_eq!(msgs[1], Incoming::Bye("kick".into()));
+
+        assert!(parse_packet(&[]).is_none());
+        assert!(parse_packet(&[0x4C, 0x56, 9, 0, 0, 0, 0, 0]).is_none(), "wrong protocol version");
+        for n in 0..p.len() {
+            let _ = parse_packet(&p[..n]); // truncation never panics
+        }
+        assert_eq!(quantize_heading(-90.0), quantize_heading(270.0));
+        assert_eq!(quantize_heading(360.0), 0);
+    }
+}

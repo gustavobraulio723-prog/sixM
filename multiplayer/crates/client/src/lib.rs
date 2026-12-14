@@ -6,6 +6,8 @@
 
 pub mod cmd;
 pub mod game;
+pub mod link;
+pub mod lv;
 pub mod mem;
 pub mod net;
 pub mod pe;

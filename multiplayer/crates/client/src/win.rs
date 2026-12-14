@@ -5,6 +5,7 @@
 use crate::game::{self, BUILD};
 use crate::mem::Mem;
 use crate::cmd::{self, Command};
+use crate::link::{self, Link};
 use crate::{hook, net, pe, probe, puppet};
 use std::ffi::c_void;
 use std::fs::File;
@@ -155,9 +156,10 @@ fn run() {
 
     let cfg = std::fs::read_to_string(dir.join("sixm.ini")).map(|t| net::parse_ini(&t)).unwrap_or_default();
     log.line(&format!(
-        "config: server {}, name {:?}, probe {}, puppets {}",
+        "config: server {}, name {:?}, protocol {:?}, probe {}, puppets {}",
         cfg.server.map_or("not set".to_string(), |a| a.to_string()),
         cfg.name,
+        cfg.protocol,
         cfg.probe,
         cfg.puppets
     ));
@@ -214,13 +216,13 @@ const SERVER_SILENCE: Duration = Duration::from_secs(8);
 /// Reads the local ped position 20 times per second, sends it to the server
 /// when one is configured, and logs what it sees. Read-only towards the game.
 fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, log: &mut Log) {
-    let mut session: Option<net::Session> = None;
+    let mut session: Option<Box<dyn Link>> = None;
     let mut next_connect = Instant::now();
     let mut prev: Option<([f64; 3], Instant)> = None;
     let mut had_player = false;
     let mut next_pos_log = Instant::now();
     let started = Instant::now();
-    let mut remote_players = usize::MAX;
+    let mut remote_names: Vec<String> = Vec::new();
     // A command file left over from an earlier run must not run again on this start.
     let mut last_seq = std::fs::read_to_string(dir.join("sixm-cmd.txt"))
         .ok()
@@ -271,17 +273,22 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
         }
 
         let Some(server) = cfg.server else { continue };
-        if session.as_ref().is_some_and(|s| now.duration_since(s.last_rx) > SERVER_SILENCE) {
+        if let Some(why) = session.as_ref().and_then(|s| s.closed().map(str::to_owned)) {
+            log.line(&format!("server closed the connection: {why}"));
+            session = None;
+        }
+        if session.as_ref().is_some_and(|s| now.duration_since(s.last_rx()) > SERVER_SILENCE) {
             log.line("server went silent; reconnecting");
             session = None;
         }
         if session.is_none() && pos.is_some() && now >= next_connect {
             next_connect = now + RECONNECT_EVERY;
-            match net::Session::connect(server, &cfg.name, Duration::from_millis(600)) {
+            match link::connect(cfg.protocol, server, &cfg.name, Duration::from_millis(1200)) {
                 Ok(s) => {
-                    log.line(&format!("connected to {server} as session {} ({} snapshots/s)", s.session, s.snapshot_hz));
+                    log.line(&format!("connected to {server}: {}", s.label()));
                     session = Some(s);
-                    remote_players = usize::MAX;
+                    remote_names.clear();
+                    prev = None;
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => log.line(&format!("{server}: {e}")),
                 Err(_) => {}
@@ -289,38 +296,42 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
         }
         let Some(s) = session.as_mut() else { continue };
         if let Some(p) = pos {
-            let before = prev.map(|(pp, t)| (pp, now.duration_since(t).as_secs_f64()));
-            if let Some(state) = net::make_state_with_heading(p, before, heading) {
-                s.send_state(state);
-            }
+            let vel = match prev {
+                Some((pp, t)) if now.duration_since(t).as_secs_f64() > 0.001 => {
+                    let dt = now.duration_since(t).as_secs_f64();
+                    [(p[0] - pp[0]) / dt, (p[1] - pp[1]) / dt, (p[2] - pp[2]) / dt]
+                }
+                _ => [0.0; 3],
+            };
+            s.send_position(p, vel, heading);
             prev = Some((p, now));
         }
-        for packet in s.poll() {
-            if let sixm_proto::ServerPacket::Snapshot { entries, .. } = &packet {
-                if cfg.puppets {
-                    puppet::update_from_snapshot(s.session, entries);
-                    if !entries.is_empty() && !hook::installed() && !hook_failed {
-                        match hook::install(base) {
-                            Ok(()) => {
-                                puppet::enable(true);
-                                log.line("script hook installed; puppets on");
-                            }
-                            Err(e) => {
-                                hook_failed = true;
-                                log.line(&format!("script hook failed: {e}; puppets off"));
-                            }
-                        }
-                    } else if hook::installed() {
-                        puppet::enable(true);
-                    }
-                }
+        let events = s.poll();
+        for line in events.chat {
+            log.line(&format!("chat {line}"));
+        }
+        if let Some(remotes) = events.remotes {
+            let mut names: Vec<String> = remotes.iter().map(|r| if r.name.is_empty() { format!("#{}", r.id) } else { r.name.clone() }).collect();
+            names.sort();
+            if names != remote_names {
+                log.line(&format!("{} other player(s) in view: {}", names.len(), names.join(", ")));
+                remote_names = names;
             }
-            if let sixm_proto::ServerPacket::Roster { entries } = packet {
-                let others = entries.iter().filter(|(id, _)| *id != s.session).count();
-                if others != remote_players {
-                    remote_players = others;
-                    let names: Vec<&str> = entries.iter().filter(|(id, _)| *id != s.session).map(|(_, n)| n.as_str()).collect();
-                    log.line(&format!("{others} other player(s) on the server: {}", names.join(", ")));
+            if cfg.puppets {
+                puppet::update_remotes(&remotes);
+                if !remotes.is_empty() && !hook::installed() && !hook_failed {
+                    match hook::install(base) {
+                        Ok(()) => {
+                            puppet::enable(true);
+                            log.line("script hook installed; puppets on");
+                        }
+                        Err(e) => {
+                            hook_failed = true;
+                            log.line(&format!("script hook failed: {e}; puppets off"));
+                        }
+                    }
+                } else if hook::installed() {
+                    puppet::enable(true);
                 }
             }
         }

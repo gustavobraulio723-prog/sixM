@@ -7,7 +7,6 @@
 
 use crate::game::native;
 use crate::hook;
-use sixm_proto::{self as proto, PlayerState};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -28,7 +27,7 @@ struct Remote {
 
 #[derive(Default)]
 struct Shared {
-    remotes: HashMap<u8, Remote>,
+    remotes: HashMap<u16, Remote>,
     events: Vec<String>,
     local: Option<[f32; 3]>,
     /// Peds already checked and found unsuitable (animals, drivers, the dead).
@@ -81,33 +80,34 @@ fn dist(a: [f32; 3], b: [f32; 3]) -> f32 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
 }
 
-/// Worker thread: latest positions of the other players from a server snapshot.
-pub fn update_from_snapshot(my_session: u8, entries: &[(u8, PlayerState)]) {
+/// Worker thread: latest positions of the other players, from a server snapshot.
+pub fn update_remotes(remotes: &[crate::link::Remote]) {
     let Ok(mut guard) = SHARED.lock() else { return };
     let shared = guard.get_or_insert_with(Shared::default);
     let now = Instant::now();
-    for (id, s) in entries {
-        if *id == my_session {
-            continue;
-        }
-        let pos = [proto::dequantize_cm(s.pos[0]), proto::dequantize_cm(s.pos[1]), proto::dequantize_cm(s.pos[2])];
-        let vel = [proto::dequantize_velocity(s.vel[0]), proto::dequantize_velocity(s.vel[1]), proto::dequantize_velocity(s.vel[2])];
-        match shared.remotes.get_mut(id) {
+    for remote in remotes {
+        match shared.remotes.get_mut(&remote.id) {
             Some(r) => {
-                r.pos = pos;
-                r.vel = vel;
+                r.pos = remote.pos;
+                r.vel = remote.vel;
                 r.at = now;
             }
             None => {
-                shared.events.push(format!("remote player {id} appeared at {:.1},{:.1},{:.1}", pos[0], pos[1], pos[2]));
-                shared.remotes.insert(*id, Remote { pos, vel, at: now, entity: None, next_acquire: now, moves: 0, readback: None, failed_attempts: 0 });
+                shared.events.push(format!(
+                    "remote player {} \"{}\" appeared at {:.1},{:.1},{:.1}",
+                    remote.id, remote.name, remote.pos[0], remote.pos[1], remote.pos[2]
+                ));
+                shared.remotes.insert(
+                    remote.id,
+                    Remote { pos: remote.pos, vel: remote.vel, at: now, entity: None, next_acquire: now, moves: 0, readback: None, failed_attempts: 0 },
+                );
             }
         }
     }
     let before = shared.remotes.len();
     shared.remotes.retain(|_, r| now.duration_since(r.at) < Duration::from_secs(5));
     if shared.remotes.len() != before {
-        shared.events.push(format!("{} remote player(s) timed out", before - shared.remotes.len()));
+        shared.events.push(format!("{} remote player(s) left or timed out", before - shared.remotes.len()));
     }
 }
 

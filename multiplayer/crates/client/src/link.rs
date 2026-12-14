@@ -1,0 +1,110 @@
+//! One interface over the two server protocols the client can speak:
+//! `lv` (the `online/` server of this repository) and `sixm` (the Rust test server).
+
+use crate::{lv, net};
+use sixm_proto::ServerPacket;
+use std::io;
+use std::net::SocketAddr;
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Protocol {
+    Lv,
+    Sixm,
+}
+
+pub struct Remote {
+    pub id: u16,
+    pub pos: [f32; 3],
+    pub vel: [f32; 3],
+    pub name: String,
+}
+
+#[derive(Default)]
+pub struct Events {
+    /// The other players currently visible, when a new snapshot arrived.
+    pub remotes: Option<Vec<Remote>>,
+    pub chat: Vec<String>,
+}
+
+pub trait Link {
+    fn send_position(&mut self, pos: [f64; 3], vel: [f64; 3], heading_deg: Option<f32>);
+    fn poll(&mut self) -> Events;
+    fn last_rx(&self) -> Instant;
+    /// Set when the server said goodbye (kick, shutdown).
+    fn closed(&self) -> Option<&str>;
+    fn label(&self) -> String;
+    fn close(&mut self);
+}
+
+pub fn connect(protocol: Protocol, server: SocketAddr, name: &str, timeout: Duration) -> io::Result<Box<dyn Link>> {
+    Ok(match protocol {
+        Protocol::Lv => Box::new(lv::Session::connect(server, name, timeout)?),
+        Protocol::Sixm => Box::new(SixmLink { session: net::Session::connect(server, name, timeout)?, names: Vec::new() }),
+    })
+}
+
+struct SixmLink {
+    session: net::Session,
+    names: Vec<(u8, String)>,
+}
+
+impl Link for SixmLink {
+    fn send_position(&mut self, pos: [f64; 3], vel: [f64; 3], heading_deg: Option<f32>) {
+        // make_state derives velocity from a previous position; feed it one that gives `vel` back.
+        let prev = ([pos[0] - vel[0], pos[1] - vel[1], pos[2] - vel[2]], 1.0);
+        if let Some(state) = net::make_state_with_heading(pos, Some(prev), heading_deg) {
+            self.session.send_state(state);
+        }
+    }
+
+    fn poll(&mut self) -> Events {
+        let mut events = Events::default();
+        for packet in self.session.poll() {
+            match packet {
+                ServerPacket::Roster { entries } => self.names = entries,
+                ServerPacket::Snapshot { entries, .. } => {
+                    let me = self.session.session;
+                    let remotes = entries
+                        .iter()
+                        .filter(|(id, _)| *id != me)
+                        .map(|(id, s)| Remote {
+                            id: *id as u16,
+                            pos: [
+                                sixm_proto::dequantize_cm(s.pos[0]),
+                                sixm_proto::dequantize_cm(s.pos[1]),
+                                sixm_proto::dequantize_cm(s.pos[2]),
+                            ],
+                            vel: [
+                                sixm_proto::dequantize_velocity(s.vel[0]),
+                                sixm_proto::dequantize_velocity(s.vel[1]),
+                                sixm_proto::dequantize_velocity(s.vel[2]),
+                            ],
+                            name: self.names.iter().find(|(n, _)| n == id).map_or_else(String::new, |(_, n)| n.clone()),
+                        })
+                        .collect();
+                    // Far players arrive every other snapshot; merging is left to the consumer's timeout.
+                    events.remotes = Some(remotes);
+                }
+                _ => {}
+            }
+        }
+        events
+    }
+
+    fn last_rx(&self) -> Instant {
+        self.session.last_rx
+    }
+
+    fn closed(&self) -> Option<&str> {
+        None
+    }
+
+    fn label(&self) -> String {
+        format!("session {} ({} snapshots/s, protocol sixm)", self.session.session, self.session.snapshot_hz)
+    }
+
+    fn close(&mut self) {
+        self.session.disconnect();
+    }
+}
