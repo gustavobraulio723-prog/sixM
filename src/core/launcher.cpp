@@ -303,6 +303,87 @@ void ServerInfo::applyLive(const std::string& text) {
         tags = strs(j, "tags");
         if (tags.size() > 8) tags.resize(8);
     }
+    if (auto it = j.find("loadingScreen"); it != j.end()) {
+        loading = {};
+        loadingUrl.clear();
+        if (it->is_object()) loading = parseLoadingScreen(it->dump());
+        else if (it->is_string()) {
+            std::string u = it->get<std::string>();
+            try { checkUrl(u); loadingUrl = u; } catch (...) {}
+        }
+    }
+}
+
+static std::string clip(std::string s, size_t max) {
+    if (s.size() <= max) return s;
+    size_t n = max;
+    while (n > 0 && ((unsigned char)s[n] & 0xC0) == 0x80) n--; // não corta no meio de um caractere UTF-8
+    s.resize(n);
+    return s + "…";
+}
+
+LoadingScreen parseLoadingScreen(const std::string& text) {
+    LoadingScreen ls;
+    if (text.size() > LoadingScreen::kMaxJsonBytes) return ls;
+    json j = json::parse(text, nullptr, false);
+    if (j.is_discarded() || !j.is_object()) return ls;
+    auto url = [&](const char* k) {
+        std::string u = str(j, k);
+        if (u.empty() || u.size() > 2048) return std::string();
+        try { checkUrl(u); } catch (...) { return std::string(); }
+        return u;
+    };
+    ls.image = url("image");
+    ls.music = url("music");
+    ls.title = clip(str(j, "title"), 80);
+    ls.text = clip(str(j, "text"), 1200);
+    std::string c = str(j, "color");
+    if (c.size() == 7 && c[0] == '#' && std::all_of(c.begin() + 1, c.end(), [](char ch) { return std::isxdigit((unsigned char)ch); }))
+        ls.color = 0xFF000000u | (uint32_t)std::stoul(c.substr(1), nullptr, 16);
+    for (auto& r : strs(j, "rules")) {
+        if (ls.rules.size() >= 12) break;
+        if (!r.empty()) ls.rules.push_back(clip(r, 200));
+    }
+    return ls;
+}
+
+bool sniffImage(const std::string& b, int* w, int* h) {
+    auto u8 = [&](size_t i) { return (uint32_t)(unsigned char)b[i]; };
+    int W = 0, H = 0;
+    if (b.size() >= 24 && b.compare(0, 8, "\x89PNG\r\n\x1a\n") == 0 && b.compare(12, 4, "IHDR") == 0) {
+        W = (int)(u8(16) << 24 | u8(17) << 16 | u8(18) << 8 | u8(19));
+        H = (int)(u8(20) << 24 | u8(21) << 16 | u8(22) << 8 | u8(23));
+    } else if (b.size() >= 4 && u8(0) == 0xFF && u8(1) == 0xD8 && u8(2) == 0xFF) {
+        // percorre os segmentos até o SOF (C0..CF, menos C4/C8/CC)
+        size_t i = 2;
+        while (i + 9 < b.size()) {
+            if (u8(i) != 0xFF) return false;
+            uint32_t m = u8(i + 1);
+            if (m == 0xFF) { i++; continue; }
+            if (m == 0xD8 || (m >= 0xD0 && m <= 0xD7) || m == 0x01) { i += 2; continue; }
+            uint32_t len = u8(i + 2) << 8 | u8(i + 3);
+            if (len < 2) return false;
+            if (m >= 0xC0 && m <= 0xCF && m != 0xC4 && m != 0xC8 && m != 0xCC) {
+                H = (int)(u8(i + 5) << 8 | u8(i + 6));
+                W = (int)(u8(i + 7) << 8 | u8(i + 8));
+                break;
+            }
+            i += 2 + len;
+        }
+    } else {
+        return false;
+    }
+    if (W <= 0 || H <= 0 || W > LoadingScreen::kMaxImageSide || H > LoadingScreen::kMaxImageSide) return false;
+    if (w) *w = W;
+    if (h) *h = H;
+    return true;
+}
+
+bool sniffAudio(const std::string& b) {
+    if (b.size() < 12) return false;
+    if (b.compare(0, 3, "ID3") == 0) return true;                                         // MP3 com tag
+    if ((unsigned char)b[0] == 0xFF && ((unsigned char)b[1] & 0xE0) == 0xE0) return true; // quadro MP3
+    return b.compare(0, 4, "RIFF") == 0 && b.compare(8, 4, "WAVE") == 0;
 }
 
 template <class J>
@@ -314,6 +395,14 @@ static ServerInfo serverFrom(const J& s) {
     si.description = str(s, "description");
     si.version = str(s, "version");
     si.infoUrl = str(s, "infoUrl");
+    if (auto it = s.find("loadingScreen"); it != s.end()) {
+        if (it->is_object()) si.loading = parseLoadingScreen(it->dump());
+        else if (it->is_string()) {
+            // URL ruim só desliga a tela personalizada; o servidor continua na lista
+            std::string u = it->template get<std::string>();
+            try { if (u.size() <= 2048) { checkUrl(u); si.loadingUrl = u; } } catch (...) {}
+        }
+    }
     si.tags = strs(s, "tags");
     si.players = (int)std::max<int64_t>(num(s, "players", 0), 0);
     si.maxPlayers = (int)std::max<int64_t>(num(s, "maxPlayers", 0), 0);

@@ -218,6 +218,29 @@ int main(int argc, char** argv) {
         CHECK(s.players == 3 && s.maxPlayers == 10);
     });
 
+    test("tela de carregamento do servidor", [] {
+        ServerInfo s;
+        s.applyLive(R"({"loadingScreen":{"image":"https://cdn.x/bg.jpg","title":"Vice RP","text":"Oi","color":"#33ccff",
+                        "music":"http://evil.com/a.mp3","rules":["Sem RDM","","Respeite"]}})");
+        CHECK(s.loading.image == "https://cdn.x/bg.jpg" && s.loading.title == "Vice RP" && s.loading.text == "Oi");
+        CHECK(s.loading.color == 0xFF33CCFFu && s.loading.music.empty() && s.loading.rules.size() == 2);
+        s.applyLive(R"({"loadingScreen":"https://x.com/load.json"})");
+        CHECK(s.loading.empty() && s.loadingUrl == "https://x.com/load.json");
+        s.applyLive(R"({"loadingScreen":"http://x.com/load.json"})");
+        CHECK(s.loadingUrl.empty());
+        auto ls = parseLoadingScreen(R"({"color":"red","title":")" + std::string(300, 'a') + R"("})");
+        CHECK(ls.color == 0 && ls.title.size() < 90);
+        std::string png = std::string("\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR", 16) + std::string("\0\0\x07\x80\0\0\x04\x38", 8);
+        int w = 0, h = 0;
+        CHECK(sniffImage(png, &w, &h) && w == 1920 && h == 1080);
+        std::string big = png; big[18] = 0x20; // 8192+ de largura
+        CHECK(!sniffImage(big));
+        std::string jpg = std::string("\xFF\xD8\xFF\xE0\0\x04" "ab\xFF\xC0\0\x11\x08\x02\xD0\x05\0\x03xxxxxxxx", 26);
+        CHECK(sniffImage(jpg, &w, &h) && w == 1280 && h == 720);
+        CHECK(!sniffImage("GIF89a.........................") && !sniffImage("<html>"));
+        CHECK(sniffAudio(std::string("ID3\x04\0\0\0\0\0\0\0\0", 12)) && !sniffAudio("<html><body>x"));
+    });
+
     test("host:porta da conexão direta", [] {
         std::string h; int p = 0;
         CHECK(parseHostPort("127.0.0.1:30120", h, p) && h == "127.0.0.1" && p == 30120);

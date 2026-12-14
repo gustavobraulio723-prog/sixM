@@ -63,6 +63,7 @@ Launcher no estilo FiveM, com cores de Vice City, para **ver servidores e entrar
 
 - `servers` ou `serverListUrl` (JSON em HTTPS): `[{ "name", "host", "port", "description", "tags", "version", "infoUrl" }]`.
 - `infoUrl` (opcional): devolve `{"name","description","players","maxPlayers","tags":[],"version"}`, como o `info.json` do FiveM. É consultado a cada 15 s.
+- `loadingScreen` (opcional, no `info.json` ou na entrada do servidor na lista): tela de carregamento do servidor, como a loadscreen do FiveM. Um objeto `{"image":"https://.../fundo.jpg","title":"Nome","text":"Mensagem","color":"#33ccff","rules":["Regra 1","Regra 2"],"music":"https://.../musica.mp3"}` ou uma URL HTTPS que devolve esse objeto. Todos os campos são opcionais; o que faltar (ou for inválido) usa o visual padrão. Limites: imagem PNG/JPEG até 8 MB e 4096 px de lado; música MP3/WAV até 12 MB; título 80 letras, texto 1200, até 12 regras de 200 letras; cor só no formato `#rrggbb`. Os arquivos ficam em cache em `%APPDATA%\LeonidaVIOnline\cache\loading` (renova depois de 1 dia, apaga depois de 30).
 - `game.path`: pasta do GTA VI. Vazio = detecta sozinho ou pergunta na primeira abertura.
 - `steamFolderName`, `epicDisplayName`, `registryKeys` e `searchPaths`: onde procurar o jogo. **Preencha com os valores reais**; não inventei nomes de pasta nem de arquivos do GTA VI.
 - Só HTTPS (HTTP apenas em `localhost`, para testes).

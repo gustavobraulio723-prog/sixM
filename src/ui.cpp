@@ -19,6 +19,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <mmsystem.h>
 
 #include <algorithm>
 #include <chrono>
@@ -107,6 +108,19 @@ struct App {
     int binding = 0; // 1 falar, 2 alcance, 3 mutar: esperando a tecla
     double audioRetryAt = 0;  // não tenta reabrir o microfone a cada frame se ele falhou
     bool keyWasDown[256]{};
+
+    // tela de carregamento do servidor (baixada em segundo plano; protegida por m)
+    struct LoadArt {
+        lv::LoadingScreen ls;
+        std::string imgBytes;   // PNG/JPEG já validado, vira textura na thread da interface
+        std::wstring musicPath; // arquivo no cache, tocado com MCI
+        bool lsReady = false, imgReady = false, musicReady = false;
+    };
+    std::shared_ptr<LoadArt> loadArt;
+    lv::LoadingScreen loadLs; // cópia usada no desenho
+    void* loadTex = nullptr;
+    int loadTexW = 0, loadTexH = 0;
+    bool loadMusic = false;
 };
 
 App* A = nullptr;
@@ -1210,7 +1224,135 @@ fs::path clientLogPath() {
     return fs::path(buf) / L"VODKA" / L"mods" / L"sixm-client.log";
 }
 
+// ---- tela de carregamento personalizada do servidor: download, validação e cache
+
+fs::path loadCacheDir() { return lv::appDataDir() / L"LeonidaVIOnline" / L"cache" / L"loading"; }
+
+// Baixa url (ou reaproveita o cache de até 1 dia). valid() confere os bytes; inválido nunca vai para o cache.
+std::string cachedFetch(const std::string& url, size_t maxBytes, const std::function<bool(const std::string&)>& valid,
+                        fs::path* outPath = nullptr, const wchar_t* ext = L".bin") {
+    fs::path dir = loadCacheDir();
+    fs::path f = dir / (lv::u8path(lv::sha256Bytes(url.data(), url.size()).substr(0, 32)).wstring() + ext);
+    std::error_code ec;
+    auto t = fs::last_write_time(f, ec);
+    if (!ec && fs::file_time_type::clock::now() - t < std::chrono::hours(24)) {
+        try {
+            std::string b = lv::readFileText(f, maxBytes);
+            if (valid(b)) { if (outPath) *outPath = f; return b; }
+        } catch (...) {}
+    }
+    std::string b;
+    try {
+        b = lv::httpGetText(url, 15000, maxBytes); // lança se passar do limite
+        if (!valid(b)) throw lv::Error("arquivo inválido");
+    } catch (...) {
+        // sem internet ou resposta ruim: usa a cópia antiga do cache, se ainda for válida
+        if (ec) throw;
+        std::string old = lv::readFileText(f, maxBytes);
+        if (!valid(old)) throw;
+        if (outPath) *outPath = f;
+        return old;
+    }
+    lv::createDirs(dir);
+    lv::writeFileText(f, b);
+    if (outPath) *outPath = f;
+    return b;
+}
+
+void pruneLoadCache() {
+    std::error_code ec;
+    for (auto& e : fs::directory_iterator(loadCacheDir(), ec)) {
+        auto t = fs::last_write_time(e.path(), ec);
+        if (!ec && fs::file_time_type::clock::now() - t > std::chrono::hours(24 * 30)) fs::remove(e.path(), ec);
+    }
+}
+
+void fetchLoadArt(std::shared_ptr<App::LoadArt> art, lv::ServerInfo target) {
+    lv::LoadingScreen ls = target.loading;
+    if (ls.empty() && !target.loadingUrl.empty()) {
+        try {
+            ls = lv::parseLoadingScreen(cachedFetch(target.loadingUrl, lv::LoadingScreen::kMaxJsonBytes,
+                                                    [](const std::string& b) { return !b.empty(); }, nullptr, L".json"));
+        } catch (...) {}
+    }
+    {
+        std::lock_guard lk(A->m);
+        art->ls = ls;
+        art->lsReady = true;
+    }
+    wakeUi();
+    if (!ls.image.empty()) {
+        try {
+            std::string b = cachedFetch(ls.image, lv::LoadingScreen::kMaxImageBytes,
+                                        [](const std::string& x) { return lv::sniffImage(x); });
+            std::lock_guard lk(A->m);
+            art->imgBytes = std::move(b);
+            art->imgReady = true;
+        } catch (...) {}
+        wakeUi();
+    }
+    if (!ls.music.empty()) {
+        try {
+            fs::path p;
+            cachedFetch(ls.music, lv::LoadingScreen::kMaxMusicBytes, [](const std::string& x) { return lv::sniffAudio(x); }, &p, L".mp3");
+            std::lock_guard lk(A->m);
+            art->musicPath = p.wstring();
+            art->musicReady = true;
+        } catch (...) {}
+        wakeUi();
+    }
+    pruneLoadCache();
+}
+
+void stopLoadMusic() {
+    if (A->loadMusic) mciSendStringW(L"close sixmload", nullptr, 0, nullptr);
+    A->loadMusic = false;
+}
+
+void clearLoadArt() {
+    stopLoadMusic();
+    if (A->loadTex) art::freeTexture(A->loadTex);
+    A->loadTex = nullptr;
+    A->loadTexW = A->loadTexH = 0;
+    A->loadLs = {};
+    A->loadArt.reset();
+}
+
+// Na thread da interface: pega o que a thread de download terminou.
+void pollLoadArt() {
+    auto art = A->loadArt;
+    if (!art) return;
+    std::string img;
+    std::wstring music;
+    {
+        std::lock_guard lk(A->m);
+        if (art->lsReady) { A->loadLs = art->ls; art->lsReady = false; }
+        if (art->imgReady) { img.swap(art->imgBytes); art->imgReady = false; }
+        if (art->musicReady) { music = art->musicPath; art->musicReady = false; }
+    }
+    if (!img.empty() && !A->loadTex) {
+        int w = 0, h = 0;
+        A->loadTex = art::loadTexture(img.data(), img.size(), &w, &h, lv::LoadingScreen::kMaxImageSide);
+        A->loadTexW = w;
+        A->loadTexH = h;
+    }
+    if (!music.empty() && !A->loadMusic) {
+        std::wstring open = L"open \"" + music + L"\" type mpegvideo alias sixmload";
+        if (mciSendStringW(open.c_str(), nullptr, 0, nullptr) == 0) {
+            A->loadMusic = true;
+            mciSendStringW(L"setaudio sixmload volume to 350", nullptr, 0, nullptr);
+            mciSendStringW(L"play sixmload repeat", nullptr, 0, nullptr);
+        }
+    }
+}
+
 void startLoading(const lv::ServerInfo& target) {
+    clearLoadArt();
+    if (!target.loading.empty() || !target.loadingUrl.empty()) {
+        A->loadArt = std::make_shared<App::LoadArt>();
+        A->loadLs = target.loading;
+        std::thread(fetchLoadArt, A->loadArt, target).detach();
+    }
     A->loadTarget = target;
     A->loadStart = now();
     A->loadPoll = 0;
@@ -1226,6 +1368,7 @@ void startLoading(const lv::ServerInfo& target) {
 
 void endLoading(bool connected) {
     A->page = Page::Home;
+    clearLoadArt();
     A->later.push_back([connected] {
         plat::setTopmost(false);
         if (connected) plat::minimize();
@@ -1259,8 +1402,12 @@ void pollLoading() {
 
 void pageLoading(ImDrawList* dl, ImVec2 W) {
     pollLoading();
+    pollLoadArt();
     g_anim = true;
-    drawBackground(dl, ImVec2(0, 0), W, 0.35f);
+    const lv::LoadingScreen& ls = A->loadLs;
+    const ImU32 acc = ls.color ? IM_COL32((ls.color >> 16) & 255, (ls.color >> 8) & 255, ls.color & 255, 255) : kAccent;
+    if (A->loadTex) drawImageCover(dl, A->loadTex, A->loadTexW, A->loadTexH, ImVec2(0, 0), W, 0.35f);
+    else drawBackground(dl, ImVec2(0, 0), W, 0.35f);
     float gh = std::min(W.y, s(460));
     dl->AddRectFilledMultiColor(ImVec2(0, W.y - gh), W, IM_COL32(12, 6, 24, 0), IM_COL32(12, 6, 24, 0), IM_COL32(12, 6, 24, 243),
                                 IM_COL32(12, 6, 24, 243));
@@ -1299,7 +1446,7 @@ void pageLoading(ImDrawList* dl, ImVec2 W) {
     float y = bottom;
     float barY = y - s(4);
     dl->AddRectFilled(ImVec2(x, barY), ImVec2(x + colW, y), IM_COL32(255, 255, 255, 56), s(2));
-    dl->AddRectFilled(ImVec2(x, barY), ImVec2(x + colW * std::clamp(A->loadShown, 0.f, 1.f), y), kAccent, s(2));
+    dl->AddRectFilled(ImVec2(x, barY), ImVec2(x + colW * std::clamp(A->loadShown, 0.f, 1.f), y), acc, s(2));
     y = barY - s(10) - F.semi->FontSize;
     text(dl, F.semi, ImVec2(x, y), IM_COL32_WHITE, steps[std::clamp(A->loadStage, 0, 3)]);
     std::string pct = std::to_string((int)(A->loadShown * 100)) + "%";
@@ -1307,17 +1454,43 @@ void pageLoading(ImDrawList* dl, ImVec2 W) {
     if (A->loadStage == 0 && now() - A->loadStart > 25)
         text(dl, F.sm, ImVec2(x, y - s(22)), kSofter, "Na primeira vez o jogo prepara os gráficos e pode demorar alguns minutos.");
     y -= s(44);
-    std::string desc = A->loadTarget.description.empty() ? "Boas-vindas! A mensagem do dono do servidor aparece aqui." : A->loadTarget.description;
+    std::string desc = !ls.text.empty() ? ls.text
+                       : A->loadTarget.description.empty() ? "Boas-vindas! A mensagem do dono do servidor aparece aqui." : A->loadTarget.description;
     ImVec2 ds = textSize(F.body, desc.c_str(), std::min(colW, s(560)));
     y -= ds.y;
     text(dl, F.body, ImVec2(x, y), kSoft, desc.c_str(), std::min(colW, s(560)));
-    std::string name = upper(A->loadTarget.display());
+    std::string name = upper(ls.title.empty() ? A->loadTarget.display() : ls.title);
     ImFont* nf = textSize(F.condHuge, name.c_str()).x <= colW ? F.condHuge : F.condXl;
     name = ellipsize(nf, name, colW);
     y -= s(14) + nf->FontSize;
     text(dl, nf, ImVec2(x, y), IM_COL32_WHITE, name.c_str());
     y -= s(6) + F.condMd->FontSize;
-    textSpaced(dl, F.condMd, ImVec2(x, y), kAccent, "ENTRANDO NO SERVIDOR", s(2));
+    textSpaced(dl, F.condMd, ImVec2(x, y), acc, "ENTRANDO NO SERVIDOR", s(2));
+
+    // regras do servidor: quadro da direita, acima do de jogadores
+    if (!ls.rules.empty()) {
+        float rw = right - s(44), ry = s(26) + s(44) + s(24);
+        float avail = qa.y - s(16) - ry;
+        float hgt = s(58);
+        std::vector<std::pair<std::string, float>> lines;
+        for (size_t i = 0; i < ls.rules.size(); i++) {
+            std::string t = std::to_string(i + 1) + ".  " + ls.rules[i];
+            float th = textSize(F.sm, t.c_str(), rw).y + s(8);
+            if (hgt + th > avail) break;
+            lines.push_back({t, th});
+            hgt += th;
+        }
+        if (!lines.empty()) {
+            ImVec2 ra(qa.x, qa.y - s(16) - hgt), rb(qb.x, qa.y - s(16));
+            panel(dl, ra, rb);
+            textSpaced(dl, F.condMd, ImVec2(ra.x + s(22), ra.y + s(18)), acc, "REGRAS", s(1));
+            float ly = ra.y + s(50);
+            for (auto& [t, th] : lines) {
+                text(dl, F.sm, ImVec2(ra.x + s(22), ly), kSoft, t.c_str(), rw);
+                ly += th;
+            }
+        }
+    }
 
     if (A->loadStage >= 3 && now() - A->loadStart > 1.0) {
         // deixa a barra cheia aparecer um instante antes de sair da frente do jogo

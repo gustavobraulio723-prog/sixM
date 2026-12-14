@@ -48,27 +48,23 @@ ImU32 accentFor(const std::string& seed) {
 static ID3D11ShaderResourceView* g_bg = nullptr;
 static int g_bgW = 0, g_bgH = 0;
 
-void loadBackground(void* devPtr) {
-    auto* dev = (ID3D11Device*)devPtr;
-    HRSRC r = FindResourceW(nullptr, MAKEINTRESOURCEW(110), (LPCWSTR)RT_RCDATA);
-    if (!dev || !r) return;
-    HGLOBAL g = LoadResource(nullptr, r);
-    DWORD size = SizeofResource(nullptr, r);
-    void* data = g ? LockResource(g) : nullptr;
-    if (!data || !size) return;
+static ID3D11Device* g_dev = nullptr;
+
+void* loadTexture(const void* data, size_t size, int* outW, int* outH, int maxSide) {
+    if (!g_dev || !data || !size || size > 0xFFFFFFFFu) return nullptr;
     IWICImagingFactory* wic = nullptr;
-    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic)))) return;
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic)))) return nullptr;
     IWICStream* stream = nullptr;
     IWICBitmapDecoder* dec = nullptr;
     IWICBitmapFrameDecode* fr = nullptr;
     IWICFormatConverter* conv = nullptr;
     UINT w = 0, h = 0;
     std::vector<unsigned char> px;
-    if (SUCCEEDED(wic->CreateStream(&stream)) && SUCCEEDED(stream->InitializeFromMemory((BYTE*)data, size)) &&
+    if (SUCCEEDED(wic->CreateStream(&stream)) && SUCCEEDED(stream->InitializeFromMemory((BYTE*)data, (DWORD)size)) &&
         SUCCEEDED(wic->CreateDecoderFromStream(stream, nullptr, WICDecodeMetadataCacheOnDemand, &dec)) &&
         SUCCEEDED(dec->GetFrame(0, &fr)) && SUCCEEDED(wic->CreateFormatConverter(&conv)) &&
         SUCCEEDED(conv->Initialize(fr, GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom)) &&
-        SUCCEEDED(conv->GetSize(&w, &h)) && w > 0 && h > 0 && w <= 8192 && h <= 8192) {
+        SUCCEEDED(conv->GetSize(&w, &h)) && w > 0 && h > 0 && w <= (UINT)maxSide && h <= (UINT)maxSide) {
         px.resize((size_t)w * h * 4);
         if (FAILED(conv->CopyPixels(nullptr, w * 4, (UINT)px.size(), px.data()))) px.clear();
     }
@@ -77,7 +73,7 @@ void loadBackground(void* devPtr) {
     if (dec) dec->Release();
     if (stream) stream->Release();
     wic->Release();
-    if (px.empty()) return;
+    if (px.empty()) return nullptr;
     D3D11_TEXTURE2D_DESC td{};
     td.Width = w;
     td.Height = h;
@@ -89,10 +85,48 @@ void loadBackground(void* devPtr) {
     td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
     D3D11_SUBRESOURCE_DATA sd{px.data(), w * 4, 0};
     ID3D11Texture2D* tex = nullptr;
-    if (FAILED(dev->CreateTexture2D(&td, &sd, &tex))) return;
-    if (g_bg) { g_bg->Release(); g_bg = nullptr; }
-    if (SUCCEEDED(dev->CreateShaderResourceView(tex, nullptr, &g_bg))) { g_bgW = (int)w; g_bgH = (int)h; }
+    if (FAILED(g_dev->CreateTexture2D(&td, &sd, &tex))) return nullptr;
+    ID3D11ShaderResourceView* srv = nullptr;
+    if (FAILED(g_dev->CreateShaderResourceView(tex, nullptr, &srv))) srv = nullptr;
     tex->Release();
+    if (srv) { *outW = (int)w; *outH = (int)h; }
+    return srv;
+}
+
+void freeTexture(void* t) {
+    if (t) ((ID3D11ShaderResourceView*)t)->Release();
+}
+
+void loadBackground(void* devPtr) {
+    g_dev = (ID3D11Device*)devPtr;
+    HRSRC r = FindResourceW(nullptr, MAKEINTRESOURCEW(110), (LPCWSTR)RT_RCDATA);
+    if (!g_dev || !r) return;
+    HGLOBAL g = LoadResource(nullptr, r);
+    DWORD size = SizeofResource(nullptr, r);
+    void* data = g ? LockResource(g) : nullptr;
+    if (!data || !size) return;
+    int w = 0, h = 0;
+    void* t = loadTexture(data, size, &w, &h, 8192);
+    if (!t) return;
+    if (g_bg) g_bg->Release();
+    g_bg = (ID3D11ShaderResourceView*)t;
+    g_bgW = w;
+    g_bgH = h;
+}
+
+static void coverUv(float aw, float ah, int iw, int ih, float focusY, ImVec2& uv0, ImVec2& uv1) {
+    float ia = (float)iw / std::max(ih, 1), ra = aw / std::max(ah, 1.f);
+    uv0 = ImVec2(0, 0);
+    uv1 = ImVec2(1, 1);
+    if (ra > ia) { float vh = ia / ra; uv0.y = (1 - vh) * focusY; uv1.y = uv0.y + vh; }
+    else { float uw = ra / ia; uv0.x = (1 - uw) * 0.5f; uv1.x = uv0.x + uw; }
+}
+
+void drawImageCover(ImDrawList* dl, void* tex, int w, int h, ImVec2 a, ImVec2 b, float focusY) {
+    if (!tex) { drawBackground(dl, a, b, focusY); return; }
+    ImVec2 uv0, uv1;
+    coverUv(b.x - a.x, b.y - a.y, w, h, focusY, uv0, uv1);
+    dl->AddImage((ImTextureID)(intptr_t)tex, a, b, uv0, uv1);
 }
 
 void drawBackground(ImDrawList* dl, ImVec2 a, ImVec2 b, float focusY, float rounding, ImDrawFlags flags) {

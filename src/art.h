@@ -42,6 +42,10 @@ void buildFonts(float scale); // carrega as fontes embutidas (recursos do .exe)
 // Imagem de fundo embutida (recurso 110, JPEG). Precisa do device D3D11; sem ela, drawBackground pinta a cor de fundo.
 void loadBackground(void* d3d11Device);
 void drawBackground(ImDrawList* dl, ImVec2 a, ImVec2 b, float focusY = 0.5f, float rounding = 0.f, ImDrawFlags flags = 0);
+// Textura a partir de bytes PNG/JPEG (WIC), no device de loadBackground. nullptr se inválida ou maior que maxSide.
+void* loadTexture(const void* data, size_t size, int* w, int* h, int maxSide = 4096);
+void freeTexture(void* tex);
+void drawImageCover(ImDrawList* dl, void* tex, int w, int h, ImVec2 a, ImVec2 b, float focusY = 0.5f);
 
 // texto
 ImVec2 textSize(ImFont* f, const char* t, float wrap = 0);
