@@ -13,6 +13,8 @@
 #include <cstdio>
 #include <cctype>
 #include <functional>
+#include <fstream>
+#include <nlohmann/json.hpp>
 #include <imgui.h>
 #include <imgui_internal.h>
 
@@ -38,7 +40,7 @@ constexpr const char* kVersion = "1.0.0";
 constexpr float kHeader = 64, kStatus = 34, kPad = 28;
 
 enum class St { Loading, Error, GameMissing, GameInvalid, NotInstalled, Update, Repair, Ready, Busy };
-enum class Page { Home, Servers, Settings, Loading };
+enum class Page { Home, Servers, Settings, Loading, Host };
 enum class Sub { All, Favorites, Recent };
 
 struct Row {
@@ -1151,7 +1153,7 @@ void pageHome(ImVec2 a, ImVec2 b) {
             showToast("O modo história pelo 6M ainda não está pronto.");
         if (tile(dl, "host", ImVec2(x0 + hw + gap, y), ImVec2(x0 + leftW, y + r3), "Meu servidor",
                  "Ligar um servidor neste PC para jogar com os amigos.", F.condLg, true))
-            showToast("Ligar o servidor pelo 6M ainda não está pronto. Use o leonida-server.exe.");
+            A->page = Page::Host;
     }
     y += r3 + gap;
 
@@ -1627,6 +1629,376 @@ float settingsCard(ImDrawList* dl, ImVec2 a, float w, float h, IconFn icon, ImU3
     return a.y + s(76);
 }
 
+// ================================================================== Meu servidor (leonida-server.exe local)
+// O launcher cria meu-servidor.json ao lado do 6M.exe e abre o leonida-server.exe da mesma pasta,
+// com a saída (stdout/stderr) num pipe que vira o log da tela. Parar = "quit" no console do servidor;
+// se ele não sair em 4 s, o processo é encerrado. Jogadores vêm do /players.json do próprio servidor.
+
+struct HostState {
+    std::mutex m;
+    std::vector<std::string> log;
+    std::vector<std::string> players;
+    HANDLE proc = nullptr, in = nullptr;
+    std::thread reader, poller;
+    std::atomic<bool> running{false}, pollStop{false};
+    int port = 30120;
+    int exitCode = -1;
+};
+HostState* H = nullptr;
+
+struct HostForm {
+    bool loaded = false;
+    char name[64] = "Meu servidor 6M", pass[33]{};
+    int maxPlayers = 32, port = 30120;
+    std::vector<std::pair<std::string, bool>> res; // pasta resources/ ao lado do launcher
+};
+HostForm HF;
+
+fs::path hostExe() { return lv::exeDir() / L"leonida-server.exe"; }
+fs::path hostCfg() { return lv::exeDir() / L"meu-servidor.json"; }
+
+void hostLog(const std::string& l) {
+    std::lock_guard lk(H->m);
+    H->log.push_back(l);
+    if (H->log.size() > 2000) H->log.erase(H->log.begin(), H->log.begin() + 500);
+}
+
+void hostLoadForm() {
+    HF.loaded = true;
+    nlohmann::json j;
+    try {
+        std::ifstream f(hostCfg());
+        if (f) j = nlohmann::json::parse(f, nullptr, false);
+    } catch (...) {}
+    if (j.is_object()) {
+        snprintf(HF.name, sizeof HF.name, "%s", j.value("name", std::string(HF.name)).c_str());
+        HF.maxPlayers = std::clamp(j.value("maxPlayers", HF.maxPlayers), 1, 64);
+        HF.port = std::clamp(j.value("port", HF.port), 1024, 65535);
+        if (j.contains("convars") && j["convars"].is_object())
+            snprintf(HF.pass, sizeof HF.pass, "%s", j["convars"].value("sv_password", std::string()).c_str());
+    }
+    std::vector<std::string> on;
+    bool hasList = j.is_object() && j.contains("resources") && j["resources"].is_array();
+    if (hasList)
+        for (auto& r : j["resources"]) if (r.is_string()) on.push_back(r.get<std::string>());
+    HF.res.clear();
+    std::error_code ec;
+    for (auto& d : fs::directory_iterator(lv::exeDir() / L"resources", ec)) {
+        if (!d.is_directory(ec)) continue;
+        std::string n = lv::pathStr(d.path().filename());
+        bool en = !hasList || std::find(on.begin(), on.end(), n) != on.end();
+        HF.res.push_back({n, en});
+    }
+    std::sort(HF.res.begin(), HF.res.end());
+}
+
+bool hostWriteCfg(std::string* err) {
+    // mantém o que já estiver no arquivo (convars, admins…) e troca só os campos da tela
+    nlohmann::json j = nlohmann::json::object();
+    try {
+        std::ifstream f(hostCfg());
+        if (f) { auto p = nlohmann::json::parse(f, nullptr, false); if (p.is_object()) j = p; }
+    } catch (...) {}
+    j["name"] = std::string(HF.name);
+    j["port"] = HF.port;
+    j["maxPlayers"] = HF.maxPlayers;
+    j["resourcesDir"] = "resources";
+    nlohmann::json rs = nlohmann::json::array();
+    for (auto& [n, on] : HF.res) if (on) rs.push_back(n);
+    j["resources"] = rs;
+    if (!j.contains("convars") || !j["convars"].is_object()) j["convars"] = nlohmann::json::object();
+    // O leonida-server ainda NÃO confere senha (o protocolo não tem esse campo): fica guardada como convar.
+    j["convars"]["sv_password"] = std::string(HF.pass);
+    std::ofstream f(hostCfg(), std::ios::binary | std::ios::trunc);
+    if (!f) { if (err) *err = "Não foi possível gravar " + lv::pathStr(hostCfg()); return false; }
+    f << j.dump(2);
+    return true;
+}
+
+void hostJoinThreads() {
+    H->pollStop = true;
+    if (H->reader.joinable()) H->reader.join();
+    if (H->poller.joinable()) H->poller.join();
+}
+
+bool hostStart(std::string* err) {
+    if (H->running) return true;
+    hostJoinThreads();
+    if (!fs::exists(hostExe())) { if (err) *err = "leonida-server.exe não está na pasta do 6M (" + lv::pathStr(lv::exeDir()) + ")."; return false; }
+    if (!hostWriteCfg(err)) return false;
+    SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
+    HANDLE outR = nullptr, outW = nullptr, inR = nullptr, inW = nullptr;
+    if (!CreatePipe(&outR, &outW, &sa, 0) || !CreatePipe(&inR, &inW, &sa, 0)) { if (err) *err = "Falha ao criar o pipe do servidor."; return false; }
+    SetHandleInformation(outR, HANDLE_FLAG_INHERIT, 0);
+    SetHandleInformation(inW, HANDLE_FLAG_INHERIT, 0);
+    STARTUPINFOW si{};
+    si.cb = sizeof si;
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdOutput = outW;
+    si.hStdError = outW;
+    si.hStdInput = inR;
+    PROCESS_INFORMATION pi{};
+    std::wstring cmd = L"\"" + hostExe().wstring() + L"\" --config \"" + hostCfg().wstring() + L"\"";
+    std::wstring dir = lv::exeDir().wstring();
+    BOOL ok = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, dir.c_str(), &si, &pi);
+    CloseHandle(outW);
+    CloseHandle(inR);
+    if (!ok) {
+        CloseHandle(outR);
+        CloseHandle(inW);
+        if (err) *err = "Não foi possível abrir o leonida-server.exe (erro " + std::to_string(GetLastError()) + ").";
+        return false;
+    }
+    CloseHandle(pi.hThread);
+    {
+        std::lock_guard lk(H->m);
+        H->log.clear();
+        H->players.clear();
+        H->proc = pi.hProcess;
+        H->in = inW;
+        H->port = HF.port;
+        H->exitCode = -1;
+    }
+    H->running = true;
+    H->pollStop = false;
+    hostLog("> " + lv::narrow(cmd));
+    H->reader = std::thread([outR, proc = pi.hProcess] {
+        std::string buf;
+        char tmp[4096];
+        DWORD n = 0;
+        while (ReadFile(outR, tmp, sizeof tmp, &n, nullptr) && n > 0) {
+            buf.append(tmp, n);
+            size_t p;
+            while ((p = buf.find('\n')) != std::string::npos) {
+                std::string l = buf.substr(0, p);
+                if (!l.empty() && l.back() == '\r') l.pop_back();
+                hostLog(l);
+                buf.erase(0, p + 1);
+            }
+            wakeThrottled();
+        }
+        if (!buf.empty()) hostLog(buf);
+        CloseHandle(outR);
+        WaitForSingleObject(proc, 5000);
+        DWORD code = 0;
+        GetExitCodeProcess(proc, &code);
+        {
+            std::lock_guard lk(H->m);
+            H->exitCode = (int)code;
+            H->players.clear();
+        }
+        hostLog("— servidor encerrado (código " + std::to_string(code) + ")");
+        H->running = false;
+        wakeUi();
+    });
+    H->poller = std::thread([port = HF.port] {
+        std::string url = "http://127.0.0.1:" + std::to_string(port) + "/players.json";
+        while (!H->pollStop && H->running) {
+            for (int i = 0; i < 20 && !H->pollStop && H->running; i++) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            if (H->pollStop || !H->running) break;
+            std::string body;
+            try { body = lv::httpGetText(url, 1500, 1u << 20); } catch (...) { continue; }
+            auto names = lv::parsePlayerNames(body);
+            {
+                std::lock_guard lk(H->m);
+                H->players = names;
+            }
+            wakeUi();
+        }
+    });
+    return true;
+}
+
+void hostSend(const std::string& line) {
+    std::lock_guard lk(H->m);
+    if (!H->in) return;
+    std::string l = line + "\n";
+    DWORD w = 0;
+    WriteFile(H->in, l.data(), (DWORD)l.size(), &w, nullptr);
+}
+
+// Bloqueia até 4 s: rode fora da thread da interface.
+void hostStop() {
+    HANDLE proc, in;
+    {
+        std::lock_guard lk(H->m);
+        proc = H->proc;
+        in = H->in;
+    }
+    if (proc && H->running) {
+        hostSend("quit");
+        if (WaitForSingleObject(proc, 4000) != WAIT_OBJECT_0) {
+            hostLog("— não respondeu ao quit; encerrando o processo");
+            TerminateProcess(proc, 1);
+            WaitForSingleObject(proc, 2000);
+        }
+    }
+    hostJoinThreads();
+    std::lock_guard lk(H->m);
+    if (in) CloseHandle(in);
+    if (proc) CloseHandle(proc);
+    H->in = H->proc = nullptr;
+    H->running = false;
+}
+
+std::atomic<bool> g_hostBusy{false};
+void hostAsync(std::function<void()> fn) {
+    if (g_hostBusy.exchange(true)) return;
+    std::thread([fn] {
+        fn();
+        g_hostBusy = false;
+        wakeUi();
+    }).detach();
+}
+
+void pageHost(ImVec2 a, ImVec2 b) {
+    if (!HF.loaded) hostLoadForm();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    bool running = H->running, busy = g_hostBusy;
+    float gap = s(18), leftW = std::min(s(440), (b.x - a.x) * 0.42f);
+
+    textSpaced(dl, F.condXl, a, col::text, "MEU SERVIDOR", s(1));
+    text(dl, F.body, ImVec2(a.x, a.y + F.condXl->FontSize + s(4)), kSoft, "Um servidor 6M rodando neste PC. Seus amigos entram pelo seu IP e porta.");
+    float top = a.y + F.condXl->FontSize + s(44);
+
+    // ---- formulário
+    ImVec2 fa(a.x, top), fb(a.x + leftW, b.y);
+    panel(dl, fa, fb);
+    float x = fa.x + s(22), w = leftW - s(44), y = fa.y + s(20);
+    ImGui::BeginDisabled(running || busy);
+    auto label = [&](const char* t) { text(dl, F.semiSmall, ImVec2(x, y), col::text, t); y += s(24); };
+    label("Nome do servidor");
+    input("##hname", "Meu servidor 6M", HF.name, sizeof HF.name, ImVec2(x, y), w);
+    y += s(54);
+    float hw = (w - s(12)) / 2;
+    text(dl, F.semiSmall, ImVec2(x, y), col::text, "Máx. jogadores");
+    text(dl, F.semiSmall, ImVec2(x + hw + s(12), y), col::text, "Porta (UDP e TCP)");
+    y += s(24);
+    inputStyle(true);
+    ImGui::SetCursorScreenPos(ImVec2(x, y));
+    ImGui::SetNextItemWidth(hw);
+    if (ImGui::InputInt("##hmax", &HF.maxPlayers, 1, 8)) HF.maxPlayers = std::clamp(HF.maxPlayers, 1, 64);
+    ImGui::SetCursorScreenPos(ImVec2(x + hw + s(12), y));
+    ImGui::SetNextItemWidth(hw);
+    if (ImGui::InputInt("##hport", &HF.port, 0, 0)) HF.port = std::clamp(HF.port, 1024, 65535);
+    inputStyle(false);
+    y += s(54);
+    label("Senha (opcional)");
+    input("##hpass", "sem senha", HF.pass, sizeof HF.pass, ImVec2(x, y), w);
+    y += s(44);
+    text(dl, F.sm, ImVec2(x, y), col::dim, "O servidor ainda não confere a senha: ela só fica salva.", w);
+    y += s(30);
+    label("Recursos ligados");
+    float listBottom = fb.y - s(20);
+    if (HF.res.empty()) {
+        text(dl, F.sm, ImVec2(x, y), col::dim, "Nenhuma pasta em resources/ ao lado do 6M.", w);
+    } else {
+        ImGui::SetCursorScreenPos(ImVec2(x, y));
+        ImGui::BeginChild("##hres", ImVec2(w, std::max(s(40), listBottom - y)), 0, ImGuiWindowFlags_NoBackground);
+        ImDrawList* cl = ImGui::GetWindowDrawList();
+        for (size_t i = 0; i < HF.res.size(); i++) {
+            ImGui::PushID((int)i);
+            bool v = HF.res[i].second;
+            if (toggle(cl, "r", HF.res[i].first.c_str(), &v, ImGui::GetCursorScreenPos())) HF.res[i].second = v;
+            ImGui::PopID();
+            ImGui::Dummy(ImVec2(1, s(6)));
+        }
+        ImGui::EndChild();
+    }
+    ImGui::EndDisabled();
+
+    // ---- estado + botões
+    float rx = fb.x + gap, rw = b.x - rx;
+    ImVec2 sa(rx, top), sb(b.x, top + s(96));
+    panel(dl, sa, sb);
+    std::vector<std::string> players, log;
+    int exitCode;
+    {
+        std::lock_guard lk(H->m);
+        players = H->players;
+        log = H->log;
+        exitCode = H->exitCode;
+    }
+    ImU32 dot = running ? col::cyan : exitCode > 0 ? col::bad : col::dim;
+    dl->AddCircleFilled(ImVec2(sa.x + s(26), sa.y + s(34)), s(6), dot);
+    std::string st = busy ? "AGUARDE…" : running ? "LIGADO" : "DESLIGADO";
+    textSpaced(dl, F.condLg, ImVec2(sa.x + s(42), sa.y + s(34) - F.condLg->FontSize * 0.5f), col::text, st.c_str(), s(1));
+    std::string sub = running ? "127.0.0.1:" + std::to_string(H->port) + "  ·  " + std::to_string(players.size()) + "/" +
+                                    std::to_string(HF.maxPlayers) + " jogadores"
+                              : "leonida-server.exe · " + lv::pathStr(lv::exeDir());
+    text(dl, F.sm, ImVec2(sa.x + s(24), sa.y + s(62)), kSoft, ellipsize(F.sm, sub, rw * 0.5f).c_str());
+
+    float bh = s(46), by = sa.y + (s(96) - bh) / 2, bx = sb.x - s(24);
+    auto place = [&](float bw) { bx -= bw; ImVec2 p(bx, by); bx -= s(10); return p; };
+    if (!running) {
+        if (flatButton(dl, "hstart", "Ligar servidor", place(s(200)), ImVec2(s(200), bh), !busy)) {
+            std::string err;
+            if (!hostStart(&err)) A->error = err;
+            else { A->error.clear(); showToast("Servidor ligando…"); }
+        }
+    } else {
+        if (flatButton(dl, "hjoin", "Entrar", place(s(150)), ImVec2(s(150), bh), !busy && A->st == St::Ready)) {
+            lv::ServerInfo si;
+            si.host = "127.0.0.1";
+            si.port = H->port;
+            si.name = HF.name;
+            si.maxPlayers = HF.maxPlayers;
+            play(si);
+        }
+        if (button(dl, "hrestart", "Reiniciar", place(s(130)), ImVec2(s(130), bh), Btn::Secondary, !busy, iconRefresh))
+            hostAsync([] {
+                hostStop();
+                std::string err;
+                if (!hostStart(&err)) hostLog("erro: " + err);
+            });
+        if (button(dl, "hstop", "Parar", place(s(110)), ImVec2(s(110), bh), Btn::Secondary, !busy)) hostAsync(hostStop);
+    }
+
+    // ---- jogadores
+    float midY = sb.y + gap;
+    float pw = std::min(s(280), rw * 0.34f);
+    ImVec2 pa(b.x - pw, midY), pb(b.x, b.y);
+    panel(dl, pa, pb);
+    textSpaced(dl, F.condMd, ImVec2(pa.x + s(20), pa.y + s(18)), kSofter, "JOGADORES", s(1));
+    float py = pa.y + s(18) + F.condMd->FontSize + s(14);
+    if (players.empty())
+        text(dl, F.sm, ImVec2(pa.x + s(20), py), col::dim, running ? "Ninguém conectado ainda." : "Servidor desligado.", pw - s(40));
+    for (auto& n : players) {
+        if (py > pb.y - s(30)) break;
+        dl->AddCircleFilled(ImVec2(pa.x + s(24), py + s(9)), s(3.5f), kAccent);
+        text(dl, F.sm, ImVec2(pa.x + s(36), py), col::text, ellipsize(F.sm, n, pw - s(56)).c_str());
+        py += s(26);
+    }
+
+    // ---- log
+    ImVec2 la(rx, midY), lb(pa.x - gap, b.y);
+    panel(dl, la, lb);
+    textSpaced(dl, F.condMd, ImVec2(la.x + s(20), la.y + s(18)), kSofter, "LOG DO SERVIDOR", s(1));
+    float ly = la.y + s(18) + F.condMd->FontSize + s(12);
+    ImGui::SetCursorScreenPos(ImVec2(la.x + s(20), ly));
+    ImGui::BeginChild("##hlog", ImVec2(lb.x - la.x - s(40), lb.y - ly - s(running ? 72 : 16)), 0, ImGuiWindowFlags_NoBackground);
+    ImGui::PushFont(F.sm);
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kSoft));
+    bool atEnd = ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 4;
+    for (auto& l : log) ImGui::TextUnformatted(l.c_str());
+    if (log.empty()) ImGui::TextDisabled("Ligue o servidor para ver o log aqui.");
+    if (atEnd) ImGui::SetScrollHereY(1.f);
+    ImGui::PopStyleColor();
+    ImGui::PopFont();
+    ImGui::EndChild();
+    // console do servidor (status, say, kick, ensure…)
+    static char cmd[160]{};
+    if (running) {
+        float iw = lb.x - la.x - s(40);
+        if (input("##hcmd", "Comando do servidor (status, say, kick…) + Enter", cmd, sizeof cmd, ImVec2(la.x + s(20), lb.y - s(56)), iw) && cmd[0]) {
+            hostLog("> " + std::string(cmd));
+            hostSend(cmd);
+            cmd[0] = 0;
+            ImGui::SetKeyboardFocusHere(-1);
+        }
+    }
+}
+
 void pathBox(ImDrawList* dl, ImVec2 a, float w, const std::string& p, const char* empty) {
     ImVec2 b(a.x + w, a.y + s(40));
     dl->AddRectFilled(a, b, IM_COL32(8, 5, 18, 150), s(4));
@@ -2010,7 +2382,8 @@ void updatePresence() {
     a.details = "No launcher";
     a.state = A->busy ? (A->progLabel.find("Baixando") != std::string::npos ? "Baixando o cliente" : "Verificando o GTA VI")
             : A->page == Page::Servers ? "Escolhendo servidor"
-            : A->page == Page::Settings ? "Nas configurações" : "Na tela inicial";
+            : A->page == Page::Settings ? "Nas configurações"
+            : A->page == Page::Host ? "Hospedando um servidor" : "Na tela inicial";
     a.startTime = A->menuSince;
     if (!A->cfg.discord.downloadUrl.empty()) a.buttons.push_back({"Baixar o 6M", A->cfg.discord.downloadUrl});
     A->presence->set(a);
@@ -2118,6 +2491,7 @@ void setupStyle() {
 
 void init() {
     A = new App();
+    H = new HostState();
     A->cfgPath = lv::exeDir() / L"launcher.config.json";
     A->cfg = lv::LauncherConfig::load(A->cfgPath, &A->cfgError);
     A->set = lv::UserSettings::load();
@@ -2171,6 +2545,7 @@ void frame() {
     case Page::Home: pageHome(ca, cb); break;
     case Page::Servers: pageServers(dl, ca, cb); break;
     case Page::Settings: pageSettings(ca, cb); break;
+    case Page::Host: pageHost(ca, cb); break;
     case Page::Loading: break;
     }
     statusBar(dl, W);
@@ -2208,6 +2583,7 @@ void shutdown() {
     A->pollCv.notify_all();
     A->presence.reset();
     A->audio.reset();
+    if (H) hostStop(); // não deixa o leonida-server.exe órfão e sem janela
     if (A->poller.joinable()) A->poller.join();
     if (A->job.joinable()) A->job.join();
     std::lock_guard lk(A->m);
