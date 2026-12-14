@@ -14,6 +14,7 @@ Launcher no estilo FiveM, com cores de Vice City, para **ver servidores e entrar
 - `leonida-server` (Windows e Linux): servidor dedicado com sincronização no estilo do OneSync: autoritativo, 30 ticks/s, culling por raio (424 m), snapshots delta, chat, anti-teleporte, `status`/`say`/`kick` no console e `/info.json` e `/players.json` para o launcher.
 - Biblioteca do cliente com interpolação e o `IGameAdapter`, o ponto de integração com o jogo.
 - `LeonidaClient.exe`: cliente **de teste** (mapa 2D, sem o jogo) que o launcher abre já conectado. `leonida-bots`: jogadores falsos para teste de carga.
+- **Presença no Discord** (como o FiveM): "Jogando Leonida VI Online" com servidor, jogadores (ex.: 15 de 64), tempo e botões para o Discord/site do servidor; no launcher, "Escolhendo servidor". Configure `discord.applicationId` no `launcher.config.json` ([tutorial, 2.5](docs/TUTORIAL.md)); logo pronto em `res/discord-logo.png`.
 - Detalhes do protocolo em [online/README.md](online/README.md). A parte de dentro do GTA VI não está incluída.
 
 ![Cliente de teste](docs/6-Cliente_de_teste.png)

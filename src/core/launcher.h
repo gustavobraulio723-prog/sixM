@@ -3,6 +3,8 @@
 // localização do jogo, configuração, servidores e abertura do jogo em modo online.
 #include "common.h"
 
+#include <memory>
+
 namespace lv {
 
 // ---------------------------------------------------------------- cliente online (manifest.json)
@@ -108,6 +110,13 @@ std::vector<ServerInfo> parseServerList(const std::string& json);
 std::vector<std::string> parsePlayerNames(const std::string& json);
 bool parseHostPort(const std::string& text, std::string& host, int& port);
 
+// Discord Rich Presence: crie um aplicativo em discord.com/developers e cole o Application ID aqui.
+struct DiscordConfig {
+    std::string applicationId; // vazio = sem presença no Discord
+    std::string largeImage = "logo"; // chave da imagem em Rich Presence → Art Assets
+    std::string downloadUrl;   // https (opcional): botão "Baixar o Leonida VI Online"
+};
+
 struct LauncherConfig {
     std::string name = "Leonida VI Online";
     std::string manifestUrl = "https://SEU-DOMINIO.com/leonida/manifest.json";
@@ -115,6 +124,7 @@ struct LauncherConfig {
     std::vector<ServerInfo> servers;
     std::vector<std::string> launchArgs;
     GameConfig game;
+    DiscordConfig discord;
 
     // Cria o arquivo com os padrões se não existir. error recebe a mensagem se o JSON for inválido.
     static LauncherConfig load(const fs::path& file, std::string* error = nullptr);
@@ -127,6 +137,7 @@ struct UserSettings {
     std::string installDir, player, gamePath, lastServer;
     std::vector<std::string> favorites, history; // chaves "host:porta"
     bool closeOnPlay = false;
+    bool showDiscord = true; // mostrar no Discord o que está jogando
 
     static fs::path file();
     static UserSettings load();
@@ -147,7 +158,8 @@ std::vector<std::string> buildArgs(const std::vector<std::string>& tmpl, const s
                                    const std::string& player, const std::string& gamePath);
 std::wstring quoteArg(const std::wstring& a);
 // Abre o executável do cliente com os argumentos do modo online (sem shell).
-void launchGame(const fs::path& installDir, const Manifest& m, const ServerInfo& server,
-                const std::vector<std::string>& tmpl, const std::string& player, const fs::path& gamePath);
+// Devolve o processo aberto (fecha sozinho quando o último shared_ptr some).
+std::shared_ptr<void> launchGame(const fs::path& installDir, const Manifest& m, const ServerInfo& server,
+                                 const std::vector<std::string>& tmpl, const std::string& player, const fs::path& gamePath);
 
 } // namespace lv

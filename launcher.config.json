@@ -27,5 +27,10 @@
     "epicDisplayName": "",
     "searchPaths": [],
     "registryKeys": []
+  },
+  "discord": {
+    "applicationId": "",
+    "largeImage": "logo",
+    "downloadUrl": ""
   }
 }

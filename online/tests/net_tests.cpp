@@ -1,5 +1,7 @@
 // Testes da rede: protocolo, servidor e cliente de verdade conversando por UDP em localhost.
 #include "../net/client.h"
+#include "../net/discord.h"
+#include <nlohmann/json.hpp>
 #include "../server/server.h"
 #include "../sim/bot.h"
 
@@ -276,6 +278,81 @@ int main() {
         CHECK(all == 40);
         CHECK(maxIn < 400); // 30 snapshots/s de no máx. 1200 bytes ≈ 300 kbps + cabeçalhos
     });
+
+    test("Discord: monta a atividade (limites, botões só https, grupo)", [] {
+        lvdiscord::Activity a;
+        a.details = "Leonida RP — Brasil";
+        a.state = "Jogando";
+        a.largeImage = "logo";
+        a.startTime = 1765000000;
+        a.partyId = "leonida-1.2.3.4:30120";
+        a.partySize = 14;
+        a.partyMax = 64;
+        a.buttons = {{"Discord do servidor", "https://discord.gg/abc"}, {"Site", "http://inseguro.com"}, {"Baixar", "https://x.com/d"}};
+        auto j = nlohmann::json::parse(lvdiscord::Presence::buildActivityJson(a, 42, "1"));
+        auto& act = j["args"]["activity"];
+        CHECK(j["cmd"] == "SET_ACTIVITY" && j["args"]["pid"] == 42);
+        CHECK(act["details"] == "Leonida RP — Brasil" && act["state"] == "Jogando");
+        CHECK(act["party"]["size"][0] == 14 && act["party"]["size"][1] == 64);
+        CHECK(act["timestamps"]["start"] == 1765000000);
+        CHECK(act["buttons"].size() == 2 && act["buttons"][1]["label"] == "Baixar"); // o http foi recusado
+        lvdiscord::Activity b;
+        b.details = "x"; // menos de 2 caracteres: o Discord recusaria, então não vai
+        auto j2 = nlohmann::json::parse(lvdiscord::Presence::buildActivityJson(b, 1, "2"));
+        CHECK(!j2["args"]["activity"].contains("details"));
+    });
+
+#ifdef _WIN32
+    test("Discord: conversa com um app do Discord falso pelo pipe", [] {
+        const char* name = "\\\\.\\pipe\\lvtest-discord-0";
+        HANDLE pipe = CreateNamedPipeA(name, PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT, 1, 65536, 65536, 0, nullptr);
+        CHECK(pipe != INVALID_HANDLE_VALUE);
+        auto readFrame = [&](uint32_t& op) {
+            uint32_t hdr[2];
+            DWORD n = 0;
+            if (!ReadFile(pipe, hdr, 8, &n, nullptr) || n != 8) return std::string();
+            std::string body(hdr[1], '\0');
+            DWORD off = 0;
+            while (off < hdr[1] && ReadFile(pipe, &body[off], hdr[1] - off, &n, nullptr) && n) off += n;
+            op = hdr[0];
+            return body;
+        };
+        auto writeFrame = [&](uint32_t op, const std::string& body) {
+            std::string f(8, '\0');
+            uint32_t len = (uint32_t)body.size();
+            memcpy(&f[0], &op, 4);
+            memcpy(&f[4], &len, 4);
+            f += body;
+            DWORD n;
+            WriteFile(pipe, f.data(), (DWORD)f.size(), &n, nullptr);
+        };
+        lvdiscord::Presence::setPipePrefixForTests("\\\\.\\pipe\\lvtest-discord-");
+        lvdiscord::Presence pres("123456789012345678");
+        lvdiscord::Activity a;
+        a.details = "Vice Nights Freeroam";
+        a.state = "Jogando";
+        a.partyId = "p";
+        a.partySize = 3;
+        a.partyMax = 64;
+        pres.set(a);
+        CHECK(ConnectNamedPipe(pipe, nullptr) || GetLastError() == ERROR_PIPE_CONNECTED);
+        uint32_t op = 99;
+        auto hello = nlohmann::json::parse(readFrame(op), nullptr, false);
+        CHECK(op == 0 && hello["client_id"] == "123456789012345678" && hello["v"] == 1);
+        writeFrame(1, R"({"cmd":"DISPATCH","evt":"READY","data":{"user":{"username":"brau","global_name":"Brau"}}})");
+        auto set = nlohmann::json::parse(readFrame(op), nullptr, false);
+        CHECK(op == 1 && set["cmd"] == "SET_ACTIVITY");
+        CHECK(set["args"]["activity"]["details"] == "Vice Nights Freeroam");
+        CHECK(set["args"]["activity"]["party"]["size"][0] == 3);
+        CHECK(pres.connected() && pres.user() == "Brau");
+        writeFrame(1, R"({"cmd":"SET_ACTIVITY","data":{},"nonce":"1"})"); // resposta normal do Discord
+        pres.clear(); // depois do intervalo mínimo (4 s), manda a atividade vazia
+        auto clr = nlohmann::json::parse(readFrame(op), nullptr, false);
+        CHECK(op == 1 && clr["cmd"] == "SET_ACTIVITY" && !clr["args"].contains("activity"));
+        CloseHandle(pipe);
+        lvdiscord::Presence::setPipePrefixForTests("\\\\.\\pipe\\discord-ipc-");
+    });
+#endif
 
     printf("\n%d passaram, %d falharam\n", passed, failed);
     return failed ? 1 : 0;

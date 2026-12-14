@@ -207,4 +207,30 @@ void tcpSendAll(intptr_t c, const std::string& data) {
 
 void tcpClose(intptr_t c) { closeSock(c); }
 
+std::string httpGetPlain(const Address& addr, const std::string& path, int timeoutMs) {
+    netInit();
+    sock_t s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if ((intptr_t)s < 0) return {};
+#ifdef _WIN32
+    DWORD to = (DWORD)timeoutMs;
+#else
+    timeval to{timeoutMs / 1000, (timeoutMs % 1000) * 1000};
+#endif
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char*)&to, sizeof to);
+    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char*)&to, sizeof to);
+    sockaddr_in sa = toSa(addr);
+    std::string out;
+    if (connect(s, (sockaddr*)&sa, sizeof sa) == 0) {
+        std::string req = "GET " + path + " HTTP/1.0\r\nHost: " + addr.str() + "\r\n\r\n";
+        ::send(s, req.data(), (int)req.size(), 0);
+        char buf[4096];
+        int n;
+        while ((n = (int)::recv(s, buf, sizeof buf, 0)) > 0 && out.size() < (256u << 10)) out.append(buf, n);
+    }
+    closeSock((intptr_t)s);
+    size_t b = out.find("\r\n\r\n");
+    if (out.rfind("HTTP/1.", 0) != 0 || out.find(" 200 ") > 16 || b == std::string::npos) return {};
+    return out.substr(b + 4);
+}
+
 } // namespace lvnet

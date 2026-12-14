@@ -56,6 +56,8 @@ public:
     const std::string& motd() const { return motd_; }
     float cullRadius() const { return cullRadius_; }
     int tickRate() const { return tickRate_; }
+    int maxPlayers() const { return maxPlayers_; }
+    const Address& serverAddress() const { return server_; }
     Stats stats() const { return stats_; }
     const std::map<uint16_t, Remote>& players() const { return remotes_; }
     std::string nameOf(uint16_t id) const;
@@ -92,7 +94,7 @@ private:
     std::string myName_, serverName_, motd_, wantedName_;
     uint16_t myId_ = 0;
     uint32_t token_ = 0, nonce_ = 0;
-    int tickRate_ = 30;
+    int tickRate_ = 30, maxPlayers_ = 0;
     float cullRadius_ = 0;
     int64_t epoch_ = 0, connectStart_ = 0, lastHello_ = 0, lastRecv_ = 0, lastState_ = 0;
     uint32_t lastTick_ = 0;

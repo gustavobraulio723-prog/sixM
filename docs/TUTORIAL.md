@@ -185,6 +185,32 @@ sudo caddy file-server --domain SEU-DOMINIO.com --root /srv/leonida
 
 O launcher lê sozinho o nome, os jogadores e as tags direto do servidor (`/info.json` e `/players.json`). Distribua o `LeonidaVI-Online.exe` junto com esse `launcher.config.json`.
 
+### 2.5 Presença no Discord (opcional, como no FiveM)
+
+Com isso, o perfil do jogador no Discord mostra **"Jogando Leonida VI Online"**: o nome do servidor, quantos estão jogando (ex.: "15 de 64"), há quanto tempo e botões para o Discord e o site do servidor. No launcher aparece "No launcher · Escolhendo servidor".
+
+1. Entre em [discord.com/developers/applications](https://discord.com/developers/applications) e clique em **New Application**. O nome que você der é o que aparece em "Jogando …" (ex.: `Leonida VI Online`).
+2. Copie o **Application ID** (em General Information).
+3. Em **Rich Presence → Art Assets**, envie a imagem `res/discord-logo.png` do projeto com o nome **`logo`**. Pode levar alguns minutos para aparecer.
+4. No `launcher.config.json`, preencha:
+
+```json
+"discord": {
+  "applicationId": "COLE_O_APPLICATION_ID_AQUI",
+  "largeImage": "logo",
+  "downloadUrl": "https://link-para-baixar-o-launcher"
+}
+```
+
+5. Para ter os botões do servidor, preencha no `server.json` do servidor (só endereços `https://`):
+
+```json
+"website": "https://seu-site.com",
+"discord": "https://discord.gg/SEU-CONVITE"
+```
+
+O jogador pode desligar em **Configurações → Mostrar no Discord o que estou jogando**. O Discord precisa estar aberto no PC (o app, não o navegador).
+
 ---
 
 ## Parte 3 — Entrar para jogar ("logar")
@@ -212,4 +238,5 @@ Não existe conta nem senha: você entra com um **nome de jogador**. Se o nome j
 | **"Configure manifestUrl e game.checkUrl"** | `launcher.config.json` com os endereços de exemplo | Preencha com os seus endereços HTTPS (2.4) |
 | **GTA VI: N problemas** | Arquivos do jogo ausentes ou alterados | Repare o jogo na loja e clique em Verificar |
 | **"Conexão perdida com o servidor"** | Internet caiu ou servidor reiniciou | Conecte de novo pelo launcher |
+| Não aparece nada no Discord | Discord fechado, aberto só no navegador, `applicationId` errado ou a opção "Exibir atividade atual" desligada no Discord | Abra o app do Discord, confira o ID e ative em Discord → Configurações → Privacidade da atividade |
 | A porta 30120 **já está em uso** | Outro programa (ou outro servidor) nela | Feche o outro ou use `--port 30121` e ajuste o launcher |

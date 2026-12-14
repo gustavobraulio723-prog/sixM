@@ -218,13 +218,14 @@ void Client::handle(const uint8_t* data, int n, IGameAdapter* game) {
             uint32_t tok = b.u32();
             int tickRate = b.u8();
             float cull = b.f32();
-            b.u16();
+            int maxPlayers = b.u16();
             std::string myName = b.str8(), sname = b.str8(), motd = b.str16();
             if (!b.ok() || nonce != nonce_ || status_ != Status::Connecting) break;
             myId_ = id;
             token_ = tok;
             tickRate_ = std::max(tickRate, 1);
             cullRadius_ = cull;
+            maxPlayers_ = maxPlayers;
             myName_ = myName;
             serverName_ = sname;
             motd_ = motd;

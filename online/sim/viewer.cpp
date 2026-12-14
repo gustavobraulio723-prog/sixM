@@ -13,6 +13,7 @@
 
 #include "../../src/art.h"
 #include "../net/client.h"
+#include "../net/discord.h"
 #include "bot.h"
 
 #include <algorithm>
@@ -22,7 +23,9 @@
 #include <deque>
 #include <memory>
 #include <random>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
@@ -140,6 +143,7 @@ static bool parseHostPort(const std::string& t, std::string& host, int& port) {
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     // argumentos do launcher
     std::string host = "127.0.0.1", name;
+    std::string discordId, discordImage = "logo", discordDownload;
     int port = 30120;
     bool autoConnect = false;
     {
@@ -155,6 +159,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
             std::string a = u8(argv[i]);
             if (a == "-connect" && i + 1 < argc) autoConnect = parseHostPort(u8(argv[++i]), host, port);
             else if (a == "-name" && i + 1 < argc) name = u8(argv[++i]);
+            else if (a == "-discord" && i + 1 < argc) discordId = u8(argv[++i]);
+            else if (a == "-discordImage" && i + 1 < argc) discordImage = u8(argv[++i]);
+            else if (a == "-discordDownload" && i + 1 < argc) discordDownload = u8(argv[++i]);
         }
         LocalFree(argv);
     }
@@ -218,6 +225,14 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     bool focusChat = false;
     int64_t last = lvnet::nowMs();
 
+    // Discord Rich Presence (só se o launcher passou o -discord)
+    std::unique_ptr<lvdiscord::Presence> presence;
+    if (!discordId.empty()) presence = std::make_unique<lvdiscord::Presence>(discordId);
+    struct ServerLinks { std::mutex m; std::string website, discord; } links;
+    std::thread linksThread;
+    lvnet::Client::Status prevStatus = lvnet::Client::Status::Idle;
+    int64_t playingSince = 0;
+
     bool running = true;
     while (running) {
         MSG msg;
@@ -266,6 +281,54 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
 
         net.update(&game);
         for (auto& b : bots) b->net.update(&b->bot);
+
+        if (net.status() != prevStatus) {
+            if (net.status() == lvnet::Client::Status::Connected) {
+                playingSince = lvdiscord::unixNow();
+                // busca os links do servidor (site / convite do Discord) no info.json, sem travar a tela
+                if (linksThread.joinable()) linksThread.join();
+                linksThread = std::thread([addr = net.serverAddress(), &links] {
+                    std::string body = lvnet::httpGetPlain(addr, "/info.json", 3000);
+                    auto field = [&](const char* k) {
+                        std::string key = std::string("\"") + k + "\":\"";
+                        size_t p = body.find(key);
+                        if (p == std::string::npos) return std::string();
+                        p += key.size();
+                        size_t e = body.find('"', p);
+                        std::string v = e == std::string::npos ? "" : body.substr(p, e - p);
+                        return v.rfind("https://", 0) == 0 && v.find('\\') == std::string::npos ? v : std::string();
+                    };
+                    std::lock_guard lk(links.m);
+                    links.website = field("website");
+                    links.discord = field("discord");
+                });
+            }
+            prevStatus = net.status();
+        }
+        if (presence) {
+            lvdiscord::Activity act;
+            act.largeImage = discordImage;
+            act.largeText = "Leonida VI Online";
+            if (net.status() == lvnet::Client::Status::Connected) {
+                act.details = net.serverName();
+                act.state = "Jogando";
+                act.startTime = playingSince;
+                act.partyId = "leonida-" + net.serverAddress().str();
+                act.partySize = std::max(net.stats().online, 1);
+                act.partyMax = std::max(net.maxPlayers(), act.partySize);
+                std::lock_guard lk(links.m);
+                if (!links.discord.empty()) act.buttons.push_back({"Discord do servidor", links.discord});
+                if (!links.website.empty()) act.buttons.push_back({"Site do servidor", links.website});
+            } else if (net.status() == lvnet::Client::Status::Connecting) {
+                act.details = "Entrando em um servidor";
+                act.state = "Conectando…";
+            } else {
+                act.details = "No menu";
+                act.state = "Escolhendo servidor";
+            }
+            if (!discordDownload.empty() && act.buttons.size() < 2) act.buttons.push_back({"Baixar o Leonida VI Online", discordDownload});
+            presence->set(act);
+        }
 
         // ---- mapa
         ImVec2 W = io.DisplaySize;
@@ -354,6 +417,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
                     row("No raio", fmt("%d jogadores", st.entities));
                     row("Online", fmt("%d no servidor", st.online));
                     row("Posição", fmt("%.0f, %.0f", game.me.x, game.me.y));
+                    if (presence)
+                        row("Discord", presence->connected() ? "presença ativa" : "Discord fechado", presence->connected() ? col::cyan : col::muted);
                     ImGui::EndTable();
                 }
                 if (ImGui::Button("+10 bots perto de mim")) {
@@ -464,6 +529,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     }
     net.disconnect();
     for (auto& b : bots) b->net.disconnect();
+    if (linksThread.joinable()) linksThread.join();
+    presence.reset();
     ImGui_ImplDX11_Shutdown();
     ImGui_ImplWin32_Shutdown();
     ImGui::DestroyContext();

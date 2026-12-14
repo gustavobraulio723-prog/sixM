@@ -4,6 +4,7 @@
 #include "art.h"
 #include "core/launcher.h"
 #include "core/net.h"
+#include "../online/net/discord.h"
 #include "platform.h"
 
 #include <cstdio>
@@ -11,6 +12,10 @@
 #include <functional>
 #include <imgui.h>
 #include <imgui_internal.h>
+
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
 
 #include <algorithm>
 #include <chrono>
@@ -61,6 +66,9 @@ struct App {
     bool askedFirstRun = false, wantFirstRun = false;
     std::string toast;
     double toastUntil = 0;
+    std::unique_ptr<lvdiscord::Presence> presence;
+    std::shared_ptr<void> gameProcess; // cliente aberto pelo launcher (a presença passa a ser dele)
+    int64_t menuSince = 0;
 
     // threads
     std::atomic<bool> cancel{false}, jobRunning{false}, stopping{false};
@@ -328,7 +336,13 @@ void doPlay(lv::ServerInfo target) {
         dir = lv::u8path(A->set.installDir);
         player = A->set.player;
         args = A->cfg.launchArgs;
+        if (A->set.showDiscord && !A->cfg.discord.applicationId.empty()) {
+            args.insert(args.end(), {"-discord", A->cfg.discord.applicationId});
+            if (!A->cfg.discord.largeImage.empty()) args.insert(args.end(), {"-discordImage", A->cfg.discord.largeImage});
+            if (!A->cfg.discord.downloadUrl.empty()) args.insert(args.end(), {"-discordDownload", A->cfg.discord.downloadUrl});
+        }
     }
+    std::shared_ptr<void> proc;
     std::string err;
     try {
         auto quick = lv::verifyGame(gamePath, gc, false);
@@ -337,7 +351,7 @@ void doPlay(lv::ServerInfo target) {
                             " arquivo(s)). Clique em Verificar em Configurações.");
         if (lv::checkStatus(man, dir) != lv::InstallStatus::Ready)
             throw lv::Error("O cliente online precisa ser instalado/atualizado primeiro.");
-        lv::launchGame(dir, man, target, args, player, gamePath);
+        proc = lv::launchGame(dir, man, target, args, player, gamePath);
     } catch (const std::exception& e) {
         err = e.what();
     }
@@ -348,6 +362,8 @@ void doPlay(lv::ServerInfo target) {
     } else {
         A->set.pushHistory(target.key());
         A->set.save();
+        A->gameProcess = proc;
+        if (A->presence) A->presence->clear(); // o cliente assume a presença no Discord
         A->status = "Jogo iniciado · conectando em " + target.display() + "…";
         showToast("Abrindo o jogo em " + target.display());
         if (A->set.closeOnPlay) plat::close();
@@ -1568,7 +1584,7 @@ void pageSettings(ImVec2 a, ImVec2 b) {
     }
     // launcher
     {
-        float h = s(236);
+        float h = s(272);
         ImVec2 p = place(h);
         float y2 = settingsCard(dl, p, cw, h, iconGear, col::purple, "Launcher", "Preferências e arquivo de configuração.");
         bool v = A->set.closeOnPlay;
@@ -1576,7 +1592,16 @@ void pageSettings(ImVec2 a, ImVec2 b) {
             A->set.closeOnPlay = v;
             A->set.save();
         }
-        float by = y2 + s(40);
+        bool dv = A->set.showDiscord;
+        if (toggle(dl, "showdiscord", "Mostrar no Discord o que estou jogando", &dv, ImVec2(p.x + s(24), y2 + s(34)))) {
+            A->set.showDiscord = dv;
+            A->set.save();
+        }
+        if (A->cfg.discord.applicationId.empty())
+            text(dl, F.sm, ImVec2(p.x + s(24) + s(330), y2 + s(38)), col::dim, "(defina discord.applicationId na config)");
+        else if (A->presence && A->presence->connected())
+            text(dl, F.sm, ImVec2(p.x + s(24) + s(330), y2 + s(38)), col::cyan, "conectado ao Discord");
+        float by = y2 + s(76);
         if (button(dl, "opencfg", "Abrir launcher.config.json", ImVec2(p.x + s(24), by), ImVec2(s(240), s(38)), Btn::Secondary, true))
             A->later.push_back([] { plat::openPath(A->cfgPath); });
         if (button(dl, "reloadsrv", "Atualizar servidores", ImVec2(p.x + s(274), by), ImVec2(s(190), s(38)), Btn::Secondary, true, iconRefresh)) {
@@ -1635,6 +1660,30 @@ void firstRunModal() {
     }
     if (button(dl, "notnow", "Agora não", ImVec2(x + s(232), by), ImVec2(s(140), s(48)), Btn::Ghost, true)) ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
+}
+
+void updatePresence() {
+    bool want = A->set.showDiscord && !A->cfg.discord.applicationId.empty();
+    if (!want) { A->presence.reset(); return; }
+    if (!A->presence) {
+        A->presence = std::make_unique<lvdiscord::Presence>(A->cfg.discord.applicationId);
+        A->menuSince = lvdiscord::unixNow();
+    }
+    if (A->gameProcess) {
+        if (WaitForSingleObject((HANDLE)A->gameProcess.get(), 0) == WAIT_TIMEOUT) return; // jogo aberto: presença é do cliente
+        A->gameProcess.reset();
+        A->menuSince = lvdiscord::unixNow();
+    }
+    lvdiscord::Activity a;
+    a.largeImage = A->cfg.discord.largeImage;
+    a.largeText = "Leonida VI Online";
+    a.details = "No launcher";
+    a.state = A->busy ? (A->progLabel.find("Baixando") != std::string::npos ? "Baixando o cliente" : "Verificando o GTA VI")
+            : A->page == Page::Servers ? "Escolhendo servidor"
+            : A->page == Page::Settings ? "Nas configurações" : "Na tela inicial";
+    a.startTime = A->menuSince;
+    if (!A->cfg.discord.downloadUrl.empty()) a.buttons.push_back({"Baixar o Leonida VI Online", A->cfg.discord.downloadUrl});
+    A->presence->set(a);
 }
 
 void toastDraw(ImDrawList* dl, ImVec2 W) {
@@ -1740,6 +1789,7 @@ void frame() {
     case Page::Settings: pageSettings(ca, cb); break;
     }
     statusBar(dl, W);
+    updatePresence();
     toastDraw(ImGui::GetForegroundDrawList(), W);
     firstRunModal();
     ImGui::End();
@@ -1764,6 +1814,7 @@ void shutdown() {
     A->stopping = true;
     A->cancel = true;
     A->pollCv.notify_all();
+    A->presence.reset();
     if (A->poller.joinable()) A->poller.join();
     if (A->job.joinable()) A->job.join();
     std::lock_guard lk(A->m);

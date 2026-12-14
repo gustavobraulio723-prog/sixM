@@ -386,6 +386,7 @@ std::string LauncherConfig::defaultJson() {
                        {"epicDisplayName", ""},
                        {"searchPaths", ojson::array()},
                        {"registryKeys", ojson::array()}}},
+        {"discord", ojson{{"applicationId", ""}, {"largeImage", "logo"}, {"downloadUrl", ""}}},
     };
     return j.dump(2);
 }
@@ -429,6 +430,17 @@ LauncherConfig LauncherConfig::load(const fs::path& file, std::string* error) {
             for (auto& k : *r)
                 if (k.is_object()) c.game.registryKeys.push_back({str(k, "hive", "HKLM"), str(k, "key"), str(k, "value")});
     }
+    if (auto it = j.find("discord"); it != j.end() && it->is_object()) {
+        c.discord.applicationId = str(*it, "applicationId");
+        c.discord.largeImage = str(*it, "largeImage", "logo");
+        c.discord.downloadUrl = str(*it, "downloadUrl");
+        auto& id = c.discord.applicationId;
+        if (!id.empty() && (id.size() < 15 || id.size() > 21 || !std::all_of(id.begin(), id.end(), ::isdigit))) {
+            if (error && error->empty()) *error = "discord.applicationId inválido: use o Application ID (só números) do Discord Developer Portal";
+            id.clear();
+        }
+        if (!c.discord.downloadUrl.empty() && c.discord.downloadUrl.rfind("https://", 0) != 0) c.discord.downloadUrl.clear();
+    }
     if (!c.serverListUrl.empty()) {
         try { checkUrl(c.serverListUrl); } catch (const std::exception& e) {
             if (error && error->empty()) *error = std::string("serverListUrl: ") + e.what();
@@ -466,6 +478,7 @@ UserSettings UserSettings::load() {
             s.favorites = strs(j, "favorites");
             s.history = strs(j, "history");
             if (auto it = j.find("closeOnPlay"); it != j.end() && it->is_boolean()) s.closeOnPlay = it->get<bool>();
+            if (auto it = j.find("showDiscord"); it != j.end() && it->is_boolean()) s.showDiscord = it->get<bool>();
         }
     } catch (...) { /* primeira execução */ }
     return s;
@@ -473,7 +486,8 @@ UserSettings UserSettings::load() {
 
 void UserSettings::save() const {
     json j = {{"installDir", installDir}, {"player", player},         {"gamePath", gamePath},       {"lastServer", lastServer},
-              {"favorites", favorites},   {"history", history},       {"closeOnPlay", closeOnPlay}};
+              {"favorites", favorites},   {"history", history},       {"closeOnPlay", closeOnPlay},
+              {"showDiscord", showDiscord}};
     try { writeFileText(file(), j.dump(2)); } catch (...) { /* sem permissão */ }
 }
 
@@ -633,8 +647,8 @@ std::wstring quoteArg(const std::wstring& a) {
     return out + L"\"";
 }
 
-void launchGame(const fs::path& dir, const Manifest& m, const ServerInfo& server, const std::vector<std::string>& tmpl,
-                const std::string& player, const fs::path& gamePath) {
+std::shared_ptr<void> launchGame(const fs::path& dir, const Manifest& m, const ServerInfo& server,
+                                 const std::vector<std::string>& tmpl, const std::string& player, const fs::path& gamePath) {
     std::string name = sanitizePlayer(player);
     if (name.empty()) throw Error("Nome de jogador inválido (3 a 20 letras, números, espaço, - ou _)");
     fs::path exe = safeJoin(dir, m.executable);
@@ -647,7 +661,7 @@ void launchGame(const fs::path& dir, const Manifest& m, const ServerInfo& server
     if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, dir.c_str(), &si, &pi))
         throw Error("Não foi possível abrir o jogo (erro " + std::to_string(GetLastError()) + ")");
     CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
+    return std::shared_ptr<void>(pi.hProcess, [](void* h) { CloseHandle((HANDLE)h); });
 }
 
 } // namespace lv

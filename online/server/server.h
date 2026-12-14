@@ -23,6 +23,8 @@ struct Config {
     std::string motd = "Bem-vindo! Respeite os outros jogadores.";
     std::vector<std::string> tags{"freeroam", "pt-br"};
     std::string version = "1.0.0";
+    std::string website;  // https://… (opcional) — vira botão na presença do Discord
+    std::string discord;  // convite https://discord.gg/… (opcional) — idem
     uint16_t port = 30120;
     int maxPlayers = 64;
     int tickRate = 30;          // snapshots por segundo

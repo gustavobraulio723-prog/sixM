@@ -28,6 +28,8 @@ std::string Config::defaultJson() {
                {"motd", c.motd},
                {"tags", c.tags},
                {"version", c.version},
+               {"website", c.website},
+               {"discord", c.discord},
                {"port", c.port},
                {"maxPlayers", c.maxPlayers},
                {"tickRate", c.tickRate},
@@ -61,6 +63,16 @@ Config Config::load(const std::string& path, std::string* error) {
     str("description", c.description);
     str("motd", c.motd);
     str("version", c.version);
+    str("website", c.website);
+    str("discord", c.discord);
+    auto httpsOnly = [&](std::string& u, const char* field) {
+        if (!u.empty() && u.rfind("https://", 0) != 0) {
+            if (error) *error = std::string(field) + " precisa começar com https://";
+            u.clear();
+        }
+    };
+    httpsOnly(c.website, "website");
+    httpsOnly(c.discord, "discord");
     if (j.contains("tags") && j["tags"].is_array()) {
         c.tags.clear();
         for (auto& t : j["tags"])
@@ -513,7 +525,8 @@ std::string Server::infoJson() {
     for (auto& t : cfg_.tags) tags += (tags.empty() ? "\"" : ",\"") + jsonEscape(t) + "\"";
     return "{\"name\":\"" + jsonEscape(cfg_.name) + "\",\"description\":\"" + jsonEscape(cfg_.description) +
            "\",\"players\":" + std::to_string(clients_.size()) + ",\"maxPlayers\":" + std::to_string(cfg_.maxPlayers) +
-           ",\"tags\":[" + tags + "],\"version\":\"" + jsonEscape(cfg_.version) + "\",\"protocol\":" + std::to_string(kProtocol) +
+           ",\"tags\":[" + tags + "],\"version\":\"" + jsonEscape(cfg_.version) + "\",\"website\":\"" + jsonEscape(cfg_.website) + "\",\"discord\":\"" + jsonEscape(cfg_.discord) +
+           "\",\"protocol\":" + std::to_string(kProtocol) +
            ",\"tickRate\":" + std::to_string(cfg_.tickRate) + "}";
 }
 
