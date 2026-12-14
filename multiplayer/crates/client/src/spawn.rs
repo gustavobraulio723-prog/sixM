@@ -1,0 +1,289 @@
+//! Creating a new ped for a remote player.
+//!
+//! The game creates peds asynchronously: the native returns a task object, and the task must be
+//! "pinned" in the script collector or it is freed while the game still uses it. The native also
+//! needs the current script program's ped-task token in its last cell. Both steps follow the VISE
+//! source (`core/src/ped_spawn.cpp`, `core/src/core_dll.cpp`); the build values are in `game::spawn`.
+//!
+//! The functions in this file that read memory go through `Mem` and can be tested without the game.
+
+use crate::game::spawn as cfg;
+use crate::mem::Mem;
+
+/// Looks for the ped task type in a script program's type table and returns its token.
+/// Bounded like the VISE scan: at most `MAX_BLOCKS` blocks of 64 records.
+pub fn find_task_token(mem: &dyn Mem, program: u64, type_hash: u64) -> Option<u32> {
+    const BATCH: u32 = 64;
+    const MAX_BLOCKS: u32 = 8192;
+    let range_count = mem.u32(program + cfg::PROGRAM_RANGE_COUNT)?;
+    let table = mem.u64(program + cfg::PROGRAM_RANGE_TABLE)?;
+    if range_count == 0 || range_count > 64 || table < 0x10000 {
+        return None;
+    }
+    let mut blocks = 0u32;
+    for i in 0..range_count as u64 {
+        let entry = table + i * cfg::RANGE_ENTRY_SIZE;
+        let (Some(module), Some(base_token), Some(end_token)) = (mem.u64(entry), mem.u32(entry + 16), mem.u32(entry + 20)) else {
+            return None;
+        };
+        if module < 0x10000 || end_token <= base_token || end_token - base_token > 200_000 {
+            continue;
+        }
+        let Some(records) = mem.u64(module + cfg::MODULE_RECORDS).filter(|r| *r >= 0x10000) else { continue };
+        let mut first = base_token;
+        while first < end_token {
+            if blocks >= MAX_BLOCKS {
+                return None;
+            }
+            blocks += 1;
+            let n = BATCH.min(end_token - first);
+            let block = records + (first - base_token) as u64 * cfg::RECORD_STRIDE;
+            let Some(bytes) = mem.bytes(block, n as usize * cfg::RECORD_STRIDE as usize) else { break };
+            for t in 0..n as usize {
+                let at = t * cfg::RECORD_STRIDE as usize + cfg::RECORD_HASH as usize;
+                if u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap()) == type_hash {
+                    return Some(first + t as u32);
+                }
+            }
+            first += n;
+        }
+    }
+    None
+}
+
+/// The 14 argument cells of `PED::_CREATE_PED_OUTFIT_VARIANT`, with the constant cells VISE passes.
+pub fn create_args(model: u64, pos: [f32; 3], heading_rad: f32, token: u32) -> [u64; 14] {
+    let bits = |v: f32| v.to_bits() as u64;
+    [
+        model,
+        bits(pos[0]) | (bits(pos[1]) << 32),
+        bits(pos[2]),
+        bits(heading_rad),
+        1,
+        0,
+        1,
+        0,
+        0,
+        (-15_793_149i32) as u32 as u64,
+        1,
+        0,
+        0,
+        token as u64,
+    ]
+}
+
+/// The game refuses coordinates at or beyond this bound (VISE: `kSpawnCoordLimit`).
+pub fn position_ok(pos: [f32; 3]) -> bool {
+    pos.iter().all(|v| v.is_finite()) && pos[0].abs() < 32768.0 && pos[1].abs() < 32768.0
+}
+
+#[cfg(windows)]
+pub use live::*;
+
+#[cfg(windows)]
+mod live {
+    use super::*;
+    use crate::game::{self, native};
+    use crate::hook;
+    use crate::win::SelfMem;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Mutex;
+
+    /// Pinned task holders. A holder is never released: releasing needs the collector's
+    /// "finished" check, which is not ported. One holder (16 bytes) per created ped stays in use
+    /// until the game closes, so creation stops after `HOLDERS` peds in one session.
+    const HOLDERS: usize = 32;
+    static mut HOLDER_WORDS: [[u32; 4]; HOLDERS] = [[0; 4]; HOLDERS];
+    static NEXT_HOLDER: AtomicUsize = AtomicUsize::new(0);
+    /// Token per script program (0 = that program has no ped task type).
+    static TOKENS: Mutex<Vec<(u64, u32)>> = Mutex::new(Vec::new());
+
+    pub fn holders_left() -> usize {
+        HOLDERS.saturating_sub(NEXT_HOLDER.load(Ordering::Relaxed))
+    }
+
+    fn tls_block0() -> u64 {
+        let tls_array: u64;
+        // SAFETY: reads the thread's TLS array pointer from the TEB.
+        unsafe { std::arch::asm!("mov {}, gs:[0x58]", out(reg) tls_array, options(nostack, readonly, preserves_flags)) };
+        if tls_array < 0x10000 {
+            return 0;
+        }
+        SelfMem.u64(tls_array).unwrap_or(0)
+    }
+
+    /// The script program the current thread is running, or 0.
+    ///
+    /// # Safety
+    /// Must run on a game script thread; calls a game virtual function.
+    unsafe fn current_program(base: u64) -> u64 {
+        let mem = SelfMem;
+        let block = tls_block0();
+        if block < 0x10000 {
+            return 0;
+        }
+        let Some(ctx) = mem.u64(block + cfg::TLS_SCRIPT_THREAD).filter(|c| *c >= 0x10000) else { return 0 };
+        let (Some(frame_base), Some(cur_frame), Some(vtbl)) = (mem.u64(ctx + 0x40), mem.u64(ctx + 0x48), mem.u64(ctx)) else { return 0 };
+        if frame_base < 0x10000 || cur_frame < frame_base {
+            return 0;
+        }
+        let image_end = base + game::BUILD.size_of_image as u64;
+        if vtbl < base || vtbl >= image_end {
+            return 0;
+        }
+        let Some(get_program) = mem.u64(vtbl + cfg::THREAD_VTBL_GET_PROGRAM) else { return 0 };
+        let text = (base + game::BUILD.text_rva.0 as u64, base + game::BUILD.text_rva.1 as u64);
+        if get_program < text.0 || get_program >= text.1 {
+            return 0;
+        }
+        let f: unsafe extern "system" fn(u64) -> u64 = unsafe { std::mem::transmute(get_program as usize) };
+        unsafe { f(ctx) }
+    }
+
+    /// Checks once that the pin helper still has the bytes measured for this build.
+    pub fn pin_helper_matches(base: u64) -> bool {
+        SelfMem.bytes(base + cfg::PIN_TASK as u64, cfg::PIN_TASK_PROLOGUE.len()).is_some_and(|b| b == cfg::PIN_TASK_PROLOGUE)
+    }
+
+    pub enum Outcome {
+        /// The game accepted the request; the ped arrives some frames later.
+        Queued { token: u32, task: u64, holder0: u32 },
+        /// This script has no ped task token; try again from another script's tick.
+        NoToken,
+        Refused(&'static str),
+    }
+
+    /// Asks the game to create a ped of `model` at `pos`.
+    ///
+    /// # Safety
+    /// Must run on a game script thread of the validated build.
+    pub unsafe fn create(base: u64, model: u64, pos: [f32; 3], heading_rad: f32) -> Outcome {
+        if model == 0 || !position_ok(pos) || !heading_rad.is_finite() {
+            return Outcome::Refused("bad model or position");
+        }
+        if holders_left() == 0 {
+            return Outcome::Refused("no free task holder left in this session");
+        }
+        let program = unsafe { current_program(base) };
+        if program < 0x10000 {
+            return Outcome::NoToken;
+        }
+        let token = {
+            let Ok(mut cache) = TOKENS.try_lock() else { return Outcome::NoToken };
+            match cache.iter().find(|(p, _)| *p == program) {
+                Some((_, t)) => *t,
+                None => {
+                    let t = find_task_token(&SelfMem, program, cfg::PED_TASK_TYPE_HASH).unwrap_or(0);
+                    if cache.len() >= 256 {
+                        cache.clear();
+                    }
+                    cache.push((program, t));
+                    t
+                }
+            }
+        };
+        if token == 0 {
+            return Outcome::NoToken;
+        }
+        unsafe { hook::call_native(base, native::REQUEST_MODEL, &[model]) };
+        let args = create_args(model, pos, heading_rad, token);
+        let task = unsafe { hook::call_native(base, native::CREATE_PED_OUTFIT_VARIANT, &args) }[0];
+        if task == 0 {
+            return Outcome::Refused("the game returned no task");
+        }
+        let mut holder0 = 0;
+        if task >= 0x10000 {
+            let slot = NEXT_HOLDER.fetch_add(1, Ordering::AcqRel);
+            if slot >= HOLDERS {
+                // Cannot pin: the request is already queued, so report it; the caller stops creating.
+                return Outcome::Queued { token, task, holder0: 0 };
+            }
+            // SAFETY: each slot is handed out once; the game writes the 16 bytes of the holder.
+            let holder = unsafe { std::ptr::addr_of_mut!(HOLDER_WORDS[slot]) } as *mut u32;
+            let pin: unsafe extern "system" fn(*mut u32, u64) = unsafe { std::mem::transmute((base + cfg::PIN_TASK as u64) as usize) };
+            unsafe { pin(holder, task) };
+            holder0 = unsafe { holder.read() };
+        }
+        Outcome::Queued { token, task, holder0 }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mem::FakeMem;
+
+    fn program_with(ranges: &[(u64, u32, u32)]) -> (FakeMem, u64) {
+        let (program, table) = (0x5_0000_0000u64, 0x5_1000_0000u64);
+        let mut m = FakeMem::default();
+        let mut head = vec![0u8; 0x150];
+        head[0x144..0x148].copy_from_slice(&(ranges.len() as u32).to_le_bytes());
+        head[0x148..0x150].copy_from_slice(&table.to_le_bytes());
+        m.put(program, head);
+        let mut t = Vec::new();
+        for (module, b, e) in ranges {
+            t.extend_from_slice(&module.to_le_bytes());
+            t.extend_from_slice(&0u64.to_le_bytes());
+            t.extend_from_slice(&b.to_le_bytes());
+            t.extend_from_slice(&e.to_le_bytes());
+        }
+        m.put(table, t);
+        (m, program)
+    }
+
+    fn add_module(m: &mut FakeMem, module: u64, records: u64, hashes: &[u64]) {
+        let mut head = vec![0u8; 0x38];
+        head[0x30..0x38].copy_from_slice(&records.to_le_bytes());
+        m.put(module, head);
+        let mut r = vec![0u8; hashes.len() * 136];
+        for (i, h) in hashes.iter().enumerate() {
+            r[i * 136 + 0x10..i * 136 + 0x18].copy_from_slice(&h.to_le_bytes());
+        }
+        m.put(records, r);
+    }
+
+    #[test]
+    fn token_is_base_plus_record_index() {
+        let hash = cfg::PED_TASK_TYPE_HASH;
+        let (mut m, program) = program_with(&[(0x6_0000_0000, 100, 103), (0x6_1000_0000, 500, 700)]);
+        add_module(&mut m, 0x6_0000_0000, 0x7_0000_0000, &[1, 2, 3]);
+        let mut second = vec![9u64; 200];
+        second[130] = hash; // in the third 64-record block
+        add_module(&mut m, 0x6_1000_0000, 0x7_1000_0000, &second);
+        assert_eq!(find_task_token(&m, program, hash), Some(630));
+        assert_eq!(find_task_token(&m, program, 0xDEAD), None);
+    }
+
+    #[test]
+    fn broken_tables_give_no_token() {
+        let hash = cfg::PED_TASK_TYPE_HASH;
+        assert_eq!(find_task_token(&FakeMem::default(), 0x5_0000_0000, hash), None, "unreadable program");
+        let (m, program) = program_with(&[]);
+        assert_eq!(find_task_token(&m, program, hash), None, "no ranges");
+        let (m, program) = program_with(&[(0x6_0000_0000, 10, 5), (0x20, 0, 4), (0x6_2000_0000, 0, 300_000)]);
+        assert_eq!(find_task_token(&m, program, hash), None, "inverted, null and oversized ranges are skipped");
+        let (m, program) = program_with(&[(0x6_0000_0000, 0, 4)]);
+        assert_eq!(find_task_token(&m, program, hash), None, "module unreadable");
+    }
+
+    #[test]
+    fn create_cells_match_the_reference_call() {
+        let a = create_args(0x1122_3344_5566_7788, [1.5, -2.0, 30.25], 0.5, 77);
+        assert_eq!(a[0], 0x1122_3344_5566_7788);
+        assert_eq!(a[1], 1.5f32.to_bits() as u64 | ((-2.0f32).to_bits() as u64) << 32);
+        assert_eq!(a[2], 30.25f32.to_bits() as u64);
+        assert_eq!(a[3], 0.5f32.to_bits() as u64);
+        assert_eq!(&a[4..9], &[1, 0, 1, 0, 0]);
+        assert_eq!(a[9], 0xFF0F_0403, "-15793149 as an unsigned 32-bit cell");
+        assert_eq!(&a[10..13], &[1, 0, 0]);
+        assert_eq!(a[13], 77);
+    }
+
+    #[test]
+    fn positions_outside_the_map_bound_are_refused() {
+        assert!(position_ok([-2599.0, -2079.0, 5.0]));
+        assert!(!position_ok([32768.0, 0.0, 0.0]));
+        assert!(!position_ok([0.0, -40000.0, 0.0]));
+        assert!(!position_ok([f32::NAN, 0.0, 0.0]));
+    }
+}

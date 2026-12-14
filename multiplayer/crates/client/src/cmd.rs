@@ -22,6 +22,8 @@ pub enum Command {
     Native { rva: u32, runs: u32, hz: u32, args: Vec<u64> },
     /// How many script ticks the hook has seen (0 when not installed).
     Ticks,
+    /// Create a test ped 2 m from the local player and hold it there for a minute.
+    Spawn,
 }
 
 pub const MAX_READ: u32 = 16 * 1024 * 1024;
@@ -55,6 +57,7 @@ pub fn parse(line: &str) -> Option<(u64, Command)> {
             Command::Write { addr: hex(a)?, bytes }
         }
         ("ticks", []) => Command::Ticks,
+        ("spawn", []) => Command::Spawn,
         ("native", [rva, rest @ ..]) => {
             let args = rest.iter().map(|a| hex(a)).collect::<Option<Vec<u64>>>()?;
             if args.len() > 32 {

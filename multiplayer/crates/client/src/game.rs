@@ -62,7 +62,7 @@ pub const SCRIPT_INTERP_PROLOGUE: [u8; 19] =
 ///    within 0.2 m while the target moved. It was not a human (IS_PED_HUMAN = 0), so nothing human-shaped
 ///    was seen next to the player.
 ///  - CREATE_PED_WITH_FLAGS has NOT been called. Per the VISE source, ped creation returns an
-///    async task object that must be pinned or the game crashes.
+///    async task object that must be pinned or the game crashes; see `spawn` below.
 pub mod native {
     pub const PLAYER_PED_ID: u32 = 0x0450_4480;
     pub const GET_ENTITY_COORDS: u32 = 0x03C0_9D00;
@@ -84,6 +84,47 @@ pub mod native {
     pub const IS_ENTITY_DEAD: u32 = 0x03C0_DDB0;
     /// (Ped, BOOL, BOOL, BOOL) -> BOOL. [runtime] called once with zeros, returned 0.
     pub const IS_PED_IN_ANY_VEHICLE: u32 = 0x04BF_5E90;
+    /// (Hash model, Vector3, f32 heading, 9 constant cells, u32 task token) -> async task object.
+    /// [file] the handler reads cells 0..13 (last read is a u32 at +0x68). Cell values from VISE
+    /// `ped_spawn.cpp`. [runtime] not called yet.
+    pub const CREATE_PED_OUTFIT_VARIANT: u32 = 0x04BC_8CF0;
+    /// (Hash, BOOL). VISE passes the hash only. [runtime] not called yet.
+    pub const REQUEST_MODEL: u32 = 0x0446_1060;
+    /// (Entity) -> 64-bit model hash. [runtime] not called yet.
+    pub const GET_ENTITY_MODEL: u32 = 0x03C0_A460;
+    /// (Entity, BOOL). [runtime] not called yet.
+    pub const SET_ENTITY_VISIBLE: u32 = 0x03C1_4F80;
+    /// (Entity, int alpha, BOOL). [runtime] not called yet.
+    pub const SET_ENTITY_ALPHA: u32 = 0x03C1_2E30;
+    /// (Entity* in/out). [runtime] not called yet.
+    pub const DELETE_PED: u32 = 0x04BC_9280;
+}
+
+/// Values needed to create a ped. Source: VISE `core/src/core_dll.cpp` and `profiles/1.0.2.1.json`
+/// (same executable hash). What was checked on the user's executable is marked [file]; the rest
+/// is taken from the VISE source and has not been measured by us. Nothing here has run in the game yet.
+pub mod spawn {
+    /// Game helper `pin(holder: *mut [u32; 4], task)`. [file] the VISE scan pattern matches exactly
+    /// once, at this RVA; the function reads the script thread from TLS slot 0 at +0x1478 and the
+    /// collector at +0x1470.
+    pub const PIN_TASK: u32 = 0x0381_A110;
+    pub const PIN_TASK_PROLOGUE: [u8; 16] =
+        [0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x38, 0x48, 0x89, 0xD7];
+    /// Offset of the current script thread pointer in TLS block 0. [file] seen in PIN_TASK.
+    pub const TLS_SCRIPT_THREAD: u64 = 0x1478;
+    /// Script thread vtable slot that returns the running program. [VISE source]
+    pub const THREAD_VTBL_GET_PROGRAM: u64 = 0x20;
+    /// Program: u32 count of type ranges and pointer to the range table. [VISE source]
+    pub const PROGRAM_RANGE_COUNT: u64 = 0x144;
+    pub const PROGRAM_RANGE_TABLE: u64 = 0x148;
+    /// Range entry: module pointer, reserved u64, u32 first token, u32 end token. [VISE source]
+    pub const RANGE_ENTRY_SIZE: u64 = 24;
+    /// Module: pointer to its type records; record size and hash offset. [VISE source]
+    pub const MODULE_RECORDS: u64 = 0x30;
+    pub const RECORD_STRIDE: u64 = 136;
+    pub const RECORD_HASH: u64 = 0x10;
+    /// Type hash of the ped creation task. [VISE source]
+    pub const PED_TASK_TYPE_HASH: u64 = 0x50C4_00F3_3D4A_0D55;
 }
 
 /// Global holding a pointer to the local player's ped. [vodka]

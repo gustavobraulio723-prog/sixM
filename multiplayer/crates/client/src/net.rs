@@ -13,13 +13,15 @@ pub struct Config {
     pub probe: bool,
     /// Show remote players by moving nearby ambient peds (experimental).
     pub puppets: bool,
+    /// Create a new ped for each remote player instead of borrowing an ambient one (experimental).
+    pub spawn: bool,
     /// Which server protocol to speak: `lv` (the repository's `online/` server) or `sixm`.
     pub protocol: crate::link::Protocol,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { server: None, name: "player".into(), probe: false, puppets: false, protocol: crate::link::Protocol::Lv }
+        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, protocol: crate::link::Protocol::Lv }
     }
 }
 
@@ -35,6 +37,7 @@ pub fn parse_ini(text: &str) -> Config {
             "name" if proto::name_is_valid(v) => cfg.name = v.to_string(),
             "probe" => cfg.probe = v == "1",
             "puppets" => cfg.puppets = v == "1",
+            "spawn" => cfg.spawn = v == "1",
             "protocol" => match v.to_ascii_lowercase().as_str() {
                 "lv" => cfg.protocol = crate::link::Protocol::Lv,
                 "sixm" => cfg.protocol = crate::link::Protocol::Sixm,
@@ -148,7 +151,8 @@ mod tests {
     #[test]
     fn ini_parsing() {
         let c = parse_ini("# 6M\nserver = 127.0.0.1:7788\nname = Ana # me\nprobe=1\npuppets = 1\njunk\nname=\n");
-        assert!(c.puppets);
+        assert!(c.puppets && !c.spawn);
+        assert!(parse_ini("spawn = 1").spawn);
         assert_eq!(c.protocol, crate::link::Protocol::Lv, "lv is the default");
         assert_eq!(parse_ini("protocol = SIXM").protocol, crate::link::Protocol::Sixm);
         assert_eq!(c.server, Some("127.0.0.1:7788".parse().unwrap()));

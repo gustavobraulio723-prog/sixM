@@ -73,3 +73,11 @@ Measured from `sixm-client.log` (client v8, `leonida-server.exe` on 127.0.0.1:30
   - 5 s after the first connect the server kicked the client: "Movimento inválido (velocidade acima do permitido)". The client reconnected by itself. Cause not yet confirmed (probably the position jump when the save finishes loading).
   - 55 s passed before a usable person was found (46 attempts, mostly "6 empty spots"). Borrowing ambient peds depends on people being nearby; real ped creation is still the fix.
   - The ghost's first position was a stale one (-2782,-2094), 180 m away, before it started following.
+
+## 2026-12-14 13:40 — ped creation written, NOT run in game
+- New: `crates/client/src/spawn.rs` (token search, argument cells, pin), `game::spawn` (values + provenance), puppet state machine (`spawn = 1` in `sixm.ini`), console command `<seq> spawn` (test player 2 m from the local player for 60 s, no server needed).
+- Flow: GET_ENTITY_MODEL(local ped) -> REQUEST_MODEL -> `_CREATE_PED_OUTFIT_VARIANT` (14 cells, last = ped task token of the running script program) -> pin the returned task -> poll GET_CLOSEST_PED (5 m) for a ped with the same model -> visible, alpha 255, mission entity. Falls back to borrowing an ambient ped after 5 s without a token or 10 s without the ped.
+- Checked on the user's executable (static): pin helper pattern matches once at RVA 0x0381A110; unpin at 0x0205D410; the variant handler reads cells 0..13; handler hashes of the natives used match.
+- Taken from the VISE source, not measured by us: program layout offsets (0x144/0x148, 24-byte range entries, records at module+0x30, stride 136, hash at +0x10), vtable slot 0x20, task type hash, the constant argument cells.
+- Known gaps: pinned holders are never released (limit 32 created peds per session); no fault guard around game calls (a wrong value crashes the game); a ped requested for a player who leaves before it arrives is not deleted.
+- Next verifiable step: game closed -> copy `bin/sixm_client.dll` and set `spawn = 1`; in game write `36 spawn` to `sixm-cmd.txt` and read `sixm-client.log` for "the game accepted the request" and "new ped ... is in the world".

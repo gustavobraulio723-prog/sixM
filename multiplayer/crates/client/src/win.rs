@@ -53,7 +53,7 @@ unsafe extern "system" {
 static MODULE: AtomicUsize = AtomicUsize::new(0);
 
 /// Reads this process through ReadProcessMemory, so a bad pointer is a failed read, not a crash.
-struct SelfMem;
+pub(crate) struct SelfMem;
 
 impl Mem for SelfMem {
     fn read(&self, addr: u64, out: &mut [u8]) -> bool {
@@ -156,12 +156,13 @@ fn run() {
 
     let cfg = std::fs::read_to_string(dir.join("sixm.ini")).map(|t| net::parse_ini(&t)).unwrap_or_default();
     log.line(&format!(
-        "config: server {}, name {:?}, protocol {:?}, probe {}, puppets {}",
+        "config: server {}, name {:?}, protocol {:?}, probe {}, puppets {}, spawn {}",
         cfg.server.map_or("not set".to_string(), |a| a.to_string()),
         cfg.name,
         cfg.protocol,
         cfg.probe,
-        cfg.puppets
+        cfg.puppets,
+        cfg.spawn
     ));
     if cfg.probe {
         run_probe(&mem, base, &dir, &mut log);
@@ -318,6 +319,9 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 remote_names = names;
             }
             if cfg.puppets {
+                if cfg.spawn {
+                    puppet::enable_spawn(true);
+                }
                 puppet::update_remotes(&remotes);
                 if !remotes.is_empty() && !hook::installed() && !hook_failed {
                     match hook::install(base) {
@@ -399,6 +403,13 @@ fn execute(mem: &SelfMem, base: u64, seq: u64, command: &Command, dir: &std::pat
             }
             format!("{taken} samples; {}", done(format!("sixm-out-{seq}.bin"), &data))
         }
+        Command::Spawn => match hook::install(base) {
+            Ok(()) => {
+                puppet::enable(true);
+                puppet::add_test_remote()
+            }
+            Err(e) => format!("script hook failed: {e}"),
+        },
         Command::Ticks => format!("{} script ticks seen", hook::TICKS.load(std::sync::atomic::Ordering::Relaxed)),
         Command::Native { rva, runs, hz, args } => {
             let timeout = Duration::from_secs(5 + (*runs as u64) / (*hz as u64).max(1) * 2);

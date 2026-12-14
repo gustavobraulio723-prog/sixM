@@ -12,6 +12,7 @@ pub mod mem;
 pub mod net;
 pub mod pe;
 pub mod probe;
+pub mod spawn;
 
 #[cfg(windows)]
 mod hook;
