@@ -1,10 +1,12 @@
 #include <winres.h>
 1 ICON "app.ico"
 1 24 "app.manifest"
-101 RCDATA "Inter-Regular.ttf"
-102 RCDATA "Inter-SemiBold.ttf"
-103 RCDATA "Inter-Bold.ttf"
-104 RCDATA "InterDisplay-BlackItalic.ttf"
+101 RCDATA "Barlow-Regular.ttf"
+102 RCDATA "Barlow-SemiBold.ttf"
+103 RCDATA "Barlow-SemiBold.ttf"
+104 RCDATA "BarlowCondensed-Bold.ttf"
+105 RCDATA "BarlowCondensed-SemiBold.ttf"
+110 RCDATA "fundo.jpg"
 
 VS_VERSION_INFO VERSIONINFO
 FILEVERSION 1,0,0,0
@@ -16,11 +18,11 @@ BEGIN
   BEGIN
     BLOCK "041604b0"
     BEGIN
-      VALUE "FileDescription", "Leonida VI Online"
-      VALUE "ProductName", "Leonida VI Online"
+      VALUE "FileDescription", "6M"
+      VALUE "ProductName", "6M"
       VALUE "FileVersion", "1.0.0"
       VALUE "ProductVersion", "1.0.0"
-      VALUE "OriginalFilename", "LeonidaVI-Online.exe"
+      VALUE "OriginalFilename", "6M.exe"
     END
   END
   BLOCK "VarFileInfo"

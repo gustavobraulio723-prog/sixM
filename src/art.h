@@ -30,12 +30,18 @@ ImU32 accentFor(const std::string& seed); // cor estável por nome de servidor
 struct Fonts {
     ImFont *body = nullptr, *sm = nullptr, *semi = nullptr, *semiSmall = nullptr, *tiny = nullptr;
     ImFont *h2 = nullptr, *h1 = nullptr, *logo = nullptr, *hero = nullptr, *tile = nullptr;
+    // Barlow Condensed (títulos em caixa alta do visual 6M)
+    ImFont *cond = nullptr, *condMd = nullptr, *condLg = nullptr, *condXl = nullptr, *condHuge = nullptr;
 };
 extern Fonts F;
 extern float S; // escala de DPI
 inline float s(float v) { return v * S; }
 
 void buildFonts(float scale); // carrega as fontes embutidas (recursos do .exe)
+
+// Imagem de fundo embutida (recurso 110, JPEG). Precisa do device D3D11; sem ela, drawBackground pinta a cor de fundo.
+void loadBackground(void* d3d11Device);
+void drawBackground(ImDrawList* dl, ImVec2 a, ImVec2 b, float focusY = 0.5f);
 
 // texto
 ImVec2 textSize(ImFont* f, const char* t, float wrap = 0);

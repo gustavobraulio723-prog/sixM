@@ -13,6 +13,8 @@ void minimize();
 void toggleMaximize();
 bool isMaximized();
 void close();
+void setTopmost(bool on); // tela de carregamento: fica por cima da janela do jogo até conectar
+void restore();
 // Regiões do cabeçalho que NÃO arrastam a janela (botões, abas). Pixels do cliente, refeitas a cada frame.
 void beginNoDrag();
 void addNoDrag(float x0, float y0, float x1, float y1);

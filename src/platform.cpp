@@ -50,6 +50,10 @@ void minimize() { ShowWindow(g_hwnd, SW_MINIMIZE); }
 void toggleMaximize() { ShowWindow(g_hwnd, IsZoomed(g_hwnd) ? SW_RESTORE : SW_MAXIMIZE); }
 bool isMaximized() { return g_hwnd && IsZoomed(g_hwnd); }
 void close() { PostMessageW(g_hwnd, WM_CLOSE, 0, 0); }
+void setTopmost(bool on) {
+    if (g_hwnd) SetWindowPos(g_hwnd, on ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+}
+void restore() { if (g_hwnd) ShowWindow(g_hwnd, SW_RESTORE); }
 
 void beginNoDrag() { g_cur.swap(g_next); g_next.clear(); }
 void addNoDrag(float x0, float y0, float x1, float y1) { g_next.push_back({x0, y0, x1, y1}); }

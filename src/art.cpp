@@ -10,6 +10,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
+
+#include <d3d11.h>
+#include <wincodec.h>
 
 namespace art {
 
@@ -37,6 +41,68 @@ ImU32 accentFor(const std::string& seed) {
     h *= 0x2c1b3c6du;
     h ^= h >> 12;
     return pal[h % (sizeof pal / sizeof pal[0])];
+}
+
+// ------------------------------------------------------------------ imagem de fundo
+
+static ID3D11ShaderResourceView* g_bg = nullptr;
+static int g_bgW = 0, g_bgH = 0;
+
+void loadBackground(void* devPtr) {
+    auto* dev = (ID3D11Device*)devPtr;
+    HRSRC r = FindResourceW(nullptr, MAKEINTRESOURCEW(110), (LPCWSTR)RT_RCDATA);
+    if (!dev || !r) return;
+    HGLOBAL g = LoadResource(nullptr, r);
+    DWORD size = SizeofResource(nullptr, r);
+    void* data = g ? LockResource(g) : nullptr;
+    if (!data || !size) return;
+    IWICImagingFactory* wic = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic)))) return;
+    IWICStream* stream = nullptr;
+    IWICBitmapDecoder* dec = nullptr;
+    IWICBitmapFrameDecode* fr = nullptr;
+    IWICFormatConverter* conv = nullptr;
+    UINT w = 0, h = 0;
+    std::vector<unsigned char> px;
+    if (SUCCEEDED(wic->CreateStream(&stream)) && SUCCEEDED(stream->InitializeFromMemory((BYTE*)data, size)) &&
+        SUCCEEDED(wic->CreateDecoderFromStream(stream, nullptr, WICDecodeMetadataCacheOnDemand, &dec)) &&
+        SUCCEEDED(dec->GetFrame(0, &fr)) && SUCCEEDED(wic->CreateFormatConverter(&conv)) &&
+        SUCCEEDED(conv->Initialize(fr, GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom)) &&
+        SUCCEEDED(conv->GetSize(&w, &h)) && w > 0 && h > 0 && w <= 8192 && h <= 8192) {
+        px.resize((size_t)w * h * 4);
+        if (FAILED(conv->CopyPixels(nullptr, w * 4, (UINT)px.size(), px.data()))) px.clear();
+    }
+    if (conv) conv->Release();
+    if (fr) fr->Release();
+    if (dec) dec->Release();
+    if (stream) stream->Release();
+    wic->Release();
+    if (px.empty()) return;
+    D3D11_TEXTURE2D_DESC td{};
+    td.Width = w;
+    td.Height = h;
+    td.MipLevels = 1;
+    td.ArraySize = 1;
+    td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    td.SampleDesc.Count = 1;
+    td.Usage = D3D11_USAGE_IMMUTABLE;
+    td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    D3D11_SUBRESOURCE_DATA sd{px.data(), w * 4, 0};
+    ID3D11Texture2D* tex = nullptr;
+    if (FAILED(dev->CreateTexture2D(&td, &sd, &tex))) return;
+    if (g_bg) { g_bg->Release(); g_bg = nullptr; }
+    if (SUCCEEDED(dev->CreateShaderResourceView(tex, nullptr, &g_bg))) { g_bgW = (int)w; g_bgH = (int)h; }
+    tex->Release();
+}
+
+void drawBackground(ImDrawList* dl, ImVec2 a, ImVec2 b, float focusY) {
+    if (!g_bg) { dl->AddRectFilled(a, b, col::bg); return; }
+    // "cover": preenche a área inteira cortando o que sobra da imagem
+    float aw = b.x - a.x, ah = b.y - a.y, ia = (float)g_bgW / g_bgH, ra = aw / std::max(ah, 1.f);
+    ImVec2 uv0(0, 0), uv1(1, 1);
+    if (ra > ia) { float vh = ia / ra; uv0.y = (1 - vh) * focusY; uv1.y = uv0.y + vh; }
+    else { float uw = ra / ia; uv0.x = (1 - uw) * 0.5f; uv1.x = uv0.x + uw; }
+    dl->AddImage((ImTextureID)(intptr_t)g_bg, a, b, uv0, uv1);
 }
 
 // ------------------------------------------------------------------ fontes
@@ -70,7 +136,8 @@ void buildFonts(float scale) {
         c.PixelSnapH = false;
         return io.Fonts->AddFontFromMemoryTTF(data, size, px * scale, &c, ranges);
     };
-    enum { REGULAR = 101, SEMIBOLD = 102, BOLD = 103, BLACKITALIC = 104 };
+    // 101-103: Barlow; 104: Barlow Condensed Bold; 105: Barlow Condensed SemiBold (res/app.rc)
+    enum { REGULAR = 101, SEMIBOLD = 102, BOLD = 103, BLACKITALIC = 104, CONDSEMI = 105 };
     F.body = add(REGULAR, 15);
     F.sm = add(REGULAR, 13);
     F.semi = add(SEMIBOLD, 15);
@@ -81,6 +148,11 @@ void buildFonts(float scale) {
     F.tile = add(BOLD, 22);
     F.logo = add(BLACKITALIC, 24);
     F.hero = add(BLACKITALIC, 54);
+    F.cond = add(CONDSEMI, 17);
+    F.condMd = add(BLACKITALIC, 19);
+    F.condLg = add(BLACKITALIC, 27);
+    F.condXl = add(BLACKITALIC, 42);
+    F.condHuge = add(BLACKITALIC, 92);
     io.FontDefault = F.body;
 }
 

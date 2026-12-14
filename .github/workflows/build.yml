@@ -43,7 +43,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist/jogador, dist/servidor-windows | Out-Null
-          Copy-Item build/Release/LeonidaVI-Online.exe, launcher.config.json dist/jogador/
+          Copy-Item build/Release/6M.exe, launcher.config.json dist/jogador/
           Copy-Item build/Release/LeonidaClient.exe, third_party/webview2/x64/WebView2Loader.dll dist/jogador/
           Copy-Item build/Release/leonida-server.exe, build/Release/leonida-bots.exe dist/servidor-windows/
           Copy-Item online/server/server.example.json dist/servidor-windows/server.json

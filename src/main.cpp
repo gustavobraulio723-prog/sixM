@@ -179,7 +179,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     MONITORINFO mi{sizeof mi};
     GetMonitorInfoW(mon, &mi);
     RECT work = mi.rcWork;
-    HWND hwnd = CreateWindowExW(WS_EX_APPWINDOW, wc.lpszClassName, L"Leonida VI Online", WS_OVERLAPPEDWINDOW, work.left, work.top,
+    HWND hwnd = CreateWindowExW(WS_EX_APPWINDOW, wc.lpszClassName, L"6M", WS_OVERLAPPEDWINDOW, work.left, work.top,
                                 1280, 780, nullptr, nullptr, inst, nullptr);
     float scale = dpiScale(hwnd);
     art::S = scale;
@@ -209,6 +209,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     art::buildFonts(scale);
     ImGui_ImplWin32_Init(hwnd);
     ImGui_ImplDX11_Init(g_dev, g_ctx);
+    art::loadBackground(g_dev);
     ui::init();
 
     ShowWindow(hwnd, SW_SHOWDEFAULT);
