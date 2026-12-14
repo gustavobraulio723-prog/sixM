@@ -72,7 +72,7 @@ void buildFonts(float scale) {
     };
     enum { REGULAR = 101, SEMIBOLD = 102, BOLD = 103, BLACKITALIC = 104 };
     F.body = add(REGULAR, 15);
-    F.small = add(REGULAR, 13);
+    F.sm = add(REGULAR, 13);
     F.semi = add(SEMIBOLD, 15);
     F.semiSmall = add(SEMIBOLD, 13);
     F.tiny = add(SEMIBOLD, 11);

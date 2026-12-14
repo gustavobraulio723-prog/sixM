@@ -28,7 +28,7 @@ ImU32 mix(ImU32 a, ImU32 b, float t);
 ImU32 accentFor(const std::string& seed); // cor estável por nome de servidor
 
 struct Fonts {
-    ImFont *body = nullptr, *small = nullptr, *semi = nullptr, *semiSmall = nullptr, *tiny = nullptr;
+    ImFont *body = nullptr, *sm = nullptr, *semi = nullptr, *semiSmall = nullptr, *tiny = nullptr;
     ImFont *h2 = nullptr, *h1 = nullptr, *logo = nullptr, *hero = nullptr, *tile = nullptr;
 };
 extern Fonts F;

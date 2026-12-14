@@ -644,7 +644,7 @@ bool pill(ImDrawList* dl, const char* id, const char* label, int count, ImVec2 a
 }
 
 bool toggle(ImDrawList* dl, const char* id, const char* label, bool* v, ImVec2 a) {
-    float tw = textSize(F.small, label).x;
+    float tw = textSize(F.sm, label).x;
     ImVec2 b(a.x + s(40) + s(10) + tw, a.y + s(24));
     ImGui::PushID(id);
     bool hov;
@@ -656,7 +656,7 @@ bool toggle(ImDrawList* dl, const char* id, const char* label, bool* v, ImVec2 a
     dl->AddRectFilled(ta, tb, mix(col::panel2, col::pink, on), s(9));
     dl->AddRect(ta, tb, mix(col::border, col::pink, on), s(9));
     dl->AddCircleFilled(ImVec2(ta.x + s(9) + on * s(20), a.y + s(12)), s(6.5f), mix(col::muted, IM_COL32_WHITE, on));
-    text(dl, F.small, ImVec2(a.x + s(48), a.y + (s(24) - textSize(F.small, label).y) * 0.5f), hov ? col::text : col::muted, label);
+    text(dl, F.sm, ImVec2(a.x + s(48), a.y + (s(24) - textSize(F.sm, label).y) * 0.5f), hov ? col::text : col::muted, label);
     return pressed;
 }
 
@@ -835,8 +835,8 @@ void statusBar(ImDrawList* dl, ImVec2 W) {
     dl->AddLine(ImVec2(0, y0), ImVec2(W.x, y0), col::border);
     float cy = y0 + H * 0.5f;
     std::string right = std::string("Cliente ") + (A->manifest ? "v" + A->manifest->version : "—") + "   ·   Launcher " + kVersion;
-    float rw = textSize(F.small, right.c_str()).x;
-    text(dl, F.small, ImVec2(W.x - s(20) - rw, cy - textSize(F.small, right.c_str()).y * 0.5f), col::dim, right.c_str());
+    float rw = textSize(F.sm, right.c_str()).x;
+    text(dl, F.sm, ImVec2(W.x - s(20) - rw, cy - textSize(F.sm, right.c_str()).y * 0.5f), col::dim, right.c_str());
 
     if (A->busy) {
         // spinner
@@ -854,8 +854,8 @@ void statusBar(ImDrawList* dl, ImVec2 W) {
         if (fx > bx + 2) gradRect(dl, ba, ImVec2(fx, bb.y), col::cyan, col::pink, s(3));
         float dx = bb.x + s(14);
         std::string det = A->progSpeed.empty() ? A->progDetail : A->progSpeed + "   " + A->progDetail;
-        det = ellipsize(F.small, det, W.x - s(20) - rw - s(60) - dx);
-        text(dl, F.small, ImVec2(dx, cy - textSize(F.small, det.c_str()).y * 0.5f), col::muted, det.c_str());
+        det = ellipsize(F.sm, det, W.x - s(20) - rw - s(60) - dx);
+        text(dl, F.sm, ImVec2(dx, cy - textSize(F.sm, det.c_str()).y * 0.5f), col::muted, det.c_str());
         // cancelar
         ImVec2 ca(W.x - s(20) - rw - s(44), y0 + s(5)), cb(ca.x + s(24), y0 + H - s(5));
         bool hov;
@@ -867,8 +867,8 @@ void statusBar(ImDrawList* dl, ImVec2 W) {
     ImU32 dot = A->st == St::Ready ? col::cyan : (A->st == St::Error || A->st == St::GameMissing || A->st == St::GameInvalid) ? col::bad
                 : A->st == St::Loading ? col::dim : col::yellow;
     dl->AddCircleFilled(ImVec2(s(22), cy), s(4), dot);
-    std::string st = ellipsize(F.small, A->status, W.x - s(60) - rw - s(40));
-    text(dl, F.small, ImVec2(s(36), cy - textSize(F.small, st.c_str()).y * 0.5f), col::muted, st.c_str());
+    std::string st = ellipsize(F.sm, A->status, W.x - s(60) - rw - s(40));
+    text(dl, F.sm, ImVec2(s(36), cy - textSize(F.sm, st.c_str()).y * 0.5f), col::muted, st.c_str());
 }
 
 float errorBanner(ImDrawList* dl, ImVec2 a, float right) {
@@ -999,7 +999,7 @@ void pageHome(ImVec2 a, ImVec2 b) {
     Action act = actionFor(target, true);
     std::string note = act.kind == Action::Play && target ? "Entrar em " + target->info.display() + "  ·  " + playersText(*target) + " jogadores"
                        : act.hint;
-    if (!note.empty()) text(dl, F.small, ImVec2(tx + s(2), ty), col::muted, ellipsize(F.small, note, w * 0.5f).c_str());
+    if (!note.empty()) text(dl, F.sm, ImVec2(tx + s(2), ty), col::muted, ellipsize(F.sm, note, w * 0.5f).c_str());
 
     // cartão do último servidor
     if (w > s(900)) {
@@ -1018,12 +1018,12 @@ void pageHome(ImVec2 a, ImVec2 b) {
             serverTile(dl, ImVec2(ca.x + s(18), ca.y + s(42)), ImVec2(ca.x + s(70), ca.y + s(94)), last->info.display(), s(12), F.tile);
             text(dl, F.semi, ImVec2(ca.x + s(84), ca.y + s(44)), col::text, ellipsize(F.semi, last->info.display(), s(230)).c_str());
             iconUsers(dl, ImVec2(ca.x + s(92), ca.y + s(80)), s(13), col::muted);
-            text(dl, F.small, ImVec2(ca.x + s(104), ca.y + s(72)), col::text, playersText(*last).c_str());
+            text(dl, F.sm, ImVec2(ca.x + s(104), ca.y + s(72)), col::text, playersText(*last).c_str());
             iconSignal(dl, ImVec2(ca.x + s(170), ca.y + s(79)), s(14), pingLevel(*last), pingColor(*last));
-            text(dl, F.small, ImVec2(ca.x + s(184), ca.y + s(72)), pingColor(*last), pingText(*last).c_str());
+            text(dl, F.sm, ImVec2(ca.x + s(184), ca.y + s(72)), pingColor(*last), pingText(*last).c_str());
             if (pressed) { A->selKey = last->info.key(); A->page = Page::Servers; }
         } else {
-            text(dl, F.small, ImVec2(ca.x + s(18), ca.y + s(50)), col::muted, "Nenhum servidor na lista ainda.");
+            text(dl, F.sm, ImVec2(ca.x + s(18), ca.y + s(50)), col::muted, "Nenhum servidor na lista ainda.");
         }
     }
     y = hb.y + s(22);
@@ -1077,7 +1077,7 @@ void pageHome(ImVec2 a, ImVec2 b) {
         float tw = bx - (ca.x + s(72));
         textSpaced(dl, F.tiny, ImVec2(ca.x + s(72), ca.y + s(14)), col::muted, c.title, s(2));
         text(dl, F.h2, ImVec2(ca.x + s(72), ca.y + s(30)), col::text, ellipsize(F.h2, c.value, tw).c_str());
-        text(dl, F.small, ImVec2(ca.x + s(72), ca.y + s(56)), col::dim, ellipsize(F.small, c.sub, tw).c_str());
+        text(dl, F.sm, ImVec2(ca.x + s(72), ca.y + s(56)), col::dim, ellipsize(F.sm, c.sub, tw).c_str());
     }
     y += (ncol == 3 ? ch : ch * 3 + gap * 2) + s(26);
 
@@ -1134,7 +1134,7 @@ void pageHome(ImVec2 a, ImVec2 b) {
         }
         text(dl, F.semi, ImVec2(ca.x + s(74), bb.y + s(2)), col::text, ellipsize(F.semi, r.info.display(), fw - s(90)).c_str());
         float tagX = ca.x + s(16), tagY = bb.y + s(28);
-        if (r.info.tags.empty()) text(dl, F.small, ImVec2(tagX, tagY + s(2)), col::dim, r.info.key().c_str());
+        if (r.info.tags.empty()) text(dl, F.sm, ImVec2(tagX, tagY + s(2)), col::dim, r.info.key().c_str());
         for (auto& t : r.info.tags) {
             std::string tt = "#" + t;
             float tw = textSize(F.tiny, tt.c_str()).x + s(14);
@@ -1194,8 +1194,8 @@ void detailsPanel(ImDrawList* dl, ImVec2 a, ImVec2 b, const Row* r) {
     y += s(28);
     {
         std::string addr = i.key();
-        text(dl, F.small, ImVec2(x, y), col::muted, addr.c_str());
-        float aw = textSize(F.small, addr.c_str()).x;
+        text(dl, F.sm, ImVec2(x, y), col::muted, addr.c_str());
+        float aw = textSize(F.sm, addr.c_str()).x;
         ImVec2 ca(x + aw + s(6), y - s(3)), cb(ca.x + s(22), y + s(19));
         bool hov;
         if (hit("copyaddr", ca, cb, &hov)) { ImGui::SetClipboardText(addr.c_str()); showToast("Endereço copiado: " + addr); }
@@ -1235,7 +1235,7 @@ void detailsPanel(ImDrawList* dl, ImVec2 a, ImVec2 b, const Row* r) {
     float hintH = 0;
     if (!act.hint.empty() && act.kind != Action::Play) {
         hintH = s(26);
-        text(dl, F.small, ImVec2(x, sy - hintH + s(4)), col::yellow, ellipsize(F.small, act.hint, cw).c_str());
+        text(dl, F.sm, ImVec2(x, sy - hintH + s(4)), col::yellow, ellipsize(F.sm, act.hint, cw).c_str());
     }
     // descrição (ocupa o espaço que sobra)
     const char* desc = i.description.empty() ? "Sem descrição." : i.description.c_str();
@@ -1309,8 +1309,8 @@ void pageServers(ImDrawList* dl, ImVec2 a, ImVec2 b) {
         if (hit("sortbtn", ca, cb, &hov)) ImGui::OpenPopup("##sortpop");
         dl->AddRectFilled(ca, cb, hov ? col::hover : col::panel2, s(10));
         dl->AddRect(ca, cb, col::border, s(10), 0, s(1));
-        text(dl, F.small, ImVec2(ca.x + s(12), y + s(11)), col::dim, "Ordenar:");
-        text(dl, F.semiSmall, ImVec2(ca.x + s(12) + textSize(F.small, "Ordenar: ").x, y + s(11)), col::text, sorts[A->sort]);
+        text(dl, F.sm, ImVec2(ca.x + s(12), y + s(11)), col::dim, "Ordenar:");
+        text(dl, F.semiSmall, ImVec2(ca.x + s(12) + textSize(F.sm, "Ordenar: ").x, y + s(11)), col::text, sorts[A->sort]);
         iconChevronDown(dl, ImVec2(cb.x - s(16), y + s(19)), s(14), col::muted);
         ImGui::SetNextWindowPos(ImVec2(ca.x, cb.y + s(6)));
         ImGui::SetNextWindowSize(ImVec2(cw, 0));
@@ -1382,7 +1382,7 @@ void pageServers(ImDrawList* dl, ImVec2 a, ImVec2 b) {
             float nx = p.x + s(68), nw = colPlayers - nx - s(16);
             text(ldl, F.semi, ImVec2(nx, p.y + s(12)), col::text, ellipsize(F.semi, r.info.display(), nw).c_str());
             if (r.info.tags.empty()) {
-                text(ldl, F.small, ImVec2(nx, p.y + s(36)), col::dim, r.info.key().c_str());
+                text(ldl, F.sm, ImVec2(nx, p.y + s(36)), col::dim, r.info.key().c_str());
             } else {
                 float tx2 = nx;
                 for (auto& t : r.info.tags) {
@@ -1444,7 +1444,7 @@ float settingsCard(ImDrawList* dl, ImVec2 a, float w, float h, IconFn icon, ImU3
     dl->AddCircleFilled(ImVec2(a.x + s(38), a.y + s(38)), s(18), alpha(accent, 0.15f));
     icon(dl, ImVec2(a.x + s(38), a.y + s(38)), s(18), accent);
     text(dl, F.h2, ImVec2(a.x + s(68), a.y + s(18)), col::text, title);
-    text(dl, F.small, ImVec2(a.x + s(68), a.y + s(42)), col::muted, sub);
+    text(dl, F.sm, ImVec2(a.x + s(68), a.y + s(42)), col::muted, sub);
     return a.y + s(76);
 }
 
@@ -1453,8 +1453,8 @@ void pathBox(ImDrawList* dl, ImVec2 a, float w, const std::string& p, const char
     dl->AddRectFilled(a, b, col::panel2, s(10));
     dl->AddRect(a, b, col::border, s(10), 0, s(1));
     iconFolder(dl, ImVec2(a.x + s(20), a.y + s(20)), s(15), col::dim);
-    std::string t = p.empty() ? empty : ellipsize(F.small, p, w - s(48));
-    text(dl, F.small, ImVec2(a.x + s(38), a.y + (s(40) - textSize(F.small, "A").y) * 0.5f), p.empty() ? col::dim : col::text, t.c_str());
+    std::string t = p.empty() ? empty : ellipsize(F.sm, p, w - s(48));
+    text(dl, F.sm, ImVec2(a.x + s(38), a.y + (s(40) - textSize(F.sm, "A").y) * 0.5f), p.empty() ? col::dim : col::text, t.c_str());
 }
 
 void pageSettings(ImVec2 a, ImVec2 b) {
@@ -1492,7 +1492,7 @@ void pageSettings(ImVec2 a, ImVec2 b) {
         float vy = y2 + s(80);
         if (valid) iconCheck(dl, ImVec2(p.x + s(32), vy + s(8)), s(14), col::cyan);
         else iconWarn(dl, ImVec2(p.x + s(32), vy + s(8)), s(14), col::yellow);
-        text(dl, F.small, ImVec2(p.x + s(46), vy), valid ? col::muted : col::yellow,
+        text(dl, F.sm, ImVec2(p.x + s(46), vy), valid ? col::muted : col::yellow,
              valid ? "Nome válido." : "Use 3 a 20 caracteres: letras, números, espaço, - e _.");
     }
     // jogo original
@@ -1509,9 +1509,9 @@ void pageSettings(ImVec2 a, ImVec2 b) {
         if (button(dl, "verify", "Verificar arquivos", ImVec2(p.x + s(164), by), ImVec2(s(176), s(38)), Btn::Secondary, !A->busy, iconRefresh))
             startJob([] { doRefresh(true); });
         std::string line = A->gameChip + (A->gameLine.empty() ? "" : "  ·  " + A->gameLine);
-        text(dl, F.small, ImVec2(p.x + s(24), by + s(52)), A->gameOk == 2 ? col::bad : col::muted, ellipsize(F.small, line, cw - s(48)).c_str());
-        text(dl, F.small, ImVec2(p.x + s(24), by + s(72)), col::dim,
-             ellipsize(F.small, "Também pode ser definida em game.path no launcher.config.json.", cw - s(48)).c_str());
+        text(dl, F.sm, ImVec2(p.x + s(24), by + s(52)), A->gameOk == 2 ? col::bad : col::muted, ellipsize(F.sm, line, cw - s(48)).c_str());
+        text(dl, F.sm, ImVec2(p.x + s(24), by + s(72)), col::dim,
+             ellipsize(F.sm, "Também pode ser definida em game.path no launcher.config.json.", cw - s(48)).c_str());
     }
     // cliente
     {
@@ -1531,7 +1531,7 @@ void pageSettings(ImVec2 a, ImVec2 b) {
             startJob(doInstall);
         std::string v = A->manifest ? "Versão disponível: v" + A->manifest->version + " · " + lv::formatBytes((double)A->manifest->totalBytes())
                                     : "Versão disponível: —";
-        text(dl, F.small, ImVec2(p.x + s(24), by + s(52)), col::muted, v.c_str());
+        text(dl, F.sm, ImVec2(p.x + s(24), by + s(52)), col::muted, v.c_str());
     }
     // launcher
     {
@@ -1551,9 +1551,9 @@ void pageSettings(ImVec2 a, ImVec2 b) {
             showToast("Atualizando servidores…");
         }
         std::string about = std::string("Leonida VI Online · Launcher ") + kVersion + " (C++ / DirectX 11)";
-        text(dl, F.small, ImVec2(p.x + s(24), by + s(56)), col::muted, about.c_str());
-        text(dl, F.small, ImVec2(p.x + s(24), by + s(76)), col::dim,
-             ellipsize(F.small, "Projeto independente. Não afiliado a nenhuma empresa de jogos.", cw - s(48)).c_str());
+        text(dl, F.sm, ImVec2(p.x + s(24), by + s(56)), col::muted, about.c_str());
+        text(dl, F.sm, ImVec2(p.x + s(24), by + s(76)), col::dim,
+             ellipsize(F.sm, "Projeto independente. Não afiliado a nenhuma empresa de jogos.", cw - s(48)).c_str());
     }
     float endY = std::max(colY[0], colY[1]);
     ImGui::SetCursorScreenPos(ImVec2(o.x, endY));
