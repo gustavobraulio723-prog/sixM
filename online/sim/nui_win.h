@@ -7,8 +7,12 @@
 // Na página:  window.addEventListener('message', e => e.data)             ← SendNUIMessage(...)
 //             fetch(`https://${GetParentResourceName()}/nome`, { method: 'POST', body: JSON.stringify(dados) })
 //                                                                          → RegisterNUICallback('nome', function(data, cb) ... end)
+#ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include <windows.h>
 
 #include <functional>
