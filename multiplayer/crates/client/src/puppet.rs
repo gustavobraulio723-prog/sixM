@@ -34,6 +34,10 @@ struct Remote {
     teleports: u64,
     /// A same-model ped that already stood at the spawn point before our request (not ours).
     spawn_ignore: Option<Entity>,
+    /// Ticks left during which "visible" and full alpha are sent again. A spare may have been
+    /// hidden by an earlier client from another script; repeating the call from the ticks of
+    /// different scripts reaches the one that hid it.
+    unhide_ticks: u32,
     failed_attempts: u32,
     /// The ped was created by us (and is deleted when the player leaves).
     created: bool,
@@ -120,6 +124,7 @@ pub fn add_test_remote() -> String {
             tasks: 0,
             teleports: 0,
             spawn_ignore: None,
+            unhide_ticks: 0,
             failed_attempts: 0,
             created: false,
             spawn: SpawnState::Idle,
@@ -246,6 +251,7 @@ pub fn update_remotes(remotes: &[crate::link::Remote]) {
                         tasks: 0,
                         teleports: 0,
                         spawn_ignore: None,
+                        unhide_ticks: 0,
                         failed_attempts: 0,
                         created: false,
                         spawn: SpawnState::Idle,
@@ -344,7 +350,11 @@ pub fn script_tick(base: u64, thread: u64) {
 
     for e in std::mem::take(&mut shared.retired) {
         if unsafe { hook::call_native(base, native::DOES_ENTITY_EXIST, &[e.0, e.1]) }[0] & 1 != 0 {
-            unsafe { hook::call_native(base, native::SET_ENTITY_VISIBLE, &[e.0, e.1, 0]) };
+            // Hidden with alpha only. SET_ENTITY_VISIBLE(false) is remembered per calling script
+            // (vi-natives: a request map keyed by the current script), and our tick runs inside
+            // whichever script comes first, so a later "visible" from another script did not
+            // undo it: the user got an invisible clone on 2026-12-14.
+            unsafe { hook::call_native(base, native::SET_ENTITY_ALPHA, &[e.0, e.1, 0, 0]) };
             shared.spare.push(e);
             shared.events.push(format!("hid the created ped {:#x}:{:#x} of a player who left; kept for the next player", e.0, e.1));
         }
@@ -387,8 +397,10 @@ pub fn script_tick(base: u64, thread: u64) {
 
         if r.entity.is_none() && spawn_on {
             while let Some(e) = spare.pop() {
-                if unsafe { hook::call_native(base, native::DOES_ENTITY_EXIST, &[e.0, e.1]) }[0] & 1 != 0 {
-                    unsafe { hook::call_native(base, native::SET_ENTITY_VISIBLE, &[e.0, e.1, 1]) };
+                if unsafe { hook::call_native(base, native::DOES_ENTITY_EXIST, &[e.0, e.1]) }[0] & 1 != 0
+                    && unsafe { hook::call_native(base, native::IS_ENTITY_DEAD, &[e.0, e.1]) }[0] & 1 == 0
+                {
+                    r.unhide_ticks = 200;
                     events.push(format!("player {id}: reusing the created ped {:#x}:{:#x}", e.0, e.1));
                     used.push(e);
                     r.entity = Some(e);
@@ -568,7 +580,31 @@ pub fn script_tick(base: u64, thread: u64) {
             }
         }
 
+        if let Some(e) = r.entity.filter(|_| r.moves % 20 == 10) {
+            // A killed puppet is dropped (its body stays where it fell) and a new ped is made.
+            if unsafe { hook::call_native(base, native::IS_ENTITY_DEAD, &[e.0, e.1]) }[0] & 1 != 0 {
+                events.push(format!("puppet of player {id} ({:#x}:{:#x}) is dead; making a new one", e.0, e.1));
+                used.retain(|u| *u != e);
+                if let Ok(mut c) = CREATED.try_lock() {
+                    c.retain(|x| *x != e);
+                }
+                r.entity = None;
+                r.created = false;
+                r.moves = 0;
+                r.readback = None;
+                r.last_task = None;
+                r.spawn = SpawnState::Idle;
+                r.spawn_ignore = None;
+            }
+        }
         if let Some(e) = r.entity {
+            if r.unhide_ticks > 0 {
+                r.unhide_ticks -= 1;
+                unsafe {
+                    hook::call_native(base, native::SET_ENTITY_VISIBLE, &[e.0, e.1, 1]);
+                    hook::call_native(base, native::SET_ENTITY_ALPHA, &[e.0, e.1, 255, 0]);
+                }
+            }
             if let Some(h) = crate::link::heading_from_velocity(r.vel) {
                 r.heading = h;
             }

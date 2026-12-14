@@ -149,3 +149,8 @@ Built now: `crates/play` -> `bin/sixm-play.exe`. It accepts exactly those launch
 Open decisions / next steps:
 - A real rebrand (exe name, window title, icon, no VODKA updater) needs a rebuilt VODKA. Proposed: keep VODKA as upstream at a pinned tag plus a small patch set in this repo, built by GitHub Actions on windows-latest (has MSVC + Windows SDK with dxc.exe). Needs the user's OK (adds a workflow to the shared repo).
 - User must update VODKA to 0.7.2+ for quick play. Our client has only been run on 0.7.1.
+
+## 2026-12-14 14:45 — invisible clone (v18) and fix (v20)
+- User: the clone is invisible; he can pick up its dead body. Cause (by reading, matches vi-natives' note that SET_ENTITY_VISIBLE keeps a request map keyed by the calling script): the spare was hidden with SET_ENTITY_VISIBLE(false) from one script's tick and "shown" from another's.
+- v20: spares are hidden with SET_ENTITY_ALPHA 0 only; a reused spare gets "visible + alpha 255" on 200 consecutive ticks (reaches the script that hid it); a dead puppet is dropped and a new ped is created; dead spares are not reused. Loaded with `55 reload`; result not yet reported.
+- Also in this session: `port/` + `.github/workflows/6m-port.yml` (VODKA v0.7.2 + patches built on GitHub Actions); first run 49410134036 in progress at the time of writing.
