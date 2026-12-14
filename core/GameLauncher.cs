@@ -9,8 +9,42 @@ public sealed class ServerInfo
     public string Name { get; set; } = "";
     public string Host { get; set; } = "127.0.0.1";
     public int Port { get; set; } = 30120;
+    public string Description { get; set; } = "";
+    public string Version { get; set; } = "";
+    public int Players { get; set; }
+    public int MaxPlayers { get; set; }
+    public List<string> Tags { get; set; } = new();
+    // Endpoint opcional (HTTPS, ou HTTP em localhost) que devolve o info.json do servidor, como no FiveM.
+    public string InfoUrl { get; set; } = "";
     public string Key => $"{Host}:{Port}";
     public string Display => string.IsNullOrWhiteSpace(Name) ? Key : Name;
+
+    // Atualiza nome/descrição/jogadores/tags a partir do info.json: {"name","description","players","maxPlayers","tags":[],"version"}
+    public void ApplyLive(string json)
+    {
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            var r = doc.RootElement;
+            if (r.ValueKind != System.Text.Json.JsonValueKind.Object) return;
+            foreach (var p in r.EnumerateObject())
+            {
+                switch (p.Name.ToLowerInvariant())
+                {
+                    case "name" when p.Value.ValueKind == System.Text.Json.JsonValueKind.String: Name = p.Value.GetString() ?? Name; break;
+                    case "description" when p.Value.ValueKind == System.Text.Json.JsonValueKind.String: Description = p.Value.GetString() ?? ""; break;
+                    case "version" when p.Value.ValueKind == System.Text.Json.JsonValueKind.String: Version = p.Value.GetString() ?? ""; break;
+                    case "players" when p.Value.TryGetInt32(out var n): Players = Math.Max(n, 0); break;
+                    case "maxplayers" when p.Value.TryGetInt32(out var m): MaxPlayers = Math.Max(m, 0); break;
+                    case "tags" when p.Value.ValueKind == System.Text.Json.JsonValueKind.Array:
+                        Tags = p.Value.EnumerateArray().Where(t => t.ValueKind == System.Text.Json.JsonValueKind.String)
+                            .Select(t => t.GetString()!).Take(8).ToList();
+                        break;
+                }
+            }
+        }
+        catch (System.Text.Json.JsonException) { /* info.json inválido: ignora */ }
+    }
 
     public static List<ServerInfo> ParseList(string json)
     {
@@ -23,8 +57,11 @@ public sealed class ServerInfo
         catch (System.Text.Json.JsonException) { throw new LauncherException("Lista de servidores não é um JSON válido"); }
         if (list == null || list.Count == 0) throw new LauncherException("Lista de servidores vazia");
         foreach (var s in list)
+        {
             if (string.IsNullOrWhiteSpace(s.Host) || s.Port is < 1 or > 65535)
                 throw new LauncherException($"Servidor inválido na lista: {s.Display}");
+            if (!string.IsNullOrWhiteSpace(s.InfoUrl)) UrlGuard.Check(s.InfoUrl);
+        }
         return list;
     }
 }

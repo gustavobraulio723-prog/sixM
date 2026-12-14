@@ -8,6 +8,7 @@
   "launchArgs": ["-online", "-connect", "{host}:{port}", "-name", "{player}", "-gamepath", "{gamepath}"],
   "game": {
     "name": "Grand Theft Auto VI",
+    "path": "",
     "checkUrl": "https://SEU-DOMINIO.com/leonida/gamecheck.json",
     "steamFolderName": "",
     "epicDisplayName": "",

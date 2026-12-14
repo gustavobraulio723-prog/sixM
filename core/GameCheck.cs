@@ -18,6 +18,8 @@ public sealed class RegistryRef
 public sealed class GameConfig
 {
     public string Name { get; set; } = "Grand Theft Auto VI";
+    // Pasta onde o jogo está instalado. Preenchida na primeira configuração; pode ser editada à mão.
+    public string Path { get; set; } = "";
     // URL do gamecheck.json: lista de arquivos (tamanho e, opcionalmente, sha256) de uma instalação íntegra.
     public string CheckUrl { get; set; } = "";
     // Nome da pasta do jogo dentro de steamapps/common (vazio = não procurar na Steam).

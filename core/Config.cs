@@ -21,6 +21,12 @@ public sealed class LauncherConfig
         WriteIndented = true,
     };
 
+    public bool Save(string path)
+    {
+        try { File.WriteAllText(path, JsonSerializer.Serialize(this, Opts)); return true; }
+        catch { return false; } // pasta somente leitura (ex.: Program Files)
+    }
+
     public static LauncherConfig Load(string path)
     {
         try
@@ -42,6 +48,8 @@ public sealed class UserSettings
     public string Player { get; set; } = "";
     public string GamePath { get; set; } = "";   // pasta do GTA VI escolhida/detectada
     public string LastServer { get; set; } = ""; // "host:porta"
+    public List<string> Favorites { get; set; } = new(); // chaves "host:porta"
+    public bool CloseOnPlay { get; set; }
 
     static string FilePath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "LeonidaVIOnline", "settings.json");

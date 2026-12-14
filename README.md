@@ -6,10 +6,10 @@ Aplicativo para **ver servidores e entrar no modo online**. Ele só libera o jog
 
 ## Como funciona (ordem de verificação)
 
-1. **Localiza o GTA VI** no PC: pasta escolhida pelo jogador, Steam (inclui bibliotecas em outros discos), Epic, chaves de registro e pastas definidas na config. Se não achar, pede para o jogador apontar a pasta.
+1. **Localiza o GTA VI** no PC. Na **primeira vez** que o launcher abre (e o jogo não é achado sozinho), ele pergunta a pasta de instalação e guarda em `game.path` do `launcher.config.json`. Para mudar depois, edite `game.path` na config ou use o botão **Localizar**. A busca usa: `game.path`, Steam (inclui bibliotecas em outros discos), Epic, chaves de registro e pastas definidas na config. Se não achar, pede para o jogador apontar a pasta.
 2. **Confere os arquivos** contra o `gamecheck.json`: existência e tamanho de todos os arquivos e **SHA-256** dos que tiverem hash. Se algo estiver ausente ou alterado, mostra quais e **bloqueia o online** (o reparo é feito na Steam/Epic/Rockstar, "verificar integridade").
 3. **Instala/atualiza o cliente do Leonida Online** a partir do `manifest.json` (download com resume, SHA-256, retry).
-4. **Lista de servidores** com status e ping (atualiza a cada 15 s). O jogador escolhe e clica **Jogar online**.
+4. **Navegador de servidores** (inspirado no FiveM, em tema neon "Vice City"): busca por nome/IP/tag, **favoritos** (★), ordenação por jogadores/ping/nome, filtros "ocultar offline/vazios", jogadores `48/64`, ping colorido, tags e painel de detalhes. **Duplo clique** ou Enter conecta; também há **conexão direta** por `IP:porta`. Status/ping atualizam a cada 15 s.
 5. Antes de abrir, **reconfere** o jogo original (existência/tamanho) e o cliente. Abre o `.exe` do cliente com `-online -connect host:porta -name Jogador -gamepath <pasta do GTA VI>`.
 
 Segurança: só HTTPS (HTTP só em localhost), caminhos com `..` ou absolutos são rejeitados, o jogo abre sem shell.
@@ -31,6 +31,7 @@ Baixe `LeonidaVI-Online.exe` (Releases ou *Actions → artifact*). É um arquivo
   "launchArgs": ["-online", "-connect", "{host}:{port}", "-name", "{player}", "-gamepath", "{gamepath}"],
   "game": {
     "name": "Grand Theft Auto VI",
+    "path": "",
     "checkUrl": "https://SEU-DOMINIO.com/leonida/gamecheck.json",
     "steamFolderName": "",
     "epicDisplayName": "",
@@ -40,7 +41,9 @@ Baixe `LeonidaVI-Online.exe` (Releases ou *Actions → artifact*). É um arquivo
 }
 ```
 
-- `servers` / `serverListUrl`: lista fixa ou JSON `[ {name, host, port} ]` hospedado em HTTPS.
+- `servers` / `serverListUrl`: lista fixa ou JSON `[ {name, host, port, description, tags, version, infoUrl} ]` hospedado em HTTPS.
+- `infoUrl` (opcional, por servidor): endpoint que devolve `{"name","description","players","maxPlayers","tags":[],"version"}` (como o `info.json` do FiveM). O launcher o consulta a cada 15 s para mostrar jogadores e tags ao vivo.
+- `game.path`: pasta do GTA VI. Vazio = detecta sozinho ou pergunta na primeira configuração. Se você editar aqui, vale este valor.
 - `game.steamFolderName`: nome da pasta em `steamapps/common`. `game.epicDisplayName`: nome no Epic. `registryKeys`/`searchPaths`: Rockstar Launcher ou pastas extras.
 - **Preencha esses campos com os valores reais do jogo.** Eu não os inventei: o layout de arquivos e os locais de instalação do GTA VI precisam ser confirmados na sua instalação.
 

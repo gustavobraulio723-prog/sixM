@@ -34,11 +34,11 @@ public sealed class Downloader : IDisposable
 
     // ---------- manifest ----------
 
-    public async Task<string> GetTextAsync(string url, CancellationToken ct = default)
+    public async Task<string> GetTextAsync(string url, CancellationToken ct = default, int timeoutSeconds = 20)
     {
         UrlGuard.Check(url);
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        cts.CancelAfter(TimeSpan.FromSeconds(20));
+        cts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
         try
         {
             using var res = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cts.Token);
@@ -63,6 +63,14 @@ public sealed class Downloader : IDisposable
 
     public async Task<GameCheckManifest> FetchGameCheckAsync(string url, CancellationToken ct = default) =>
         GameCheckManifest.Parse(await GetTextAsync(url, ct));
+
+    // Busca o info.json de um servidor (nome, jogadores, tags...). Falhas são ignoradas por quem chama.
+    public async Task<bool> RefreshServerInfoAsync(ServerInfo s, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(s.InfoUrl)) return false;
+        s.ApplyLive(await GetTextAsync(s.InfoUrl, ct, 4));
+        return true;
+    }
 
     public async Task<List<ServerInfo>> FetchServersAsync(string url, CancellationToken ct = default)
     {

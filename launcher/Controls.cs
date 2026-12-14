@@ -4,15 +4,17 @@ namespace Leonida.Launcher;
 
 static class Theme
 {
-    public static readonly Color Bg = Color.FromArgb(18, 7, 31);
-    public static readonly Color Panel = Color.FromArgb(34, 22, 52);
-    public static readonly Color Line = Color.FromArgb(70, 56, 92);
-    public static readonly Color Text = Color.FromArgb(246, 238, 252);
-    public static readonly Color Muted = Color.FromArgb(185, 167, 207);
-    public static readonly Color Pink = Color.FromArgb(255, 79, 154);
-    public static readonly Color Orange = Color.FromArgb(255, 154, 77);
-    public static readonly Color Teal = Color.FromArgb(45, 226, 200);
-    public static readonly Color Bad = Color.FromArgb(255, 107, 107);
+    // Paleta "Vice City": rosa neon, ciano, roxo profundo e pôr do sol.
+    public static readonly Color Bg = Color.FromArgb(13, 6, 32);
+    public static readonly Color Panel = Color.FromArgb(28, 14, 52);
+    public static readonly Color Line = Color.FromArgb(120, 52, 160);
+    public static readonly Color Text = Color.FromArgb(248, 240, 255);
+    public static readonly Color Muted = Color.FromArgb(178, 160, 210);
+    public static readonly Color Pink = Color.FromArgb(255, 46, 147);
+    public static readonly Color Orange = Color.FromArgb(255, 140, 66);
+    public static readonly Color Yellow = Color.FromArgb(255, 214, 10);
+    public static readonly Color Teal = Color.FromArgb(0, 229, 255); // ciano neon (online)
+    public static readonly Color Bad = Color.FromArgb(255, 96, 120);
 
     public static GraphicsPath Round(Rectangle r, int radius)
     {
@@ -148,9 +150,9 @@ sealed class Chip : Control
         var r = new Rectangle(0, 0, Width - 1, Height - 1);
         using (var path = Theme.Round(r, Height / 2))
         {
-            using var br = new SolidBrush(Theme.Panel);
+            using var br = new SolidBrush(Color.FromArgb(235, 22, 10, 44));
             g.FillPath(br, path);
-            using var pen = new Pen(Theme.Line);
+            using var pen = new Pen(Color.FromArgb(160, Theme.Line));
             g.DrawPath(pen, path);
         }
         int x = 14;
@@ -184,9 +186,65 @@ sealed class RoundPanel : Panel
         g.SmoothingMode = SmoothingMode.AntiAlias;
         var r = new Rectangle(0, 0, Width - 1, Height - 1);
         using var path = Theme.Round(r, 14);
-        using var br = new SolidBrush(Color.FromArgb(200, Theme.Panel));
+        using var br = new SolidBrush(Color.FromArgb(225, 22, 10, 44));
         g.FillPath(br, path);
-        using var pen = new Pen(Theme.Line);
+        using var pen = new Pen(Color.FromArgb(150, Theme.Line));
         g.DrawPath(pen, path);
+    }
+}
+
+
+// Painel transparente com buffer duplo (contêiner das páginas).
+sealed class Pane : Panel
+{
+    public Pane()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                 ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
+        BackColor = Color.Transparent;
+    }
+}
+
+// Aba de navegação (SERVIDORES / FAVORITOS / CONFIGURAÇÕES) com sublinhado neon.
+sealed class NavTab : Control
+{
+    bool _hover;
+    public bool Selected { get; set; }
+
+    public NavTab()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                 ControlStyles.SupportsTransparentBackColor | ControlStyles.Selectable, true);
+        BackColor = Color.Transparent;
+        Cursor = Cursors.Hand;
+        TabStop = false;
+        Height = 40;
+    }
+
+    public void FitWidth()
+    {
+        using var f = new Font("Segoe UI", 10.5f, FontStyle.Bold);
+        Width = TextRenderer.MeasureText(Text.ToUpperInvariant(), f).Width + 32;
+    }
+
+    protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); base.OnMouseLeave(e); }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using var f = new Font("Segoe UI", 10.5f, FontStyle.Bold);
+        var color = Selected ? Theme.Teal : _hover ? Theme.Text : Theme.Muted;
+        TextRenderer.DrawText(g, Text.ToUpperInvariant(), f, new Rectangle(0, 0, Width, Height - 4), color,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+        if (Selected)
+        {
+            using var glow = new Pen(Color.FromArgb(80, Theme.Pink), 6);
+            g.DrawLine(glow, 14, Height - 4, Width - 14, Height - 4);
+            using var br = new LinearGradientBrush(new Rectangle(14, Height - 6, Math.Max(Width - 28, 2), 4), Theme.Pink, Theme.Teal, 0f);
+            using var pen = new Pen(br, 3);
+            g.DrawLine(pen, 14, Height - 4, Width - 14, Height - 4);
+        }
     }
 }

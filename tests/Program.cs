@@ -247,5 +247,31 @@ await Test("gamecheck inválido e lista de servidores", async () =>
     await Throws(() => { ServerInfo.ParseList("[{\"host\":\"\",\"port\":1}]"); return Task.CompletedTask; }, "inválido");
 });
 
+await Test("config: salva e recarrega game.path", async () =>
+{
+    var f = Path.Combine(Tmp(), "launcher.config.json");
+    var c = LauncherConfig.Load(f); // cria o padrão
+    Assert(File.Exists(f) && c.Game.Path == "", "config padrão");
+    c.Game.Path = "D:\\Jogos\\GTA VI";
+    Assert(c.Save(f), "salvar");
+    Assert(LauncherConfig.Load(f).Game.Path == "D:\\Jogos\\GTA VI", "recarregar");
+    await Task.CompletedTask;
+});
+
+await Test("info.json do servidor atualiza jogadores, tags e nome", async () =>
+{
+    var s = new ServerInfo { Host = "h", Port = 1 };
+    s.ApplyLive("{\"name\":\"Leonida RP\",\"description\":\"Servidor BR\",\"players\":12,\"maxPlayers\":64,\"tags\":[\"rp\",\"pt-br\"],\"version\":\"1.2\"}");
+    Assert(s.Display == "Leonida RP" && s.Players == 12 && s.MaxPlayers == 64 && s.Tags.Count == 2 && s.Version == "1.2");
+    s.ApplyLive("lixo"); // inválido: ignora
+    Assert(s.Players == 12);
+    var (srv, port, _) = Serve(new() { ["info.json"] = Encoding.UTF8.GetBytes("{\"players\":3,\"maxPlayers\":10}") });
+    using var dl = new Downloader();
+    var t = new ServerInfo { Host = "127.0.0.1", Port = port, InfoUrl = $"http://127.0.0.1:{port}/info.json" };
+    Assert(await dl.RefreshServerInfoAsync(t) && t.Players == 3 && t.MaxPlayers == 10);
+    srv.Stop();
+    await Throws(() => { ServerInfo.ParseList("[{\"host\":\"h\",\"port\":1,\"infoUrl\":\"http://evil.com/x\"}]"); return Task.CompletedTask; }, "HTTPS");
+});
+
 Console.WriteLine($"\n{passed} passaram, {failed} falharam");
 return failed == 0 ? 0 : 1;
