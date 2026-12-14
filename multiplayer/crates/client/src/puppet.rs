@@ -23,6 +23,7 @@ struct Remote {
     next_acquire: Instant,
     moves: u64,
     readback: Option<[f32; 3]>,
+    failed_attempts: u32,
 }
 
 #[derive(Default)]
@@ -30,6 +31,9 @@ struct Shared {
     remotes: HashMap<u8, Remote>,
     events: Vec<String>,
     local: Option<[f32; 3]>,
+    /// Peds already checked and found unsuitable (animals, drivers, the dead).
+    rejected: Vec<Entity>,
+    probe: usize,
 }
 
 static SHARED: Mutex<Option<Shared>> = Mutex::new(None);
@@ -39,7 +43,21 @@ static START: Mutex<Option<Instant>> = Mutex::new(None);
 
 const TICK_EVERY_MS: u64 = 50;
 const STALE: Duration = Duration::from_secs(2);
-const SEARCH_RADIUS_M: f32 = 80.0;
+const SEARCH_RADIUS_M: f32 = 30.0;
+/// Points probed with GET_CLOSEST_PED per acquisition attempt. The native only returns the
+/// single closest ped, so several points are tried to get past animals and drivers.
+const PROBES_PER_ATTEMPT: usize = 6;
+
+/// Probe point `i` around `center`: the centre itself, then rings at 25 m and 60 m.
+pub(crate) fn probe_point(center: [f32; 3], i: usize) -> [f32; 3] {
+    let i = i % 17;
+    if i == 0 {
+        return center;
+    }
+    let (ring, k) = if i <= 8 { (25.0f32, i - 1) } else { (60.0f32, i - 9) };
+    let angle = k as f32 * std::f32::consts::FRAC_PI_4 + if ring > 30.0 { 0.39 } else { 0.0 };
+    [center[0] + ring * angle.cos(), center[1] + ring * angle.sin(), center[2]]
+}
 /// A candidate this close to the local player is left alone (it may be a mission companion).
 const KEEP_AWAY_M: f32 = 4.0;
 
@@ -82,7 +100,7 @@ pub fn update_from_snapshot(my_session: u8, entries: &[(u8, PlayerState)]) {
             }
             None => {
                 shared.events.push(format!("remote player {id} appeared at {:.1},{:.1},{:.1}", pos[0], pos[1], pos[2]));
-                shared.remotes.insert(*id, Remote { pos, vel, at: now, entity: None, next_acquire: now, moves: 0, readback: None });
+                shared.remotes.insert(*id, Remote { pos, vel, at: now, entity: None, next_acquire: now, moves: 0, readback: None, failed_attempts: 0 });
             }
         }
     }
@@ -158,6 +176,8 @@ pub fn script_tick(base: u64) {
     shared.local = Some(my_pos);
 
     let mut used: Vec<Entity> = shared.remotes.values().filter_map(|r| r.entity).collect();
+    let mut rejected = std::mem::take(&mut shared.rejected);
+    let mut probe = shared.probe;
     let mut events: Vec<String> = Vec::new();
     for (id, r) in shared.remotes.iter_mut() {
         let age = now.duration_since(r.at);
@@ -180,43 +200,68 @@ pub fn script_tick(base: u64) {
 
         if r.entity.is_none() && now >= r.next_acquire {
             r.next_acquire = now + Duration::from_secs(1);
-            let mut out = [0u64; 4];
-            let (c0, c1) = pack_vec(target);
-            let found = unsafe {
-                hook::call_native(
-                    base,
-                    native::GET_CLOSEST_PED,
-                    &[c0, c1, f32_bits(SEARCH_RADIUS_M), 1, 1, out.as_mut_ptr() as u64, 0, 0, 0, 0],
-                )
-            }[0] & 1 != 0;
-            let cand: Entity = (out[0], out[1]);
-            if !found || cand == (0, 0) {
-                events.push(format!("player {id}: no ped within {SEARCH_RADIUS_M} m of the target to use as puppet"));
-            } else if cand == me || used.contains(&cand) {
-                events.push(format!("player {id}: closest ped is the local player or already a puppet"));
-            } else {
+            let (mut none, mut unsuitable, mut near_me) = (0u32, 0u32, 0u32);
+            for _ in 0..PROBES_PER_ATTEMPT {
+                let point = probe_point(target, probe);
+                probe = probe.wrapping_add(1);
+                let mut out = [0u64; 4];
+                let (c0, c1) = pack_vec(point);
+                let found = unsafe {
+                    hook::call_native(
+                        base,
+                        native::GET_CLOSEST_PED,
+                        &[c0, c1, f32_bits(SEARCH_RADIUS_M), 1, 1, out.as_mut_ptr() as u64, 0, 0, 0, 0],
+                    )
+                }[0] & 1 != 0;
+                let cand: Entity = (out[0], out[1]);
+                if !found || cand == (0, 0) {
+                    none += 1;
+                    continue;
+                }
+                if cand == me || used.contains(&cand) || rejected.contains(&cand) {
+                    unsuitable += 1;
+                    continue;
+                }
+                let human = unsafe { hook::call_native(base, native::IS_PED_HUMAN, &[cand.0, cand.1]) }[0] & 1 != 0;
+                let dead = unsafe { hook::call_native(base, native::IS_ENTITY_DEAD, &[cand.0, cand.1]) }[0] & 1 != 0;
+                let driving =
+                    unsafe { hook::call_native(base, native::IS_PED_IN_ANY_VEHICLE, &[cand.0, cand.1, 0, 0, 0]) }[0] & 1 != 0;
+                if !human || dead || driving {
+                    unsuitable += 1;
+                    if rejected.len() < 256 {
+                        rejected.push(cand);
+                    }
+                    continue;
+                }
                 let cpos = unpack_vec(&unsafe { hook::call_native(base, native::GET_ENTITY_COORDS, &[cand.0, cand.1, 1]) });
                 if dist(cpos, my_pos) < KEEP_AWAY_M {
+                    near_me += 1;
+                    continue;
+                }
+                unsafe {
+                    hook::call_native(base, native::SET_ENTITY_AS_MISSION_ENTITY, &[cand.0, cand.1, 1, 1]);
+                    hook::call_native(base, native::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS, &[cand.0, cand.1, 1]);
+                }
+                events.push(format!(
+                    "player {id}: took human ped {:#x}:{:#x} at ({:.1},{:.1},{:.1}), {:.1} m from the target",
+                    cand.0,
+                    cand.1,
+                    cpos[0],
+                    cpos[1],
+                    cpos[2],
+                    dist(cpos, target)
+                ));
+                used.push(cand);
+                r.entity = Some(cand);
+                break;
+            }
+            if r.entity.is_none() {
+                r.failed_attempts += 1;
+                if r.failed_attempts % 5 == 1 {
                     events.push(format!(
-                        "player {id}: closest ped is {:.1} m from the local player; left alone (may be a companion)",
-                        dist(cpos, my_pos)
+                        "player {id}: no usable person yet (attempt {}: {none} empty spots, {unsuitable} animals/drivers/used, {near_me} too close to you)",
+                        r.failed_attempts
                     ));
-                } else {
-                    unsafe {
-                        hook::call_native(base, native::SET_ENTITY_AS_MISSION_ENTITY, &[cand.0, cand.1, 1, 1]);
-                        hook::call_native(base, native::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS, &[cand.0, cand.1, 1]);
-                    }
-                    events.push(format!(
-                        "player {id}: took ped {:#x}:{:#x} at ({:.1},{:.1},{:.1}), {:.1} m from the target",
-                        cand.0,
-                        cand.1,
-                        cpos[0],
-                        cpos[1],
-                        cpos[2],
-                        dist(cpos, target)
-                    ));
-                    used.push(cand);
-                    r.entity = Some(cand);
                 }
             }
         }
@@ -236,6 +281,8 @@ pub fn script_tick(base: u64) {
             }
         }
     }
+    shared.rejected = rejected;
+    shared.probe = probe;
     shared.events.extend(events);
     if shared.events.len() > 200 {
         let drop = shared.events.len() - 200;

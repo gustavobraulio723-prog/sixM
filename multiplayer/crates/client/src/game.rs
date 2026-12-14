@@ -56,6 +56,11 @@ pub const SCRIPT_INTERP_PROLOGUE: [u8; 19] =
 ///  - The same native called 240 times at 20 per second on an ambient ped ran without a crash;
 ///    whether the ped was visibly held next to the player is NOT confirmed, and afterwards
 ///    GET_ENTITY_COORDS for that ped returned zeros.
+///  - Puppet run (2026-12-14, free roam): DOES_ENTITY_EXIST, SET_ENTITY_AS_MISSION_ENTITY and
+///    SET_BLOCKING_OF_NON_TEMPORARY_EVENTS were called; a ped taken with GET_CLOSEST_PED was held at the
+///    target for 190 s (2831 deferred moves), still existed, and GET_ENTITY_COORDS read back the target
+///    within 0.2 m while the target moved. It was not a human (IS_PED_HUMAN = 0), so nothing human-shaped
+///    was seen next to the player.
 ///  - CREATE_PED_WITH_FLAGS has NOT been called. Per the VISE source, ped creation returns an
 ///    async task object that must be pinned or the game crashes.
 pub mod native {
@@ -71,8 +76,14 @@ pub mod native {
     pub const GET_CLOSEST_PED: u32 = 0x04BC_A8C0;
     /// (Entity, BOOL, BOOL). Not called by us yet.
     pub const SET_ENTITY_AS_MISSION_ENTITY: u32 = 0x03C1_2F00;
-    /// (Ped, BOOL). Not called by us yet.
+    /// (Ped, BOOL).
     pub const SET_BLOCKING_OF_NON_TEMPORARY_EVENTS: u32 = 0x04BD_5CB0;
+    /// (Ped) -> BOOL. [runtime] returned 0 for the ped the first puppet run had taken (a non-human at z 27.8).
+    pub const IS_PED_HUMAN: u32 = 0x04BD_0A10;
+    /// (Entity) -> BOOL. [runtime] called once, returned 0 for a live ped.
+    pub const IS_ENTITY_DEAD: u32 = 0x03C0_DDB0;
+    /// (Ped, BOOL, BOOL, BOOL) -> BOOL. [runtime] called once with zeros, returned 0.
+    pub const IS_PED_IN_ANY_VEHICLE: u32 = 0x04BF_5E90;
 }
 
 /// Global holding a pointer to the local player's ped. [vodka]
