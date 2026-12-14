@@ -1,69 +1,71 @@
-# Leonida VI Online — Launcher
+# Leonida VI Online — Launcher (C# / Windows)
 
-Launcher e instalador (Windows) que baixa o jogo, mantém atualizado e abre o `.exe` já conectado ao servidor **online**.
+Aplicativo para **ver servidores e entrar no modo online**. Ele só libera o jogo se o **GTA VI original estiver instalado no PC e com os arquivos íntegros**.
 
-> Projeto independente. Sem assets, marcas ou código de terceiros. Não afiliado a nenhuma empresa de jogos.
+> Projeto independente, sem arquivos, assets ou marcas de terceiros. Não distribui o jogo original: cada jogador precisa ter a própria cópia.
 
-## O que ele faz
+## Como funciona (ordem de verificação)
 
-- **Download/instalação:** baixa os arquivos listados num `manifest.json`, com **resume** (pausa e continua de onde parou), **verificação SHA-256** de cada arquivo, retry automático e barra de progresso com velocidade e tempo restante.
-- **Atualização e reparo:** compara versão e arquivos; só baixa o que falta ou está corrompido.
-- **Launcher (modo online):** abre o `.exe` do jogo com os argumentos do servidor (`-online -connect host:porta -name Jogador`), depois de checar que tudo está instalado.
-- **Status do servidor:** mostra online/offline e ping (TCP) a cada 15 s.
-- **Segurança:** só HTTPS (HTTP só em localhost para teste), manifest validado, caminhos com `..` ou absolutos são rejeitados, sem shell ao abrir o jogo, janela com `contextIsolation` + CSP.
+1. **Localiza o GTA VI** no PC: pasta escolhida pelo jogador, Steam (inclui bibliotecas em outros discos), Epic, chaves de registro e pastas definidas na config. Se não achar, pede para o jogador apontar a pasta.
+2. **Confere os arquivos** contra o `gamecheck.json`: existência e tamanho de todos os arquivos e **SHA-256** dos que tiverem hash. Se algo estiver ausente ou alterado, mostra quais e **bloqueia o online** (o reparo é feito na Steam/Epic/Rockstar, "verificar integridade").
+3. **Instala/atualiza o cliente do Leonida Online** a partir do `manifest.json` (download com resume, SHA-256, retry).
+4. **Lista de servidores** com status e ping (atualiza a cada 15 s). O jogador escolhe e clica **Jogar online**.
+5. Antes de abrir, **reconfere** o jogo original (existência/tamanho) e o cliente. Abre o `.exe` do cliente com `-online -connect host:porta -name Jogador -gamepath <pasta do GTA VI>`.
 
-## Configuração
+Segurança: só HTTPS (HTTP só em localhost), caminhos com `..` ou absolutos são rejeitados, o jogo abre sem shell.
 
-Edite `launcher.config.json` antes de gerar o instalador:
+> O launcher **não injeta nada no jogo** e não altera arquivos do GTA VI. Quem conecta de fato ao servidor é o cliente (`executable` do manifest), que recebe os argumentos acima.
+
+## Rodar
+
+Baixe `LeonidaVI-Online.exe` (Releases ou *Actions → artifact*). É um arquivo único, **não precisa instalar o .NET**. Mantenha o `launcher.config.json` na mesma pasta do `.exe`.
+
+## Configuração (`launcher.config.json`, ao lado do .exe)
 
 ```json
 {
   "name": "Leonida VI Online",
   "manifestUrl": "https://SEU-DOMINIO.com/leonida/manifest.json",
-  "server": { "host": "127.0.0.1", "port": 30120 },
-  "launchArgs": ["-online", "-connect", "{host}:{port}", "-name", "{player}"]
+  "serverListUrl": "",
+  "servers": [{ "name": "Leonida Online #1", "host": "127.0.0.1", "port": 30120 }],
+  "launchArgs": ["-online", "-connect", "{host}:{port}", "-name", "{player}", "-gamepath", "{gamepath}"],
+  "game": {
+    "name": "Grand Theft Auto VI",
+    "checkUrl": "https://SEU-DOMINIO.com/leonida/gamecheck.json",
+    "steamFolderName": "",
+    "epicDisplayName": "",
+    "searchPaths": [],
+    "registryKeys": [{ "hive": "HKLM", "key": "SOFTWARE\\...", "value": "InstallFolder" }]
+  }
 }
 ```
 
-- `manifestUrl`: onde o launcher busca a lista de arquivos do jogo.
-- `server`: host/porta do servidor online.
-- `launchArgs`: argumentos passados ao `.exe` (`{host}`, `{port}` e `{player}` são substituídos). Ajuste para o que o seu jogo espera.
+- `servers` / `serverListUrl`: lista fixa ou JSON `[ {name, host, port} ]` hospedado em HTTPS.
+- `game.steamFolderName`: nome da pasta em `steamapps/common`. `game.epicDisplayName`: nome no Epic. `registryKeys`/`searchPaths`: Rockstar Launcher ou pastas extras.
+- **Preencha esses campos com os valores reais do jogo.** Eu não os inventei: o layout de arquivos e os locais de instalação do GTA VI precisam ser confirmados na sua instalação.
 
-Sem recompilar, dá para sobrescrever em `%APPDATA%/leonida-vi-online-launcher/config.override.json` (mesmo formato, só as chaves que quiser mudar).
+## Preparar o lado do servidor
 
-## Publicar uma versão do jogo
-
-1. Coloque os arquivos do jogo numa pasta, incluindo o `.exe` principal.
-2. Gere o manifest:
+**1) gamecheck.json** — gerado a partir de uma instalação original e íntegra do jogo:
 
 ```bash
-node tools/gen-manifest.js ./pasta-do-jogo https://SEU-DOMINIO.com/leonida/1.0.0/ 1.0.0 Leonida.exe > manifest.json
+dotnet run --project tools/LeonidaTools -c Release -- gamecheck "D:\Jogos\GTA VI" 1.0 NOME_DO_EXE_DO_JOGO.exe --hash exe,dll > gamecheck.json
 ```
 
-3. Hospede a pasta do jogo em `baseUrl` (qualquer servidor/CDN estático com HTTPS; para resume, que aceite `Range`) e o `manifest.json` em `manifestUrl`.
+`--hash` escolhe as extensões que terão SHA-256 (padrão `exe,dll`); arquivos grandes ficam só com tamanho para a verificação ser rápida (`--max-hash-mb`). Atualize o arquivo a cada patch do jogo.
 
-Formato do manifest:
-
-```json
-{
-  "version": "1.0.0",
-  "executable": "Leonida.exe",
-  "baseUrl": "https://SEU-DOMINIO.com/leonida/1.0.0/",
-  "files": [{ "path": "Leonida.exe", "size": 123, "sha256": "…" }]
-}
-```
-
-## Gerar o instalador (.exe)
-
-- **Automático:** crie uma tag `v0.1.0` (ou rode o workflow manualmente em *Actions*). O GitHub gera `Leonida-VI-Online-Setup-<versão>.exe` e anexa na Release.
-- **Local (no Windows):** `npm install` e `npm run dist` (saída em `dist/`).
-
-Para testar sem instalar: `npm install` e `npm start`.
-
-## Testes
+**2) manifest.json** — arquivos do cliente do Leonida Online:
 
 ```bash
-npm test
+dotnet run --project tools/LeonidaTools -c Release -- manifest ./cliente https://SEU-DOMINIO.com/leonida/cliente/ 1.0.0 LeonidaClient.exe > manifest.json
 ```
 
-Cobrem instalação, resume, servidor que ignora `Range`, arquivo adulterado, path traversal, cancelamento, ping e abertura do exe com os argumentos online.
+Hospede a pasta do cliente em `baseUrl` (HTTPS, com suporte a `Range` para resume).
+
+## Compilar
+
+```bash
+dotnet publish launcher -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o out
+```
+
+Ou crie uma tag `v0.1.0` e o GitHub Actions gera o `.exe` na Release. Testes: `dotnet run --project tests -c Release`.

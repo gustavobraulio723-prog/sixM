@@ -1,6 +1,17 @@
 {
   "name": "Leonida VI Online",
   "manifestUrl": "https://SEU-DOMINIO.com/leonida/manifest.json",
-  "server": { "host": "127.0.0.1", "port": 30120 },
-  "launchArgs": ["-online", "-connect", "{host}:{port}", "-name", "{player}"]
+  "serverListUrl": "",
+  "servers": [
+    { "name": "Leonida Online #1", "host": "127.0.0.1", "port": 30120 }
+  ],
+  "launchArgs": ["-online", "-connect", "{host}:{port}", "-name", "{player}", "-gamepath", "{gamepath}"],
+  "game": {
+    "name": "Grand Theft Auto VI",
+    "checkUrl": "https://SEU-DOMINIO.com/leonida/gamecheck.json",
+    "steamFolderName": "",
+    "epicDisplayName": "",
+    "searchPaths": [],
+    "registryKeys": []
+  }
 }
