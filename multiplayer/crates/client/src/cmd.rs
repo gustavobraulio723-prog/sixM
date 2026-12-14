@@ -24,6 +24,8 @@ pub enum Command {
     Ticks,
     /// Create a test ped 2 m from the local player and hold it there for a minute.
     Spawn,
+    /// Stop this client and let the loader start the newest `sixm-core.bin`.
+    Reload,
 }
 
 pub const MAX_READ: u32 = 16 * 1024 * 1024;
@@ -58,6 +60,7 @@ pub fn parse(line: &str) -> Option<(u64, Command)> {
         }
         ("ticks", []) => Command::Ticks,
         ("spawn", []) => Command::Spawn,
+        ("reload", []) => Command::Reload,
         ("native", [rva, rest @ ..]) => {
             let args = rest.iter().map(|a| hex(a)).collect::<Option<Vec<u64>>>()?;
             if args.len() > 32 {

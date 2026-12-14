@@ -27,12 +27,19 @@ cargo test --release
 Client DLL (cross-built from Linux; needs `pip install ziglang cargo-zigbuild` and `rustup target add x86_64-pc-windows-gnu`):
 
 ```
-cargo zigbuild --release -p sixm-client --target x86_64-pc-windows-gnu
+./build-windows.sh
 ```
 
-Copy `target/x86_64-pc-windows-gnu/release/sixm_client.dll` into `<VODKA folder>\mods\`, with a `sixm.ini` beside it
-(`server = ip:port`, `name = ...`, `probe = 0|1`). It writes `sixm-client.log` (and `sixm-probe.bin` when `probe = 1`)
-beside itself. Delete the DLL to remove it. `tools/analyze_probe.py` searches a probe recording for position candidates.
+It fills `bin/`. Copy into `<VODKA folder>\mods\`:
+
+- `sixm_client.dll` — a small loader; VODKA loads it and it stays loaded until the game closes.
+- `sixm-core.bin` — the client itself. It can be replaced while the game runs: write the new file, then put
+  `<number> reload` in `sixm-cmd.txt` and the loader starts the new one (old copies stay in memory, idle).
+- `sixm.ini` (`server = ip:port`, `name = ...`, `protocol`, `puppets`, `spawn`, `probe`), read again on every reload.
+
+Logs: `sixm-client.log` (client), `sixm-loader.log` (loader). The loader leaves `sixm-core-run-*.bin` copies and
+removes old ones at the next game start. To remove 6M, delete the DLL and the `.bin` files.
+`tools/analyze_probe.py` searches a probe recording for position candidates.
 
 ## Measured on game build 1.0.2.1 (BLAKE3 b99f876b...), 2026-12-14
 

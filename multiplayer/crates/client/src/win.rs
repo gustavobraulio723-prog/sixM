@@ -34,15 +34,6 @@ const DLL_PROCESS_ATTACH: u32 = 1;
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
-    fn CreateThread(
-        attr: *mut c_void,
-        stack: usize,
-        start: unsafe extern "system" fn(*mut c_void) -> u32,
-        param: *mut c_void,
-        flags: u32,
-        id: *mut u32,
-    ) -> *mut c_void;
-    fn CloseHandle(h: *mut c_void) -> i32;
     fn GetCurrentProcess() -> *mut c_void;
     fn ReadProcessMemory(p: *mut c_void, addr: *const c_void, buf: *mut c_void, n: usize, got: *mut usize) -> i32;
     fn VirtualQuery(addr: *const c_void, mbi: *mut Mbi, len: usize) -> usize;
@@ -126,10 +117,19 @@ fn find_game_image(mem: &SelfMem) -> Found {
 const SAMPLE_EVERY: Duration = Duration::from_millis(500);
 const MAX_SAMPLES: u32 = 240;
 
-fn run() {
+/// Returns true when the console asked for a reload (the loader then starts the newest client).
+fn run(generation: u32) -> bool {
     let dir = dll_dir();
-    let mut log = Log { file: File::create(dir.join("sixm-client.log")).ok(), start: Instant::now() };
-    log.line(&format!("sixm-client {} loaded. Expecting game build {}", env!("CARGO_PKG_VERSION"), BUILD.version));
+    let path = dir.join("sixm-client.log");
+    // The first client of a game session starts a new log; a reloaded one continues it.
+    let file = if generation == 0 { File::create(&path).ok() } else { std::fs::OpenOptions::new().create(true).append(true).open(&path).ok() };
+    let mut log = Log { file, start: Instant::now() };
+    log.line(&format!(
+        "sixm-client {} (load {generation}, built {}) loaded. Expecting game build {}",
+        env!("CARGO_PKG_VERSION"),
+        option_env!("SIXM_BUILD_TAG").unwrap_or("untagged"),
+        BUILD.version
+    ));
     let mem = SelfMem;
 
     let deadline = Instant::now() + Duration::from_secs(1800);
@@ -148,7 +148,7 @@ fn run() {
         }
         if Instant::now() > deadline {
             log.line("game image not found after 30 minutes; giving up");
-            return;
+            return false;
         }
         std::thread::sleep(Duration::from_millis(500));
     };
@@ -169,9 +169,17 @@ fn run() {
     }
     if game::PED_POSITION.is_none() {
         log.line("position layout is not set in this build of the client: network sync is off.");
-        return;
+        return false;
     }
     run_sync(&mem, base, &cfg, &dir, &mut log);
+    // Only a reload request ends the sync loop. Leave the game as we found it.
+    puppet::enable(false);
+    match hook::uninstall() {
+        Ok(()) => log.line("reload: script hook removed; handing over to the new client"),
+        Err(e) => log.line(&format!("reload: could not remove the script hook ({e}); the new client will not be able to install its own")),
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    true
 }
 
 fn run_probe(mem: &SelfMem, base: u64, dir: &std::path::Path, log: &mut Log) {
@@ -243,6 +251,13 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             {
                 if seq > last_seq {
                     last_seq = seq;
+                    if command == Command::Reload {
+                        log.line(&format!("cmd {seq} Reload"));
+                        if let Some(s) = session.as_mut() {
+                            s.close();
+                        }
+                        return;
+                    }
                     let summary = execute(mem, base, seq, &command, dir);
                     log.line(&format!("cmd {seq} {command:?}: {summary}"));
                 }
@@ -410,6 +425,7 @@ fn execute(mem: &SelfMem, base: u64, seq: u64, command: &Command, dir: &std::pat
             }
             Err(e) => format!("script hook failed: {e}"),
         },
+        Command::Reload => "handled by the main loop".to_string(),
         Command::Ticks => format!("{} script ticks seen", hook::TICKS.load(std::sync::atomic::Ordering::Relaxed)),
         Command::Native { rva, runs, hz, args } => {
             let timeout = Duration::from_secs(5 + (*runs as u64) / (*hz as u64).max(1) * 2);
@@ -434,22 +450,17 @@ fn execute(mem: &SelfMem, base: u64, seq: u64, command: &Command, dir: &std::pat
     }
 }
 
-unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
-    let _ = std::panic::catch_unwind(run);
-    0
+/// Entry called by the loader (`sixm_client.dll`) on its own thread. Runs until the client
+/// stops; returns 1 when a newer client should be loaded.
+#[unsafe(no_mangle)]
+pub extern "system" fn sixm_run(generation: u32) -> u32 {
+    run(generation) as u32
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn DllMain(module: *mut c_void, reason: u32, _reserved: *mut c_void) -> i32 {
     if reason == DLL_PROCESS_ATTACH {
         MODULE.store(module as usize, Ordering::Release);
-        // SAFETY: plain Win32 calls with valid arguments; the worker takes no parameter.
-        unsafe {
-            let h = CreateThread(std::ptr::null_mut(), 0, worker, std::ptr::null_mut(), 0, std::ptr::null_mut());
-            if !h.is_null() {
-                CloseHandle(h);
-            }
-        }
     }
     1
 }

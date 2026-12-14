@@ -180,6 +180,25 @@ pub fn install(base: u64) -> Result<(), String> {
     let mut patch = [0x90u8; PATCH_LEN];
     patch[..14].copy_from_slice(&abs_jump(detour as *const () as usize as u64));
 
+    write_site(target, &patch)?;
+    INSTALLED.store(true, Ordering::Release);
+    Ok(())
+}
+
+/// Puts the original bytes back. The trampoline stays allocated: a thread may still be in it.
+pub fn uninstall() -> Result<(), String> {
+    if !INSTALLED.load(Ordering::Acquire) {
+        return Ok(());
+    }
+    let target = (BASE.load(Ordering::Acquire) + game::SCRIPT_INTERP as u64) as *mut u8;
+    write_site(target, &game::SCRIPT_INTERP_PROLOGUE)?;
+    INSTALLED.store(false, Ordering::Release);
+    Ok(())
+}
+
+/// Replaces the first bytes of the interpreter while every other thread is suspended and none
+/// of them is executing inside those bytes.
+fn write_site(target: *mut u8, patch: &[u8; PATCH_LEN]) -> Result<(), String> {
     // Collect thread ids and open handles first: nothing may allocate while threads are suspended.
     let (pid, me) = unsafe { (GetCurrentProcessId(), GetCurrentThreadId()) };
     let mut handles: Vec<*mut c_void> = Vec::with_capacity(4096);
@@ -248,7 +267,6 @@ pub fn install(base: u64) -> Result<(), String> {
         unsafe { CloseHandle(h) };
     }
     if done {
-        INSTALLED.store(true, Ordering::Release);
         Ok(())
     } else if protect_failed {
         Err("VirtualProtect on the interpreter entry failed".into())

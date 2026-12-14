@@ -1,0 +1,10 @@
+[package]
+name = "sixm-loader"
+description = "6M loader: the DLL VODKA loads from its mods folder. It loads the real client (sixm-core.bin) and can load a newer one while the game runs."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[lib]
+name = "sixm_loader"
+crate-type = ["cdylib"]
