@@ -223,10 +223,10 @@ window.addEventListener('load', () => {
         std::string pageU8(n - 1, '\0');
         WideCharToMultiByte(CP_UTF8, 0, page.c_str(), -1, pageU8.data(), n, nullptr, nullptr);
         nui.create("selftest", pageU8, "index.html");
-        SetTimer(hwnd, 1, 60000, nullptr);
+        SetTimer(hwnd, 1, 90000, nullptr);
         MSG msg;
         while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
-            if (msg.message == WM_TIMER) {
+            if (msg.message == WM_TIMER && msg.hwnd == hwnd && msg.wParam == 1) { // o WebView2 também usa timers nesta thread
                 if (!nui.ready()) result = "falhou: " + nui.status();
                 break;
             }
