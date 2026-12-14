@@ -91,5 +91,5 @@ Measured from `sixm-client.log` (client v8, `leonida-server.exe` on 127.0.0.1:30
 ## 2026-12-14 13:55 — second run (client v10) and the TLS finding
 - No crash, no server kick this time (jump flag in place; one run only).
 - Survey over 15 s: 10 distinct script programs seen, 9 contain the ped task type. Thread pointer at TLS slot 0 +0x1478: empty on all 37896 ticks.
-- Cause, measured live: VODKA maps the game as a DLL, so the game's TLS block is not slot 0. The load at RVA 0x3DE25C7 reads `E8 34 DA 20 FC 0F 1F 40 00` in the running game (a call to image base - 0x10000), and the 17 bytes there are the rax thunk `mov rax, gs:[0x58]; lea rax, [rax+0x38]; ret`, i.e. slot 7 on this run. Matches `larp-loader/src/tls.rs`.
+- Cause, measured live: VODKA maps the game as a DLL, so the game's TLS block is not slot 0. The load at RVA 0x3DE25C7 reads `E8 34 DA 20 FC 0F 1F 40 00` in the running game (a call to image base - 0x10000), and the 17 bytes there are the rax thunk `mov rax, gs:[0x58]; lea rax, [rax+0x78]; ret` (bytes 65488b042558000000488d8078000000c3), i.e. slot 15 on this run. Matches `larp-loader/src/tls.rs`.
 - v11: `spawn::title_tls_slot` reads the slot from that rewritten instruction; creation only proceeds when TLS thread == interpreter argument and the collector pointer is set.
