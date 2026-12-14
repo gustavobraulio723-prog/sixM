@@ -1,0 +1,10 @@
+[package]
+name = "sixm-play"
+description = "6M starter: sets the server in sixm.ini and starts the game through VODKA's quick play, without showing the VODKA launcher. This is the executable a 6M launcher runs on Connect."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "sixm-play"
+path = "src/main.rs"

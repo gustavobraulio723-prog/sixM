@@ -133,3 +133,19 @@ Measured from `sixm-client.log` (client v8, `leonida-server.exe` on 127.0.0.1:30
 - Sequence from the client log: after the reload the new ped was requested and accepted, but never adopted (the clone left by the previous client was the closest same-model ped and is ignored, so the look-up kept returning it); after 10 s the client fell back to borrowing an ambient ped, GET_CLOSEST_PED returned a leftover clone (script-owned), and the borrow path called SET_ENTITY_AS_MISSION_ENTITY on it.
 - v18: SET_ENTITY_AS_MISSION_ENTITY is not called anywhere any more; the borrow path rejects peds with the local player's model; created peds are handed over a reload through `sixm-peds.txt` (pid + handles) and reused, so reloads no longer leave stray clones.
 - Still open: if another same-model ped stands closer to the spawn point than the new one, the new one is not found (GET_CLOSEST_PED returns only one ped).
+
+## 2026-12-14 14:30 — "6M opens the game by itself" (user request: turn VODKA into 6M, code stays open)
+User: "ja q o vodka e open source ... a gnt usa o vodka de source modifica pra virar o sixm e a gnt deixa o codigo aberto". He wants to open 6M and land in the server without seeing VODKA.
+
+Measured / read:
+- VODKA source at tag v0.7.2 (`/home/claude/ref/vodka` in the cloud workspace): GPL-3.0-or-later; binary `vodka` in `apps/larp`; Tauri launcher in `launcher/`; build needs MSVC, Windows SDK and DXC (`apps/larp/build.rs` compiles `shaders/replace/*.hlsl` with dxc into `target/shader-replace`).
+- Build attempt from Linux (`cargo xwin build --release -p larp --target x86_64-pc-windows-msvc`): exit 101. Two causes: (1) clang-cl 18 vs MSVC STL wanting Clang 19 (fixable with a define or newer clang); (2) no DXC: downloads from github.com/microsoft/DirectXShaderCompiler and from github.com/skuza-oss/vodka releases are refused by this workspace's network policy (HTTP 403). So a rebuilt VODKA cannot be produced in this workspace as it is.
+- `vodka-launcher.exe --play` ("quick play", `launcher/src-tauri/src/quick_play.rs`, added in 0.7.2 per CHANGELOG) starts the game with the saved settings and shows no window unless the start fails. The user has 0.7.1 installed (0.7.3 offered by the updater).
+- The Vodka launcher turns its settings into many environment variables for `vodka.exe` (`launcher/src-tauri/src/process/environment.rs`); starting `vodka.exe run ... --execute` by hand would skip them.
+- The repository's C++ launcher runs `manifest.executable` with `launchArgs` (`-online -connect {host}:{port} -name {player} -gamepath {gamepath}`), after downloading a client package from a hosted manifest (URL not set up yet).
+
+Built now: `crates/play` -> `bin/sixm-play.exe`. It accepts exactly those launcher arguments, writes server/name into `mods\sixm.ini` (other lines kept), and starts `vodka-launcher.exe --play`. Not run on Windows yet. It is the piece the C++ launcher's manifest should name as `executable`.
+
+Open decisions / next steps:
+- A real rebrand (exe name, window title, icon, no VODKA updater) needs a rebuilt VODKA. Proposed: keep VODKA as upstream at a pinned tag plus a small patch set in this repo, built by GitHub Actions on windows-latest (has MSVC + Windows SDK with dxc.exe). Needs the user's OK (adds a workflow to the shared repo).
+- User must update VODKA to 0.7.2+ for quick play. Our client has only been run on 0.7.1.

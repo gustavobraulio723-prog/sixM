@@ -22,6 +22,10 @@ name = "sixm-loader"
 version = "0.1.0"
 
 [[package]]
+name = "sixm-play"
+version = "0.1.0"
+
+[[package]]
 name = "sixm-proto"
 version = "0.1.0"
 

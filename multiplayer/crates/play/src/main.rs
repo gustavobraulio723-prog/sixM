@@ -1,0 +1,204 @@
+//! `sixm-play.exe [-connect host:port] [-name player] [-vodka <folder>] [-gamepath <folder>] [-online]`
+//!
+//! 1. Finds the VODKA folder (the one with `vodka-launcher.exe` and `mods\sixm_client.dll`).
+//! 2. Writes the server and player name into `mods\sixm.ini`, keeping every other line.
+//! 3. Starts `vodka-launcher.exe --play`: VODKA's quick play (0.7.2 and newer) starts the game
+//!    with the settings saved in VODKA and opens no launcher window unless the start fails.
+//!
+//! The argument names are the ones the repository's launcher passes (`launchArgs` in
+//! `launcher.config.json`). `-gamepath` and `-online` are accepted and not used: the game
+//! folder is the one already chosen in VODKA.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Default, PartialEq)]
+struct Args {
+    server: Option<String>,
+    name: Option<String>,
+    vodka: Option<PathBuf>,
+}
+
+fn parse_args(args: &[String]) -> Result<Args, String> {
+    let mut out = Args::default();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let mut value = |what: &str| it.next().cloned().ok_or(format!("{what} needs a value"));
+        match a.trim_start_matches('-').to_ascii_lowercase().as_str() {
+            "connect" => out.server = Some(value("-connect")?),
+            "name" => out.name = Some(value("-name")?),
+            "vodka" => out.vodka = Some(PathBuf::from(value("-vodka")?)),
+            "gamepath" => {
+                value("-gamepath")?;
+            }
+            "online" => {}
+            other => return Err(format!("unknown argument: {other}")),
+        }
+    }
+    if let Some(s) = &out.server {
+        let ok = s.rsplit_once(':').is_some_and(|(h, p)| !h.is_empty() && p.parse::<u16>().is_ok_and(|p| p != 0));
+        if !ok || s.contains(['\r', '\n', '#', ' ']) {
+            return Err(format!("-connect must be host:port, got {s:?}"));
+        }
+    }
+    if let Some(n) = &out.name {
+        if n.is_empty() || n.len() > 24 || n.contains(['\r', '\n', '#', '=']) {
+            return Err(format!("-name is not usable: {n:?}"));
+        }
+    }
+    Ok(out)
+}
+
+/// Sets `server` and `name` in the ini text. An existing key keeps its place; a missing one is
+/// appended. Comments and every other key are kept as they are.
+fn update_ini(text: &str, server: Option<&str>, name: Option<&str>) -> String {
+    let mut wanted = [("server", server, false), ("name", name, false)];
+    let mut lines: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let key = line.split('#').next().unwrap_or("").split_once('=').map(|(k, _)| k.trim().to_ascii_lowercase());
+        let slot = wanted.iter_mut().find(|(k, v, _)| v.is_some() && key.as_deref() == Some(*k));
+        match slot {
+            Some((k, Some(v), done)) => {
+                if !*done {
+                    lines.push(format!("{k} = {v}"));
+                    *done = true;
+                }
+            }
+            _ => lines.push(line.to_string()),
+        }
+    }
+    for (k, v, done) in wanted {
+        if let (Some(v), false) = (v, done) {
+            lines.push(format!("{k} = {v}"));
+        }
+    }
+    let mut out = lines.join("\r\n");
+    out.push_str("\r\n");
+    out
+}
+
+fn is_vodka_dir(dir: &Path) -> bool {
+    dir.join("vodka-launcher.exe").is_file() && dir.join("vodka.exe").is_file()
+}
+
+/// Where VODKA is: the folder given, else beside this program, else one level up (this program
+/// sitting in `mods`), else the default install folder.
+fn find_vodka(given: Option<&Path>, exe_dir: &Path, local_app_data: Option<&Path>) -> Option<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    candidates.extend(given.map(Path::to_path_buf));
+    candidates.push(exe_dir.to_path_buf());
+    candidates.extend(exe_dir.parent().map(Path::to_path_buf));
+    candidates.extend(local_app_data.map(|l| l.join("VODKA")));
+    candidates.into_iter().find(|c| is_vodka_dir(c))
+}
+
+fn run(args: &[String]) -> Result<String, String> {
+    let args = parse_args(args)?;
+    let exe = std::env::current_exe().map_err(|e| format!("cannot find my own path: {e}"))?;
+    let exe_dir = exe.parent().unwrap_or(Path::new(".")).to_path_buf();
+    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    let vodka = find_vodka(args.vodka.as_deref(), &exe_dir, local.as_deref())
+        .ok_or("VODKA was not found (vodka-launcher.exe and vodka.exe). Install VODKA, or pass -vodka <folder>.")?;
+    let mods = vodka.join("mods");
+    for needed in ["sixm_client.dll", "sixm-core.bin"] {
+        if !mods.join(needed).is_file() {
+            return Err(format!("{} is missing in {}", needed, mods.display()));
+        }
+    }
+    let ini = mods.join("sixm.ini");
+    if args.server.is_some() || args.name.is_some() {
+        let before = std::fs::read_to_string(&ini).unwrap_or_default();
+        let after = update_ini(&before, args.server.as_deref(), args.name.as_deref());
+        std::fs::write(&ini, after).map_err(|e| format!("cannot write {}: {e}", ini.display()))?;
+    }
+    std::process::Command::new(vodka.join("vodka-launcher.exe"))
+        .arg("--play")
+        .current_dir(&vodka)
+        .spawn()
+        .map_err(|e| format!("cannot start VODKA: {e}"))?;
+    Ok(format!("started VODKA quick play from {}; server {}", vodka.display(), args.server.as_deref().unwrap_or("(as in sixm.ini)")))
+}
+
+#[cfg(windows)]
+fn show_error(text: &str) {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn MessageBoxW(hwnd: *mut std::ffi::c_void, text: *const u16, caption: *const u16, kind: u32) -> i32;
+    }
+    let wide = |s: &str| std::ffi::OsStr::new(s).encode_wide().chain(Some(0)).collect::<Vec<u16>>();
+    let (t, c) = (wide(text), wide("6M"));
+    // SAFETY: both strings are NUL-terminated and live for the call.
+    unsafe { MessageBoxW(std::ptr::null_mut(), t.as_ptr(), c.as_ptr(), 0x10) };
+}
+
+#[cfg(not(windows))]
+fn show_error(text: &str) {
+    eprintln!("{text}");
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let result = run(&args);
+    let line = match &result {
+        Ok(m) => format!("ok: {m}"),
+        Err(e) => format!("error: {e}"),
+    };
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = std::fs::write(exe.with_file_name("sixm-play.log"), format!("{line}\r\n"));
+    }
+    if let Err(e) = result {
+        show_error(&e);
+        std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn s(v: &[&str]) -> Vec<String> {
+        v.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn launcher_arguments_are_understood() {
+        let a = parse_args(&s(&["-online", "-connect", "play.example.com:30120", "-name", "Ian", "-gamepath", "D:\\Games\\GTA VI"])).unwrap();
+        assert_eq!(a, Args { server: Some("play.example.com:30120".into()), name: Some("Ian".into()), vodka: None });
+        assert_eq!(parse_args(&[]).unwrap(), Args::default());
+        assert!(parse_args(&s(&["-connect"])).is_err());
+        assert!(parse_args(&s(&["-connect", "no-port"])).is_err());
+        assert!(parse_args(&s(&["-connect", "host:0"])).is_err());
+        assert!(parse_args(&s(&["-connect", "a:1\nprobe = 1"])).is_err(), "no second line smuggled into the ini");
+        assert!(parse_args(&s(&["-name", "x = y"])).is_err());
+        assert!(parse_args(&s(&["-wat"])).is_err());
+    }
+
+    #[test]
+    fn ini_keeps_everything_but_server_and_name() {
+        let before = "# 6M\r\nserver = 127.0.0.1:30121\r\nname = Ian\r\nprotocol = lv\r\npuppets = 1\r\n# note\r\nwalk = 1\r\n";
+        let after = update_ini(before, Some("10.0.0.5:30120"), Some("Gus"));
+        assert_eq!(after, "# 6M\r\nserver = 10.0.0.5:30120\r\nname = Gus\r\nprotocol = lv\r\npuppets = 1\r\n# note\r\nwalk = 1\r\n");
+        assert_eq!(update_ini(before, None, None), before);
+        assert_eq!(update_ini("protocol = lv\n", Some("a:1"), None), "protocol = lv\r\nserver = a:1\r\n");
+        assert_eq!(update_ini("", Some("a:1"), Some("B")), "server = a:1\r\nname = B\r\n");
+        assert_eq!(update_ini("server = x:1\nSERVER = y:2\n", Some("a:1"), None), "server = a:1\r\n", "duplicates collapse");
+    }
+
+    #[test]
+    fn vodka_is_looked_for_in_order() {
+        let root = std::env::temp_dir().join(format!("sixm-play-test-{}", std::process::id()));
+        let (a, b) = (root.join("a"), root.join("b").join("VODKA"));
+        for d in [&a, &b] {
+            std::fs::create_dir_all(d.join("mods")).unwrap();
+            std::fs::write(d.join("vodka-launcher.exe"), b"x").unwrap();
+            std::fs::write(d.join("vodka.exe"), b"x").unwrap();
+        }
+        let nowhere = root.join("nowhere");
+        assert_eq!(find_vodka(Some(&a), &nowhere, Some(&root.join("b"))), Some(a.clone()), "the given folder wins");
+        assert_eq!(find_vodka(None, &a.join("mods"), None), Some(a.clone()), "program placed in mods");
+        assert_eq!(find_vodka(None, &nowhere, Some(&root.join("b"))), Some(b.clone()), "default install folder");
+        assert_eq!(find_vodka(Some(&nowhere), &nowhere, None), None);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}
