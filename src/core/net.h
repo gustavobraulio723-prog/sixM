@@ -39,4 +39,12 @@ struct PingResult {
 };
 PingResult tcpPing(const std::string& host, int port, int timeoutMs = 2500);
 
+// Consulta um servidor do Leonida VI Online: ping (conexão TCP) e status em http://host:porta/info.json
+// e /players.json, como no FiveM. Só lê texto público; nada é executado.
+struct ServerQuery {
+    PingResult ping;
+    std::string info, players; // corpos JSON (vazios se o servidor não respondeu)
+};
+ServerQuery queryServer(const std::string& host, int port, int timeoutMs = 2500);
+
 } // namespace lv

@@ -36,6 +36,7 @@ struct Row {
     lv::ServerInfo info;
     int online = -1; // -1 desconhecido, 0 offline, 1 online
     int ms = -1;
+    std::vector<std::string> playerNames; // do /players.json
 };
 
 struct App {
@@ -393,13 +394,21 @@ void pollerLoop() {
             for (size_t i = start; i < std::min(infos.size(), start + 16); i++)
                 ts.emplace_back([&, i] {
                     res[i].info = infos[i];
-                    auto p = lv::tcpPing(infos[i].host, infos[i].port, 2500);
-                    res[i].online = p.online ? 1 : 0;
-                    res[i].ms = p.ms;
-                    if (p.online && !infos[i].infoUrl.empty()) {
-                        try { res[i].info.applyLive(lv::httpGetText(infos[i].infoUrl, 4000, 1u << 20)); } catch (...) {}
+                    if (infos[i].infoUrl.empty()) { // padrão: status direto do servidor (http://host:porta/info.json)
+                        auto q = lv::queryServer(infos[i].host, infos[i].port, 2500);
+                        res[i].online = q.ping.online ? 1 : 0;
+                        res[i].ms = q.ping.ms;
+                        if (!q.info.empty()) res[i].info.applyLive(q.info);
+                        if (!q.players.empty()) res[i].playerNames = lv::parsePlayerNames(q.players);
+                    } else {
+                        auto p = lv::tcpPing(infos[i].host, infos[i].port, 2500);
+                        res[i].online = p.online ? 1 : 0;
+                        res[i].ms = p.ms;
+                        if (p.online) {
+                            try { res[i].info.applyLive(lv::httpGetText(infos[i].infoUrl, 4000, 1u << 20)); } catch (...) {}
+                        }
                     }
-                    if (!p.online) res[i].info.players = 0;
+                    if (res[i].online != 1) res[i].info.players = 0;
                 });
             for (auto& t : ts) t.join();
         }
@@ -1226,6 +1235,30 @@ void detailsPanel(ImDrawList* dl, ImVec2 a, ImVec2 b, const Row* r) {
             tx += tw + s(6);
         }
         y += s(32);
+    }
+
+    // quem está jogando agora (do /players.json do servidor)
+    if (!r->playerNames.empty() && y + s(70) < b.y - s(190)) {
+        textSpaced(dl, F.tiny, ImVec2(x, y), col::dim, "JOGANDO AGORA", s(1.5f));
+        y += s(20);
+        float px = x, rowsUsed = 0;
+        int shown = 0;
+        for (auto& n : r->playerNames) {
+            float tw = textSize(F.tiny, n.c_str()).x + s(14);
+            if (px + tw > x + cw) {
+                px = x;
+                y += s(26);
+                if (++rowsUsed >= 2) break;
+            }
+            chip(dl, ImVec2(px, y), n.c_str(), col::text, alpha(accentFor(n), 0.22f));
+            px += tw + s(6);
+            shown++;
+        }
+        if (shown < (int)r->playerNames.size()) {
+            std::string more = "+" + std::to_string(r->playerNames.size() - shown);
+            if (px + s(40) <= x + cw) chip(dl, ImVec2(px, y), more.c_str(), col::muted, col::panel2);
+        }
+        y += s(34);
     }
 
     // rodapé com ações

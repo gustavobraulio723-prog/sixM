@@ -1,0 +1,17 @@
+{
+  "name": "Meu servidor Leonida VI",
+  "description": "Servidor do Leonida VI Online.",
+  "motd": "Bem-vindo! Respeite os outros jogadores.",
+  "tags": [
+    "freeroam",
+    "pt-br"
+  ],
+  "version": "1.0.0",
+  "port": 30120,
+  "maxPlayers": 64,
+  "tickRate": 30,
+  "cullRadius": 424.0,
+  "maxEntitiesPerPlayer": 128,
+  "maxSpeed": 150.0,
+  "timeoutSeconds": 15
+}

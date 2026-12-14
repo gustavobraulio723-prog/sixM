@@ -6,3 +6,4 @@ out/
 .leonida-state.json
 multiplayer/target/
 __pycache__/
+build-linux/

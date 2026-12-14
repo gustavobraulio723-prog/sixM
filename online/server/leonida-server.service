@@ -1,0 +1,21 @@
+# Copie para /etc/systemd/system/leonida-server.service (ajuste as pastas) e rode:
+#   sudo systemctl daemon-reload && sudo systemctl enable --now leonida-server
+[Unit]
+Description=Leonida VI Online - servidor
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=leonida
+WorkingDirectory=/opt/leonida
+ExecStart=/opt/leonida/leonida-server --config /opt/leonida/server.json
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

@@ -41,7 +41,9 @@ static fs::path tmpDir() {
     wchar_t b[MAX_PATH];
     GetTempPathW(MAX_PATH, b);
     static int k = 0;
-    fs::path p = fs::path(b) / (L"lvtest-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(k++));
+    static const unsigned run = (unsigned)GetTickCount() ^ (GetCurrentProcessId() << 16);
+    fs::path p = fs::path(b) / (L"lvtest-" + std::to_wstring(run) + L"-" + std::to_wstring(k++));
+    fs::remove_all(p);
     fs::create_directories(p);
     return p;
 }

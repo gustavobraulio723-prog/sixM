@@ -1,0 +1,114 @@
+#pragma once
+// Biblioteca de rede do cliente do Leonida VI Online.
+//
+// O jogo (ou o cliente de teste) implementa IGameAdapter e chama Client::update() a cada frame.
+// A biblioteca cuida de conexão, envio do estado local (20 Hz), recepção dos snapshots delta,
+// interpolação dos outros jogadores (~100 ms atrás do servidor, com extrapolação curta) e chat.
+#include "protocol.h"
+#include "socket.h"
+
+#include <deque>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace lvnet {
+
+// Ponto de integração com o jogo. É AQUI que um cliente de jogo real se conectaria:
+// ler o jogador local e criar/mover/remover os outros jogadores no mundo.
+class IGameAdapter {
+public:
+    virtual ~IGameAdapter() = default;
+    virtual bool getLocalPlayer(PlayerState& out) = 0; // estado do jogador local (false = ainda sem personagem)
+    virtual void onPlayerJoined(uint16_t id, const std::string& name, const PlayerState& s) = 0;
+    virtual void onPlayerUpdate(uint16_t id, const PlayerState& interpolated) = 0; // chamado todo frame
+    virtual void onPlayerLeft(uint16_t id) = 0;
+    virtual void onChat(uint16_t fromId, const std::string& fromName, const std::string& text) {}
+    virtual void onDisconnected(const std::string& reason) {}
+};
+
+class Client {
+public:
+    enum class Status { Idle, Connecting, Connected, Disconnected };
+    struct Stats {
+        int rttMs = 0;
+        float inKbps = 0, outKbps = 0;
+        int snapshotsPerSec = 0;
+        float lossPct = 0;
+        int entities = 0, online = 0;
+    };
+    struct Remote {
+        std::string name;
+        PlayerState state; // interpolado
+        int64_t lastSeen = 0;
+    };
+
+    bool connect(const std::string& host, uint16_t port, const std::string& name, std::string* err);
+    void update(IGameAdapter* game); // chamar a cada frame
+    void sendChat(const std::string& text);
+    void disconnect(const std::string& reason = "saiu");
+
+    Status status() const { return status_; }
+    const std::string& statusText() const { return statusText_; }
+    uint16_t myId() const { return myId_; }
+    const std::string& myName() const { return myName_; }
+    const std::string& serverName() const { return serverName_; }
+    const std::string& motd() const { return motd_; }
+    float cullRadius() const { return cullRadius_; }
+    int tickRate() const { return tickRate_; }
+    Stats stats() const { return stats_; }
+    const std::map<uint16_t, Remote>& players() const { return remotes_; }
+    std::string nameOf(uint16_t id) const;
+
+    int interpDelayMs = 100; // atraso de interpolação (absorve jitter e perda)
+    int stateHz = 20;        // envios do estado local por segundo
+
+private:
+    struct Sample {
+        int64_t t; // tempo do servidor em ms
+        PlayerState s;
+    };
+    struct Snap {
+        uint32_t tick = 0;
+        View view;
+    };
+    struct RelOut {
+        uint16_t rid;
+        std::vector<uint8_t> msg;
+        int64_t lastSend = 0;
+    };
+
+    void receive(IGameAdapter* game);
+    void handle(const uint8_t* data, int n, IGameAdapter* game);
+    void onSnapshot(Reader& r, IGameAdapter* game);
+    void sendPacket(Writer& w);
+    void fail(const std::string& reason, IGameAdapter* game);
+    uint32_t clientTime() const { return (uint32_t)(nowMs() - epoch_); }
+
+    UdpSocket sock_;
+    Address server_;
+    Status status_ = Status::Idle;
+    std::string statusText_ = "Desconectado";
+    std::string myName_, serverName_, motd_, wantedName_;
+    uint16_t myId_ = 0;
+    uint32_t token_ = 0, nonce_ = 0;
+    int tickRate_ = 30;
+    float cullRadius_ = 0;
+    int64_t epoch_ = 0, connectStart_ = 0, lastHello_ = 0, lastRecv_ = 0, lastState_ = 0;
+    uint32_t lastTick_ = 0;
+    int64_t lastTickAt_ = 0;
+    std::vector<Snap> history_ = std::vector<Snap>(32);
+    std::map<uint16_t, std::deque<Sample>> samples_;
+    std::map<uint16_t, Remote> remotes_;
+    std::deque<RelOut> relOut_;
+    std::deque<uint16_t> relSeen_;
+    uint16_t nextRid_ = 1;
+    float rtt_ = 0;
+    Stats stats_;
+    // janela de estatísticas
+    int64_t statsAt_ = 0;
+    uint64_t bytesIn_ = 0, bytesOut_ = 0;
+    int snaps_ = 0, missed_ = 0;
+};
+
+} // namespace lvnet

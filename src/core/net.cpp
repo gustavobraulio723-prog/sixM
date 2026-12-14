@@ -196,7 +196,9 @@ std::string sha256File(const fs::path& p, const std::atomic<bool>* cancel, const
 
 // ---------------------------------------------------------------- ping TCP
 
-PingResult tcpPing(const std::string& host, int port, int timeoutMs) {
+namespace {
+// Conecta com tempo limite. Devolve o socket (ou INVALID_SOCKET) e o tempo de conexão.
+SOCKET connectTcp(const std::string& host, int port, int timeoutMs, int* ms) {
     static std::once_flag once;
     std::call_once(once, [] {
         WSADATA w;
@@ -205,16 +207,15 @@ PingResult tcpPing(const std::string& host, int port, int timeoutMs) {
     addrinfo hints{}, *res = nullptr;
     hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_STREAM;
-    if (getaddrinfo(host.c_str(), std::to_string(port).c_str(), &hints, &res) != 0 || !res) return {};
-    PingResult out;
-    for (addrinfo* a = res; a && !out.online; a = a->ai_next) {
+    if (getaddrinfo(host.c_str(), std::to_string(port).c_str(), &hints, &res) != 0 || !res) return INVALID_SOCKET;
+    SOCKET out = INVALID_SOCKET;
+    for (addrinfo* a = res; a && out == INVALID_SOCKET; a = a->ai_next) {
         SOCKET s = socket(a->ai_family, a->ai_socktype, a->ai_protocol);
         if (s == INVALID_SOCKET) continue;
         u_long nb = 1;
         ioctlsocket(s, FIONBIO, &nb);
         auto t0 = std::chrono::steady_clock::now();
-        int rc = connect(s, a->ai_addr, (int)a->ai_addrlen);
-        bool ok = rc == 0;
+        bool ok = connect(s, a->ai_addr, (int)a->ai_addrlen) == 0;
         if (!ok && WSAGetLastError() == WSAEWOULDBLOCK) {
             fd_set wr, ex;
             FD_ZERO(&wr);
@@ -229,14 +230,56 @@ PingResult tcpPing(const std::string& host, int port, int timeoutMs) {
             }
         }
         if (ok) {
-            out.online = true;
-            out.ms = (int)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
-            if (out.ms < 1) out.ms = 1;
+            if (ms) *ms = std::max(1, (int)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
+            nb = 0;
+            ioctlsocket(s, FIONBIO, &nb);
+            DWORD to = (DWORD)timeoutMs;
+            setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char*)&to, sizeof to);
+            setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char*)&to, sizeof to);
+            out = s;
+        } else {
+            closesocket(s);
         }
-        closesocket(s);
     }
     freeaddrinfo(res);
     return out;
+}
+
+std::string plainGet(const std::string& host, int port, const std::string& path, int timeoutMs) {
+    SOCKET s = connectTcp(host, port, timeoutMs, nullptr);
+    if (s == INVALID_SOCKET) return {};
+    std::string req = "GET " + path + " HTTP/1.0\r\nHost: " + host + "\r\nUser-Agent: LeonidaVI-Launcher\r\n\r\n";
+    send(s, req.data(), (int)req.size(), 0);
+    std::string out;
+    char buf[4096];
+    int n;
+    while ((n = recv(s, buf, sizeof buf, 0)) > 0) {
+        out.append(buf, n);
+        if (out.size() > (256u << 10)) break; // status é pequeno; corta respostas estranhas
+    }
+    closesocket(s);
+    if (out.rfind("HTTP/1.", 0) != 0 || out.find(" 200 ") > 16) return {};
+    size_t b = out.find("\r\n\r\n");
+    return b == std::string::npos ? std::string() : out.substr(b + 4);
+}
+} // namespace
+
+PingResult tcpPing(const std::string& host, int port, int timeoutMs) {
+    PingResult r;
+    SOCKET s = connectTcp(host, port, timeoutMs, &r.ms);
+    r.online = s != INVALID_SOCKET;
+    if (r.online) closesocket(s);
+    else r.ms = -1;
+    return r;
+}
+
+ServerQuery queryServer(const std::string& host, int port, int timeoutMs) {
+    ServerQuery q;
+    q.ping = tcpPing(host, port, timeoutMs);
+    if (!q.ping.online) return q;
+    q.info = plainGet(host, port, "/info.json", timeoutMs);
+    if (!q.info.empty()) q.players = plainGet(host, port, "/players.json", timeoutMs);
+    return q;
 }
 
 } // namespace lv

@@ -1,4 +1,4 @@
-name: Build do launcher (C++)
+name: Build (launcher, cliente e servidor)
 
 on:
   push:
@@ -10,7 +10,7 @@ permissions:
   contents: write
 
 jobs:
-  build:
+  windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -18,7 +18,7 @@ jobs:
         run: |
           cmake -B build -A x64
           cmake --build build --config Release --parallel
-      - name: Testes do núcleo
+      - name: Testes do launcher
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force www | Out-Null
@@ -28,18 +28,53 @@ jobs:
           $code = $LASTEXITCODE
           Stop-Process -Id $srv.Id
           exit $code
-      - name: Separar arquivos de entrega
+      - name: Testes da rede
+        run: ./build/Release/net_tests.exe
+      - name: Separar arquivos
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item build/Release/LeonidaVI-Online.exe dist/
-          Copy-Item launcher.config.json dist/
+          New-Item -ItemType Directory -Force dist/jogador, dist/servidor-windows | Out-Null
+          Copy-Item build/Release/LeonidaVI-Online.exe, launcher.config.json dist/jogador/
+          Copy-Item build/Release/LeonidaClient.exe dist/jogador/
+          Copy-Item build/Release/leonida-server.exe, build/Release/leonida-bots.exe dist/servidor-windows/
+          Copy-Item online/server/server.example.json dist/servidor-windows/server.json
       - uses: actions/upload-artifact@v4
         with:
-          name: LeonidaVI-Online
+          name: LeonidaVI-Online-Windows
           path: dist/*
-      - name: Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compilar servidor e bots
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel
+      - name: Testes da rede
+        run: ./build/net_tests
+      - name: Separar arquivos
+        run: |
+          mkdir -p dist/servidor-linux
+          cp build/leonida-server build/leonida-bots online/server/leonida-server.service dist/servidor-linux/
+          cp online/server/server.example.json dist/servidor-linux/server.json
+      - uses: actions/upload-artifact@v4
         with:
-          files: dist/*
+          name: LeonidaVI-Online-Servidor-Linux
+          path: dist/*
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+      - name: Compactar
+        run: |
+          (cd LeonidaVI-Online-Windows && zip -r ../LeonidaVI-Online-Windows.zip .)
+          (cd LeonidaVI-Online-Servidor-Linux && tar czf ../leonida-server-linux-x64.tar.gz .)
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            LeonidaVI-Online-Windows.zip
+            leonida-server-linux-x64.tar.gz

@@ -104,6 +104,8 @@ struct ServerInfo {
 };
 
 std::vector<ServerInfo> parseServerList(const std::string& json);
+// Nomes do /players.json do servidor ([{"id","name","ping"}]).
+std::vector<std::string> parsePlayerNames(const std::string& json);
 bool parseHostPort(const std::string& text, std::string& host, int& port);
 
 struct LauncherConfig {

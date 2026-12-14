@@ -331,6 +331,18 @@ std::vector<ServerInfo> parseServerList(const std::string& text) {
     return out;
 }
 
+std::vector<std::string> parsePlayerNames(const std::string& text) {
+    std::vector<std::string> out;
+    json j = json::parse(text, nullptr, false);
+    if (j.is_discarded() || !j.is_array()) return out;
+    for (auto& p : j)
+        if (p.is_object() && out.size() < 256) {
+            auto n = str(p, "name");
+            if (!n.empty()) out.push_back(n.substr(0, 40));
+        }
+    return out;
+}
+
 bool parseHostPort(const std::string& text, std::string& host, int& port) {
     std::string t = text;
     t.erase(0, t.find_first_not_of(" \t"));

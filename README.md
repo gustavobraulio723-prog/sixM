@@ -5,7 +5,18 @@ Launcher no estilo FiveM, com cores de Vice City, para **ver servidores e entrar
 > Projeto independente, sem arquivos, assets ou marcas de terceiros. Não distribui o jogo original: cada jogador precisa ter a própria cópia. O launcher não injeta nada no jogo e não altera arquivos do GTA VI.
 
 ![Início](docs/1-Inicio.png)
-![Servidores](docs/2-Servidores.png)
+![Servidores ao vivo](docs/7-Servidores_ao_vivo.png)
+
+**Como abrir um servidor e entrar para jogar: [docs/TUTORIAL.md](docs/TUTORIAL.md).**
+
+## Online (servidor + sincronização)
+
+- `leonida-server` (Windows e Linux): servidor dedicado com sincronização no estilo do OneSync: autoritativo, 30 ticks/s, culling por raio (424 m), snapshots delta, chat, anti-teleporte, `status`/`say`/`kick` no console e `/info.json` e `/players.json` para o launcher.
+- Biblioteca do cliente com interpolação e o `IGameAdapter`, o ponto de integração com o jogo.
+- `LeonidaClient.exe`: cliente **de teste** (mapa 2D, sem o jogo) que o launcher abre já conectado. `leonida-bots`: jogadores falsos para teste de carga.
+- Detalhes do protocolo em [online/README.md](online/README.md). A parte de dentro do GTA VI não está incluída.
+
+![Cliente de teste](docs/6-Cliente_de_teste.png)
 
 ## O que tem
 
@@ -79,9 +90,11 @@ cmake -B build -A x64
 cmake --build build --config Release
 ```
 
-**Linux → Windows (MinGW-w64):** `./build-mingw.sh` (gera `build-mingw/LeonidaVI-Online.exe`).
+**Linux → Windows (MinGW-w64):** `./build-mingw.sh` (gera launcher, cliente de teste, servidor e bots em `build-mingw/`).
 
-O GitHub Actions compila e roda os testes a cada push; com uma tag `v*` ele publica o `.exe` na Release.
+**Servidor para Linux:** `./build-linux.sh` (ou CMake: `cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build`).
+
+O GitHub Actions compila Windows e Linux e roda todos os testes a cada push (arquivos em Actions → Artifacts); com uma tag `v*` ele publica tudo na Release.
 
 ## Multiplayer (pasta `multiplayer/`)
 
@@ -106,6 +119,8 @@ cargo zigbuild --release -p sixm-client -p sixm-server --target x86_64-pc-window
 - `src/core/` — núcleo sem interface: download, hash, verificação, localização do jogo, config, ping e abertura do jogo.
 - `src/ui.cpp`, `src/art.cpp` — telas, componentes e a arte de Vice City (tudo vetorial, sem imagens).
 - `src/main.cpp` — janela Win32 sem borda, DirectX 11 e o loop que só desenha quando precisa.
-- `tests/` — 13 testes do núcleo (`tests.exe <url> <pasta> <fakegame.exe>` com `tests/server.py`).
+- `online/` — rede, servidor, cliente de teste, bots e testes da rede (`net_tests`).
+- `tools/leonida_tools.py` — gera `gamecheck.json` e `manifest.json`.
+- `tests/` — 13 testes do núcleo do launcher (`tests.exe <url> <pasta> <fakegame.exe>` com `tests/server.py`).
 - `multiplayer/` — servidor, protocolo e cliente do jogo (Rust). Binários prontos em `multiplayer/bin/`.
 - `third_party/` — Dear ImGui 1.91.9 e nlohmann/json (MIT). Fonte Inter (OFL) embutida em `res/`.

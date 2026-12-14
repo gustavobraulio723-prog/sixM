@@ -13,7 +13,7 @@ LIBS="-lwinhttp -lbcrypt -lws2_32 -lole32 -lshell32 -luuid -ladvapi32"
 
 obj() { # compila se o .o estiver desatualizado
   local src=$1 o="$OUT/obj/$(echo "$1" | tr '/' '_').o"
-  if [[ ! -f $o || $src -nt $o || src/core/launcher.h -nt $o ]]; then $CXX $CXXFLAGS -c "$src" -o "$o"; fi
+  if [[ ! -f $o || $src -nt $o || src/core/launcher.h -nt $o || online/net/client.h -nt $o || online/net/protocol.h -nt $o ]]; then $CXX $CXXFLAGS -c "$src" -o "$o"; fi
   echo "$o"
 }
 
@@ -32,6 +32,16 @@ for f in third_party/imgui/imgui.cpp third_party/imgui/imgui_draw.cpp third_part
 APP=""
 for f in src/main.cpp src/ui.cpp src/art.cpp src/platform.cpp; do APP="$APP $(obj $f)"; done
 (cd res && $WINDRES app.rc -O coff -o "../$OUT/obj/app.res.o")
+
+# ---- online: servidor, bots, cliente de teste e testes da rede
+NET=""
+for f in online/net/protocol.cpp online/net/socket.cpp online/net/client.cpp; do NET="$NET $(obj $f)"; done
+SRV="$(obj online/server/server.cpp)"
+$CXX $(obj online/server/main.cpp) $SRV $NET -o "$OUT/leonida-server.exe" $LDFLAGS -mconsole -lws2_32
+$CXX $(obj online/sim/bots.cpp) $NET -o "$OUT/leonida-bots.exe" $LDFLAGS -mconsole -lws2_32
+$CXX $(obj online/tests/net_tests.cpp) $SRV $NET -o "$OUT/net_tests.exe" $LDFLAGS -mconsole -lws2_32
+$CXX $(obj online/sim/viewer.cpp) $(obj src/art.cpp) $IMGUI $NET "$OUT/obj/app.res.o" -o "$OUT/LeonidaClient.exe" $LDFLAGS -mwindows -municode \
+  -lws2_32 -ld3d11 -ldxgi -ld3dcompiler_47 -lgdi32 -limm32 -luser32 -lshell32 -ldwmapi
 $CXX $APP $IMGUI $CORE "$OUT/obj/app.res.o" -o "$OUT/LeonidaVI-Online.exe" $LDFLAGS -mwindows -municode \
   $LIBS -ld3d11 -ldxgi -ld3dcompiler_47 -ldwmapi -lgdi32 -limm32 -luser32 -lshcore
-ls -la "$OUT/LeonidaVI-Online.exe"
+ls -la "$OUT"/*.exe
