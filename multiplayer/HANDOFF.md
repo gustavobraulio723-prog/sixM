@@ -32,6 +32,20 @@ Keep game restarts to a minimum.
 - In game: client loads, reads position/heading, connected to the local server (first run), console works, natives work.
 - Not verified: second run did not log "connected" (server window may have been closed); Windows server under load.
 
+## Puppet milestone (2026-12-14, free roam, server in mirror test mode)
+- With `puppets = 1` the client took a human ambient ped (GET_CLOSEST_PED probes + IS_PED_HUMAN / IS_ENTITY_DEAD /
+  IS_PED_IN_ANY_VEHICLE) and held it at the mirrored position 4 m from the local player with
+  _SET_ENTITY_COORDS_NO_OFFSET_DEFERRED at 20 Hz: 373+ moves, GET_ENTITY_COORDS read back the target exactly,
+  and a screenshot from the player shows a person standing there. An earlier run did the same with a bird.
+- Seen in the same run and not explained: the first ped taken stopped existing after 9 moves; the client logged
+  "server went silent; reconnecting" once and recovered by itself.
+- Not done for puppets: heading, walking animation, releasing the ped when the remote player leaves, vehicles.
+
+## Two servers in this repository
+`online/` (C++, by the launcher's author: delta snapshots, chat, launcher integration, `IGameAdapter`) and
+`multiplayer/crates/server` (Rust). They use different protocols. The in-game client here speaks only the Rust one.
+Open decision: make the in-game client speak the `online/` protocol and retire the Rust server.
+
 ## Not done
 1. Create a ped for a remote player. References: VISE `core/src/ped_spawn.cpp` and `profiles/1.0.2.1.json`
    (`ped_spawn.locate` patterns for pin_task / unpin_task). REQUEST_MODEL, then _CREATE_PED_OUTFIT (13 cells,
