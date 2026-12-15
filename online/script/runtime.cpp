@@ -37,6 +37,32 @@ vmt.__tostring = function(a) return string.format('vector3(%.2f, %.2f, %.2f)', a
 local rawload = load
 load = function(chunk, name, mode, env) return rawload(chunk, name, 't', env) end -- sem bytecode
 
+-- exports estilo FiveM:
+--   exports('Nome', fn)  ou  exports.Nome = fn        (publica neste recurso)
+--   exports.outro:Nome(a, b)  ou  exports['outro'].Nome(a, b)   (chama em outro recurso)
+do
+  local reg, call = _LV_RegisterExport, _LV_CallExport
+  _LV_RegisterExport, _LV_CallExport = nil, nil
+  local cache = {}
+  exports = setmetatable({}, {
+    __call = function(_, name, fn) reg(name, fn) end,
+    __newindex = function(_, name, fn) reg(name, fn) end,
+    __index = function(_, res)
+      if type(res) ~= 'string' then return nil end
+      local p = cache[res]
+      if p then return p end
+      p = setmetatable({}, { __index = function(t, fname)
+        return function(self, ...)
+          if self == t then return call(res, fname, ...) end
+          return call(res, fname, self, ...)
+        end
+      end })
+      cache[res] = p
+      return p
+    end,
+  })
+end
+
 Citizen = { CreateThread = CreateThread, Wait = Wait, SetTimeout = SetTimeout, Trace = print }
 )LUA";
 
@@ -176,6 +202,105 @@ static int l_jsonDecode(lua_State* L) {
     return 1;
 }
 
+// ------------------------------------------------------------------ exports
+
+static thread_local int gExportDepth = 0; // exports chamando exports (A -> B -> A ...)
+
+static int l_registerExport(lua_State* L) {
+    const char* name = luaL_checkstring(L, 1);
+    luaL_checktype(L, 2, LUA_TFUNCTION);
+    lua_pushvalue(L, 2);
+    Runtime::from(L)->setExport(name, luaL_ref(L, LUA_REGISTRYINDEX));
+    return 0;
+}
+
+static int l_callExport(lua_State* L) {
+    Runtime* r = Runtime::from(L);
+    int nret = 0;
+    {
+        std::string res = luaL_checkstring(L, 1), name = luaL_checkstring(L, 2), err;
+        json args = r->argsToJson(L, 3), out;
+        bool ok = false;
+        if (!r->onCallExport) err = "exports não disponíveis aqui";
+        else ok = r->onCallExport(res, name, args, out, err);
+        if (!ok) {
+            lua_pushstring(L, ("exports['" + res + "']." + name + ": " + err).c_str());
+        } else {
+            lua_settop(L, 0);
+            if (out.is_array())
+                for (auto& v : out) {
+                    luaL_checkstack(L, 4, "exports");
+                    r->pushJson(L, v);
+                    nret++;
+                }
+            return nret;
+        }
+    } // strings destruídas antes do lua_error
+    return lua_error(L);
+}
+
+void Runtime::setExport(const std::string& name, int ref) {
+    if (auto it = exports_.find(name); it != exports_.end()) luaL_unref(L_, LUA_REGISTRYINDEX, it->second);
+    exports_[name] = ref;
+}
+
+std::vector<std::string> Runtime::exportNames() const {
+    std::vector<std::string> v;
+    for (auto& [k, _] : exports_) v.push_back(k);
+    return v;
+}
+
+bool Runtime::exportGlobal(const std::string& name) {
+    if (exports_.count(name)) return true;
+    lua_getglobal(L_, name.c_str());
+    if (!lua_isfunction(L_, -1)) {
+        lua_pop(L_, 1);
+        return false;
+    }
+    exports_[name] = luaL_ref(L_, LUA_REGISTRYINDEX);
+    return true;
+}
+
+bool Runtime::callExport(const std::string& name, const json& args, json& out, std::string& err) {
+    auto it = exports_.find(name);
+    if (it == exports_.end()) {
+        err = "o recurso " + resource_ + " não tem o export '" + name + "'";
+        return false;
+    }
+    if (gExportDepth >= 16) {
+        err = "exports encadeados demais (um chama o outro sem parar?)";
+        return false;
+    }
+    lua_State* th = lua_newthread(L_); // pilha própria: não mexe no que o recurso estiver fazendo
+    int tref = luaL_ref(L_, LUA_REGISTRYINDEX);
+    lua_rawgeti(th, LUA_REGISTRYINDEX, it->second);
+    int n = 0;
+    if (args.is_array())
+        for (auto& a : args) {
+            if (!lua_checkstack(th, 4)) break;
+            pushJson(th, a);
+            n++;
+        }
+    uint64_t saved = instr_;
+    instr_ = 0;
+    gExportDepth++;
+    int st = lua_pcall(th, n, LUA_MULTRET, 0);
+    gExportDepth--;
+    instr_ = saved;
+    bool ok = st == LUA_OK;
+    if (ok) {
+        out = json::array();
+        for (int i = 1, top = lua_gettop(th); i <= top; i++) out.push_back(toJson(th, i));
+    } else {
+        const char* m = lua_tostring(th, -1);
+        err = m ? m : "erro desconhecido";
+        log("erro no export '" + name + "': " + err);
+    }
+    lua_settop(th, 0);
+    luaL_unref(L_, LUA_REGISTRYINDEX, tref);
+    return ok;
+}
+
 // ------------------------------------------------------------------ Runtime
 
 Runtime::Runtime(std::string resource, LogFn log, size_t memLimit) : resource_(std::move(resource)), log_(std::move(log)), limit_(memLimit) {
@@ -212,6 +337,8 @@ Runtime::Runtime(std::string resource, LogFn log, size_t memLimit) : resource_(s
     reg("TriggerEvent", l_triggerEvent);
     reg("CancelEvent", l_cancelEvent);
     reg("WasEventCanceled", l_wasCanceled);
+    reg("_LV_RegisterExport", l_registerExport);
+    reg("_LV_CallExport", l_callExport);
     reg("SetTimeout", [](lua_State* L) -> int {
         lua_Integer ms = luaL_checkinteger(L, 1);
         luaL_checktype(L, 2, LUA_TFUNCTION);

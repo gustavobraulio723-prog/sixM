@@ -106,9 +106,12 @@ No `server.json`:
 | `start <nome>` / `stop <nome>` / `restart <nome>` | igual ao FiveM |
 | `refresh` | procura recursos novos ou com `fxmanifest.lua` alterado |
 | `entities` | quantos veículos, props e peds existem |
+| `help` | lista os comandos do console |
 | `status`, `say <texto>`, `quit` | básico |
 | `players`, `kick`, `ban`, `unban`, `bans`, `whitelist`, `password`, `setgroup`, `perms`, `audit` | administração (abaixo) |
 | qualquer outro | comando criado com `RegisterCommand` (sem a barra), com `source = 0` |
+
+Ciclo de vida, eventos e **exports entre recursos**: veja [RESOURCES.md](RESOURCES.md).
 
 Editou um script? Salve e digite `restart <nome>`. Os jogadores conectados baixam a versão nova sozinhos.
 

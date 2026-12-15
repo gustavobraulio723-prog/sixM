@@ -1144,6 +1144,9 @@ std::string Server::console(const std::string& line) {
         std::string out = adminCommand(0, line, &handled);
         if (handled) return out;
     }
+    if (cmd == "help" || cmd == "ajuda")
+        return "comandos do console:\n  start/stop/restart/ensure <recurso>\n  refresh (procura recursos novos)\n  resources (lista)\n  entities\n  save, accounts, money, give (contas)\n  adminhelp (administração)\n"
+               "  e qualquer comando registrado por recursos (RegisterCommand)";
     if (cmd == "refresh") return res_->refresh();
     if (cmd == "save") return saveAll(&err) ? "contas salvas em " + cfg_.accountsFile : "erro: " + err;
     if (cmd == "accounts") return std::to_string(accounts_.accountCount()) + " contas em " + cfg_.accountsFile;

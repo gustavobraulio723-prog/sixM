@@ -213,6 +213,7 @@ bool ResourceManager::parseManifest(Resource& r, std::string* err) {
     lua_State* L = rt.L();
     luaL_dostring(L, R"LUA(
 __lv_manifest = {}
+exports = nil -- no fxmanifest "exports {...}" é diretiva, não a tabela de exports
 setmetatable(_G, { __index = function(_, k)
   return function(v)
     local t = __lv_manifest[k] or {}
@@ -366,6 +367,15 @@ bool ResourceManager::startInner(const std::string& name, std::string* err, std:
     rt.host = this;
     rt.nowMs = now_;
     rt.onTriggerLocal = [this](const std::string& ev, const json& args) { trigger(ev, args, 0); };
+    rt.onCallExport = [this](const std::string& res, const std::string& fn, const json& args, json& out, std::string& e) {
+        Resource* t = find(res);
+        if (!t || !t->started || !t->rt) {
+            e = "o recurso " + res + " não está rodando";
+            return false;
+        }
+        t->rt->nowMs = now_;
+        return t->rt->callExport(fn, args, out, e);
+    };
     registerNatives(rt);
     rt.finishSetup();
     r->started = true;
@@ -380,6 +390,10 @@ bool ResourceManager::startInner(const std::string& name, std::string* err, std:
             }
             rt.runChunk(code, name + "/" + f);
         }
+    // exports declarados no fxmanifest (server_export 'Nome'): função global de mesmo nome
+    for (auto& e : directive(r->manifest, {"server_export", "server_exports"}))
+        if (e.is_string() && !rt.exportGlobal(e.get<std::string>()))
+            log_("[" + name + "] aviso: server_export '" + e.get<std::string>() + "' não é uma função global");
     for (auto& m : r->maps) loadMap(*r, m);
     log_("recurso iniciado: " + name);
     trigger("onResourceStart", json::array({name}), 0);
@@ -576,6 +590,7 @@ void ResourceManager::rebuildIndex() {
                        {"sharedScripts", r->sharedScripts},
                        {"clientScripts", r->clientScripts},
                        {"uiPage", r->uiPage},
+                       {"clientExports", directive(r->manifest, {"export", "exports", "client_export", "client_exports"})},
                        {"files", fl}});
     }
     {
