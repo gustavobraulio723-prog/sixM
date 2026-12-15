@@ -454,3 +454,204 @@ Prefixo curto de código: `msix`? Não: usar `multisix` por extenso para não co
 8. **T2.6** Mundo controlado pelo servidor (`__lv:mundo`).
 9. **T2.2** Ferramenta para extrair os dados de UI (P1) — destrava o ESC limpo.
 10. **R1 + R2** Renome: textos de tela e leitura dupla dos nomes (sem quebrar o PC do dono).
+
+---
+
+# APÊNDICE A — Catálogo completo do que TIRAR ou MANTER no GTA VI
+
+Como ler: cada linha é uma coisa do jogo. Colunas:
+- **Decisão**: TIRAR (sempre), OPÇÃO (o servidor escolhe), MANTER.
+- **Estado**: VISTO / FEITO / MEDIR / NADA (seção 2).
+- **Como**: o caminho no multiSIX. "cru_X" = chave do `sixm.ini` (vai virar ordem do servidor, T2.6).
+- **Teste**: o que o dono olha para dizer "pronto".
+
+Lembrete: P1..P12 são pesquisas da seção 7.
+
+## A.1 Início do jogo e sessão
+
+| # | Coisa | O que é (simples) | Decisão | Estado | Como | Depende | Teste |
+|---|---|---|---|---|---|---|---|
+| 1 | Logo/intro da Rockstar | vídeos ao abrir | TIRAR | MEDIR | pular pelo VODKA (flag de início) ou SendInput | P1 | abre sem vídeo |
+| 2 | Tela "aperte SHIFT" | tela de título | TIRAR | FEITO | `auto_continuar` | foco da janela | entra sem tocar |
+| 3 | Menu de carregar save | escolher save | TIRAR | FEITO | `save_base` (com save o jogo vai direto, VISTO) | save base | não aparece |
+| 4 | Prólogo / novo jogo | primeira missão | TIRAR | FEITO | `save_base` garante "continuar" | idem | nunca aparece |
+| 5 | Tela de carregamento do jogo | imagem do GTA | TIRAR (trocar) | FEITO | `carregando.rs` por cima; `SHUTDOWN_LOADING_SCREEN` (módulo `entrada`) | camada 0002 | vê a tela do servidor |
+| 6 | Ponto de nascimento da história | onde o save começa | TIRAR | VISTO | `__lv:teleport` do servidor | — | nasce no spawn do servidor |
+| 7 | Fade preto/branco de início | escurecer | TIRAR | MEDIR | ler `IS_SCREEN_FADED_*`; achar fade in | P5/P6 | não fica preto |
+| 8 | Player switch (troca de câmera do céu) | animação de troca | TIRAR | FEITO | `STOP_PLAYER_SWITCH` (`entrada = 2`) | — | sem câmera do céu |
+| 9 | Modo de jogo `story000` | o "motor" da história | MANTER | VISTO | nunca encerrar; calar o que ele lança | — | mapa vivo |
+| 10 | Script `regions` | regiões do mapa | MANTER | VISTO rodando | não encerrar | — | — |
+| 11 | Modo `defaultgamemode` | modo de dev | NÃO USAR | medido: cai em `int3` | — | — | — |
+| 12 | Contagem de saves | quantos saves tem | MANTER (ler) | VISTO | `entrada_sessao = 1` | — | log `saves=` |
+| 13 | Deeplink `americas://Story000` | pedido de modo | MANTER | no arquivo | não mexer | — | — |
+| 14 | Nome "americas" no jogo | gamertag do pack | TIRAR | MEDIR | achar a origem (save importado?) | — | nome do servidor aparece |
+
+## A.2 História, missões e conteúdo de roteiro
+
+| # | Coisa | O que é | Decisão | Estado | Como | Depende | Teste |
+|---|---|---|---|---|---|---|---|
+| 15 | Missões principais | história | TIRAR | FEITO | `cru_bloquear = 3` + `cru_matar` | P2 | passar no ícone, nada começa |
+| 16 | Lançadores de missão | scripts que esperam o jogador | TIRAR | FEITO | recusar largada pelo nome | P2 | idem |
+| 17 | Missões secundárias / estranhos | quests de rua | TIRAR | MEDIR | mesmo caminho | P2 | — |
+| 18 | `storyhubs` | pontos da história | TIRAR | MEDIR | `cru_matar` no fim | teste | sem pontos |
+| 19 | `nieauthored` | conteúdo autoral do mundo | TIRAR | FEITO | `cru_matar` padrão | encerrar funcionar | log `TERMINATE` |
+| 20 | `drivethrumeltdown` | evento | TIRAR | FEITO | idem | idem | — |
+| 21 | `coppatdown` | revista policial | TIRAR | FEITO | idem | idem | — |
+| 22 | `vehicleracing` | corridas | TIRAR | FEITO | idem | idem | — |
+| 23 | `worldevents` | sorteio de eventos | TIRAR | FEITO | idem | idem | — |
+| 24 | Scripts sem nome (0xA84E304A etc.) | ? | MEDIR | MEDIR | log `largada:` | P2 | lista nomeada |
+| 25 | Assaltos/roubos da história | heists | TIRAR | MEDIR | scripts + `_TOGGLE_ROBBERY_EVENTS_FOR_SCRIPT` (travada) | P2 | — |
+| 26 | Atividades (minijogos) | jogos dentro do jogo | OPÇÃO | MEDIR | bloquear lançador; servidor pode liberar | P2 | — |
+| 27 | Contatos que ligam | celular toca | TIRAR | MEDIR | celular bloqueado + scripts | A.4 | nunca toca |
+| 28 | Mensagens/e-mail de história | texto no celular | TIRAR | MEDIR | idem | A.4 | — |
+| 29 | Flag "tem missão" | byte global | OPÇÃO | FEITO | `cru_missao_flag` | teste passo 5 | eventos param |
+| 30 | Cutscenes | filmes | TIRAR | MEDIR | evitar que comecem (sem nativa de parar) | 15–16 | nenhuma em 30 min |
+| 31 | Diálogos ambiente de história | falas | TIRAR | MEDIR | vêm de scripts; somem com eles | 15 | — |
+| 32 | Progresso da história (%) | estatística | TIRAR da tela | MEDIR | UI (P1) | P1 | — |
+| 33 | Colecionáveis | itens escondidos | TIRAR | MEDIR | scripts + blips | P2,P4 | — |
+| 34 | Desafios/estatísticas | contadores | TIRAR da tela | MEDIR | UI | P1 | — |
+| 35 | Conquistas | troféus | TIRAR | MEDIR | conferir se o VODKA manda a algum lugar | — | nada aparece |
+| 36 | Tutoriais | dicas de controle | TIRAR | FEITO | `hud_mensagens` + `helpDataset_core` | P1 | sem balões |
+| 37 | Prisão/hospital da história | pós-morte da história | TIRAR | VISTO parcial | servidor faz respawn (VISTO) | — | morre → servidor decide |
+| 38 | Esconderijos/casas (safehouse) | casas do protagonista | OPÇÃO | MEDIR | portas/interiores pelo servidor | B.9 | — |
+| 39 | Lojas da história (roupa, armas, tatuagem, barbeiro, carros) | lojas oficiais | TIRAR (trocar por scripts) | MEDIR | bloquear lançador; servidor cria lojas Lua | P2 | entrar e nada abre |
+| 40 | Postos de gasolina com compra | interação | TIRAR | MEDIR | idem | P2 | — |
+| 41 | Caixas eletrônicos da história | sacar | TIRAR | MEDIR | idem | P2 | — |
+| 42 | Táxi/transporte da história | chamar táxi | TIRAR | MEDIR | celular fora | A.4 | — |
+
+## A.3 Personagem da história
+
+| # | Coisa | O que é | Decisão | Estado | Como | Depende | Teste |
+|---|---|---|---|---|---|---|---|
+| 43 | Protagonista Jason/Lucia | modelo do jogador | TIRAR (trocar) | FEITO/MEDIR | `modelo.rs` `_CHANGE_PLAYER_TO_PED` | P3 | jogador com modelo do servidor |
+| 44 | Troca entre protagonistas | roda de troca | TIRAR | MEDIR | bloquear ação de controle | P5 | tecla não faz nada |
+| 45 | Habilidades especiais | poderes | TIRAR | MEDIR | bloquear ação; achar nativa | P5 | — |
+| 46 | Dinheiro da história | saldo do jogo | TIRAR (tela) | MEDIR | esconder (P1); dinheiro real é do servidor | P1 | só HUD do servidor |
+| 47 | Roupas/guarda-roupa da história | roupas salvas | TIRAR | MEDIR | servidor aplica roupa | B.13 | — |
+| 48 | Armas do save | arsenal | TIRAR | MEDIR | `_REMOVE_PED_WEAPONS_OF_TYPE` (tipo desconhecido) | P7 | entra sem armas |
+| 49 | Estatísticas (força, vigor) | atributos | MANTER/MEDIR | MEDIR | — | — | — |
+| 50 | Relacionamento Jason+Lucia | parceiro IA | TIRAR | MEDIR | o outro protagonista some (`modelo_esconder`) | 43 | sem parceiro |
+| 51 | Carros pessoais da história | garagem | TIRAR | MEDIR | scripts | P2 | — |
+
+## A.4 Celular
+
+| # | Coisa | Decisão | Estado | Como | Teste |
+|---|---|---|---|---|---|
+| 52 | Abrir celular (seta para cima) | TIRAR | VISTO parcial | `INPUT_PHONE` ou `DpadUp = none` | não abre |
+| 53 | Celular na mão em cena | TIRAR | VISTO | `_DESTROY_MOBILE_PHONE_FOR_PED` | — |
+| 54 | Câmera/selfie | TIRAR | MEDIR | some com 52 | — |
+| 55 | Apps (redes sociais, mapa, contatos) | TIRAR | MEDIR | `_CLOSE_ALL_UIAPPS` (incerto) | — |
+| 56 | Ligações recebidas | TIRAR | MEDIR | scripts | — |
+| 57 | Celular "do servidor" | ADICIONAR | NADA | tela Lua (`SetUi`) como no FiveM (gcphone) | abre tela do servidor |
+
+## A.5 Mapa, minimapa e ícones
+
+| # | Coisa | Decisão | Estado | Como | Depende | Teste |
+|---|---|---|---|---|---|---|
+| 58 | Ícones de missão | TIRAR | MEDIR | somem com lançador | 15 | — |
+| 59 | Ícones de loja/serviço | TIRAR | MEDIR | `_SET_BLIP_TYPE_ENABLED` | P4 | — |
+| 60 | Ícones de colecionável/atividade | TIRAR | MEDIR | idem | P4 | — |
+| 61 | Ícones de casa | TIRAR | MEDIR | idem | P4 | — |
+| 62 | Áreas restritas / procurado no radar | TIRAR | MEDIR | idem (`restrictedarea`, `wanted`) | P4 | — |
+| 63 | Ícone do jogador | MANTER | — | — | — | — |
+| 64 | Ícones dos outros jogadores | ADICIONAR | NADA | blip por boneco (`blip.rs`) | P4 | vê o amigo no mapa |
+| 65 | Ícones do servidor (lojas Lua) | ADICIONAR | FEITO/MEDIR | `__lv:blip` | P4 | — |
+| 66 | GPS / waypoint | MANTER + servidor | FEITO | `__lv:waypoint` | — | rota aparece |
+| 67 | Marcar ponto no mapa | MANTER | — | jogo | — | — |
+| 68 | Config do radar | OPÇÃO | MEDIR | `_SET_RADAR_CONFIG_TYPE` | — | — |
+| 69 | Minimapa ligado/desligado | OPÇÃO | FEITO/MEDIR | `hud_radar` | — | — |
+| 70 | Mapa grande (expandido) | OPÇÃO | MEDIR | sem nativa (dados) | P1 | — |
+| 71 | Neblina de mapa não descoberto | TIRAR | MEDIR | dados/save 100% | save base | mapa todo aberto |
+| 72 | Regiões bloqueadas pela história | TIRAR | MEDIR | `_SET_REGION_BLIP_DISABLED` + save 100% | save base | ir a qualquer lugar |
+
+## A.6 HUD (tudo que fica na tela)
+
+| # | Coisa | Decisão | Estado | Como | Teste |
+|---|---|---|---|---|---|
+| 73 | Estrelas de procurado | TIRAR | VISTO | `cru_policia` | — |
+| 74 | Texto de objetivo | TIRAR | FEITO | `_CLEAR_CACHED_OBJECTIVE` | — |
+| 75 | HUD de missão (contadores, timers) | TIRAR | FEITO | `_UI_DESTROY_MISSION_HUD`, `hud_missao` | — |
+| 76 | Balões de ajuda | TIRAR | FEITO/MEDIR | `hud_mensagens` | — |
+| 77 | Ajuda flutuante | TIRAR | MEDIR | `CLEAR_FLOATING_HELP` (args desconhecidos) | — |
+| 78 | Feed de notificações | TIRAR | FEITO | `hud_feed` | — |
+| 79 | Dinheiro | TIRAR | MEDIR | P1 | — |
+| 80 | Nome da rua/área | OPÇÃO | MEDIR | P1; ou HUD Lua própria | — |
+| 81 | Vida/colete | OPÇÃO | MEDIR | jogo ou HUD Lua (ler vida, `combate_ler`) | — |
+| 82 | Roda de armas | MANTER | — | — | — |
+| 83 | Câmera lenta da roda | TIRAR | FEITO | `cru_tempo = 2` | TAB sem lentidão |
+| 84 | Mira (crosshair) | MANTER/OPÇÃO | — | — | — |
+| 85 | Prompts "aperte E" do jogo | TIRAR | MEDIR | vêm dos scripts | — |
+| 86 | Legendas | OPÇÃO | MEDIR | configurações | — |
+| 87 | Telas "missão concluída/falhou" | TIRAR | MEDIR | somem com missões | — |
+| 88 | "Você morreu" (wasted) | TROCAR | MEDIR | servidor manda tela própria | — |
+
+## A.7 Menu de pausa e telas do sistema
+
+| # | Coisa | Decisão | Estado | Como | Teste |
+|---|---|---|---|---|---|
+| 89 | ESC: Mapa | MANTER | — | — | — |
+| 90 | ESC: Configurações | MANTER | — | — | — |
+| 91 | ESC: Jogo (salvar/carregar/novo) | TIRAR | MEDIR | P1 | some |
+| 92 | ESC: Loja | TIRAR | MEDIR | P1 | some |
+| 93 | ESC: Ajuda | TIRAR | MEDIR | P1 | some |
+| 94 | ESC: Estúdio de fotos | TIRAR | MEDIR | P1 | some |
+| 95 | Mapa: abas Jason/Lucia | TIRAR | MEDIR | P1 | só "Mapa" |
+| 96 | Mapa: Registro | TIRAR | MEDIR | P1 | — |
+| 97 | Mapa: Progresso | TIRAR | MEDIR | P1 | — |
+| 98 | Painel esquerdo + dinheiro | TIRAR | MEDIR | P1 | — |
+| 99 | Pausa que congela o mundo | TIRAR | FEITO | `menu_sem_pausa` | mundo anda com ESC |
+| 100 | Pausa quando a janela perde foco | TIRAR | FEITO | `menu_sem_pausa_foco` | — |
+| 101 | "Sair para o menu" | TROCAR | MEDIR | vira "Desconectar" (servidor) | — |
+| 102 | Menu do servidor no ESC (estilo FiveM) | ADICIONAR | NADA | tela Lua no ESC? começa com F1 | — |
+
+## A.8 Polícia, crime e lei
+
+| # | Coisa | Decisão | Estado | Como |
+|---|---|---|---|---|
+| 103 | Nível de procurado | OPÇÃO (padrão TIRAR) | VISTO | `SET_MAX_WANTED_LEVEL 0` |
+| 104 | Policiais aleatórios | OPÇÃO | FEITO | `SET_CREATE_RANDOM_COPS` |
+| 105 | Despacho (viaturas, helicóptero) | OPÇÃO | FEITO/MEDIR | supressão + `SET_DISPATCH_COPS_FOR_PLAYER` |
+| 106 | Testemunhas chamando a polícia | TIRAR | FEITO | `_DISABLE_INCIDENTS_THIS_FRAME` |
+| 107 | Crimes por tipo | TIRAR | MEDIR | `SUPPRESS_CRIME_THIS_FRAME` (hashes) |
+| 108 | Investigações | TIRAR | MEDIR | `_SET_INVESTIGATIONS_SUPPRESSED` |
+| 109 | Revistas (`coppatdown`) | TIRAR | FEITO | `cru_matar` |
+| 110 | Polícia do servidor (jogadores) | ADICIONAR | parcial | base-6m grupo `policia`, `/multar` |
+
+## A.9 Mundo vivo
+
+| # | Coisa | Decisão | Estado | Como |
+|---|---|---|---|---|
+| 111 | Pedestres | OPÇÃO | VISTO | densidade 0 / normal |
+| 112 | Carros andando | OPÇÃO | VISTO quase | densidade + limpeza |
+| 113 | Carros estacionados | OPÇÃO | FEITO | parked density |
+| 114 | Cenários (gente sentada, trabalhando) | OPÇÃO | FEITO | scenario density |
+| 115 | Animais | OPÇÃO | MEDIR | tipo de população 0..3 |
+| 116 | Trens | OPÇÃO | FEITO | `SET_RANDOM_TRAINS` |
+| 117 | Barcos | OPÇÃO | FEITO | `SET_RANDOM_BOATS` |
+| 118 | Aviões/helicópteros | OPÇÃO | MEDIR | tipo de população |
+| 119 | Reação a sustos | TIRAR | FEITO | `_DISABLE_SHOCKING_EVENTS` |
+| 120 | Eventos aleatórios | TIRAR | FEITO | `cru_matar` |
+| 121 | Gangues/territórios | OPÇÃO | MEDIR | grupos de relação |
+| 122 | Hora do dia | SERVIDOR | FEITO | `__lv:clock` |
+| 123 | Clima | SERVIDOR | FEITO | `__lv:weather` |
+| 124 | Mesmo pedestre para todos | — | não dá | pedestres são locais (como FiveM sem OneSync de peds); manter densidade igual por servidor |
+
+## A.10 Salvar e dados
+
+| # | Coisa | Decisão | Estado | Como |
+|---|---|---|---|---|
+| 125 | Autosave | TIRAR | MEDIR | achar script/chamada (P11); o save base fica protegido (cópia) |
+| 126 | Salvar manual | TIRAR | MEDIR | P1 (menu) |
+| 127 | Saves na nuvem | TIRAR | — | VODKA |
+| 128 | Dados do jogador | SERVIDOR | VISTO | base-6m por licença |
+
+## A.11 Coisas do VODKA/sistema que ficam
+
+| # | Coisa | Decisão | Nota |
+|---|---|---|---|
+| 129 | F10 menu do VODKA | MANTER (só para dono) | conflita com `input` da camada; documentar |
+| 130 | Atualizador do VODKA | TIRAR | patch 0001 (VISTO) |
+| 131 | Nome/ícone VODKA | TROCAR | patch 0001 |
+| 132 | `bindings.ini` | MANTER + ajustar | instalador pode trocar `DpadUp` |
+| 133 | Configurações gráficas | MANTER | ESC → Configurações |
+
