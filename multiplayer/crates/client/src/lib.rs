@@ -20,6 +20,7 @@ pub mod net;
 pub mod pe;
 pub mod probe;
 pub mod spawn;
+pub mod tela;
 pub mod vehicle;
 pub mod voz;
 

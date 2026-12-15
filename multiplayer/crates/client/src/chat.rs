@@ -34,6 +34,8 @@ pub fn clean(text: &str) -> String {
 #[derive(Default)]
 pub struct History {
     lines: VecDeque<String>,
+    /// Lines pushed since the start (the in-game chat reads the new ones).
+    pushed: u64,
 }
 
 impl History {
@@ -42,6 +44,17 @@ impl History {
             self.lines.pop_front();
         }
         self.lines.push_back(line);
+        self.pushed += 1;
+    }
+
+    /// Lines pushed after `seen` (a value of [`History::pushed`]), oldest first.
+    pub fn since(&self, seen: u64) -> impl Iterator<Item = &String> {
+        let new = (self.pushed - seen.min(self.pushed)).min(self.lines.len() as u64) as usize;
+        self.lines.iter().skip(self.lines.len() - new)
+    }
+
+    pub fn pushed(&self) -> u64 {
+        self.pushed
     }
 
     pub fn lines(&self) -> impl Iterator<Item = &String> {

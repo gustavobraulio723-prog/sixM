@@ -128,6 +128,14 @@ fn find_vodka(given: Option<&Path>, exe_dir: &Path, local_app_data: Option<&Path
     candidates.into_iter().find(|c| is_vodka_dir(c))
 }
 
+/// `chat_janela = 1` in sixm.ini: also start the separate chat window.
+fn wants_chat_window(ini: &str) -> bool {
+    ini.lines().any(|l| {
+        let l = l.trim();
+        l.split_once('=').is_some_and(|(k, v)| k.trim() == "chat_janela" && v.trim() == "1")
+    })
+}
+
 /// `6M-chat.exe` beside this program, in the VODKA folder or in the folder above it.
 fn find_chat(exe_dir: &Path, vodka: &Path) -> Option<PathBuf> {
     let mut dirs = vec![exe_dir.to_path_buf(), vodka.to_path_buf()];
@@ -172,11 +180,15 @@ fn run(args: &[String]) -> Result<String, String> {
         .current_dir(&vodka)
         .spawn()
         .map_err(|e| format!("cannot start VODKA: {e}"))?;
-    let chat = match find_chat(&exe_dir, &vodka) {
+    // The chat is drawn inside the game now (client tela.rs + VODKA's 6M layer); the separate
+    // window only starts when mods\sixm.ini asks for it with `chat_janela = 1`.
+    let janela = std::fs::read_to_string(mods.join("sixm.ini")).is_ok_and(|t| wants_chat_window(&t));
+    let chat = match find_chat(&exe_dir, &vodka).filter(|_| janela) {
         Some(c) => match std::process::Command::new(&c).args(chat_args(&vodka, args.gamepath.as_deref())).spawn() {
             Ok(_) => format!("chat {}", c.display()),
             Err(e) => format!("chat not started: {e}"),
         },
+        None if !janela => "chat: inside the game (chat_janela = 0)".to_string(),
         None => "chat: 6M-chat.exe not found".to_string(),
     };
     Ok(format!("started VODKA quick play from {}; server {}; {chat}", vodka.display(), args.server.as_deref().unwrap_or("(as in sixm.ini)")))
@@ -308,5 +320,13 @@ mod tests {
         assert_eq!(find_vodka(None, &nowhere, Some(&root.join("b"))), Some(inst.clone()), "installer folder");
         assert_eq!(find_vodka(Some(&nowhere), &nowhere, Some(&root.join("b"))), Some(inst), "a wrong -vodka falls through");
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn chat_window_only_when_asked() {
+        assert!(!wants_chat_window("server = x\n"));
+        assert!(!wants_chat_window("chat_janela = 0\n"));
+        assert!(!wants_chat_window("# chat_janela = 1\n"));
+        assert!(wants_chat_window("a = 1\nchat_janela = 1\n"));
     }
 }

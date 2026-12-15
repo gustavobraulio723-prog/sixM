@@ -216,6 +216,7 @@ fn run(generation: u32) -> bool {
         log.line(&format!("reload: handed over {} created ped(s)", peds.len()));
     }
     // Only a reload request ends the sync loop. Leave the game as we found it.
+    crate::tela::win::uninstall();
     cru::vivo::ligar(false);
     puppet::enable(false);
     match hook::uninstall() {
@@ -335,6 +336,22 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
         }
     }
     let mut chat = crate::chat::History::default();
+    // Telas dentro do jogo (tela.rs): o chat desenhado pelo VODKA do 6M por cima do quadro.
+    let mut tela_layer = match crate::tela::win::Layer::open() {
+        Ok(l) => Some(l),
+        Err(e) => {
+            log.line(&format!("tela: memoria compartilhada nao abriu ({e}); chat na tela desligado"));
+            None
+        }
+    };
+    let mut tela_chat = crate::tela::Chat::default();
+    let mut tela_fonts: Option<crate::tela::Fonts> = None;
+    let mut tela_canvas: Option<crate::tela::Canvas> = None;
+    let mut tela_seen = 0u64;
+    let mut tela_hooked = false;
+    let mut tela_next_hook = Instant::now();
+    let mut tela_checked = false;
+    let tela_started = Instant::now();
     // voz 3D: sixm_voice.dll na mesma pasta (voz.rs); sem ele o resto segue igual
     let voz = match voz::Voz::load(dir) {
         Ok(v) => {
@@ -362,6 +379,58 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     loop {
         std::thread::sleep(TICK);
         let now = Instant::now();
+        if let Some(layer) = tela_layer.as_mut() {
+            if !tela_hooked && now >= tela_next_hook {
+                tela_next_hook = now + Duration::from_secs(2);
+                tela_hooked = crate::tela::win::install();
+                if tela_hooked {
+                    log.line("tela: teclas da janela do jogo ligadas (T abre o chat)");
+                }
+            }
+            if !tela_checked && now.duration_since(tela_started) > Duration::from_secs(60) {
+                tela_checked = true;
+                log.line(&if layer.presents() == 0 {
+                    "tela: o VODKA nao leu a imagem em 60 s (VODKA sem a camada do 6M?); o chat nao aparece na tela".to_string()
+                } else {
+                    let (w, h) = layer.output();
+                    format!("tela: VODKA desenha a camada do 6M ({w}x{h})")
+                });
+            }
+            for line in chat.since(tela_seen) {
+                tela_chat.push(line, now);
+            }
+            tela_seen = chat.pushed();
+            for key in crate::tela::win::take_keys() {
+                if let Some(text) = tela_chat.key(key) {
+                    let sent = session.as_mut().is_some_and(|s| s.send_chat(&text));
+                    log.line(&format!("tela: chat {}", if sent { "enviado" } else { "nao enviado (sem conexao)" }));
+                    if sent && text.starts_with('/') {
+                        chat.push(format!("> {text}"));
+                        let _ = write_output(dir, "sixm-chat.txt", chat.render().as_bytes());
+                    }
+                }
+            }
+            crate::tela::win::set_open(tela_chat.open);
+            let (mut w, mut h) = layer.output();
+            if w == 0 || h == 0 || (w as usize) * (h as usize) > crate::tela::MAX_PIXELS {
+                (w, h) = (1920, 1080);
+            }
+            let resized = tela_canvas.as_ref().is_some_and(|c| c.w != w || c.h != h);
+            if resized || tela_chat.needs_draw(now) {
+                let cv = match tela_canvas.as_mut() {
+                    Some(c) if c.w == w && c.h == h => c,
+                    _ => tela_canvas.insert(crate::tela::Canvas::new(w, h)),
+                };
+                cv.clear();
+                let fonts = tela_fonts.get_or_insert_with(crate::tela::Fonts::load);
+                tela_chat.draw(cv, fonts, now);
+                if tela_chat.visible(now) {
+                    layer.publish(Some(cv), tela_chat.open);
+                } else {
+                    layer.publish(None, false);
+                }
+            }
+        }
 
         if now >= next_cmd_check {
             next_cmd_check = now + Duration::from_millis(500);

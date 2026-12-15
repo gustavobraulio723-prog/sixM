@@ -1,0 +1,749 @@
+//! Telas dentro do jogo (6M). O cliente desenha aqui, no processador, uma imagem
+//! do tamanho da saída do jogo (RGBA pré-multiplicado) e a entrega ao VODKA do 6M
+//! pela memória compartilhada `Local\6M-overlay-<pid>`; o VODKA a mistura por cima
+//! do quadro a cada present (`port/patches/0002-6m-mod-overlay.patch`,
+//! `larp-gpu/src/modlayer.rs`). Enquanto o chat está aberto o cabeçalho pede o
+//! teclado e o VODKA não passa teclas ao jogo, como faz com o menu F10.
+//!
+//! Primeira tela: o chat (T abre, Enter manda, Esc fecha, setas repetem).
+//! A parte de desenho e o chat não dependem do Windows e têm testes.
+
+use std::collections::{HashMap, VecDeque};
+use std::time::{Duration, Instant};
+
+/// Cabeçalho da memória compartilhada (igual a `modlayer.rs` do VODKA).
+pub const MAGIC: u32 = 0x4F4D_3653;
+pub const VERSION: u32 = 1;
+pub const HEADER: usize = 64;
+pub const MAX_PIXELS: usize = 3840 * 2160;
+pub const SIZE: usize = HEADER + MAX_PIXELS * 4;
+
+// ---------------------------------------------------------------- desenho
+
+/// Imagem RGBA8 com alfa pré-multiplicado.
+pub struct Canvas {
+    pub w: u32,
+    pub h: u32,
+    pub px: Vec<u8>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rgba(pub u8, pub u8, pub u8, pub f32);
+
+impl Canvas {
+    pub fn new(w: u32, h: u32) -> Canvas {
+        Canvas { w, h, px: vec![0; w as usize * h as usize * 4] }
+    }
+
+    pub fn clear(&mut self) {
+        self.px.fill(0);
+    }
+
+    /// Mistura `c` com cobertura `cov` (0..1) no pixel (x, y): "source over".
+    fn blend(&mut self, x: i32, y: i32, c: Rgba, cov: f32) {
+        if x < 0 || y < 0 || x >= self.w as i32 || y >= self.h as i32 {
+            return;
+        }
+        let a = (c.3 * cov).clamp(0.0, 1.0);
+        if a <= 0.0 {
+            return;
+        }
+        let i = (y as usize * self.w as usize + x as usize) * 4;
+        let p = &mut self.px[i..i + 4];
+        let keep = 1.0 - a;
+        p[0] = (f32::from(c.0) * a + f32::from(p[0]) * keep).round() as u8;
+        p[1] = (f32::from(c.1) * a + f32::from(p[1]) * keep).round() as u8;
+        p[2] = (f32::from(c.2) * a + f32::from(p[2]) * keep).round() as u8;
+        p[3] = (255.0 * a + f32::from(p[3]) * keep).round() as u8;
+    }
+
+    /// Retângulo com cantos arredondados (raio `r`), bordas suavizadas.
+    pub fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, c: Rgba) {
+        let (x0, y0) = (x.floor() as i32, y.floor() as i32);
+        let (x1, y1) = ((x + w).ceil() as i32, (y + h).ceil() as i32);
+        let r = r.min(w / 2.0).min(h / 2.0).max(0.0);
+        for py in y0.max(0)..y1.min(self.h as i32) {
+            for px in x0.max(0)..x1.min(self.w as i32) {
+                let (cx, cy) = (px as f32 + 0.5, py as f32 + 0.5);
+                // distância ao retângulo de cantos arredondados (negativa dentro)
+                let qx = (cx - (x + w / 2.0)).abs() - (w / 2.0 - r);
+                let qy = (cy - (y + h / 2.0)).abs() - (h / 2.0 - r);
+                let out = (qx.max(0.0).hypot(qy.max(0.0))) + qx.max(qy).min(0.0) - r;
+                let cov = (0.5 - out).clamp(0.0, 1.0);
+                self.blend(px, py, c, cov);
+            }
+        }
+    }
+
+    /// Máscara de cobertura (0..255) de `w` x `h` posta em (x, y).
+    fn mask(&mut self, x: i32, y: i32, w: usize, h: usize, m: &[u8], c: Rgba) {
+        for j in 0..h {
+            for i in 0..w {
+                let cov = m[j * w + i];
+                if cov != 0 {
+                    self.blend(x + i as i32, y + j as i32, c, f32::from(cov) / 255.0);
+                }
+            }
+        }
+    }
+}
+
+/// As fontes do 6M (Barlow), com cache dos glifos já desenhados.
+pub struct Fonts {
+    fonts: [fontdue::Font; 2],
+    cache: HashMap<(u8, char, u16), (fontdue::Metrics, Vec<u8>)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Face {
+    Body = 0,
+    Cond = 1,
+}
+
+impl Fonts {
+    pub fn load() -> Fonts {
+        let opts = fontdue::FontSettings::default;
+        let body = fontdue::Font::from_bytes(&include_bytes!("../../../../res/Barlow-SemiBold.ttf")[..], opts())
+            .expect("Barlow-SemiBold.ttf");
+        let cond = fontdue::Font::from_bytes(&include_bytes!("../../../../res/BarlowCondensed-Bold.ttf")[..], opts())
+            .expect("BarlowCondensed-Bold.ttf");
+        Fonts { fonts: [body, cond], cache: HashMap::new() }
+    }
+
+    fn glyph(&mut self, face: Face, ch: char, px: u16) -> &(fontdue::Metrics, Vec<u8>) {
+        if self.cache.len() > 4000 {
+            self.cache.clear();
+        }
+        let font = &self.fonts[face as usize];
+        self.cache.entry((face as u8, ch, px)).or_insert_with(|| font.rasterize(ch, f32::from(px)))
+    }
+
+    pub fn width(&mut self, face: Face, px: u16, text: &str) -> f32 {
+        text.chars().map(|ch| self.glyph(face, ch, px).0.advance_width).sum()
+    }
+
+    /// Altura acima da linha de base, para alinhar o texto pelo topo.
+    pub fn ascent(&self, face: Face, px: u16) -> f32 {
+        self.fonts[face as usize].horizontal_line_metrics(f32::from(px)).map_or(f32::from(px) * 0.8, |m| m.ascent)
+    }
+
+    /// Escreve `text` com o topo em `y`; devolve onde a próxima letra começaria.
+    pub fn draw(&mut self, cv: &mut Canvas, face: Face, px: u16, x: f32, y: f32, text: &str, c: Rgba, shadow: bool) -> f32 {
+        let base = y + self.ascent(face, px);
+        let mut pen = x;
+        for ch in text.chars() {
+            let (m, bitmap) = self.glyph(face, ch, px).clone();
+            let gx = (pen + m.xmin as f32).round() as i32;
+            let gy = (base - m.height as f32 - m.ymin as f32).round() as i32;
+            if shadow {
+                let off = (f32::from(px) / 18.0).max(1.0).round() as i32;
+                cv.mask(gx + off, gy + off, m.width, m.height, &bitmap, Rgba(0, 0, 0, 0.65 * c.3));
+            }
+            cv.mask(gx, gy, m.width, m.height, &bitmap, c);
+            pen += m.advance_width;
+        }
+        pen
+    }
+
+    /// Quebra `text` em linhas de até `max` de largura (por palavra; palavra
+    /// maior que a linha é cortada por letra). `first` é a largura já ocupada
+    /// na primeira linha (o nome do autor).
+    pub fn wrap(&mut self, face: Face, px: u16, text: &str, max: f32, first: f32) -> Vec<String> {
+        let mut lines = vec![String::new()];
+        let mut used = first;
+        let space = self.width(face, px, " ");
+        for word in text.split(' ') {
+            let w = self.width(face, px, word);
+            let line = lines.last_mut().unwrap();
+            let need = if line.is_empty() { w } else { space + w };
+            if used + need <= max || (line.is_empty() && used == 0.0 && w <= max) {
+                if !line.is_empty() {
+                    line.push(' ');
+                }
+                line.push_str(word);
+                used += need;
+                continue;
+            }
+            if w <= max {
+                lines.push(word.to_string());
+                used = w;
+                continue;
+            }
+            // palavra maior que a linha: letra por letra
+            for ch in word.chars() {
+                let cw = self.width(face, px, &ch.to_string());
+                if used + cw > max && !lines.last().unwrap().is_empty() {
+                    lines.push(String::new());
+                    used = 0.0;
+                }
+                lines.last_mut().unwrap().push(ch);
+                used += cw;
+            }
+        }
+        lines
+    }
+}
+
+// ---------------------------------------------------------------- chat
+
+pub const ACCENT: Rgba = Rgba(255, 95, 162, 1.0);
+const PANEL: Rgba = Rgba(16, 12, 30, 0.62);
+const PANEL_INPUT: Rgba = Rgba(16, 12, 30, 0.80);
+const TEXT: Rgba = Rgba(255, 255, 255, 1.0);
+const SOFT: Rgba = Rgba(207, 198, 230, 1.0);
+const DIM: Rgba = Rgba(189, 179, 214, 0.85);
+
+/// Quanto tempo uma mensagem nova fica na tela com o chat fechado.
+pub const SHOW_FOR: Duration = Duration::from_secs(10);
+const KEEP: usize = 100;
+const MAX_INPUT: usize = 200;
+
+/// Uma tecla que chegou da janela do jogo.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Key {
+    Open,
+    Char(char),
+    Backspace,
+    Enter,
+    Escape,
+    Up,
+    Down,
+}
+
+#[derive(Clone, Debug)]
+struct Line {
+    author: Option<String>,
+    text: String,
+    at: Instant,
+}
+
+/// O chat dentro do jogo: mensagens, a caixa de digitar e o que mudou.
+pub struct Chat {
+    lines: VecDeque<Line>,
+    pub open: bool,
+    pub input: String,
+    sent: Vec<String>,
+    recall: Option<usize>,
+    last: Option<Instant>,
+    /// Precisa desenhar de novo.
+    pub dirty: bool,
+    shown: bool,
+}
+
+impl Default for Chat {
+    fn default() -> Self {
+        Chat { lines: VecDeque::new(), open: false, input: String::new(), sent: Vec::new(), recall: None, last: None, dirty: true, shown: false }
+    }
+}
+
+/// Autores que falam pelo servidor (cor de destaque).
+fn is_system(author: &str) -> bool {
+    matches!(author, "Servidor" | "Base" | "voz" | "Voz" | "6M")
+}
+
+impl Chat {
+    /// Uma linha "autor: texto" (ou só texto) do histórico do cliente.
+    pub fn push(&mut self, line: &str, now: Instant) {
+        let (author, text) = match line.split_once(": ") {
+            Some((a, t)) if !a.is_empty() && a.chars().count() <= 32 && !a.starts_with('>') => (Some(a.to_string()), t.to_string()),
+            _ => (None, line.to_string()),
+        };
+        self.lines.push_back(Line { author, text, at: now });
+        while self.lines.len() > KEEP {
+            self.lines.pop_front();
+        }
+        self.last = Some(now);
+        self.dirty = true;
+    }
+
+    /// Trata uma tecla; devolve o texto a mandar quando o jogador aperta Enter.
+    pub fn key(&mut self, key: Key) -> Option<String> {
+        self.dirty = true;
+        match key {
+            Key::Open => {
+                self.open = true;
+                self.recall = None;
+            }
+            Key::Char(c) if self.open && !c.is_control() && self.input.chars().count() < MAX_INPUT => self.input.push(c),
+            Key::Backspace if self.open => {
+                self.input.pop();
+            }
+            Key::Escape => {
+                self.open = false;
+                self.input.clear();
+            }
+            Key::Enter if self.open => {
+                self.open = false;
+                let text = std::mem::take(&mut self.input).trim().to_string();
+                if !text.is_empty() {
+                    if self.sent.last() != Some(&text) {
+                        self.sent.push(text.clone());
+                        if self.sent.len() > 50 {
+                            self.sent.remove(0);
+                        }
+                    }
+                    return Some(text);
+                }
+            }
+            Key::Up if self.open && !self.sent.is_empty() => {
+                let i = self.recall.map_or(self.sent.len() - 1, |i| i.saturating_sub(1));
+                self.recall = Some(i);
+                self.input = self.sent[i].clone();
+            }
+            Key::Down if self.open => match self.recall {
+                Some(i) if i + 1 < self.sent.len() => {
+                    self.recall = Some(i + 1);
+                    self.input = self.sent[i + 1].clone();
+                }
+                _ => {
+                    self.recall = None;
+                    self.input.clear();
+                }
+            },
+            _ => self.dirty = false,
+        }
+        None
+    }
+
+    /// Se há algo na tela agora.
+    pub fn visible(&self, now: Instant) -> bool {
+        self.open || self.last.is_some_and(|t| now.duration_since(t) < SHOW_FOR)
+    }
+
+    /// Precisa redesenhar: mudou algo, ou as mensagens acabaram de sumir.
+    pub fn needs_draw(&self, now: Instant) -> bool {
+        self.dirty || self.shown != self.visible(now)
+    }
+
+    /// Desenha o chat em `cv` (que já está limpo). Escala pela altura (1080 = 1).
+    pub fn draw(&mut self, cv: &mut Canvas, fonts: &mut Fonts, now: Instant) {
+        self.dirty = false;
+        self.shown = self.visible(now);
+        if !self.shown {
+            return;
+        }
+        let s = cv.h as f32 / 1080.0;
+        let px = (19.0 * s).round().max(10.0) as u16;
+        let line_h = (26.0 * s).round();
+        let pad = (12.0 * s).round();
+        let x = (32.0 * s).round();
+        let top = (150.0 * s).round();
+        let width = (560.0 * s).round();
+        let text_w = width - pad * 2.0;
+        // linhas a mostrar: com o chat aberto, as últimas; fechado, só as recentes
+        let rows_max = 10usize;
+        let mut rows: Vec<(Option<(String, Rgba)>, String, Rgba)> = Vec::new();
+        for line in self.lines.iter().rev() {
+            if !self.open && now.duration_since(line.at) >= SHOW_FOR {
+                break;
+            }
+            let (author, color) = match &line.author {
+                Some(a) => (Some(a.clone()), if is_system(a) { ACCENT } else { SOFT }),
+                None => (None, TEXT),
+            };
+            let prefix = author.as_ref().map_or(0.0, |a| fonts.width(Face::Body, px, &format!("{a}: ")));
+            let text_color = if line.text.starts_with('/') || line.author.is_none() && line.text.starts_with("> ") { DIM } else { TEXT };
+            let wrapped = fonts.wrap(Face::Body, px, &line.text, text_w, prefix);
+            let mut block: Vec<(Option<(String, Rgba)>, String, Rgba)> = Vec::new();
+            for (i, part) in wrapped.into_iter().enumerate() {
+                let who = if i == 0 { author.clone().map(|a| (a, color)) } else { None };
+                block.push((who, part, text_color));
+            }
+            for row in block.into_iter().rev() {
+                rows.push(row);
+            }
+            if rows.len() >= rows_max {
+                break;
+            }
+        }
+        rows.truncate(rows_max);
+        rows.reverse();
+        let area_h = rows.len() as f32 * line_h + if rows.is_empty() { 0.0 } else { pad * 2.0 };
+        if self.open {
+            cv.rect(x, top, width, area_h.max(line_h + pad * 2.0), 6.0 * s, PANEL);
+        }
+        let mut y = top + pad;
+        for (who, text, color) in &rows {
+            let mut pen = x + pad;
+            if let Some((a, c)) = who {
+                pen = fonts.draw(cv, Face::Body, px, pen, y, &format!("{a}: "), *c, true);
+            }
+            fonts.draw(cv, Face::Body, px, pen, y, text, *color, true);
+            y += line_h;
+        }
+        if self.open {
+            let iy = top + area_h.max(line_h + pad * 2.0) + 8.0 * s;
+            let ih = (40.0 * s).round();
+            cv.rect(x, iy, width, ih, 6.0 * s, PANEL_INPUT);
+            cv.rect(x, iy, (3.0 * s).max(2.0), ih, 1.5 * s, ACCENT);
+            let ty = iy + (ih - f32::from(px) * 1.15) / 2.0;
+            // o fim do texto sempre visível
+            let mut shown: &str = &self.input;
+            while fonts.width(Face::Body, px, shown) > text_w - 8.0 * s {
+                let mut it = shown.chars();
+                it.next();
+                shown = it.as_str();
+            }
+            let end = if shown.is_empty() {
+                fonts.draw(cv, Face::Body, px, x + pad, ty, "Escreva uma mensagem ou /comando", DIM, false);
+                x + pad
+            } else {
+                fonts.draw(cv, Face::Body, px, x + pad, ty, shown, TEXT, false)
+            };
+            cv.rect(end + 1.0, ty, (2.0 * s).max(1.0), f32::from(px) * 1.1, 0.0, ACCENT);
+        }
+    }
+}
+
+// ---------------------------------------------------------------- Windows
+
+#[cfg(windows)]
+pub mod win {
+    //! A memória compartilhada com o VODKA e as teclas da janela do jogo.
+    use super::*;
+    use std::ffi::c_void;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicUsize, Ordering};
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateFileMappingW(file: isize, attrs: *const c_void, protect: u32, high: u32, low: u32, name: *const u16) -> isize;
+        fn MapViewOfFile(map: isize, access: u32, high: u32, low: u32, bytes: usize) -> *mut c_void;
+        fn GetCurrentProcessId() -> u32;
+    }
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn EnumWindows(cb: unsafe extern "system" fn(isize, isize) -> i32, lparam: isize) -> i32;
+        fn GetWindowThreadProcessId(hwnd: isize, pid: *mut u32) -> u32;
+        fn IsWindowVisible(hwnd: isize) -> i32;
+        fn GetWindowRect(hwnd: isize, rect: *mut [i32; 4]) -> i32;
+        fn GetWindow(hwnd: isize, cmd: u32) -> isize;
+        fn SetWindowLongPtrW(hwnd: isize, index: i32, value: isize) -> isize;
+        fn CallWindowProcW(prev: isize, hwnd: isize, msg: u32, w: usize, l: isize) -> isize;
+        fn GetForegroundWindow() -> isize;
+    }
+
+    const PAGE_READWRITE: u32 = 0x04;
+    const FILE_MAP_ALL_ACCESS: u32 = 0xF001F;
+    const GWLP_WNDPROC: i32 = -4;
+    const WM_KEYDOWN: u32 = 0x100;
+    const WM_KEYUP: u32 = 0x101;
+    const WM_CHAR: u32 = 0x102;
+    const WM_SYSKEYDOWN: u32 = 0x104;
+
+    /// A memória compartilhada (aberta uma vez por processo; sobrevive ao reload).
+    pub struct Layer {
+        base: usize,
+        seq: u64,
+    }
+
+    impl Layer {
+        pub fn open() -> Result<Layer, String> {
+            let name: Vec<u16> = format!("Local\\6M-overlay-{}", unsafe { GetCurrentProcessId() })
+                .encode_utf16()
+                .chain(std::iter::once(0))
+                .collect();
+            // SAFETY: chamadas simples do Win32; a vista fica mapeada pela vida do processo.
+            unsafe {
+                let map = CreateFileMappingW(-1, std::ptr::null(), PAGE_READWRITE, (SIZE as u64 >> 32) as u32, SIZE as u32, name.as_ptr());
+                if map == 0 {
+                    return Err("CreateFileMappingW falhou".into());
+                }
+                let view = MapViewOfFile(map, FILE_MAP_ALL_ACCESS, 0, 0, SIZE);
+                if view.is_null() {
+                    return Err("MapViewOfFile falhou".into());
+                }
+                let base = view as usize;
+                std::ptr::write_volatile((base + 4) as *mut u32, VERSION);
+                std::ptr::write_volatile(base as *mut u32, MAGIC);
+                let seq = std::ptr::read_volatile((base + 8) as *const u64) & !1;
+                Ok(Layer { base, seq })
+            }
+        }
+
+        fn u32_at(&self, off: usize) -> u32 {
+            // SAFETY: dentro da vista.
+            unsafe { std::ptr::read_volatile((self.base + off) as *const u32) }
+        }
+
+        fn put_u32(&self, off: usize, v: u32) {
+            // SAFETY: dentro da vista.
+            unsafe { std::ptr::write_volatile((self.base + off) as *mut u32, v) }
+        }
+
+        /// O tamanho da saída do jogo que o VODKA escreveu (0 se ainda não).
+        pub fn output(&self) -> (u32, u32) {
+            (self.u32_at(32), self.u32_at(36))
+        }
+
+        /// Quantos presents o VODKA já viu (0 = VODKA sem a camada do 6M).
+        pub fn presents(&self) -> u64 {
+            // SAFETY: dentro da vista; alinhado.
+            unsafe { std::ptr::read_volatile((self.base + 40) as *const u64) }
+        }
+
+        /// Entrega a imagem (ou some com ela, `visible = false`).
+        pub fn publish(&mut self, cv: Option<&Canvas>, input: bool) {
+            match cv {
+                Some(cv) if (cv.w as usize) * (cv.h as usize) <= MAX_PIXELS => {
+                    self.seq += 1; // ímpar: escrevendo
+                    // SAFETY: dentro da vista; o tamanho foi conferido acima.
+                    unsafe {
+                        std::ptr::write_volatile((self.base + 8) as *mut u64, self.seq);
+                        self.put_u32(16, cv.w);
+                        self.put_u32(20, cv.h);
+                        std::ptr::copy_nonoverlapping(cv.px.as_ptr(), (self.base + HEADER) as *mut u8, cv.px.len());
+                        self.seq += 1;
+                        std::ptr::write_volatile((self.base + 8) as *mut u64, self.seq);
+                    }
+                    self.put_u32(28, u32::from(input));
+                    self.put_u32(24, 1);
+                }
+                _ => {
+                    self.put_u32(28, 0);
+                    self.put_u32(24, 0);
+                }
+            }
+        }
+    }
+
+    static KEYS: Mutex<Vec<Key>> = Mutex::new(Vec::new());
+    static OPEN: AtomicBool = AtomicBool::new(false);
+    static SKIP_CHAR: AtomicBool = AtomicBool::new(false);
+    static PREV: AtomicIsize = AtomicIsize::new(0);
+    static HWND: AtomicIsize = AtomicIsize::new(0);
+    static FOUND: AtomicUsize = AtomicUsize::new(0);
+
+    fn push(k: Key) {
+        KEYS.lock().unwrap_or_else(|e| e.into_inner()).push(k);
+    }
+
+    /// As teclas que chegaram desde a última chamada.
+    pub fn take_keys() -> Vec<Key> {
+        std::mem::take(&mut *KEYS.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    /// O chat abriu ou fechou (do laço): as teclas passam a ir para o chat ou para o jogo.
+    pub fn set_open(open: bool) {
+        OPEN.store(open, Ordering::Release);
+    }
+
+    unsafe extern "system" fn proc_(hwnd: isize, msg: u32, w: usize, l: isize) -> isize {
+        let prev = PREV.load(Ordering::Acquire);
+        let open = OPEN.load(Ordering::Acquire);
+        match msg {
+            WM_KEYDOWN if !open && w == 0x54 && l & (1 << 30) == 0 => {
+                // T: abre o chat; o 't' que vem depois em WM_CHAR não é texto
+                OPEN.store(true, Ordering::Release);
+                SKIP_CHAR.store(true, Ordering::Release);
+                push(Key::Open);
+                return 0;
+            }
+            WM_KEYDOWN | WM_SYSKEYDOWN if open => {
+                match w {
+                    0x0D => {
+                        OPEN.store(false, Ordering::Release);
+                        push(Key::Enter);
+                    }
+                    0x1B => {
+                        OPEN.store(false, Ordering::Release);
+                        push(Key::Escape);
+                    }
+                    0x08 => push(Key::Backspace),
+                    0x26 => push(Key::Up),
+                    0x28 => push(Key::Down),
+                    _ => {}
+                }
+                // as letras chegam depois como WM_CHAR (o TranslateMessage do laço do jogo);
+                // a tecla em si não vai para o jogo enquanto o chat está aberto
+                return 0;
+            }
+            WM_KEYUP if open => return 0,
+            WM_CHAR => {
+                if SKIP_CHAR.swap(false, Ordering::AcqRel) && (w == 't' as usize || w == 'T' as usize) {
+                    return 0;
+                }
+                if open {
+                    if let Some(c) = char::from_u32(w as u32).filter(|c| !c.is_control()) {
+                        push(Key::Char(c));
+                    }
+                    return 0;
+                }
+            }
+            _ => {}
+        }
+        // SAFETY: o procedimento anterior da janela, guardado ao instalar.
+        unsafe { CallWindowProcW(prev, hwnd, msg, w, l) }
+    }
+
+    unsafe extern "system" fn each(hwnd: isize, _: isize) -> i32 {
+        let mut pid = 0u32;
+        // SAFETY: chamadas simples do Win32.
+        unsafe {
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            if pid != GetCurrentProcessId() || IsWindowVisible(hwnd) == 0 || GetWindow(hwnd, 4) != 0 {
+                return 1;
+            }
+            let mut r = [0i32; 4];
+            GetWindowRect(hwnd, &mut r);
+            let area = ((r[2] - r[0]).max(0) as usize) * ((r[3] - r[1]).max(0) as usize);
+            if area > FOUND.load(Ordering::Relaxed) {
+                FOUND.store(area, Ordering::Relaxed);
+                HWND.store(hwnd, Ordering::Relaxed);
+            }
+        }
+        1
+    }
+
+    /// Põe o nosso procedimento na frente da janela do jogo (a maior janela
+    /// visível deste processo). Devolve false se ainda não há janela.
+    pub fn install() -> bool {
+        if PREV.load(Ordering::Acquire) != 0 {
+            return true;
+        }
+        FOUND.store(0, Ordering::Relaxed);
+        HWND.store(0, Ordering::Relaxed);
+        // SAFETY: chamadas simples do Win32.
+        unsafe {
+            EnumWindows(each, 0);
+            let hwnd = HWND.load(Ordering::Relaxed);
+            if hwnd == 0 || FOUND.load(Ordering::Relaxed) < 640 * 360 {
+                return false;
+            }
+            let prev = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, proc_ as *const () as isize);
+            if prev == 0 {
+                return false;
+            }
+            PREV.store(prev, Ordering::Release);
+        }
+        true
+    }
+
+    /// Devolve o procedimento anterior (antes do reload, que descarrega este código).
+    pub fn uninstall() {
+        let prev = PREV.swap(0, Ordering::AcqRel);
+        let hwnd = HWND.load(Ordering::Relaxed);
+        OPEN.store(false, Ordering::Release);
+        if prev != 0 && hwnd != 0 {
+            // SAFETY: devolve o valor que estava antes de nós.
+            unsafe { SetWindowLongPtrW(hwnd, GWLP_WNDPROC, prev) };
+        }
+    }
+
+    /// A janela do jogo está na frente.
+    pub fn focused() -> bool {
+        let hwnd = HWND.load(Ordering::Relaxed);
+        // SAFETY: chamada simples do Win32.
+        hwnd != 0 && unsafe { GetForegroundWindow() } == hwnd
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rect_is_premultiplied_and_clipped() {
+        let mut cv = Canvas::new(8, 8);
+        cv.rect(-2.0, -2.0, 6.0, 6.0, 0.0, Rgba(255, 0, 0, 0.5));
+        let p = &cv.px[(1 * 8 + 1) * 4..][..4];
+        assert_eq!(p, &[128, 0, 0, 128]);
+        assert_eq!(&cv.px[(7 * 8 + 7) * 4..][..4], &[0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn rounded_corner_leaves_the_corner_pixel_empty() {
+        let mut cv = Canvas::new(20, 20);
+        cv.rect(0.0, 0.0, 20.0, 20.0, 8.0, Rgba(0, 0, 0, 1.0));
+        assert_eq!(cv.px[3], 0, "canto");
+        assert_eq!(cv.px[(10 * 20 + 10) * 4 + 3], 255, "meio");
+    }
+
+    #[test]
+    fn chat_typing_sending_and_recall() {
+        let mut c = Chat::default();
+        let t = Instant::now();
+        c.push("Servidor: Oliveira entrou", t);
+        assert!(c.visible(t));
+        assert!(!c.visible(t + SHOW_FOR));
+        c.key(Key::Open);
+        for ch in "oi bro".chars() {
+            c.key(Key::Char(ch));
+        }
+        c.key(Key::Backspace);
+        assert_eq!(c.key(Key::Enter), Some("oi br".into()));
+        assert!(!c.open);
+        c.key(Key::Open);
+        c.key(Key::Up);
+        assert_eq!(c.input, "oi br");
+        c.key(Key::Down);
+        assert_eq!(c.input, "");
+        assert_eq!(c.key(Key::Escape), None);
+        c.key(Key::Char('x'));
+        assert_eq!(c.input, "", "fechado não digita");
+        c.key(Key::Open);
+        assert_eq!(c.key(Key::Enter), None, "vazio não manda");
+    }
+
+    #[test]
+    fn author_is_split_only_for_names() {
+        let mut c = Chat::default();
+        let t = Instant::now();
+        c.push("Base: Bem-vindo", t);
+        c.push("> /money 1 10", t);
+        c.push("voz: microfone padrão", t);
+        let l: Vec<_> = c.lines.iter().map(|l| (l.author.clone(), l.text.clone())).collect();
+        assert_eq!(l[0], (Some("Base".into()), "Bem-vindo".into()));
+        assert_eq!(l[1], (None, "> /money 1 10".into()));
+        assert_eq!(l[2].0.as_deref(), Some("voz"));
+    }
+
+    #[test]
+    fn chat_draws_text_and_input_box_at_1080p() {
+        let mut fonts = Fonts::load();
+        let mut cv = Canvas::new(1920, 1080);
+        let mut c = Chat::default();
+        let t = Instant::now();
+        c.push("Oliveira: ola", t);
+        c.key(Key::Open);
+        c.key(Key::Char('a'));
+        c.draw(&mut cv, &mut fonts, t);
+        let painted = cv.px.chunks(4).filter(|p| p[3] > 0).count();
+        assert!(painted > 20_000, "painel e caixa desenhados: {painted}");
+        // nada fora da coluna do chat
+        let right = (0..1080).all(|y| cv.px[(y * 1920 + 1900) * 4 + 3] == 0);
+        assert!(right);
+    }
+
+    #[test]
+    fn wrap_breaks_long_text() {
+        let mut fonts = Fonts::load();
+        let lines = fonts.wrap(Face::Body, 19, &"palavra ".repeat(40), 300.0, 50.0);
+        assert!(lines.len() > 3);
+        for l in &lines {
+            assert!(fonts.width(Face::Body, 19, l) <= 300.0 + 0.5);
+        }
+        let long = fonts.wrap(Face::Body, 19, &"x".repeat(200), 100.0, 0.0);
+        assert!(long.len() > 3);
+    }
+}
+
+#[cfg(test)]
+mod preview {
+    use super::*;
+    #[test]
+    #[ignore]
+    fn dump_preview() {
+        let mut fonts = Fonts::load();
+        let mut cv = Canvas::new(1920, 1080);
+        let mut c = Chat::default();
+        let t = Instant::now();
+        for l in ["voz: microfone \"padrão do Windows\" · aperte N para falar", "Servidor: Oliveira entrou no servidor", "Base: Bem-vindo de volta, Ian Oliveira (#1).", "Oliveira: ola", "> /money 1 1999", "Base: #1 agora tem carteira $2499 banco $5100", "Amigo: bora pra praia, chega aí que eu to perto do posto de gasolina na saída da cidade"] {
+            c.push(l, t);
+        }
+        c.key(Key::Open);
+        for ch in "/tp 2".chars() { c.key(Key::Char(ch)); }
+        c.draw(&mut cv, &mut fonts, t);
+        std::fs::write(std::env::var("PREVIEW_OUT").unwrap(), &cv.px).unwrap();
+    }
+}

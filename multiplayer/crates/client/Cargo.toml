@@ -11,6 +11,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 sixm-proto = { path = "../proto" }
+fontdue = "0.9.5"
 
 [dev-dependencies]
 sixm-server = { path = "../server" }

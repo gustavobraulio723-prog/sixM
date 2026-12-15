@@ -1,12 +1,12 @@
 {
-  "version": "2026.12.15.0502",
+  "version": "2026.12.15.1533",
   "executable": "sixm-play.exe",
   "baseUrl": "https://raw.githubusercontent.com/gustavobraulio723-prog/sixM/main/hosting/cliente/",
   "files": [
     {
       "path": "sixm-play.exe",
-      "size": 2968064,
-      "sha256": "83ec9386e09f1910f106041e6a9e323a38f5a58fb2d96f2690f35d6bf056d5eb"
+      "size": 2975232,
+      "sha256": "91977d60817935205c1eeb8d6462febb8a70d1c1e26b6b6a3f99f5a34ca6f6c3"
     }
   ]
 }

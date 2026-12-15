@@ -1,0 +1,298 @@
+diff --git a/crates/larp-gpu/src/host.rs b/crates/larp-gpu/src/host.rs
+index 36b9dc3..5c4e90a 100644
+--- a/crates/larp-gpu/src/host.rs
++++ b/crates/larp-gpu/src/host.rs
+@@ -16299,6 +16299,12 @@ impl Host {
+                     crate::planes::record(self, list, &back, size, format, &plane.0.texture, plane.1, true);
+                 }
+             }
++            // 6M: a mod's picture over the frame (`crate::modlayer`), under the layer's panels.
++            let modlayer = crate::modlayer::record(self, list, &back, size, format, &mut || {
++                if state != D3D12_RESOURCE_STATE_RENDER_TARGET {
++                    to(&mut state, D3D12_RESOURCE_STATE_RENDER_TARGET);
++                }
++            });
+             let capture = crate::capture::wanted(frame)
+                 .then(|| {
+                     if drawn && !crate::capture::scene_only() {
+@@ -16348,6 +16354,9 @@ impl Host {
+                 // Until the list that copies from it has run.
+                 retire(panel);
+             }
++            if let Some(upload) = modlayer {
++                retire(upload);
++            }
+             if let Some((buffer, footprint)) = capture {
+                 crate::capture::save_read_back(frame, &buffer, &footprint);
+             }
+diff --git a/crates/larp-gpu/src/lib.rs b/crates/larp-gpu/src/lib.rs
+index fe576dc..389f23c 100644
+--- a/crates/larp-gpu/src/lib.rs
++++ b/crates/larp-gpu/src/lib.rs
+@@ -65,6 +65,7 @@ pub mod xess;
+ pub mod xefg;
+ mod fsrfg;
+ pub mod capture;
++pub mod modlayer;
+ pub mod console;
+ pub mod copyback;
+ #[cfg(feature = "diagnostics")]
+diff --git a/crates/larp-gpu/src/modlayer.rs b/crates/larp-gpu/src/modlayer.rs
+new file mode 100644
+index 0000000..5000ab3
+--- /dev/null
++++ b/crates/larp-gpu/src/modlayer.rs
+@@ -0,0 +1,240 @@
++//! 6M: a picture a mod draws over the frame, through shared memory.
++//!
++//! A mod loaded from `mods\` (the 6M client) creates the file mapping
++//! `Local\6M-overlay-<pid>` and writes into it a picture of premultiplied
++//! RGBA8 pixels at the output's size (which this side writes into the
++//! header). Each present, while the header says the picture shows, it is
++//! uploaded again if its number changed and blended over the back buffer
++//! with the planes' pass (`crate::planes::record`), before the layer's own
++//! panels. The header also says whether the mod takes the input (a chat
++//! box being typed in): `larp_hle` then gives the title no keys, as it does
++//! while F10 is open.
++//!
++//! Header (little endian, 64 bytes), then `MAX_PIXELS` * 4 bytes of pixels,
++//! rows of `width` pixels without padding:
++//!   0 magic u32 = 0x4F4D3653 ("S6MO")   4 version u32 = 1
++//!   8 seq u64: odd while the mod writes, even when the picture is whole
++//!  16 width u32   20 height u32         (the picture's, written by the mod)
++//!  24 visible u32 28 input u32          (written by the mod)
++//!  32 out_width u32 36 out_height u32   (the output's, written here)
++//!  40 heartbeat u64                     (presents seen, written here)
++
++use std::sync::Mutex;
++use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
++
++use windows::Win32::Graphics::Direct3D12::*;
++use windows::Win32::Graphics::Dxgi::Common::*;
++
++pub const MAGIC: u32 = 0x4F4D_3653;
++pub const VERSION: u32 = 1;
++pub const HEADER: usize = 64;
++/// Up to 3840 x 2160.
++pub const MAX_PIXELS: usize = 3840 * 2160;
++pub const SIZE: usize = HEADER + MAX_PIXELS * 4;
++
++struct Mapping {
++    base: usize,
++}
++
++struct Uploaded {
++    texture: ID3D12Resource,
++    width: u32,
++    height: u32,
++    seq: u64,
++}
++
++static MAPPING: Mutex<Option<Mapping>> = Mutex::new(None);
++static UPLOADED: Mutex<Option<Uploaded>> = Mutex::new(None);
++/// Presents since the last try at opening the mapping.
++static TRIES: AtomicU32 = AtomicU32::new(0);
++static TAKES_INPUT: AtomicBool = AtomicBool::new(false);
++static PRESENTS: AtomicU64 = AtomicU64::new(0);
++
++fn name() -> Vec<u16> {
++    format!("Local\\6M-overlay-{}", std::process::id()).encode_utf16().chain(std::iter::once(0)).collect()
++}
++
++/// The mapping's base, opening it at most once every 120 presents until the
++/// mod has made it.
++fn base() -> Option<usize> {
++    let mut m = MAPPING.lock().unwrap_or_else(|e| e.into_inner());
++    if let Some(m) = m.as_ref() {
++        return Some(m.base);
++    }
++    if TRIES.fetch_add(1, Ordering::Relaxed) % 120 != 0 {
++        return None;
++    }
++    use windows_sys::Win32::System::Memory::{FILE_MAP_ALL_ACCESS, MapViewOfFile, OpenFileMappingW};
++    let wide = name();
++    // SAFETY: plain Win32 calls; the view stays mapped for the process's life.
++    unsafe {
++        let handle = OpenFileMappingW(FILE_MAP_ALL_ACCESS, 0, wide.as_ptr());
++        if handle.is_null() {
++            return None;
++        }
++        let view = MapViewOfFile(handle, FILE_MAP_ALL_ACCESS, 0, 0, SIZE);
++        if view.Value.is_null() {
++            return None;
++        }
++        let base = view.Value as usize;
++        let magic = std::ptr::read_volatile(base as *const u32);
++        let version = std::ptr::read_volatile((base + 4) as *const u32);
++        if magic != MAGIC || version != VERSION {
++            tracing::warn!("6M overlay: mapping with magic {magic:#x} version {version}, not ours; ignored");
++            return None;
++        }
++        tracing::info!("6M overlay: mapping opened");
++        *m = Some(Mapping { base });
++        Some(base)
++    }
++}
++
++fn u32_at(base: usize, off: usize) -> u32 {
++    // SAFETY: inside the mapped view.
++    unsafe { std::ptr::read_volatile((base + off) as *const u32) }
++}
++
++fn u64_at(base: usize, off: usize) -> u64 {
++    // SAFETY: inside the mapped view; 8-aligned.
++    unsafe { std::ptr::read_volatile((base + off) as *const u64) }
++}
++
++/// Whether the mod's picture takes the keyboard (read by `larp_hle`'s input).
++pub fn input_taken() -> bool {
++    TAKES_INPUT.load(Ordering::Acquire)
++}
++
++/// Records into `list` the mod's picture over `back` (`size`, `format`),
++/// which must be a render target when `to_target` has been called. Returns
++/// the upload buffer used, for the caller to keep until the list has run.
++pub(crate) fn record(
++    host: &crate::host::Host,
++    list: &ID3D12GraphicsCommandList,
++    back: &ID3D12Resource,
++    size: [u32; 2],
++    format: DXGI_FORMAT,
++    to_target: &mut dyn FnMut(),
++) -> Option<ID3D12Resource> {
++    let base = base()?;
++    let presents = PRESENTS.fetch_add(1, Ordering::Relaxed) + 1;
++    // SAFETY: inside the mapped view; the mod only reads these.
++    unsafe {
++        std::ptr::write_volatile((base + 32) as *mut u32, size[0]);
++        std::ptr::write_volatile((base + 36) as *mut u32, size[1]);
++        std::ptr::write_volatile((base + 40) as *mut u64, presents);
++    }
++    let visible = u32_at(base, 24) != 0;
++    TAKES_INPUT.store(visible && u32_at(base, 28) != 0, Ordering::Release);
++    if !visible {
++        return None;
++    }
++    let seq = u64_at(base, 8);
++    let (width, height) = (u32_at(base, 16), u32_at(base, 20));
++    if width == 0 || height == 0 || (width as usize) * (height as usize) > MAX_PIXELS {
++        return None;
++    }
++    let mut up = UPLOADED.lock().unwrap_or_else(|e| e.into_inner());
++    let mut upload = None;
++    let stale = up.as_ref().is_none_or(|u| u.seq != seq || u.width != width || u.height != height);
++    if stale && seq % 2 == 0 {
++        if up.as_ref().is_some_and(|u| u.width != width || u.height != height) {
++            if let Some(old) = up.take() {
++                crate::host::retire(old.texture);
++            }
++        }
++        if up.is_none() {
++            *up = Some(Uploaded { texture: texture(host, width, height)?, width, height, seq: u64::MAX });
++        }
++        let u = up.as_mut()?;
++        let pitch = (u64::from(width) * 4).next_multiple_of(u64::from(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT));
++        let (buffer, data) = host.upload_buffer(crate::hostmem::Pool::Upload, pitch * u64::from(height))?;
++        let row = width as usize * 4;
++        // SAFETY: `data` holds pitch bytes per row; the view holds the picture.
++        unsafe {
++            for y in 0..height as usize {
++                std::ptr::copy_nonoverlapping((base + HEADER + y * row) as *const u8, data.add(y * pitch as usize), row);
++            }
++        }
++        // A picture torn by a write that started meanwhile is drawn once and replaced.
++        if u64_at(base, 8) != seq {
++            crate::host::retire(buffer);
++            return None;
++        }
++        let footprint = D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
++            Offset: 0,
++            Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
++                Format: DXGI_FORMAT_R8G8B8A8_UNORM,
++                Width: width,
++                Height: height,
++                Depth: 1,
++                RowPitch: pitch as u32,
++            },
++        };
++        let from = D3D12_TEXTURE_COPY_LOCATION {
++            // SAFETY: a borrowed pointer the location never releases.
++            pResource: unsafe { std::mem::transmute_copy(&buffer) },
++            Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
++            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: footprint },
++        };
++        let to = D3D12_TEXTURE_COPY_LOCATION {
++            // SAFETY: as above.
++            pResource: unsafe { std::mem::transmute_copy(&u.texture) },
++            Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
++            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
++        };
++        // SAFETY: an open list; the texture is kept in PIXEL_SHADER_RESOURCE between uses.
++        unsafe {
++            list.ResourceBarrier(&[crate::host::transition(
++                &u.texture,
++                D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
++                D3D12_RESOURCE_STATE_COPY_DEST,
++            )]);
++            list.CopyTextureRegion(&to, 0, 0, 0, &from, None);
++            list.ResourceBarrier(&[crate::host::transition(
++                &u.texture,
++                D3D12_RESOURCE_STATE_COPY_DEST,
++                D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
++            )]);
++        }
++        u.seq = seq;
++        upload = Some(buffer);
++    }
++    let u = up.as_ref()?;
++    if u.seq == u64::MAX {
++        return upload;
++    }
++    to_target();
++    crate::planes::record(host, list, back, size, format, &u.texture, DXGI_FORMAT_R8G8B8A8_UNORM, true);
++    upload
++}
++
++fn texture(host: &crate::host::Host, width: u32, height: u32) -> Option<ID3D12Resource> {
++    let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
++    let desc = D3D12_RESOURCE_DESC {
++        Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
++        Width: u64::from(width),
++        Height: height,
++        DepthOrArraySize: 1,
++        MipLevels: 1,
++        Format: DXGI_FORMAT_R8G8B8A8_UNORM,
++        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
++        Layout: D3D12_TEXTURE_LAYOUT_UNKNOWN,
++        ..Default::default()
++    };
++    let mut texture: Option<ID3D12Resource> = None;
++    // SAFETY: plain creation.
++    let made = unsafe {
++        host.device.CreateCommittedResource(
++            &heap,
++            D3D12_HEAP_FLAG_NONE,
++            &desc,
++            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
++            None,
++            &mut texture,
++        )
++    };
++    if made.is_err() {
++        tracing::warn!("6M overlay: texture {width}x{height} could not be made: {made:?}");
++    }
++    texture.filter(|_| made.is_ok())
++}
+diff --git a/crates/larp-hle/src/modules/gameinput.rs b/crates/larp-hle/src/modules/gameinput.rs
+index cc3769c..4b96018 100644
+--- a/crates/larp-hle/src/modules/gameinput.rs
++++ b/crates/larp-hle/src/modules/gameinput.rs
+@@ -556,6 +556,8 @@ fn menu_input(mut pad: PadState, mut keys: Vec<KeyState>, back: crate::settings:
+     let anything = !keys.is_empty() || pad.pressed();
+     let raw_vks: Vec<u8> = keys.iter().map(|k| k.virtual_key).collect();
+     let (taken, closing) = crate::settings::input_with_pad_ids(held, anything, &raw_vks, back.ids);
++    // 6M: a mod's picture that takes the keyboard (a chat box) holds the title's input too.
++    let taken = taken || larp_gpu::modlayer::input_taken();
+     filter_menu_input(&mut pad, &mut keys, back.held, closing);
+     mnk::CLOSING_INPUTS.store(closing, Ordering::Release);
+     mnk::MENU_OPEN.store(taken, Ordering::Release);
