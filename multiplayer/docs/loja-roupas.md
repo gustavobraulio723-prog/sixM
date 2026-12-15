@@ -18,7 +18,7 @@ distância, menu), `server/roupas.lua` (servidor), `client_roupas.lua` (cliente)
 ## DESCONHECIDO (desligado, `Config.roupaNatives` = nil)
 | Peça | Situação |
 |---|---|
-| Blip no mapa | nenhuma native de criar blip achada (HANDOFF: "blips (no confirmed native at all)"). Em `cru.rs` só há `_SET_BLIP_TYPE_ENABLED`, `_CLEAR_BLIP` etc., nenhuma cria. |
+| Blip no mapa | (15/12) cliente usa `AddBlipForCoord` (API Lua) e o servidor manda `__lv:blip` ao nascer; no jogo depende de `blips = 1` + `blip_estilo` medido. Ver `blips.md`. |
 | Aplicar roupa / acessório | o catálogo do VI NÃO tem SET_PED_COMPONENT_VARIATION / SET_PED_PROP_INDEX (`client/src/appearance.rs`). As roupas parecem ser "outfit collections". |
 | Contar modelos/cores | GET_NUMBER_OF_PED_DRAWABLE_VARIATIONS não existe no catálogo; o menu usa `maxDrawable/maxTexture` do config. |
 | Significado dos slots | os números do config seguem o GTA V só como chute. |

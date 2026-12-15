@@ -6,7 +6,7 @@ use crate::game::{self, BUILD};
 use crate::mem::Mem;
 use crate::cmd::{self, Command};
 use crate::link::{self, Link};
-use crate::{combat, cru, entrada, hook, net, pe, probe, puppet, voz};
+use crate::{blip, combat, cru, entrada, hook, net, pe, probe, puppet, voz};
 use std::ffi::c_void;
 use std::fs::File;
 use std::io::Write;
@@ -225,6 +225,7 @@ fn run(generation: u32) -> bool {
     // Only a reload request ends the sync loop. Leave the game as we found it.
     crate::tela::win::uninstall();
     cru::vivo::ligar(false);
+    blip::vivo::ligar(false);
     puppet::enable(false);
     match hook::uninstall() {
         Ok(()) => log.line("reload: script hook removed; handing over to the new client"),
@@ -355,6 +356,15 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
         log.line("combate: combat = 0 no sixm.ini: acertos e dano do servidor nao vao/voltam (so leitura e log)");
     }
     let mut pvp_leitura: Option<crate::pvp::Leitura> = None;
+    // Blips e GPS pedidos pelo servidor (blip.rs): conferidos na imagem aqui, rodam do gancho de scripts.
+    let mut blip_pronto = false;
+    if cfg.blip.ligado {
+        let (ok, linhas) = blip::vivo::iniciar(&cfg.blip, mem, base);
+        blip_pronto = ok;
+        for l in linhas {
+            log.line(&l);
+        }
+    }
     let mut chat = crate::chat::History::default();
     // Telas dentro do jogo (tela.rs): o chat desenhado pelo VODKA do 6M por cima do quadro.
     let mut tela_layer = match crate::tela::win::Layer::open() {
@@ -613,6 +623,19 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             crate::pvp::vivo::ligar(pos.is_some() && hook::installed());
         }
 
+        if blip_pronto {
+            if pos.is_some() && !hook::installed() {
+                if let Err(e) = hook::install(base) {
+                    blip_pronto = false;
+                    log.line(&format!("blip: PARADO (script hook failed: {e})"));
+                }
+            }
+            blip::vivo::ligar(blip_pronto && pos.is_some() && hook::installed());
+            for l in blip::vivo::drenar() {
+                log.line(&l);
+            }
+        }
+
         if entry.mode != entrada::Mode::Off && !entry_failed && now >= next_entry {
             next_entry = now + Duration::from_millis(500);
             if let Err(e) = entry_tick(base, &mut entry, pos.is_some(), log) {
@@ -776,6 +799,13 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 if Some(id) != s.my_id() {
                     log.line(&format!("aparencia: jogador {id}: {}", look.summary()));
                     puppet::set_look(id, &look);
+                }
+            }
+            if let Some(p) = blip::parse_evento(name, args) {
+                if blip_pronto {
+                    blip::vivo::pedir(p);
+                } else if name.starts_with("__lv:blip") || name == "__lv:waypoint" {
+                    log.line(&format!("blip: {name} ignorado (blips = 0 ou parado)"));
                 }
             }
             // Messages scripts send to this player (FiveM-style chat:addMessage) go to the chat history too.
@@ -1129,6 +1159,14 @@ fn execute(mem: &SelfMem, base: u64, seq: u64, command: &Command, dir: &std::pat
             };
             let _ = write_output(dir, &format!("sixm-out-{seq}.txt"), text.as_bytes());
             text.trim_end().to_string()
+        }
+        Command::Blip(p) => {
+            if blip::vivo::pronto() {
+                blip::vivo::pedir(p.clone());
+                "pedido na fila (ver linhas blip:)".to_string()
+            } else {
+                "blips = 0 ou parado: nada feito".to_string()
+            }
         }
         Command::Write { addr, bytes } => {
             let mut written = 0usize;

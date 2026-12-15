@@ -1,0 +1,81 @@
+# Blips (ícones no mapa) e GPS
+
+Estado 2026-12-15: **nada disto rodou no jogo.** Medido só no arquivo `game_scarlett_master.exe`
+(SHA-256 `e95020b2...8993`). Tudo desligado por padrão (`blips = 0`). Código: `crates/client/src/blip.rs`.
+
+## Caminho de um blip
+
+1. Script de cliente (Lua): `AddBlipForCoord`, `SetBlipSprite`, `SetBlipColour`, `SetBlipScale`,
+   `BeginTextCommandSetBlipName`/`AddTextComponentString`/`EndTextCommandSetBlipName` (ou `SetBlipName`),
+   `RemoveBlip`, `DoesBlipExist`, `GetBlipCoords`, `SetBlipCoords`, `SetNewWaypoint`, `SetWaypointOff`
+   (`online/script/client_resources.cpp`, `ClientHost::blipSet/blipRemove/waypoint`). Quem fizer o Lua
+   de cliente dentro do jogo liga esses três métodos ao `blip::vivo::pedir` (mesmos campos).
+2. Servidor → cliente do jogo, já funciona hoje sem o Lua de cliente:
+   - `TriggerClientEvent('__lv:blip', src, id, x, y, z, sprite, cor, escala[, estilo])` (sprite 0 / cor -1 / escala 0 = não mexe)
+   - `TriggerClientEvent('__lv:blip_remove', src, id)`
+   - `TriggerClientEvent('__lv:waypoint', src, x, y, z)` liga o GPS; sem argumentos desliga.
+   A loja de roupas do base-6m já manda `__lv:blip` ao nascer (`server/roupas.lua`).
+3. Cliente do jogo (`blip.rs`): uma chamada a cada 50 ms, de dentro do gancho de scripts.
+
+O nome do blip NÃO chega ao jogo (o `_BLIP_SET_TEXT` pede um objeto de texto do script; formato não medido).
+
+## O que foi medido no arquivo
+
+| Nativa | RVA | Células lidas do handler | Chega no handler do script? |
+|---|---|---|---|
+| BLIP_ADD_FOR_COORDS | 0x044BBFE0 | Hash (dword) @0, Vector3 @8 (16 bytes: x \| y<<32, z) → int | **sim** |
+| SET_BLIP_SPRITE | 0x044C29C0 | int @0, Hash @8, BOOL @16 (significado desconhecido; mandamos 0) | não (3 níveis) |
+| SET_BLIP_SCALE | 0x044BCE30 | int @0, f32 @8 → BOOL | não |
+| _BLIP_OVERRIDE_COLOUR (nome fraco) | 0x044BC410 | int @0, BOOL @8, int @16 → BOOL | **sim** |
+| REMOVE_BLIP | 0x044C2080 | célula 0 = PONTEIRO para a variável do blip | **sim** |
+| _SET_NEW_WAYPOINT_AT_COORD | 0x044C3730 | f32 @0, f32 @8, f32 @16, int @0x18 (desconhecido; mandamos 0) | não |
+| SET_WAYPOINT_OFF | 0x044C4050 | nada | não |
+| _SET_BLIP_TYPE_ENABLED | 0x044C2B70 | Hash @0, BOOL @8 | não |
+| _SET_SHOW_MINIMAP_OVERRIDE | 0x044C3CF0 | BOOL @0 | não |
+
+"Chega no handler": `0x00A54D90` devolve `[thread atual + 0x378]` ou 0, e `BLIP_ADD_FOR_COORDS` chama
+`0x00D3B910(handler, ...)`, que lê `[handler]` sem testar nulo → crash com handler nulo (o mesmo crash
+do `SET_ENTITY_AS_MISSION_ENTITY`). Trava do cliente: no mesmo tick, chama `0x00A54D90` antes
+(bytes conferidos na imagem viva) e só segue se der diferente de 0; senão espera outro tick.
+Consequência: o blip pertence ao script do jogo que estava rodando naquele tick; se esse script acabar
+ou for encerrado (`cru_matar`), o blip provavelmente some. Não medido.
+
+**DESCONHECIDO:** o primeiro argumento de `BLIP_ADD_FOR_COORDS` (hash de estilo; os nomes ficam nos dados
+`fwuiAreaBlipStyle`, que não temos). Sem `blip_estilo` nada é criado. Também desconhecidos: hashes de
+sprite, números de cor, tipos de ícone da história, o que 0/1 faz no `_SET_SHOW_MINIMAP_OVERRIDE`.
+
+## `sixm.ini`
+
+```
+blips = 0              # 1 liga (com 0 nada é chamado)
+# blip_estilo = 0x...  # hash (ou nome, vira joaat) do 1º argumento do BLIP_ADD_FOR_COORDS. Sem padrão.
+# blip_gps = 0         # 1 = obedece __lv:waypoint / gps do console
+# blip_esconder =      # tipos para _SET_BLIP_TYPE_ENABLED(tipo, 0), uma vez: tirar ícones da história
+# blip_minimapa =      # 0 ou 1: _SET_SHOW_MINIMAP_OVERRIDE(valor), uma vez
+```
+
+Console (`sixm-cmd.txt`): `N blip <id> <x> <y> <z> [estilo hex]`, `N blipoff <id>`, `N gps <x> <y> <z>`, `N gps off`.
+Números decimais; o estilo em hex. As linhas `blip: ...` saem no `sixm-client.log`.
+
+## Receita (UMA sessão de jogo, sem reiniciar)
+
+Antes: `sixm.ini` com `blips = 1`, `blip_gps = 1` (o resto do teu ini como está). Jogo aberto, na rua.
+O log deve ter `blip: pode chamar: ...`. Se tiver `blip: PARADO`, parar e mandar o log.
+
+1. **GPS** (não precisa de estilo): `1 gps -2395 -3500 9` → olhar o mapa/minimapa: apareceu rota/marca?
+   Depois `2 gps off` → sumiu? Mandar o que viu.
+2. **Estilo do blip** (procurar um que funcione): para cada candidato, `N blip <id novo> <x> <y> <z> <hash>`
+   perto de você (use a posição do log `pos x=...`). Linha `blip: 1 criado ... -> handle H` = o jogo aceitou
+   (olhar se apareceu ícone); `NAO criado ... devolveu 0` = estilo não existe. Candidatos: joaat de nomes
+   de estilo (ver abaixo). Se uma linha `blip: esperando um script com handler` ficar se repetindo, o nosso
+   gancho nunca cai num script com handler: anotar e parar este passo.
+3. Com um estilo que funcionou: `N blipoff <id>` → sumiu? (REMOVE_BLIP)
+4. **Ícones da história**: com o mapa aberto, testar `blip_minimapa = 0` e depois `= 1` (`N reload` a cada
+   troca) e ver o que muda.
+5. Mandar `sixm-client.log` e `crashes.log` (se caiu: a última linha `blip:` diz qual chamada).
+
+Como achar candidatos de estilo sem chutar: o mapa de estilos fica no pool em `0x00C1C150` (alocação) e
+o hash é tratado por `0x02A57580`; os nomes reais vêm dos arquivos de dados do jogo
+(`platform:/data/ui/loose/map/data/fwuiAreaBlipStyle`). Com esses arquivos do PC do dono, os nomes dão os
+hashes (joaat). Sem eles, outro caminho: ler um blip que a história já criou (`_GET_RADAR_BLIPS_BY_CATEGORY`,
+formato de array não medido) — mais caro.
