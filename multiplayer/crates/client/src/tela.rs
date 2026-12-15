@@ -5,7 +5,8 @@
 //! `larp-gpu/src/modlayer.rs`). Enquanto o chat está aberto o cabeçalho pede o
 //! teclado e o VODKA não passa teclas ao jogo, como faz com o menu F10.
 //!
-//! Primeira tela: o chat (T abre, Enter manda, Esc fecha, setas repetem).
+//! Primeira tela: o chat (T abre, Enter manda, Esc fecha, setas repetem). As teclas
+//! vêm de um gancho WH_GETMESSAGE na linha de execução da janela do jogo.
 //! A parte de desenho e o chat não dependem do Windows e têm testes.
 
 use std::collections::{HashMap, VecDeque};
@@ -414,7 +415,7 @@ pub mod win {
     use super::*;
     use std::ffi::c_void;
     use std::sync::Mutex;
-    use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 
     #[link(name = "kernel32")]
     unsafe extern "system" {
@@ -424,21 +425,16 @@ pub mod win {
     }
     #[link(name = "user32")]
     unsafe extern "system" {
-        fn EnumWindows(cb: unsafe extern "system" fn(isize, isize) -> i32, lparam: isize) -> i32;
         fn GetWindowThreadProcessId(hwnd: isize, pid: *mut u32) -> u32;
-        fn IsWindowVisible(hwnd: isize) -> i32;
-        fn GetWindowRect(hwnd: isize, rect: *mut [i32; 4]) -> i32;
-        fn GetWindow(hwnd: isize, cmd: u32) -> isize;
-        fn SetWindowLongPtrW(hwnd: isize, index: i32, value: isize) -> isize;
-        fn CallWindowProcW(prev: isize, hwnd: isize, msg: u32, w: usize, l: isize) -> isize;
+        fn SetWindowsHookExW(id: i32, proc_: unsafe extern "system" fn(i32, usize, isize) -> isize, module: isize, thread: u32) -> isize;
+        fn UnhookWindowsHookEx(hook: isize) -> i32;
+        fn CallNextHookEx(hook: isize, code: i32, w: usize, l: isize) -> isize;
         fn GetForegroundWindow() -> isize;
     }
 
     const PAGE_READWRITE: u32 = 0x04;
     const FILE_MAP_ALL_ACCESS: u32 = 0xF001F;
-    const GWLP_WNDPROC: i32 = -4;
     const WM_KEYDOWN: u32 = 0x100;
-    const WM_KEYUP: u32 = 0x101;
     const WM_CHAR: u32 = 0x102;
     const WM_SYSKEYDOWN: u32 = 0x104;
 
@@ -535,10 +531,7 @@ pub mod win {
 
     static KEYS: Mutex<Vec<Key>> = Mutex::new(Vec::new());
     static OPEN: AtomicBool = AtomicBool::new(false);
-    static SKIP_CHAR: AtomicBool = AtomicBool::new(false);
-    static PREV: AtomicIsize = AtomicIsize::new(0);
     static HWND: AtomicIsize = AtomicIsize::new(0);
-    static FOUND: AtomicUsize = AtomicUsize::new(0);
 
     fn push(k: Key) {
         KEYS.lock().unwrap_or_else(|e| e.into_inner()).push(k);
@@ -554,105 +547,119 @@ pub mod win {
         OPEN.store(open, Ordering::Release);
     }
 
-    unsafe extern "system" fn proc_(hwnd: isize, msg: u32, w: usize, l: isize) -> isize {
-        let prev = PREV.load(Ordering::Acquire);
-        let open = OPEN.load(Ordering::Acquire);
-        match msg {
-            WM_KEYDOWN if !open && w == 0x54 && l & (1 << 30) == 0 => {
-                // T: abre o chat; o 't' que vem depois em WM_CHAR não é texto
-                OPEN.store(true, Ordering::Release);
-                SKIP_CHAR.store(true, Ordering::Release);
-                push(Key::Open);
-                return 0;
-            }
-            WM_KEYDOWN | WM_SYSKEYDOWN if open => {
-                match w {
+    /// `MSG` do Windows (x64).
+    #[repr(C)]
+    struct Msg {
+        hwnd: isize,
+        message: u32,
+        w: usize,
+        l: isize,
+        time: u32,
+        pt: [i32; 2],
+        private: u32,
+    }
+
+    static HOOK: AtomicIsize = AtomicIsize::new(0);
+    static TID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+    /// Gancho WH_GETMESSAGE na linha de execução da janela do jogo: vê cada
+    /// mensagem de teclado que o jogo tira da fila, seja qual for a janela dele
+    /// que tem o foco (o VODKA tem mais de uma), e pode apagá-la (WM_NULL).
+    unsafe extern "system" fn get_message(code: i32, w: usize, l: isize) -> isize {
+        // w = PM_REMOVE (1): a mensagem sai da fila agora
+        if code >= 0 && w == 1 && l != 0 {
+            // SAFETY: o Windows passa um MSG válido durante a chamada.
+            let m = unsafe { &mut *(l as *mut Msg) };
+            let open = OPEN.load(Ordering::Acquire);
+            match m.message {
+                WM_KEYDOWN if !open && m.w == 0x54 && m.l & (1 << 30) == 0 => {
+                    // T abre o chat; apagada, a tecla não vira 't' (TranslateMessage)
+                    OPEN.store(true, Ordering::Release);
+                    push(Key::Open);
+                    m.message = 0;
+                }
+                WM_KEYDOWN | WM_SYSKEYDOWN if open => match m.w {
                     0x0D => {
                         OPEN.store(false, Ordering::Release);
                         push(Key::Enter);
+                        m.message = 0;
                     }
                     0x1B => {
                         OPEN.store(false, Ordering::Release);
                         push(Key::Escape);
+                        m.message = 0;
                     }
-                    0x08 => push(Key::Backspace),
-                    0x26 => push(Key::Up),
-                    0x28 => push(Key::Down),
+                    0x08 => {
+                        push(Key::Backspace);
+                        m.message = 0;
+                    }
+                    0x26 => {
+                        push(Key::Up);
+                        m.message = 0;
+                    }
+                    0x28 => {
+                        push(Key::Down);
+                        m.message = 0;
+                    }
+                    // as letras passam para o TranslateMessage virar WM_CHAR;
+                    // o VODKA não as dá ao jogo enquanto o chat pede o teclado
                     _ => {}
-                }
-                // as letras chegam depois como WM_CHAR (o TranslateMessage do laço do jogo);
-                // a tecla em si não vai para o jogo enquanto o chat está aberto
-                return 0;
-            }
-            WM_KEYUP if open => return 0,
-            WM_CHAR => {
-                if SKIP_CHAR.swap(false, Ordering::AcqRel) && (w == 't' as usize || w == 'T' as usize) {
-                    return 0;
-                }
-                if open {
-                    if let Some(c) = char::from_u32(w as u32).filter(|c| !c.is_control()) {
+                },
+                WM_CHAR if open => {
+                    if let Some(c) = char::from_u32(m.w as u32).filter(|c| !c.is_control()) {
                         push(Key::Char(c));
                     }
-                    return 0;
+                    m.message = 0;
                 }
-            }
-            _ => {}
-        }
-        // SAFETY: o procedimento anterior da janela, guardado ao instalar.
-        unsafe { CallWindowProcW(prev, hwnd, msg, w, l) }
-    }
-
-    unsafe extern "system" fn each(hwnd: isize, _: isize) -> i32 {
-        let mut pid = 0u32;
-        // SAFETY: chamadas simples do Win32.
-        unsafe {
-            GetWindowThreadProcessId(hwnd, &mut pid);
-            if pid != GetCurrentProcessId() || IsWindowVisible(hwnd) == 0 || GetWindow(hwnd, 4) != 0 {
-                return 1;
-            }
-            let mut r = [0i32; 4];
-            GetWindowRect(hwnd, &mut r);
-            let area = ((r[2] - r[0]).max(0) as usize) * ((r[3] - r[1]).max(0) as usize);
-            if area > FOUND.load(Ordering::Relaxed) {
-                FOUND.store(area, Ordering::Relaxed);
-                HWND.store(hwnd, Ordering::Relaxed);
+                _ => {}
             }
         }
-        1
+        // SAFETY: passa adiante na cadeia de ganchos.
+        unsafe { CallNextHookEx(0, code, w, l) }
     }
 
-    /// Põe o nosso procedimento na frente da janela do jogo (a maior janela
-    /// visível deste processo). Devolve false se ainda não há janela.
+    /// Liga o gancho na linha de execução da janela do jogo quando ela está na
+    /// frente. Devolve false enquanto não deu (tenta de novo depois).
+    /// Também troca de linha de execução se a janela do jogo na frente agora é
+    /// de outra (o VODKA tem mais de uma janela). Chamar de tempos em tempos.
     pub fn install() -> bool {
-        if PREV.load(Ordering::Acquire) != 0 {
-            return true;
-        }
-        FOUND.store(0, Ordering::Relaxed);
-        HWND.store(0, Ordering::Relaxed);
         // SAFETY: chamadas simples do Win32.
         unsafe {
-            EnumWindows(each, 0);
-            let hwnd = HWND.load(Ordering::Relaxed);
-            if hwnd == 0 || FOUND.load(Ordering::Relaxed) < 640 * 360 {
+            let fg = GetForegroundWindow();
+            let mut pid = 0u32;
+            let tid = GetWindowThreadProcessId(fg, &mut pid);
+            if fg == 0 || pid != GetCurrentProcessId() || tid == 0 {
+                return HOOK.load(Ordering::Acquire) != 0;
+            }
+            if HOOK.load(Ordering::Acquire) != 0 {
+                if TID.load(Ordering::Relaxed) == tid {
+                    return true;
+                }
+                uninstall();
+            }
+            let h = SetWindowsHookExW(3, get_message, 0, tid);
+            if h == 0 {
                 return false;
             }
-            let prev = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, proc_ as *const () as isize);
-            if prev == 0 {
-                return false;
-            }
-            PREV.store(prev, Ordering::Release);
+            HWND.store(fg, Ordering::Relaxed);
+            TID.store(tid, Ordering::Relaxed);
+            HOOK.store(h, Ordering::Release);
         }
         true
     }
 
-    /// Devolve o procedimento anterior (antes do reload, que descarrega este código).
+    /// A linha de execução com o gancho (0 = nenhuma).
+    pub fn thread() -> u32 {
+        if HOOK.load(Ordering::Acquire) == 0 { 0 } else { TID.load(Ordering::Relaxed) }
+    }
+
+    /// Tira o gancho (antes do reload, que descarrega este código).
     pub fn uninstall() {
-        let prev = PREV.swap(0, Ordering::AcqRel);
-        let hwnd = HWND.load(Ordering::Relaxed);
         OPEN.store(false, Ordering::Release);
-        if prev != 0 && hwnd != 0 {
-            // SAFETY: devolve o valor que estava antes de nós.
-            unsafe { SetWindowLongPtrW(hwnd, GWLP_WNDPROC, prev) };
+        let h = HOOK.swap(0, Ordering::AcqRel);
+        if h != 0 {
+            // SAFETY: um gancho nosso.
+            unsafe { UnhookWindowsHookEx(h) };
         }
     }
 

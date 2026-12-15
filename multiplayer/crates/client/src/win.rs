@@ -348,7 +348,6 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     let mut tela_fonts: Option<crate::tela::Fonts> = None;
     let mut tela_canvas: Option<crate::tela::Canvas> = None;
     let mut tela_seen = 0u64;
-    let mut tela_hooked = false;
     let mut tela_next_hook = Instant::now();
     let mut tela_checked = false;
     let tela_started = Instant::now();
@@ -380,12 +379,15 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
         std::thread::sleep(TICK);
         let now = Instant::now();
         if let Some(layer) = tela_layer.as_mut() {
-            if !tela_hooked && now >= tela_next_hook {
-                tela_next_hook = now + Duration::from_secs(2);
-                tela_hooked = crate::tela::win::install();
-                if tela_hooked {
-                    log.line("tela: teclas da janela do jogo ligadas (T abre o chat)");
+            if now >= tela_next_hook {
+                tela_next_hook = now + Duration::from_secs(1);
+                let was = crate::tela::win::thread();
+                let ok = crate::tela::win::install();
+                let tid = crate::tela::win::thread();
+                if ok && tid != was {
+                    log.line(&format!("tela: gancho de teclado ligado na linha de execucao {tid} da janela do jogo (T abre o chat)"));
                 }
+
             }
             if !tela_checked && now.duration_since(tela_started) > Duration::from_secs(60) {
                 tela_checked = true;
