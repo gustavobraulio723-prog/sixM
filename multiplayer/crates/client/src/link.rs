@@ -24,6 +24,8 @@ pub struct Remote {
     pub kind: u8,
     /// Heading in degrees as the server sent it (`lv`); 0 for `sixm`.
     pub heading_deg: f32,
+    /// Vehicle/seat/body state the player sent (`lv` extension, `estado.rs`); None when absent.
+    pub ext: Option<crate::estado::Ext>,
 }
 
 /// Splits a snapshot into players and server vehicles. Objects and server peds are dropped (nothing
@@ -50,6 +52,8 @@ pub struct Events {
 
 pub trait Link {
     fn send_position(&mut self, pos: [f64; 3], vel: [f64; 3], heading_deg: Option<f32>);
+    /// Vehicle/seat/body state sent with every following position (`lv` only; others ignore it).
+    fn set_ext(&mut self, _ext: &crate::estado::Ext) {}
     fn poll(&mut self) -> Events;
     /// Queues a chat line (a leading `/` runs a server command). False when this protocol has no chat.
     fn send_chat(&mut self, text: &str) -> bool;
@@ -128,6 +132,7 @@ impl Link for SixmLink {
                             name: self.names.iter().find(|(n, _)| n == id).map_or_else(String::new, |(_, n)| n.clone()),
                             kind: 0,
                             heading_deg: 0.0,
+                            ext: None,
                         })
                         .collect();
                     // Far players arrive every other snapshot; merging is left to the consumer's timeout.

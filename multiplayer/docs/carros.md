@@ -44,3 +44,37 @@ Copiar o `sixm-core.bin` novo para `VODKA\mods`. No `sixm.ini`: `carros = 1`. De
 4. Sentado no carro: `N apagarcarro`. Esperado: `_WARP_PED_OUT_OF_VEHICLE`, `DELETE_VEHICLE`, `sumiu (apagado)`.
 5. (com o servidor base-6m) `carros_remotos = 1`, `N reload`, no chat `/car akane`. Deve aparecer um carro
    do servidor. Se cair, `crashes.log` e desligar `carros_remotos`.
+
+## Jogador no carro e movimento melhor (`carros_jogadores`, `corpo`, `boneco_pulo`) — NADA rodou no jogo
+Protocolo: extensão do estado do jogador (`crates/client/src/estado.rs`): o cliente manda no fim do `State`
+(str8) modelo do carro (u64), assento, "motorista", posição/rotação/velocidade do carro e bits do corpo
+(pulo 1, queda 2, ragdoll 4, mira 8). O servidor C++ guarda e repassa no snapshot com o bit `kExt` (0x80) só
+para quem também manda extensão (clientes antigos não recebem o bit). Teste: `net_tests` (kExt) e
+`lv_server::ghost_in_a_car_reaches_the_player_with_vehicle_and_seat` (servidor de verdade).
+
+Medido no arquivo (objdump; busca de 4 níveis sem 0x00A54D90/0x04F61E80/0x04F61F00), tabela em `game.rs`:
+GET/SET_ENTITY_ROTATION (radianos, ordem 2), GET_ENTITY_VELOCITY (-1 = corpo inteiro), SET_ENTITY_VELOCITY,
+IS_PED_JUMPING/FALLING/RAGDOLL, IS_PLAYER_FREE_AIMING(0), TASK_JUMP. NÃO dá: agachar (IS_PED_DUCKING é stub,
+sempre 0), tocar ragdoll ou mira no boneco (não há native no catálogo) — esses só aparecem no log.
+
+Quem recebe: cria o carro do modelo (mesma criação do `N carro`), põe o boneco com SET_PED_INTO_VEHICLE
+(motorista = `_GET_DRIVER_SEAT_INDEX` do carro; passageiro = o número que o outro leu), e a cada tick move
+o carro 150 ms atrás das amostras (`carro_atraso`), com curva suave (Hermite), SET_ENTITY_ROTATION
+(`carro_rot`) e SET_ENTITY_VELOCITY (`carro_vel`). Passageiro perto do carro de outro jogador com o mesmo
+modelo entra no mesmo carro. Saiu do carro: `_WARP_PED_OUT_OF_VEHICLE` no boneco e o carro é apagado.
+NÃO medido: se o rumo do SET_ENTITY_COORDS_AND_HEADING é o mesmo ângulo da rotação z; se o boneco
+motorista tenta dirigir sozinho; se os números de assento do GET e do SET batem para passageiros.
+
+### Teste de UMA sessão, sozinho com o fantasma
+Copiar o `sixm-core.bin` novo para `VODKA\mods`. No `sixm.ini`: `puppets = 1`, `spawn = 1`, `walk = 1`,
+`carros = 1`, `carros_jogadores = 1`, `corpo = 1`, `boneco_pulo = 1`. `N reload`.
+1. Rodar `sixm-ghost.exe --carro akane` (servidor local ligado). No log: `carro: jogador N esta num akane`,
+   `o jogo aceitou`, `novo veiculo`, `SET_PED_INTO_VEHICLE boneco`, `boneco ... sentado`. Dizer: o carro
+   aparece? O boneco está dentro, no banco do motorista? O carro anda em círculo liso ou dá trancos?
+   - Treme ou gira errado: `carro_rot = 0`, `N reload`. Ainda ruim: `carro_vel = 0`. Atrasado: `carro_atraso = 100`.
+   - Se cair: `crashes.log`, e `carros_jogadores = 0`.
+2. Fechar o fantasma e abrir de novo SEM `--carro` e com `--pulo 3`: o boneco deve sair do carro, o carro sumir,
+   e a cada 3 s aparecer `TASK_JUMP no boneco` (dizer se ele pula de verdade).
+3. Entrar num carro você mesmo (`N carro stanierg2`), dirigir. No log: `carro: mandando: num stanierg2 assento -1
+   (motorista), rot ...`. Pular a pé e mirar: `mandando: a pe, corpo pulo` / `mira`. Mandar o log.
+

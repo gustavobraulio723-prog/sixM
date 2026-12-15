@@ -407,7 +407,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     }
     // Carros (carro.rs): conferidos na imagem aqui, rodam do gancho de scripts. Desligado por padrão.
     let mut carro_pronto = false;
-    if cfg.carro.ligado || cfg.carro.remotos {
+    if cfg.carro.ligado || cfg.carro.remotos || cfg.carro.jogadores || cfg.carro.corpo || cfg.carro.pulo {
         let (ok, linhas) = crate::carro::vivo::iniciar(&cfg.carro, mem, base);
         carro_pronto = ok;
         for l in linhas {
@@ -901,6 +901,11 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 }
                 _ => [0.0; 3],
             };
+            if carro_pronto {
+                if let Some(ext) = crate::carro::vivo::ext_local() {
+                    s.set_ext(&ext);
+                }
+            }
             s.send_position(p, vel, heading);
             prev = Some((p, now));
         }
@@ -937,6 +942,8 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                     .map(|r| crate::carro::VeiculoServidor { id: r.id, modelo: r.name.clone(), pos: r.pos, heading_deg: r.heading_deg })
                     .collect();
                 crate::carro::vivo::servidor(&lista);
+                let jog: Vec<(u16, Option<crate::estado::Ext>)> = players.iter().map(|r| (r.id, r.ext)).collect();
+                crate::carro::vivo::jogadores(&jog);
             }
             events.remotes = Some(players);
         }

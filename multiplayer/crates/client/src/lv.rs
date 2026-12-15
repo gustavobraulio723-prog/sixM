@@ -41,6 +41,8 @@ const ENT_HEADING: u8 = 8;
 const ENT_VEL: u8 = 16;
 const ENT_MODEL: u8 = 32;
 const ENT_ANIM: u8 = 64;
+/// Player extension (`estado::Ext` bytes, str8): `kExt` in `online/net/protocol.h`.
+const ENT_EXT: u8 = 128;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Entity {
@@ -53,6 +55,8 @@ pub struct Entity {
     pub anim: u16,
     pub flags: u16,
     pub name: String,
+    /// Raw `estado::Ext` bytes (empty = the sender has none).
+    pub ext: Vec<u8>,
 }
 
 pub type View = BTreeMap<u16, Entity>;
@@ -272,6 +276,23 @@ const REL_RESEND: Duration = Duration::from_millis(300);
 const REL_TRIES: u8 = 20;
 
 pub fn encode_state(token: u32, client_time: u32, ack_tick: u32, ping_ms: u16, pos: [f32; 3], heading_deg: f32, vel: [f32; 3], flags: u16) -> Vec<u8> {
+    encode_state_ext(token, client_time, ack_tick, ping_ms, pos, heading_deg, vel, flags, None)
+}
+
+/// State with the optional extension (`estado::Ext` bytes, at most 64) after the PlayerState, as str8.
+/// Servers from before the extension stop reading at the PlayerState and ignore it.
+#[allow(clippy::too_many_arguments)]
+pub fn encode_state_ext(
+    token: u32,
+    client_time: u32,
+    ack_tick: u32,
+    ping_ms: u16,
+    pos: [f32; 3],
+    heading_deg: f32,
+    vel: [f32; 3],
+    flags: u16,
+    ext: Option<&[u8]>,
+) -> Vec<u8> {
     let mut body = Vec::with_capacity(40);
     body.extend_from_slice(&client_time.to_le_bytes());
     body.extend_from_slice(&ack_tick.to_le_bytes());
@@ -286,6 +307,10 @@ pub fn encode_state(token: u32, client_time: u32, ack_tick: u32, ping_ms: u16, p
     body.extend_from_slice(&0u32.to_le_bytes()); // model: not read from the game yet
     body.extend_from_slice(&0u16.to_le_bytes()); // anim: not read from the game yet
     body.extend_from_slice(&flags.to_le_bytes());
+    if let Some(e) = ext.filter(|e| e.len() <= 64) {
+        body.push(e.len() as u8);
+        body.extend_from_slice(e);
+    }
     let mut out = Vec::new();
     header(&mut out, token);
     message(&mut out, MSG_STATE, &body);
@@ -325,6 +350,10 @@ fn read_entity_delta(r: &mut Reader, view: &mut View) -> bool {
     if mask & ENT_ANIM != 0 {
         e.anim = r.u16();
         e.flags = r.u16();
+    }
+    if mask & ENT_EXT != 0 {
+        let n = r.u8() as usize;
+        e.ext = r.take(n).to_vec();
     }
     r.ok && e.pos.iter().all(|c| c.is_finite())
 }
@@ -524,6 +553,8 @@ pub struct Session {
     last_sent: Option<([f32; 3], Instant)>,
     /// Packets that still carry the teleport flag (repeated because UDP can lose one).
     teleport_packets: u8,
+    /// Extension sent with every State (`estado::Ext` bytes); always at least "on foot".
+    ext: Vec<u8>,
 }
 
 /// The server's `flags` bit for a legitimate jump (spawn, load, teleport): `kTeleportFlag` in `online/server/server.cpp`.
@@ -570,6 +601,7 @@ impl Session {
                             snaps: Snapshots::default(),
                             last_sent: None,
                             teleport_packets: 0,
+                            ext: crate::estado::Ext::default().encode(),
                             start: Instant::now(),
                             last_rx: Instant::now(),
                             seen_chat: Vec::new(),
@@ -612,8 +644,12 @@ impl Link for Session {
         self.last_sent = Some((pos, now));
         let flags = if self.teleport_packets > 0 { FLAG_TELEPORT } else { 0 };
         self.teleport_packets = self.teleport_packets.saturating_sub(1);
-        let packet = encode_state(self.token, self.client_time(), self.snaps.last_tick, 0, pos, heading_deg.unwrap_or(0.0), vel, flags);
+        let packet = encode_state_ext(self.token, self.client_time(), self.snaps.last_tick, 0, pos, heading_deg.unwrap_or(0.0), vel, flags, Some(&self.ext));
         let _ = self.sock.send(&packet);
+    }
+
+    fn set_ext(&mut self, ext: &crate::estado::Ext) {
+        self.ext = ext.encode();
     }
 
     fn poll(&mut self) -> Events {
@@ -710,6 +746,7 @@ impl Link for Session {
                     name: e.name.clone(),
                     kind: (e.flags >> 12) as u8,
                     heading_deg: e.heading as f32 * 360.0 / 65536.0,
+                    ext: crate::estado::Ext::decode(&e.ext),
                 })
                 .collect();
             events.remotes = Some(remotes);
@@ -822,6 +859,24 @@ mod tests {
         e.extend_from_slice(&2u16.to_le_bytes());
         e.extend_from_slice(&1u16.to_le_bytes());
         e
+    }
+
+    #[test]
+    fn state_extension_and_snapshot_ext_bit() {
+        let ext = crate::estado::Ext { corpo: 1, carro: None }.encode();
+        let plain = encode_state(1, 2, 3, 0, [0.0; 3], 0.0, [0.0; 3], 0);
+        let with = encode_state_ext(1, 2, 3, 0, [0.0; 3], 0.0, [0.0; 3], 0, Some(&ext));
+        assert_eq!(with.len(), plain.len() + 1 + ext.len());
+        assert_eq!(&with[plain.len()..], &[4, 1, 1, 0, 0]);
+        assert_eq!(u16::from_le_bytes([with[9], with[10]]) as usize, with.len() - 11);
+        let mut e = full_entity(5, "Ana", [1.0, 2.0, 3.0]);
+        e[2] |= ENT_EXT;
+        e.push(ext.len() as u8);
+        e.extend_from_slice(&ext);
+        let mut s = Snapshots::default();
+        let view = s.apply(&snapshot_body(1, 0, &[e])).unwrap();
+        assert_eq!(view[&5].ext, ext);
+        assert_eq!(crate::estado::Ext::decode(&view[&5].ext).unwrap().corpo, 1);
     }
 
     #[test]

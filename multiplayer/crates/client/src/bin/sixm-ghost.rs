@@ -5,13 +5,18 @@
 //! The server only shows players near each other, so the ghost needs a starting point
 //! near the real player: `--at x,y,z`, or the last position line of `sixm-client.log`
 //! beside this executable.
+//!
+//! `--carro MODELO` (nome ou 0x + 16 hex): o fantasma "dirige" esse carro em círculo (raio
+//! `--raio`, padrão 12 m, a `--vel` m/s, padrão 8) em volta do ponto onde ele ficaria, e manda a
+//! extensão do estado (carro, assento, pose) como um cliente de verdade. `--assento N` (padrão -1,
+//! com a marca de motorista). `--pulo S`: a pé, manda "pulando" por 0,5 s a cada S segundos.
 
 use sixm_client::link::{self, Protocol};
 use std::net::ToSocketAddrs;
 use std::time::{Duration, Instant};
 
 fn usage() -> ! {
-    eprintln!("usage: sixm-ghost [--server IP:PORT] [--name NAME] [--offset METERS] [--protocol lv|sixm] [--at x,y,z]");
+    eprintln!("usage: sixm-ghost [--server IP:PORT] [--name NAME] [--offset METERS] [--protocol lv|sixm] [--at x,y,z] [--carro MODELO] [--assento N] [--raio M] [--vel M/S] [--pulo S]");
     std::process::exit(2)
 }
 
@@ -26,12 +31,29 @@ fn last_logged_position(text: &str) -> Option<[f64; 3]> {
     Some(out)
 }
 
+/// Pose of the ghost's car on a circle around `center` after `t` seconds: (position, velocity,
+/// rotation in radians as GET_ENTITY_ROTATION order 2 gives it: x, y, yaw). Yaw follows the game's
+/// heading convention (0 = +y, counter-clockwise), i.e. the forward vector is (-sin yaw, cos yaw).
+pub fn car_pose(center: [f64; 3], t: f64, radius: f64, speed: f64) -> ([f64; 3], [f64; 3], [f32; 3]) {
+    let w = if radius > 0.1 { speed / radius } else { 0.0 };
+    let a = w * t;
+    let pos = [center[0] + radius * a.cos(), center[1] + radius * a.sin(), center[2]];
+    let vel = [-speed * a.sin(), speed * a.cos(), 0.0];
+    let yaw = (-vel[0]).atan2(vel[1]) as f32;
+    (pos, vel, [0.0, 0.0, yaw])
+}
+
 fn main() {
     let mut server = "127.0.0.1:30120".to_string();
     let mut name = "Fantasma".to_string();
     let mut offset = 4.0f64;
     let mut protocol = Protocol::Lv;
     let mut at: Option<[f64; 3]> = None;
+    let mut carro: Option<u64> = None;
+    let mut assento: i8 = -1;
+    let mut raio = 12.0f64;
+    let mut veloc = 8.0f64;
+    let mut pulo: Option<f64> = None;
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
         let Some(v) = args.next() else { usage() };
@@ -47,6 +69,11 @@ fn main() {
                 }
                 at = Some([p[0], p[1], p[2]]);
             }
+            "--carro" => carro = Some(sixm_client::carro::modelo(&v).unwrap_or_else(|| usage())),
+            "--assento" => assento = v.parse().unwrap_or_else(|_| usage()),
+            "--raio" => raio = v.parse().unwrap_or_else(|_| usage()),
+            "--vel" => veloc = v.parse().unwrap_or_else(|_| usage()),
+            "--pulo" => pulo = Some(v.parse().unwrap_or_else(|_| usage())),
             _ => usage(),
         }
     }
@@ -57,6 +84,10 @@ fn main() {
     let log_path = std::env::current_exe().ok().map(|p| p.with_file_name("sixm-client.log"));
 
     println!("sixm-ghost: fake player \"{name}\", {offset} m from the real one. Server {addr}.");
+    if let Some(m) = carro {
+        println!("dirigindo {} (assento {assento}) em circulo: raio {raio} m, {veloc} m/s", sixm_client::carro::nome_do_modelo(m));
+    }
+    let start = Instant::now();
     let mut session: Option<Box<dyn link::Link>> = None;
     let mut me: Option<[f64; 3]> = at;
     let mut following: Option<u16> = None;
@@ -130,7 +161,29 @@ fn main() {
                 }
             }
         }
-        s.send_position(me.unwrap_or(pos), vel, Some(0.0));
+        let t = start.elapsed().as_secs_f64();
+        let mut send = me.unwrap_or(pos);
+        let mut ext = sixm_client::estado::Ext::default();
+        if let Some(modelo) = carro {
+            let (p, v, rot) = car_pose(send, t, raio, veloc);
+            send = p;
+            vel = v;
+            ext.carro = Some(sixm_client::estado::Carro {
+                modelo,
+                assento,
+                motorista: assento == -1,
+                pos: [p[0] as f32, p[1] as f32, p[2] as f32],
+                rot,
+                vel: [v[0] as f32, v[1] as f32, v[2] as f32],
+            });
+        } else if let Some(cada) = pulo.filter(|c| *c > 0.5) {
+            if t % cada < 0.5 {
+                ext.corpo |= sixm_client::estado::CORPO_PULO;
+            }
+        }
+        s.set_ext(&ext);
+        let heading = ext.carro.map_or(0.0, |c| c.rot[2].to_degrees());
+        s.send_position(send, vel, Some(heading));
         if last_status.elapsed() > Duration::from_secs(5) {
             let p = me.unwrap_or(pos);
             println!("at ({:.1}, {:.1}, {:.1}){}", p[0], p[1], p[2], if following.is_some() { "" } else { " - nobody in view yet" });
@@ -141,7 +194,20 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::last_logged_position;
+    use super::{car_pose, last_logged_position};
+
+    #[test]
+    fn car_goes_round_facing_forward() {
+        let (p, v, r) = car_pose([100.0, 0.0, 5.0], 0.0, 10.0, 5.0);
+        assert_eq!(p, [110.0, 0.0, 5.0]);
+        assert!((v[1] - 5.0).abs() < 1e-9 && v[0].abs() < 1e-9);
+        assert!(r[2].abs() < 1e-6); // going +y = heading 0
+        let (_, v, r) = car_pose([0.0; 3], std::f64::consts::PI, 10.0, 5.0); // quarter turn later: going -x
+        assert!((v[0] + 5.0).abs() < 1e-9);
+        assert!((r[2] - std::f32::consts::FRAC_PI_2).abs() < 1e-5); // -x = heading 90 (counter-clockwise)
+        let fwd = [-(r[2].sin()), r[2].cos()];
+        assert!((fwd[0] + 1.0).abs() < 1e-5);
+    }
 
     #[test]
     fn reads_the_last_position_line() {

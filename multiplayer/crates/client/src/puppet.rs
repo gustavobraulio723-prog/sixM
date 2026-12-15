@@ -137,6 +137,19 @@ pub fn inherit(peds: &[Entity]) {
     }
 }
 
+/// Players whose puppet sits in a vehicle (carro.rs): the puppet is not moved or tasked while set.
+static IN_VEHICLE: Mutex<Vec<u16>> = Mutex::new(Vec::new());
+
+/// Script thread (carro.rs): mark/unmark a remote player's puppet as seated in a vehicle.
+pub fn set_in_vehicle(id: u16, on: bool) {
+    if let Ok(mut v) = IN_VEHICLE.lock() {
+        v.retain(|x| *x != id);
+        if on {
+            v.push(id);
+        }
+    }
+}
+
 /// Script thread (pvp): (player id, puppet ped) for every remote that has a ped now.
 pub fn entidades() -> Vec<(u16, Entity)> {
     let Ok(guard) = SHARED.try_lock() else { return Vec::new() };
@@ -516,6 +529,7 @@ pub fn script_tick(base: u64, thread: u64) {
     let mut spawn_result = SPAWN_RESULT.try_lock().ok().and_then(|mut r| r.take());
 
     let mut used: Vec<Entity> = shared.remotes.values().filter_map(|r| r.entity).collect();
+    let seated: Vec<u16> = IN_VEHICLE.try_lock().map(|v| v.clone()).unwrap_or_default();
     let mut rejected = std::mem::take(&mut shared.rejected);
     let mut probe = shared.probe;
     let mut events: Vec<String> = Vec::new();
@@ -770,6 +784,11 @@ pub fn script_tick(base: u64, thread: u64) {
                 r.heading = h;
             }
             r.gait = motion::gait(r.vel);
+            if seated.contains(id) {
+                // In a vehicle (carro.rs moves the vehicle; moving or tasking the ped would pull it out).
+                r.moves += 1;
+                continue;
+            }
             let walk = WALK_ENABLED.load(Ordering::Acquire);
             let actual = walk.then(|| unpack_vec(&unsafe { hook::call_native(base, native::GET_ENTITY_COORDS, &[e.0, e.1, 1]) }));
             // Without walking every tick is a jump to the (slightly predicted) target, as before.

@@ -562,7 +562,33 @@ pub mod carro {
     pub const SET_ENTITY_ALPHA: Nat = (0x03C1_2E30, 0xE261_8458_F208_96D4);
     pub const SET_ENTITY_COORDS_AND_HEADING_NO_OFFSET_DEFERRED: Nat = (0x03CD_7190, 0x15BC_F836_1608_42C5);
 
-    pub const TODAS: [(&str, Nat); 22] = [
+    // Jogador remoto dentro de carro e estado do corpo (2026-12-15, objdump do exe e95020b2...8993;
+    // busca de chamadas diretas de 4 níveis: nenhuma chega em 0x00A54D90 / 0x04F61E80 / 0x04F61F00).
+    /// (Entity 2, u32 ordem @+0x10) -> Vector3 (16 bytes: x|y<<32, z). [file] a impl 0x141B4F1D0 tem
+    /// caminho próprio para ordem 2 e tabela para 0..5; usa as constantes ±pi e ±pi/2 e não multiplica
+    /// por 180/pi: devolve RADIANOS. Usamos ordem 2.
+    pub const GET_ENTITY_ROTATION: Nat = (0x03C0_A7B0, 0x3CD3_4B70_1F63_5079);
+    /// (Entity 2, i32 @+0x10) -> Vector3. [file] 0x140A9D5A0: `cmp edi,-1` = velocidade do corpo
+    /// inteiro; outro valor = de uma parte. Usamos -1. Unidade não medida (esperado m/s).
+    pub const GET_ENTITY_VELOCITY: Nat = (0x03C0_AAB0, 0x2730_6B56_B7FA_2D4E);
+    /// (Entity 2, Vector3 @+0x10 (2 células), u32 ordem @+0x20, BOOL @+0x28). [file] o vetor vai
+    /// direto para o conversor ângulos->matriz 0x141B3AEA0 com a ordem, sem conversão de graus: radianos,
+    /// como o GET. Significado do BOOL não medido (passamos 1, como no GTA V "deadCheck").
+    pub const SET_ENTITY_ROTATION: Nat = (0x03C1_4D00, 0x0121_BBE1_6337_CEB2);
+    /// (Entity 2, Vector3 @+0x10 (2 células)). Sem resultado.
+    pub const SET_ENTITY_VELOCITY: Nat = (0x03C1_4F10, 0x9169_2E90_E366_4484);
+    /// (Ped 2) -> BOOL (movzx al). Os três.
+    pub const IS_PED_JUMPING: Nat = (0x04BD_0EA0, 0xFF5F_4068_3125_43A6);
+    pub const IS_PED_FALLING: Nat = (0x04BD_0500, 0x0E3B_205C_046D_5EFD);
+    pub const IS_PED_RAGDOLL: Nat = (0x04BD_1410, 0xA7E3_A4AA_B81B_1688);
+    /// (u8 jogador @+0) -> BOOL. Jogador 0 = o local (mesmo caminho do GET_ENTITY_PLAYER_IS_FREE_AIMING_AT, pvp.rs).
+    pub const IS_PLAYER_FREE_AIMING: Nat = (0x0450_3140, 0xB41E_3162_6C90_6982);
+    /// (Ped 2). Sem resultado, sem outro argumento (o handler só lê 16 bytes).
+    pub const TASK_JUMP: Nat = (0x044C_6EF0, 0xFB1F_984E_F51B_F79E);
+    // NÃO usáveis (medido): IS_PED_DUCKING 0x04BD0190 grava sempre 0 (stub) -> agachar não dá para ler;
+    // não há SET_PED_TO_RAGDOLL nem TASK_AIM_* no catálogo deste jogo -> ragdoll/mira só vão no log.
+
+    pub const TODAS: [(&str, Nat); 31] = [
         ("REQUEST_MODEL", REQUEST_MODEL),
         ("HAS_MODEL_LOADED", HAS_MODEL_LOADED),
         ("IS_MODEL_A_VEHICLE", IS_MODEL_A_VEHICLE),
@@ -585,6 +611,15 @@ pub mod carro {
         ("PLAYER_PED_ID", PLAYER_PED_ID),
         ("SET_ENTITY_VISIBLE", SET_ENTITY_VISIBLE),
         ("SET_ENTITY_ALPHA", SET_ENTITY_ALPHA),
+        ("GET_ENTITY_ROTATION", GET_ENTITY_ROTATION),
+        ("GET_ENTITY_VELOCITY", GET_ENTITY_VELOCITY),
+        ("SET_ENTITY_ROTATION", SET_ENTITY_ROTATION),
+        ("SET_ENTITY_VELOCITY", SET_ENTITY_VELOCITY),
+        ("IS_PED_JUMPING", IS_PED_JUMPING),
+        ("IS_PED_FALLING", IS_PED_FALLING),
+        ("IS_PED_RAGDOLL", IS_PED_RAGDOLL),
+        ("IS_PLAYER_FREE_AIMING", IS_PLAYER_FREE_AIMING),
+        ("TASK_JUMP", TASK_JUMP),
     ];
 
     /// Task object of the async create (VISE 2.5, not measured by us): u8 status (5 = done),

@@ -122,7 +122,8 @@ pub fn parse_ini(text: &str) -> Config {
             k if k.starts_with("combate_") => {
                 cfg.pvp.set(k, v);
             }
-            k if k == "carros" || k == "carros_remotos" || k == "carro_trancar" => {
+            k @ ("carros" | "carros_remotos" | "carro_trancar" | "carros_jogadores" | "corpo" | "boneco_pulo" | "carro_rot" | "carro_vel"
+            | "carro_atraso") => {
                 cfg.carro.set(k, v);
             }
             k if k == "blips" || k.starts_with("blip_") => {

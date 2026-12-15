@@ -133,6 +133,53 @@ fn ghost_follows_the_real_player_through_the_online_server() {
 }
 
 #[test]
+fn ghost_in_a_car_reaches_the_player_with_vehicle_and_seat() {
+    let Some(bin) = server_binary() else {
+        eprintln!("SKIPPED: online server not built (run ./build-linux.sh at the repository root)");
+        return;
+    };
+    let port = UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let dir = std::env::temp_dir().join(format!("sixm-ghostcar-test-{port}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let _server = Server(
+        Command::new(bin).current_dir(&dir).args(["--port", &port.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap(),
+    );
+    let addr: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
+    let _ghost = Server(
+        Command::new(env!("CARGO_BIN_EXE_sixm-ghost"))
+            .args(["--server", &addr.to_string(), "--offset", "4", "--at", "-1853.5,-2389.0,4.9", "--carro", "akane", "--raio", "10", "--vel", "8"])
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let mut player = link::connect(Protocol::Lv, addr, "ian", &Default::default(), Duration::from_secs(5)).unwrap();
+    let start = Instant::now();
+    let mut car = None;
+    while start.elapsed() < Duration::from_secs(6) && !(car.is_some() && start.elapsed() > Duration::from_secs(3)) {
+        player.send_position([-1857.5, -2389.0, 4.9], [0.0; 3], Some(0.0));
+        std::thread::sleep(Duration::from_millis(50));
+        if let Some(remotes) = player.poll().remotes {
+            if let Some(g) = remotes.iter().find(|r| r.name == "Fantasma") {
+                if let Some(c) = g.ext.and_then(|e| e.carro) {
+                    car = Some((c, g.pos));
+                }
+            }
+        }
+        assert!(player.closed().is_none());
+    }
+    let (c, pos) = car.expect("the player never got the ghost's car");
+    assert_eq!(c.modelo, sixm_client::carro::model_hash("akane"));
+    assert_eq!((c.assento, c.motorista), (-1, true));
+    assert!((c.pos[0] - pos[0]).abs() < 0.01 && (c.pos[1] - pos[1]).abs() < 0.01, "car pos {:?} player pos {pos:?}", c.pos);
+    let speed = (c.vel[0].powi(2) + c.vel[1].powi(2)).sqrt();
+    assert!((speed - 8.0).abs() < 0.1, "speed {speed}");
+    // yaw points along the velocity (forward = (-sin, cos))
+    let fwd = [-c.rot[2].sin(), c.rot[2].cos()];
+    assert!((fwd[0] * c.vel[0] + fwd[1] * c.vel[1]) / speed > 0.99, "{c:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn chat_goes_through_the_online_server() {
     let Some(bin) = server_binary() else {
         eprintln!("SKIPPED: online server not built (run ./build-linux.sh at the repository root)");

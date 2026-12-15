@@ -17,6 +17,7 @@
 //! Modelos: o jogo identifica um modelo pelo MurmurHash3 de 64 bits do nome em minúsculas
 //! (`game::carro::MODEL_HASH_FN`, conferido no arquivo). `N carro` aceita um nome ou `0x` + 16 hex.
 
+use crate::estado::{self, Amostra, Ext, Suave};
 use crate::game::carro as g;
 use std::collections::BTreeMap;
 
@@ -181,7 +182,7 @@ pub fn celulas_criar(model: u64, pos: [f32; 3], heading_rad: f32, token: u32) ->
     ]
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     /// `carros = 0|1`: comandos `carro`/`apagarcarro`/`trancarcarro` e leitura do carro do jogador.
     pub ligado: bool,
@@ -190,6 +191,26 @@ pub struct Config {
     /// `carro_trancar = n`: SET_VEHICLE_DOORS_LOCKED(carro, n) logo depois de criar. Vazio = não chama.
     /// O significado dos valores NÃO foi medido (no GTA V: 1 aberto, 2 trancado).
     pub trancar: Option<i32>,
+    /// `carros_jogadores = 0|1`: manda em que carro/assento o jogador está (com a pose do carro) e
+    /// desenha os outros jogadores dentro dos carros deles (cria o carro, põe o boneco no assento,
+    /// move o carro suave).
+    pub jogadores: bool,
+    /// `corpo = 0|1`: lê pulo/queda/ragdoll/mira do jogador local e manda.
+    pub corpo: bool,
+    /// `boneco_pulo = 0|1`: quando um jogador remoto pula, TASK_JUMP no boneco dele.
+    pub pulo: bool,
+    /// `carro_rot = 0|1` (padrão 1): SET_ENTITY_ROTATION nos carros dos jogadores (inclinação).
+    pub rot: bool,
+    /// `carro_vel = 0|1` (padrão 1): SET_ENTITY_VELOCITY nos carros dos jogadores (rodas girando).
+    pub vel: bool,
+    /// `carro_atraso = ms` (padrão 150): quanto atrás da última amostra o carro remoto é desenhado.
+    pub atraso_ms: u32,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config { ligado: false, remotos: false, trancar: None, jogadores: false, corpo: false, pulo: false, rot: true, vel: true, atraso_ms: 150 }
+    }
 }
 
 impl Config {
@@ -198,16 +219,28 @@ impl Config {
             "carros" => self.ligado = v.trim() == "1",
             "carros_remotos" => self.remotos = v.trim() == "1",
             "carro_trancar" => self.trancar = v.trim().parse().ok(),
+            "carros_jogadores" => self.jogadores = v.trim() == "1",
+            "corpo" => self.corpo = v.trim() == "1",
+            "boneco_pulo" => self.pulo = v.trim() == "1",
+            "carro_rot" => self.rot = v.trim() != "0",
+            "carro_vel" => self.vel = v.trim() != "0",
+            "carro_atraso" => self.atraso_ms = v.trim().parse::<u32>().map_or(150, |n| n.clamp(0, 1000)),
             _ => return false,
         }
         true
     }
     pub fn descrever(&self) -> String {
         format!(
-            "carros={} carros_remotos={} carro_trancar={}",
+            "carros={} carros_remotos={} carro_trancar={} carros_jogadores={} corpo={} boneco_pulo={} carro_rot={} carro_vel={} carro_atraso={}",
             self.ligado as u8,
             self.remotos as u8,
-            self.trancar.map_or("-".into(), |n| n.to_string())
+            self.trancar.map_or("-".into(), |n| n.to_string()),
+            self.jogadores as u8,
+            self.corpo as u8,
+            self.pulo as u8,
+            self.rot as u8,
+            self.vel as u8,
+            self.atraso_ms
         )
     }
 }
@@ -246,6 +279,10 @@ pub trait Jogo {
     fn apagar(&mut self, e: Entidade);
     /// Direção para onde o jogador olha (x, y), lida da memória, se der.
     fn frente(&mut self) -> Option<[f32; 2]>;
+    /// (id do jogador, ped do boneco) de cada boneco que existe agora (puppet.rs).
+    fn bonecos(&mut self) -> Vec<(u16, Entidade)>;
+    /// Diz ao puppet.rs que o boneco deste jogador está num carro (não mover o ped).
+    fn boneco_no_carro(&mut self, id: u16, sim: bool);
 }
 
 fn f32b(v: f32) -> u64 {
@@ -260,6 +297,34 @@ fn existe(j: &mut dyn Jogo, e: Entidade) -> bool {
 fn modelo_de(j: &mut dyn Jogo, e: Entidade) -> u64 {
     j.chamar(g::GET_ENTITY_MODEL, &[e.0, e.1])[0]
 }
+fn vec_cel(v: [f32; 3]) -> (u64, u64) {
+    (f32b(v[0]) | (f32b(v[1]) << 32), f32b(v[2]))
+}
+fn distancia(a: [f32; 3], b: [f32; 3]) -> f32 {
+    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+}
+
+/// Um jogador remoto que está num carro (extensão do estado, `estado.rs`).
+#[derive(Clone, Debug)]
+struct JogCarro {
+    modelo: u64,
+    assento: i8,
+    motorista: bool,
+    suave: Suave,
+    /// Carro no jogo. `dono` = nós criamos para este jogador e somos nós que movemos.
+    ent: Option<Entidade>,
+    dono: bool,
+    falhou: bool,
+    /// Boneco sentado: (ped, tentativas, próxima tentativa).
+    sentado: Option<Entidade>,
+    tentativas: u32,
+    proxima: u64,
+    visto_ms: u64,
+}
+
+/// Quanto tempo sem notícia até um jogador de carro ser dado como fora (ms).
+const JOGADOR_SUMIU_MS: u64 = 3000;
+const MAX_TENTATIVAS_SENTAR: u32 = 5;
 
 const CARREGAR_MS: u64 = 20_000;
 const SEM_TOKEN_MS: u64 = 15_000;
@@ -272,6 +337,8 @@ const MAX_LOG: usize = 256;
 enum Dono {
     Meu,
     Remoto(u16),
+    /// Carro de um jogador remoto (extensão do estado).
+    Jogador(u16),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -322,6 +389,19 @@ pub struct Carros {
     pub local: Option<(Entidade, i32, u64)>,
     proxima_leitura: u64,
     pub log: Vec<String>,
+    /// Jogadores remotos em carros (por id).
+    jogadores: BTreeMap<u16, JogCarro>,
+    /// Estado do corpo de cada jogador remoto (último visto), para achar a borda do pulo.
+    corpo_remoto: BTreeMap<u16, u16>,
+    /// Pulos pedidos (id) para o próximo tick.
+    pulos: Vec<u16>,
+    /// Bonecos que saíram do carro: tirar do carro no próximo tick.
+    descer: Vec<(u16, Entidade)>,
+    /// O que mandamos ao servidor (atualizado a cada tick com `jogadores`/`corpo`).
+    pub ext_local: Ext,
+    ext_logado: Option<(Option<(u64, i8, bool)>, u16)>,
+    /// Modelo do carro local lido por último (o carro não muda de modelo).
+    modelo_cache: Option<(Entidade, u64)>,
 }
 
 impl Carros {
@@ -388,6 +468,85 @@ impl Carros {
         }
     }
 
+    /// Jogadores do último snapshot com a extensão deles (`agora` = ms do mesmo relógio do tick).
+    /// Quem está num carro entra em `jogadores`; quem saiu do carro (ou do jogo) sai, e o boneco desce.
+    pub fn jogadores(&mut self, lista: &[(u16, Option<Ext>)], agora: u64) {
+        if !self.cfg.jogadores && !self.cfg.pulo {
+            return;
+        }
+        for (id, ext) in lista {
+            let corpo = ext.map_or(0, |e| e.corpo);
+            let antes = self.corpo_remoto.insert(*id, corpo).unwrap_or(0);
+            if antes != corpo {
+                self.l(format!("carro: jogador {id} corpo {}", estado::descrever_corpo(corpo)));
+            }
+            if self.cfg.pulo && estado::gesto(antes, corpo) == Some(estado::Gesto::Pular) && !self.pulos.contains(id) {
+                self.pulos.push(*id);
+            }
+            if !self.cfg.jogadores {
+                continue;
+            }
+            let Some(c) = ext.and_then(|e| e.carro) else {
+                self.sair(*id, "saiu do carro");
+                continue;
+            };
+            let a = Amostra { t: agora as f64 / 1000.0, pos: c.pos, rot: c.rot, vel: c.vel };
+            if let Some(jc) = self.jogadores.get_mut(id) {
+                if jc.modelo == c.modelo && jc.assento == c.assento {
+                    jc.suave.push(a);
+                    jc.motorista = c.motorista;
+                    jc.visto_ms = agora;
+                    continue;
+                }
+                self.sair(*id, "trocou de carro ou de assento");
+            }
+            if self.jogadores.len() >= MAX_REMOTOS {
+                continue;
+            }
+            let mut suave = Suave::default();
+            suave.push(a);
+            self.l(format!(
+                "carro: jogador {id} esta num {} (assento {}{}) em {:.1} {:.1} {:.1}",
+                nome_do_modelo(c.modelo),
+                c.assento,
+                if c.motorista { ", motorista" } else { "" },
+                c.pos[0],
+                c.pos[1],
+                c.pos[2]
+            ));
+            self.jogadores.insert(
+                *id,
+                JogCarro { modelo: c.modelo, assento: c.assento, motorista: c.motorista, suave, ent: None, dono: false, falhou: false, sentado: None, tentativas: 0, proxima: 0, visto_ms: agora },
+            );
+        }
+        let vivos: Vec<u16> = lista.iter().map(|(id, _)| *id).collect();
+        self.corpo_remoto.retain(|id, _| vivos.contains(id));
+        let foram: Vec<u16> = self.jogadores.keys().copied().filter(|id| !vivos.contains(id)).collect();
+        for id in foram {
+            self.sair(id, "saiu da vista");
+        }
+    }
+
+    /// O jogador `id` não está mais neste carro: boneco desce no próximo tick; o carro que criamos
+    /// para ele é apagado (se ninguém mais estiver usando).
+    fn sair(&mut self, id: u16, motivo: &str) {
+        let Some(jc) = self.jogadores.remove(&id) else { return };
+        self.l(format!("carro: jogador {id} {motivo}"));
+        if let Some(p) = jc.sentado {
+            self.descer.push((id, p));
+        } else {
+            self.descer.push((id, (0, 0)));
+        }
+        if let (Some(e), true) = (jc.ent, jc.dono) {
+            // Outro jogador no mesmo carro (passageiro): passa a ser o dono.
+            if let Some(outro) = self.jogadores.values_mut().find(|o| o.ent == Some(e)) {
+                outro.dono = true;
+            } else {
+                self.fila_apagar_remoto.push(e);
+            }
+        }
+    }
+
     /// Um passo, no gancho de scripts (a cada ~50 ms). `agora` em ms.
     pub fn tick(&mut self, j: &mut dyn Jogo, agora: u64) {
         let me = j.chamar(g::PLAYER_PED_ID, &[]);
@@ -401,7 +560,30 @@ impl Carros {
                 self.l(format!("carro: veiculo do servidor saiu; DELETE_VEHICLE em {:#x}:{:#x}", e.0, e.1));
             }
         }
+        // Bonecos que saíram de um carro: tirar do carro e devolver ao puppet.rs (antes de apagar o carro).
+        for (id, p) in std::mem::take(&mut self.descer) {
+            if p != (0, 0) && j.chamar(g::GET_VEHICLE_PED_IS_USING, &[p.0, p.1, 0])[..2] != [0, 0] {
+                j.chamar(g::WARP_PED_OUT_OF_VEHICLE, &[p.0, p.1]);
+                self.l(format!("carro: boneco do jogador {id} tirado do carro (_WARP_PED_OUT_OF_VEHICLE)"));
+            }
+            j.boneco_no_carro(id, false);
+        }
         self.mostrar_tick(j);
+        if self.cfg.jogadores || self.cfg.corpo {
+            self.ler_ext_local(j, me);
+        }
+        if !self.pulos.is_empty() {
+            let bonecos = j.bonecos();
+            for id in std::mem::take(&mut self.pulos) {
+                if self.jogadores.contains_key(&id) {
+                    continue;
+                }
+                if let Some((_, p)) = bonecos.iter().find(|(b, _)| *b == id) {
+                    j.chamar(g::TASK_JUMP, &[p.0, p.1]);
+                    self.l(format!("carro: TASK_JUMP no boneco do jogador {id}"));
+                }
+            }
+        }
         if self.cfg.ligado {
             self.ler_local(j, me, agora);
             self.sentar_tick(j, me, agora);
@@ -413,10 +595,173 @@ impl Carros {
         if self.trabalho.is_none() && self.apagando.is_none() {
             self.proximo_remoto();
         }
+        if self.trabalho.is_none() && self.apagando.is_none() {
+            self.proximo_jogador();
+        }
         if self.trabalho.is_some() {
             self.trabalho_tick(j, me, agora);
         } else {
             self.segurar_remotos(j);
+        }
+        if !self.jogadores.is_empty() {
+            self.jogadores_tick(j, agora);
+        }
+    }
+
+    /// Lê em que carro/assento o jogador local está (com a pose do carro) e o estado do corpo.
+    fn ler_ext_local(&mut self, j: &mut dyn Jogo, me: Entidade) {
+        let mut ext = Ext::default();
+        if self.cfg.corpo {
+            let b = |j: &mut dyn Jogo, n: Nat, cel: &[u64]| j.chamar(n, cel)[0] & 1 != 0;
+            if b(j, g::IS_PED_JUMPING, &[me.0, me.1]) {
+                ext.corpo |= estado::CORPO_PULO;
+            }
+            if b(j, g::IS_PED_FALLING, &[me.0, me.1]) {
+                ext.corpo |= estado::CORPO_QUEDA;
+            }
+            if b(j, g::IS_PED_RAGDOLL, &[me.0, me.1]) {
+                ext.corpo |= estado::CORPO_RAGDOLL;
+            }
+            if b(j, g::IS_PLAYER_FREE_AIMING, &[0]) {
+                ext.corpo |= estado::CORPO_MIRA;
+            }
+        }
+        if self.cfg.jogadores {
+            let v = j.chamar(g::GET_VEHICLE_PED_IS_USING, &[me.0, me.1, 0]);
+            let v: Entidade = (v[0], v[1]);
+            if v != (0, 0) && !self.jogadores.values().any(|jc| jc.ent == Some(v)) {
+                let modelo = match self.modelo_cache {
+                    Some((e, m)) if e == v => m,
+                    _ => {
+                        let m = modelo_de(j, v);
+                        self.modelo_cache = Some((v, m));
+                        m
+                    }
+                };
+                let assento = j.chamar(g::GET_SEAT_PED_IS_USING, &[me.0, me.1])[0] as i32;
+                let motorista = assento == j.chamar(g::GET_DRIVER_SEAT_INDEX, &[v.0, v.1])[0] as i32;
+                let pos = vec_de(&j.chamar(g::GET_ENTITY_COORDS, &[v.0, v.1, 1]));
+                let rot = vec_de(&j.chamar(g::GET_ENTITY_ROTATION, &[v.0, v.1, 2]));
+                let vel = vec_de(&j.chamar(g::GET_ENTITY_VELOCITY, &[v.0, v.1, 0xFFFF_FFFF]));
+                if modelo != 0 && pos.iter().chain(rot.iter()).chain(vel.iter()).all(|x| x.is_finite()) {
+                    ext.carro = Some(estado::Carro { modelo, assento: assento.clamp(-128, 127) as i8, motorista, pos, rot, vel });
+                }
+            }
+        }
+        let resumo = (ext.carro.map(|c| (c.modelo, c.assento, c.motorista)), ext.corpo);
+        if self.ext_logado != Some(resumo) {
+            self.l(match ext.carro {
+                Some(c) => format!(
+                    "carro: mandando: num {} assento {}{}, rot {:.2} {:.2} {:.2} rad, corpo {}",
+                    nome_do_modelo(c.modelo),
+                    c.assento,
+                    if c.motorista { " (motorista)" } else { "" },
+                    c.rot[0],
+                    c.rot[1],
+                    c.rot[2],
+                    estado::descrever_corpo(ext.corpo)
+                ),
+                None => format!("carro: mandando: a pe, corpo {}", estado::descrever_corpo(ext.corpo)),
+            });
+            self.ext_logado = Some(resumo);
+        }
+        self.ext_local = ext;
+    }
+
+    /// Próximo jogador num carro que ainda não tem carro no jogo: usa o carro de outro jogador
+    /// (mesmo modelo a menos de 5 m: o motorista dele) ou pede um novo.
+    fn proximo_jogador(&mut self) {
+        let ids: Vec<u16> = self.jogadores.iter().filter(|(_, jc)| jc.ent.is_none() && !jc.falhou).map(|(id, _)| *id).collect();
+        for id in ids {
+            let (modelo, pos) = {
+                let jc = &self.jogadores[&id];
+                let Some(p) = jc.suave.pose(f64::MAX, 0.0, 0.0) else { continue };
+                (jc.modelo, p)
+            };
+            let junto = self
+                .jogadores
+                .iter()
+                .filter(|(o, jc)| **o != id && jc.modelo == modelo && jc.ent.is_some())
+                .find(|(_, jc)| jc.suave.pose(f64::MAX, 0.0, 0.0).is_some_and(|q| distancia(q.pos, pos.pos) < 5.0))
+                .and_then(|(o, jc)| jc.ent.map(|e| (*o, e)));
+            if let Some((outro, e)) = junto {
+                self.l(format!("carro: jogador {id} esta no mesmo carro que o jogador {outro}"));
+                let jc = self.jogadores.get_mut(&id).unwrap();
+                jc.ent = Some(e);
+                jc.dono = false;
+                continue;
+            }
+            self.trabalho = Some(Trabalho {
+                dono: Dono::Jogador(id),
+                model: modelo,
+                pos: Some(pos.pos),
+                heading_rad: pos.rot[2],
+                fase: Fase::Carregar { desde: u64::MAX, ultimo_pedido: 0 },
+            });
+            return;
+        }
+    }
+
+    /// Senta os bonecos e move os carros dos jogadores (pose suave, `estado::Suave`).
+    fn jogadores_tick(&mut self, j: &mut dyn Jogo, agora: u64) {
+        let bonecos = j.bonecos();
+        let t = agora as f64 / 1000.0;
+        let atraso = self.cfg.atraso_ms as f64 / 1000.0;
+        let mut log = Vec::new();
+        let mut sumiram = Vec::new();
+        for (id, jc) in self.jogadores.iter_mut() {
+            let Some(e) = jc.ent else { continue };
+            if agora > jc.visto_ms + JOGADOR_SUMIU_MS {
+                sumiram.push(*id);
+                continue;
+            }
+            if jc.dono {
+                if let Some(p) = jc.suave.pose(t, atraso, 0.5) {
+                    let (c0, c1) = vec_cel(p.pos);
+                    j.chamar(g::SET_ENTITY_COORDS_AND_HEADING_NO_OFFSET_DEFERRED, &[e.0, e.1, c0, c1, f32b(p.rot[2]), 1, 1, f32b(-1.0)]);
+                    if self.cfg.rot {
+                        let (r0, r1) = vec_cel(p.rot);
+                        j.chamar(g::SET_ENTITY_ROTATION, &[e.0, e.1, r0, r1, 2, 1]);
+                    }
+                    if self.cfg.vel {
+                        let (v0, v1) = vec_cel(p.vel);
+                        j.chamar(g::SET_ENTITY_VELOCITY, &[e.0, e.1, v0, v1]);
+                    }
+                }
+            }
+            let Some((_, ped)) = bonecos.iter().find(|(b, _)| b == id).copied() else { continue };
+            if jc.sentado == Some(ped) {
+                continue;
+            }
+            j.boneco_no_carro(*id, true);
+            if agora < jc.proxima {
+                continue;
+            }
+            let dentro = j.chamar(g::GET_VEHICLE_PED_IS_USING, &[ped.0, ped.1, 0]);
+            if (dentro[0], dentro[1]) == e {
+                let s = j.chamar(g::GET_SEAT_PED_IS_USING, &[ped.0, ped.1])[0] as i32;
+                log.push(format!("carro: boneco do jogador {id} sentado (assento {s}) depois de {} tentativa(s)", jc.tentativas));
+                jc.sentado = Some(ped);
+                continue;
+            }
+            if jc.tentativas >= MAX_TENTATIVAS_SENTAR {
+                if jc.tentativas == MAX_TENTATIVAS_SENTAR {
+                    log.push(format!("carro: SET_PED_INTO_VEHICLE nao sentou o boneco do jogador {id} ({} tentativas)", jc.tentativas));
+                    jc.tentativas += 1;
+                }
+                continue;
+            }
+            let assento = if jc.motorista { j.chamar(g::GET_DRIVER_SEAT_INDEX, &[e.0, e.1])[0] as i32 } else { jc.assento as i32 };
+            j.chamar(g::SET_PED_INTO_VEHICLE, &[ped.0, ped.1, e.0, e.1, assento as u32 as u64]);
+            jc.tentativas += 1;
+            jc.proxima = agora + 600;
+            log.push(format!("carro: SET_PED_INTO_VEHICLE boneco do jogador {id} assento {assento}"));
+        }
+        for l in log {
+            self.l(l);
+        }
+        for id in sumiram {
+            self.sair(id, "sem noticias");
         }
     }
 
@@ -577,11 +922,17 @@ impl Carros {
         let quem = match t.dono {
             Dono::Meu => "carro".to_string(),
             Dono::Remoto(id) => format!("veiculo do servidor #{id}"),
+            Dono::Jogador(id) => format!("carro do jogador {id}"),
         };
         self.l(format!("carro: {quem} {}: {motivo}", nome_do_modelo(t.model)));
         if let Dono::Remoto(id) = t.dono {
             if let Some(r) = self.remotos.get_mut(&id) {
                 r.falhou = true;
+            }
+        }
+        if let Dono::Jogador(id) = t.dono {
+            if let Some(jc) = self.jogadores.get_mut(&id) {
+                jc.falhou = true;
             }
         }
     }
@@ -591,6 +942,11 @@ impl Carros {
         if let Dono::Remoto(id) = t.dono {
             if !self.remotos.contains_key(&id) {
                 return; // saiu antes de nascer (a tarefa, se houver, fica com o jogo)
+            }
+        }
+        if let Dono::Jogador(id) = t.dono {
+            if !self.jogadores.get(&id).is_some_and(|jc| jc.modelo == t.model) {
+                return;
             }
         }
         match t.fase.clone() {
@@ -660,7 +1016,9 @@ impl Carros {
                     let (c0, c1) = (f32b(pos[0]) | (f32b(pos[1]) << 32), f32b(pos[2]));
                     let r = j.chamar(g::GET_CLOSEST_VEHICLE, &[c0, c1, f32b(8.0), t.model, 0]);
                     let e = (r[0], r[1]);
-                    let ja = self.meu.is_some_and(|(m, _)| m == e) || self.remotos.values().any(|r| r.ent == Some(e));
+                    let ja = self.meu.is_some_and(|(m, _)| m == e)
+                        || self.remotos.values().any(|r| r.ent == Some(e))
+                        || self.jogadores.values().any(|r| r.ent == Some(e));
                     if !ja && existe(j, e) && modelo_de(j, e) == t.model {
                         achado = Some((e, "GET_CLOSEST_VEHICLE"));
                     }
@@ -688,6 +1046,13 @@ impl Carros {
                                     r.ent = Some(e);
                                 }
                             }
+                            Dono::Jogador(id) => match self.jogadores.get_mut(&id) {
+                                Some(jc) => {
+                                    jc.ent = Some(e);
+                                    jc.dono = true;
+                                }
+                                None => self.fila_apagar_remoto.push(e),
+                            },
                         }
                         return;
                     }
@@ -726,10 +1091,12 @@ impl Carros {
 
     pub fn resumo(&self) -> String {
         format!(
-            "meu carro {}, {} veiculo(s) do servidor ({} no jogo)",
+            "meu carro {}, {} veiculo(s) do servidor ({} no jogo), {} jogador(es) em carro ({} sentado(s))",
             self.meu.map_or("nenhum".to_string(), |(e, m)| format!("{} {:#x}:{:#x}", nome_do_modelo(m), e.0, e.1)),
             self.remotos.len(),
-            self.remotos.values().filter(|r| r.ent.is_some()).count()
+            self.remotos.values().filter(|r| r.ent.is_some()).count(),
+            self.jogadores.len(),
+            self.jogadores.values().filter(|r| r.sentado.is_some()).count()
         )
     }
 }
@@ -786,6 +1153,12 @@ pub mod vivo {
             let d = crate::game::read_heading_deg(&SelfMem, self.base, &ped)?.to_radians();
             Some([d.cos(), d.sin()])
         }
+        fn bonecos(&mut self) -> Vec<(u16, Entidade)> {
+            crate::puppet::entidades()
+        }
+        fn boneco_no_carro(&mut self, id: u16, sim: bool) {
+            crate::puppet::set_in_vehicle(id, sim);
+        }
     }
 
     /// Confere as natives e o pino na imagem viva. (pronto, linhas de log)
@@ -832,6 +1205,21 @@ pub mod vivo {
                 c.servidor(lista);
             }
         }
+    }
+
+    /// Worker: jogadores do snapshot com a extensão deles.
+    pub fn jogadores(lista: &[(u16, Option<Ext>)]) {
+        if let Ok(mut e) = ESTADO.lock() {
+            if let Some((c, inicio)) = e.as_mut() {
+                let agora = inicio.elapsed().as_millis() as u64 + INTERVALO_MS;
+                c.jogadores(lista, agora);
+            }
+        }
+    }
+
+    /// Worker: o que mandar ao servidor junto com a posição.
+    pub fn ext_local() -> Option<Ext> {
+        ESTADO.try_lock().ok().and_then(|e| e.as_ref().map(|(c, _)| c.ext_local))
     }
 
     pub fn drenar() -> Vec<String> {
@@ -932,6 +1320,12 @@ mod tests {
         chamadas: Vec<u32>,
         model: u64,
         pos_criada: Option<[f32; 3]>,
+        bonecos: Vec<(u16, Entidade)>,
+        no_carro: Vec<u16>,
+        boneco_dentro: Option<u64>,
+        movido: Vec<[f32; 3]>,
+        pulou: u32,
+        ped_local: [bool; 4],
     }
     impl Jogo for Falso {
         fn chamar(&mut self, n: Nat, cel: &[u64]) -> [u64; 4] {
@@ -944,7 +1338,33 @@ mod tests {
                 g::GET_ENTITY_HEADING => [0, 0, 0, 0],
                 g::DOES_ENTITY_EXIST => [((cel[0], cel[1]) == CARRO && self.existe) as u64, 0, 0, 0],
                 g::GET_ENTITY_MODEL => [if (cel[0], cel[1]) == CARRO { self.model } else { 0 }, 0, 0, 0],
+                g::GET_VEHICLE_PED_IS_USING if (cel[0], cel[1]) == BONECO => {
+                    if self.boneco_dentro.is_some() { [CARRO.0, CARRO.1, 0, 0] } else { [0; 4] }
+                }
                 g::GET_VEHICLE_PED_IS_USING => if self.dentro { [CARRO.0, CARRO.1, 0, 0] } else { [0; 4] },
+                g::SET_PED_INTO_VEHICLE if (cel[0], cel[1]) == BONECO => {
+                    assert_eq!(&cel[2..4], &[CARRO.0, CARRO.1]);
+                    self.boneco_dentro = Some(cel[4]);
+                    [0; 4]
+                }
+                g::WARP_PED_OUT_OF_VEHICLE if (cel[0], cel[1]) == BONECO => {
+                    self.boneco_dentro = None;
+                    [0; 4]
+                }
+                g::SET_ENTITY_COORDS_AND_HEADING_NO_OFFSET_DEFERRED => {
+                    self.movido.push([f32::from_bits(cel[2] as u32), f32::from_bits((cel[2] >> 32) as u32), f32::from_bits(cel[3] as u32)]);
+                    [0; 4]
+                }
+                g::TASK_JUMP => {
+                    assert_eq!((cel[0], cel[1]), BONECO);
+                    self.pulou += 1;
+                    [0; 4]
+                }
+                g::IS_PED_JUMPING => [self.ped_local[0] as u64, 0, 0, 0],
+                g::IS_PED_FALLING => [self.ped_local[1] as u64, 0, 0, 0],
+                g::IS_PED_RAGDOLL => [self.ped_local[2] as u64, 0, 0, 0],
+                g::IS_PLAYER_FREE_AIMING => [self.ped_local[3] as u64, 0, 0, 0],
+                g::GET_ENTITY_ROTATION => [0.5f32.to_bits() as u64, 0, 0, 0],
                 g::SET_PED_INTO_VEHICLE => {
                     assert_eq!(&cel[..4], &[ME.0, ME.1, CARRO.0, CARRO.1]);
                     assert_eq!(cel[4], (-1i32) as u32 as u64);
@@ -983,7 +1403,18 @@ mod tests {
         fn frente(&mut self) -> Option<[f32; 2]> {
             Some([1.0, 0.0])
         }
+        fn bonecos(&mut self) -> Vec<(u16, Entidade)> {
+            self.bonecos.clone()
+        }
+        fn boneco_no_carro(&mut self, id: u16, sim: bool) {
+            self.no_carro.retain(|x| *x != id);
+            if sim {
+                self.no_carro.push(id);
+            }
+        }
     }
+
+    const BONECO: Entidade = (0xBBBB, 0x3);
 
     fn rodar(c: &mut Carros, j: &mut Falso, de: u64, ate: u64) {
         let mut t = de;
@@ -995,7 +1426,7 @@ mod tests {
 
     #[test]
     fn cria_poe_dentro_e_apaga() {
-        let mut c = Carros::novo(Config { ligado: true, remotos: false, trancar: None });
+        let mut c = Carros::novo(Config { ligado: true, ..Default::default() });
         let mut j = Falso::default();
         assert!(c.pedir(Pedido::Criar { model: model_hash("akane") }).starts_with("pedido"));
         rodar(&mut c, &mut j, 0, 1000);
@@ -1043,7 +1474,7 @@ mod tests {
 
     #[test]
     fn veiculo_do_servidor_nasce_e_some() {
-        let mut c = Carros::novo(Config { ligado: false, remotos: true, trancar: None });
+        let mut c = Carros::novo(Config { remotos: true, ..Default::default() });
         let mut j = Falso { carregado: true, token: true, ..Default::default() };
         let v = VeiculoServidor { id: 1001, modelo: "akane".into(), pos: [1.0, 2.0, 3.0], heading_deg: 90.0 };
         c.servidor(std::slice::from_ref(&v));
@@ -1061,5 +1492,96 @@ mod tests {
         rodar(&mut c, &mut j, 2250, 2400);
         assert_eq!(j.apagou, 1);
         assert!(c.remotos.is_empty());
+    }
+
+    fn ext_carro(x: f32, motorista: bool, assento: i8) -> Option<Ext> {
+        Some(Ext {
+            corpo: 0,
+            carro: Some(estado::Carro { modelo: model_hash("akane"), assento, motorista, pos: [x, 0.0, 1.0], rot: [0.0, 0.0, 0.3], vel: [10.0, 0.0, 0.0] }),
+        })
+    }
+
+    #[test]
+    fn jogador_remoto_no_carro_senta_anda_e_desce() {
+        let mut c = Carros::novo(Config { jogadores: true, ..Default::default() });
+        let mut j = Falso { carregado: true, token: true, bonecos: vec![(7, BONECO)], ..Default::default() };
+        let mut t = 0;
+        let mut x = 0.0;
+        while t <= 3000 {
+            if t % 100 == 0 {
+                c.jogadores(&[(7, ext_carro(x, true, -1))], t);
+                x += 1.0;
+            }
+            c.tick(&mut j, t);
+            t += 50;
+        }
+        assert_eq!(j.pos_criada, Some([0.0, 0.0, 1.0]), "{:?}", c.log);
+        assert_eq!(j.boneco_dentro, Some((-1i32) as u32 as u64), "motorista = _GET_DRIVER_SEAT_INDEX; {:?}", c.log);
+        assert_eq!(j.no_carro, vec![7]);
+        assert!(c.log.iter().any(|l| l.contains("sentado")));
+        // o carro anda suave atrás das amostras (150 ms de atraso, 10 m/s)
+        let ultimo = *j.movido.last().unwrap();
+        assert!((ultimo[0] - (x - 1.0 - 1.5)).abs() < 1.2, "{ultimo:?} x={x}");
+        assert!(j.movido.windows(2).all(|w| w[1][0] >= w[0][0] - 1e-3), "sem voltar para trás");
+        assert!(j.chamadas.contains(&g::SET_ENTITY_ROTATION.0) && j.chamadas.contains(&g::SET_ENTITY_VELOCITY.0));
+        // sai do carro: boneco desce, carro apagado
+        c.jogadores(&[(7, Some(Ext::default()))], t);
+        c.tick(&mut j, t + 50);
+        c.tick(&mut j, t + 100);
+        assert_eq!(j.boneco_dentro, None);
+        assert!(j.no_carro.is_empty());
+        assert_eq!(j.apagou, 1);
+        assert!(c.resumo().contains("0 jogador(es) em carro"));
+    }
+
+    #[test]
+    fn passageiro_usa_o_carro_do_motorista() {
+        let mut c = Carros::novo(Config { jogadores: true, ..Default::default() });
+        let mut j = Falso { carregado: true, token: true, ..Default::default() };
+        let mut t = 0;
+        while t <= 2000 {
+            c.jogadores(&[(7, ext_carro(0.0, true, -1)), (8, ext_carro(0.5, false, 0))], t);
+            c.tick(&mut j, t);
+            t += 50;
+        }
+        assert_eq!(c.jogadores[&7].ent, Some(CARRO));
+        assert_eq!(c.jogadores[&8].ent, Some(CARRO));
+        assert!(c.jogadores[&7].dono && !c.jogadores[&8].dono);
+        assert!(c.log.iter().any(|l| l.contains("mesmo carro")));
+        // motorista sai: o passageiro vira dono e o carro fica
+        c.jogadores(&[(8, ext_carro(0.5, false, 0))], t);
+        c.tick(&mut j, t + 50);
+        assert!(c.jogadores[&8].dono);
+        assert_eq!(j.apagou, 0);
+    }
+
+    #[test]
+    fn manda_o_proprio_carro_e_o_corpo() {
+        let mut c = Carros::novo(Config { jogadores: true, corpo: true, ..Default::default() });
+        let mut j = Falso { dentro: true, existe: true, model: 77, ped_local: [true, false, false, true], ..Default::default() };
+        c.tick(&mut j, 0);
+        let e = c.ext_local;
+        assert_eq!(e.corpo, estado::CORPO_PULO | estado::CORPO_MIRA);
+        let carro = e.carro.unwrap();
+        assert_eq!((carro.modelo, carro.assento, carro.motorista), (77, -1, true));
+        assert_eq!(carro.pos, [10.0, 20.0, 5.0]);
+        assert_eq!(carro.rot[0], 0.5);
+        assert!(c.log.iter().any(|l| l.contains("mandando: num")));
+        j.dentro = false;
+        c.tick(&mut j, 50);
+        assert!(c.ext_local.carro.is_none());
+    }
+
+    #[test]
+    fn pulo_remoto_vira_task_jump() {
+        let mut c = Carros::novo(Config { pulo: true, ..Default::default() });
+        let mut j = Falso { bonecos: vec![(7, BONECO)], ..Default::default() };
+        let pulo = Some(Ext { corpo: estado::CORPO_PULO, carro: None });
+        c.jogadores(&[(7, None)], 0);
+        c.jogadores(&[(7, pulo)], 50);
+        c.jogadores(&[(7, pulo)], 100);
+        c.tick(&mut j, 100);
+        c.tick(&mut j, 150);
+        assert_eq!(j.pulou, 1, "uma vez por pulo");
     }
 }

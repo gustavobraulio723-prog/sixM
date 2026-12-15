@@ -575,3 +575,19 @@ Retoma o "veículos estilo FiveM" pausado acima. Detalhes e receita: `docs/carro
 4. `N radar 0`: o minimapa sumiu? `N radar 1`: voltou / ficou sempre? `N radar off` devolve ao jogo. Dizer o que viu.
 5. Com uma missão ou objetivo na tela: `N hudmissao 1`. O texto do objetivo sumiu?
 6. Abrir e fechar o menu de pausa (ESC): mandar as linhas `hud: pausa bits`.
+## 2026-12-15 — jogador remoto dentro de carro + pulo (`carros_jogadores`, `corpo`, `boneco_pulo`) — NADA rodou no jogo
+- Protocolo (compatível): extensão do State (str8 no fim) repassada pelo servidor C++ no bit `kExt` 0x80 do
+  snapshot, só para clientes que mandam extensão. Formato em `crates/client/src/estado.rs` (modelo u64,
+  assento, motorista, pos/rot/vel do carro, bits pulo/queda/ragdoll/mira). `lv.rs`: `encode_state_ext`,
+  `Entity.ext`, `Link::set_ext`, `Remote.ext`. Servidor: `Client.ext/extCapable`, `writeEntityDelta(..., withExt)`.
+- Medido no arquivo: GET/SET_ENTITY_ROTATION (rad, ordem 2), GET/SET_ENTITY_VELOCITY, IS_PED_JUMPING/FALLING/
+  RAGDOLL, IS_PLAYER_FREE_AIMING, TASK_JUMP (células e caminho seguro em `game.rs` `mod carro`).
+  IS_PED_DUCKING é stub (sempre 0): agachar não dá. Ragdoll/mira no boneco: sem native, só log.
+- `carro.rs`: lê o próprio carro/assento/pose a cada tick e manda; cria o carro de cada jogador remoto, senta o
+  boneco (puppet.rs para de mover um boneco sentado: `puppet::set_in_vehicle`), move suave (`estado::Suave`,
+  Hermite, 150 ms); passageiro usa o carro do motorista; saiu = desce e o carro é apagado. TASK_JUMP na subida do pulo.
+- Fantasma: `sixm-ghost --carro akane [--assento N] [--raio 12] [--vel 8]` dirige em círculo; `--pulo 3` pula a pé.
+- Testes: `cargo test --release -p sixm-client` ok (+estado 3, carro 4, lv 1, lv_server ghost-no-carro com o
+  servidor C++ real); `net_tests` 35/0 (+kExt); zigbuild windows ok.
+- Receita de UMA sessão (sozinho com o fantasma): `docs/carros.md`, seção "Jogador no carro".
+
