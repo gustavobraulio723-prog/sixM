@@ -1447,6 +1447,14 @@ void pollLoadArt() {
 }
 
 void startLoading(const lv::ServerInfo& target) {
+    // A tela de carregamento agora é desenhada dentro do jogo (cliente, carregando.rs);
+    // o launcher só sai da frente.
+    A->later.push_back([] {
+        plat::setTopmost(false);
+        plat::minimize();
+    });
+    (void)target;
+    return;
     clearLoadArt();
     if (!target.loading.empty() || !target.loadingUrl.empty()) {
         A->loadArt = std::make_shared<App::LoadArt>();

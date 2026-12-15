@@ -351,6 +351,17 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     let mut tela_next_hook = Instant::now();
     let mut tela_checked = false;
     let tela_started = Instant::now();
+    // Tela de carregamento do servidor dentro do jogo (carregando.rs): o conteúdo vem do info.json do servidor.
+    let mut carregando = crate::carregando::Loading::new(Instant::now());
+    let carregando_rx = cfg.server.map(|server| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(crate::carregando::fetch(server));
+        });
+        rx
+    });
+    let mut carregando_conectou: Option<Instant> = None;
+    let mut carregando_next = Instant::now();
     // voz 3D: sixm_voice.dll na mesma pasta (voz.rs); sem ele o resto segue igual
     let voz = match voz::Voz::load(dir) {
         Ok(v) => {
@@ -417,8 +428,48 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             if w == 0 || h == 0 || (w as usize) * (h as usize) > crate::tela::MAX_PIXELS {
                 (w, h) = (1920, 1080);
             }
+            if let Some(rx) = carregando_rx.as_ref() {
+                if let Ok((info, image, linhas)) = rx.try_recv() {
+                    for l in linhas {
+                        log.line(&l);
+                    }
+                    carregando.set_server(info, image);
+                }
+            }
+            if carregando.active() {
+                // etapas: mapa -> conectando (jogador existe) -> personagem (conectou) -> pronto
+                // (conectado ha 3 s e sem teleporte do servidor pendente; ou 90 s depois de conectar)
+                use crate::carregando::Stage;
+                if had_player {
+                    carregando.advance(Stage::Conectando, now);
+                }
+                if session.is_some() {
+                    let t = *carregando_conectou.get_or_insert(now);
+                    carregando.advance(Stage::Personagem, now);
+                    let since = now.duration_since(t);
+                    if (since > Duration::from_secs(3) && server_tp.is_none()) || since > Duration::from_secs(90) {
+                        carregando.advance(Stage::Pronto, now);
+                    }
+                } else if cfg.server.is_none() && had_player {
+                    carregando.advance(Stage::Pronto, now);
+                }
+                if carregando.tick(now) {
+                    log.line("carregando: tela de carregamento saiu, jogador no servidor");
+                    tela_chat.dirty = true;
+                }
+                if carregando.active() && now >= carregando_next {
+                    carregando_next = now + Duration::from_millis(100);
+                    let cv = match tela_canvas.as_mut() {
+                        Some(c) if c.w == w && c.h == h => c,
+                        _ => tela_canvas.insert(crate::tela::Canvas::new(w, h)),
+                    };
+                    let fonts = tela_fonts.get_or_insert_with(crate::tela::Fonts::load);
+                    carregando.draw(cv, fonts, now);
+                    layer.publish(Some(cv), false, None);
+                }
+            }
             let resized = tela_canvas.as_ref().is_some_and(|c| c.w != w || c.h != h);
-            if resized || tela_chat.needs_draw(now) {
+            if !carregando.active() && (resized || tela_chat.needs_draw(now)) {
                 let cv = match tela_canvas.as_mut() {
                     Some(c) if c.w == w && c.h == h => c,
                     _ => tela_canvas.insert(crate::tela::Canvas::new(w, h)),

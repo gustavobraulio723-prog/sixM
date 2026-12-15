@@ -21,6 +21,7 @@ pub mod pe;
 pub mod probe;
 pub mod spawn;
 pub mod tela;
+pub mod carregando;
 pub mod vehicle;
 pub mod voz;
 
