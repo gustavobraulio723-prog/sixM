@@ -20,6 +20,7 @@ pub mod link;
 pub mod look;
 pub mod lv;
 pub mod mem;
+pub mod modelo;
 pub mod motion;
 pub mod net;
 pub mod nui;

@@ -112,6 +112,32 @@ pub mod native {
     pub const DELETE_PED: u32 = 0x04BC_9280;
 }
 
+/// Personagem próprio (`modelo.rs`, `modelo = 1`). [file] 2026-12-15, capstone no exe do dono
+/// (SHA-256 e95020b2...8993). [runtime] nada disto foi chamado ainda.
+pub mod modelo {
+    /// _CHANGE_PLAYER_TO_PED 0x0AB768C90340657C. [file] stub lê: célula 0 byte (jogador, 0),
+    /// células 1..2 = Ped (16 bytes), 3/4/5 = BOOL (`cmp dword != 0`); resultado = BOOL (movzx al).
+    /// Impl 0x0451BC50 -> jmp 0x0284A940 (velho = [0x0AB56E38] = LOCAL_PLAYER) -> 0x05C72EF0
+    /// (põe 1 em 0x0A9515A0, chama 0x01EBA830, põe 0). O núcleo chama 0x04F61E80 (id do script
+    /// atual) mas testa id 0 / ponteiro nulo antes de usar (0x01EBABED..0x01EBAC0A) — diferente do
+    /// crash do SET_ENTITY_AS_MISSION_ENTITY. Busca de 4 níveis a partir do stub: nenhum caminho perigoso.
+    pub const CHANGE_PLAYER_TO_PED: u32 = 0x044F_CEA0;
+    pub const H_CHANGE_PLAYER_TO_PED: u64 = 0x0AB7_68C9_0340_657C;
+    /// Byte "troca de personagem em andamento" escrito só por 0x05C72EF0 (1 antes, 0 depois).
+    pub const SWITCH_IN_PROGRESS: u32 = 0x0A95_15A0;
+    /// HAS_MODEL_LOADED / IS_MODEL_A_PED / IS_MODEL_VALID: célula 0 = u64 hash do modelo inteiro
+    /// (`mov rcx, [rax]`), resultado BOOL. Busca de 4 níveis limpa.
+    pub const HAS_MODEL_LOADED: u32 = 0x0446_95E0;
+    pub const H_HAS_MODEL_LOADED: u64 = 0x622A_2E49_ED7C_4747;
+    pub const IS_MODEL_A_PED: u32 = 0x0446_04E0;
+    pub const H_IS_MODEL_A_PED: u64 = 0x292E_8225_3C0F_6216;
+    pub const IS_MODEL_VALID: u32 = 0x0445_F9B0;
+    pub const H_IS_MODEL_VALID: u64 = 0xF848_F103_C6D3_7271;
+    /// Hash de nomes de modelo: MurmurHash3 x64 (constantes no código de 0x04F66DE0). Não chamado;
+    /// o cliente calcula igual (`modelo::model_hash`). GET_HASH_KEY (0x03E85A60) NÃO serve: devolve 32 bits.
+    pub const MODEL_HASH_FN: u32 = 0x04F6_6DE0;
+}
+
 /// Puppets that look like the remote player: name tag projection, calm AI, outfit copy.
 /// Every handler below: [file] 2026-12-15 objdump/capstone of the user's exe (SHA-256 e95020b2...),
 /// the negative-arg-count path writes the catalogue hash (checked), and a 4-level direct-call

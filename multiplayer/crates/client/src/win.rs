@@ -187,6 +187,10 @@ fn run(generation: u32) -> bool {
     puppet::enable_calm(cfg.look.calmo);
     puppet::enable_dress(cfg.look.vestir);
     puppet::enable_tags(cfg.look.nomes, cfg.look.nomes_altura);
+    crate::modelo::vivo::configurar(&cfg.modelo);
+    if cfg.modelo != crate::modelo::Config::default() {
+        log.line(&format!("config: modelo {:?} (modelo.rs; experimental, nunca rodou no jogo)", cfg.modelo));
+    }
     if cfg.look != net::LookConfig::default() {
         log.line(&format!("config: aparencia {:?} (look.rs; experimental, never run in the game)", cfg.look));
     }
@@ -641,6 +645,9 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
         for event in puppet::drain_report() {
             log.line(&event);
         }
+        for l in crate::modelo::vivo::drenar_log() {
+            log.line(&l);
+        }
         if now >= next_puppet_log {
             next_puppet_log = now + Duration::from_secs(2);
             if let Some(line) = puppet::status() {
@@ -952,6 +959,19 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                     crate::clima::vivo::pedir(p);
                 } else {
                     log.line(&format!("clima: {name} ignorado (clima = 0 ou parado)"));
+            // Personagem do base-6m escolhido: modelo por sexo (só com modelo = 1 e modelo_por_sexo = 1).
+            if name == "base6m:identidade" {
+                if let Some(sexo) = crate::modelo::sexo_de_identidade(args) {
+                    match cfg.modelo.para_sexo(sexo) {
+                        Some((modelo, roupa)) => {
+                            let r = match hook::install(base) {
+                                Ok(()) => crate::modelo::vivo::pedir(crate::modelo::Pedido::Trocar { modelo, roupa }),
+                                Err(e) => format!("script hook failed: {e}"),
+                            };
+                            log.line(&format!("modelo: personagem sexo {sexo} -> {modelo:#x}: {r}"));
+                        }
+                        None => log.line(&format!("modelo: personagem sexo {sexo}; modelo_por_sexo desligado ou sem modelo_{}", sexo.to_ascii_lowercase())),
+                    }
                 }
             }
             if let Some(p) = blip::parse_evento(name, args) {
@@ -1357,6 +1377,10 @@ fn execute(mem: &SelfMem, base: u64, seq: u64, command: &Command, dir: &std::pat
                 "clima = 0 ou parado: nada feito".to_string()
             }
         }
+        Command::Modelo(p) => match hook::install(base) {
+            Ok(()) => crate::modelo::vivo::pedir(p.clone()),
+            Err(e) => format!("script hook failed: {e}"),
+        },
         Command::Blip(p) => {
             if blip::vivo::pronto() {
                 blip::vivo::pedir(p.clone());

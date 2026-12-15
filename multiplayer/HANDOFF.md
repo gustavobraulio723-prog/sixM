@@ -529,3 +529,19 @@ Retoma o "veículos estilo FiveM" pausado acima. Detalhes e receita: `docs/carro
 3. `N trancarcarro 2`, tentar entrar; `N trancarcarro 1`. Mandar as linhas `SET_VEHICLE_DOORS_LOCKED`.
 4. Dentro do carro: `N apagarcarro` → `sumiu (apagado)` esperado.
 5. Com base-6m: `carros_remotos = 1`, `N reload`, `/car akane` no chat. Deve aparecer o carro do servidor.
+## 2026-12-15 — personagem próprio (`modelo.rs`, `modelo = 0` por padrão) — medido NO ARQUIVO, NADA rodou no jogo
+- `SET_PLAYER_MODEL` não serve (VISE: fila que ninguém lê). Caminho escolhido: criar um ped do modelo (mesmo `spawn::create` dos bonecos, já visto) e `_CHANGE_PLAYER_TO_PED` 0x044FCEA0.
+- [file] stub: célula 0 = byte jogador (0), 1..2 = Ped, 3/4/5 = BOOL; resultado BOOL. Impl 0x0451BC50 -> 0x0284A940 (velho = LOCAL_PLAYER 0x0AB56E38) -> 0x05C72EF0 (byte "troca em andamento" 0x0A9515A0 = 1/0) -> núcleo 0x01EBA830. O núcleo chama 0x04F61E80 (id do script atual), mas testa id 0 e nulo antes (0x01EBABED..). HAS_MODEL_LOADED 0x044695E0, IS_MODEL_A_PED 0x044604E0, IS_MODEL_VALID 0x0445F9B0: célula 0 = hash u64; busca de 4 níveis sem caminho perigoso. Hashes dos 4 handlers conferidos na imagem viva antes de usar.
+- Nome -> hash: MurmurHash3 x64 (constantes achadas em 0x04F66DE0); semente 0 + minúsculas vêm da VISE (bate com os 2 exemplos deles). GET_HASH_KEY devolve 32 bits: não serve.
+- Nomes de ped NÃO existem no exe (procurei `a_m_`, `mp_`, `freemode`... nada) e os dados do jogo não estão aqui. Hashes fixos no código: 0xFBF1DAE41545B75D (o modelo do jogador, visto no jogo) e 0x6B13B6B43F959856 (o outro protagonista). Lista de modelos genéricos: `N modelos` no jogo.
+- Não medido: se o jogo aceita trocar para um ped de rua (VISE: flag "pode ser jogador" em 0x056FACA0; se recusar, a native devolve false); câmera e controles depois da troca; roupa no ped novo (mesmo caminho do `aparencia_vestir`, que também nunca rodou).
+- sixm.ini: `modelo = 1` libera; `modelo_por_sexo = 1` + `modelo_m = 0x...` / `modelo_f = 0x...` (+ `modelo_roupa_m/_f = 0xITEM, ...`) troca ao receber `base6m:identidade` (campo `sexo`); `modelo_esconder = 0` mantém o protagonista visível (padrão: some com alpha 0).
+- Console: `N modelos`, `N modelo <nome|0xhash>`, `N modelo volta`, `N vestir 0xITEM ...`. Log: linhas `modelo:`.
+
+### Receita — UMA sessão de jogo (copiar `sixm-core.bin` novo, `N reload` a cada troca do ini)
+1. No ini: `modelo = 1`. `N reload`. Ir para uma rua com gente (sem `cru_transito = 2`, senão não tem ninguém).
+2. `N modelos`. No log aparece "o seu = 0x..." e a lista de modelos por perto. Escolher um humano (sem "nao humano").
+3. `N modelo 0x<esse>`. Esperado: "valido e ped", "jogo aceitou criar", "_CHANGE_PLAYER_TO_PED devolveu true ... e o ped novo". Andar, mirar, entrar num carro: câmera e controles ok? Se devolver false: anotar e parar aqui.
+4. `N modelo volta` deve voltar ao protagonista. Se o jogo cair: mandar `crashes.log`.
+5. Com outro jogador ou sozinho: `N vestir 0x<item>` (itens do `aparencia_ler`). Log "vestido" ou "passou do tempo".
+6. Só se 3 deu certo: `modelo_por_sexo = 1`, `modelo_m`/`modelo_f` com os modelos achados, entrar com um personagem no base-6m.

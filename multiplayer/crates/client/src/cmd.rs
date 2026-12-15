@@ -37,6 +37,8 @@ pub enum Command {
     Dev(crate::dev::Pedido),
     /// Carros (`carro.rs`): `carro <modelo|0xHASH>`, `apagarcarro`, `trancarcarro <n>`.
     Carro(crate::carro::Pedido),
+    /// Personagem próprio (`modelo.rs`): `modelo <nome|0xhash>`, `modelo volta`, `modelos`, `vestir 0xITEM ...`.
+    Modelo(crate::modelo::Pedido),
     /// Stop this client and let the loader start the newest `sixm-core.bin`.
     Reload,
 }
@@ -120,6 +122,10 @@ pub fn parse(line: &str) -> Option<(u64, Command)> {
         ("carro", [m]) => Command::Carro(crate::carro::Pedido::Criar { model: crate::carro::modelo(m)? }),
         ("apagarcarro", []) => Command::Carro(crate::carro::Pedido::Apagar),
         ("trancarcarro", [n]) => Command::Carro(crate::carro::Pedido::Trancar(n.parse().ok()?)),
+        ("modelo", [v]) if v.eq_ignore_ascii_case("volta") => Command::Modelo(crate::modelo::Pedido::Voltar),
+        ("modelo", [m]) => Command::Modelo(crate::modelo::Pedido::Trocar { modelo: crate::modelo::parse_modelo(m)?, roupa: Vec::new() }),
+        ("modelos", []) => Command::Modelo(crate::modelo::Pedido::Listar),
+        ("vestir", itens) => Command::Modelo(crate::modelo::Pedido::Vestir(crate::modelo::parse_itens(itens)?)),
         ("ticks", []) => Command::Ticks,
         ("spawn", []) => Command::Spawn,
         ("reload", []) => Command::Reload,
@@ -161,6 +167,13 @@ mod tests {
             Some((8, Command::Native { rva: 0x3cd7220, runs: 100, hz: 20, args: vec![1, 2, u64::MAX] }))
         );
         assert_eq!(parse("9 ticks"), Some((9, Command::Ticks)));
+        use crate::modelo::Pedido as P;
+        assert_eq!(parse("20 modelo 0xfbf1dae41545b75d"), Some((20, Command::Modelo(P::Trocar { modelo: 0xfbf1_dae4_1545_b75d, roupa: vec![] }))));
+        assert_eq!(parse("21 modelo VOLTA"), Some((21, Command::Modelo(P::Voltar))));
+        assert_eq!(parse("22 modelos"), Some((22, Command::Modelo(P::Listar))));
+        assert_eq!(parse("23 vestir 0x1 0xabc"), Some((23, Command::Modelo(P::Vestir(vec![1, 0xabc])))));
+        assert_eq!(parse("24 vestir"), None);
+        assert_eq!(parse("24 modelo"), None);
         use crate::blip::{Blip, Pedido};
         assert_eq!(
             parse("13 blip 1 -2395.5 -3500 9.2 1234abcd"),

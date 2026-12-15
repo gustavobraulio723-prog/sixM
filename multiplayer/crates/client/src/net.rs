@@ -51,6 +51,8 @@ pub struct Config {
     pub dev: crate::dev::Config,
     /// `carros`, `carros_remotos`, `carro_trancar`: vehicles in the game (see `carro.rs`). Off by default.
     pub carro: crate::carro::Config,
+    /// `modelo = 0|1` e `modelo_*`: personagem próprio no lugar do protagonista (`modelo.rs`). Desligado por padrão.
+    pub modelo: crate::modelo::Config,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -71,7 +73,7 @@ impl Default for LookConfig {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, walk: false, protocol: crate::link::Protocol::Lv, entrada: crate::entrada::Mode::Off, entrada_pos: None, entrada_sessao: crate::entrada::SessionMode::Off, cru: crate::cru::Config::default(), combat: false, pvp: crate::pvp::Config::default(), personagem: None, auto_continuar: false, look: LookConfig::default(), blip: crate::blip::Config::default(), clima: crate::clima::Config::default(), dev: crate::dev::Config::default(), carro: crate::carro::Config::default() }
+        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, walk: false, protocol: crate::link::Protocol::Lv, entrada: crate::entrada::Mode::Off, entrada_pos: None, entrada_sessao: crate::entrada::SessionMode::Off, cru: crate::cru::Config::default(), combat: false, pvp: crate::pvp::Config::default(), personagem: None, auto_continuar: false, look: LookConfig::default(), blip: crate::blip::Config::default(), clima: crate::clima::Config::default(), dev: crate::dev::Config::default(), carro: crate::carro::Config::default(), modelo: crate::modelo::Config::default() }
     }
 }
 
@@ -94,6 +96,9 @@ pub fn parse_ini(text: &str) -> Config {
             "entrada_sessao" => cfg.entrada_sessao = crate::entrada::SessionMode::parse(v).unwrap_or(cfg.entrada_sessao),
             "combat" => cfg.combat = v == "1",
             "auto_continuar" => cfg.auto_continuar = v == "1",
+            k if k == "modelo" || k.starts_with("modelo_") => {
+                cfg.modelo.set(k, v);
+            }
             "aparencia_ler" => cfg.look.ler = v == "1",
             "aparencia" | "appearance" => cfg.look.modelo = v == "1",
             "aparencia_vestir" => cfg.look.vestir = v == "1",
