@@ -933,6 +933,33 @@ void ResourceManager::registerNatives(Runtime& rt) {
         else lua_pushnil(L);
         return 1;
     });
+    rt.reg("SaveResourceFile", [](lua_State* L) -> int { // SaveResourceFile(recurso, caminho, texto[, tamanho]): grava só dentro da pasta do recurso
+        Resource* r = RM(L).find(luaL_checkstring(L, 1));
+        std::string path = luaL_checkstring(L, 2);
+        size_t len = 0;
+        const char* data = luaL_checklstring(L, 3, &len);
+        lua_Integer want = luaL_optinteger(L, 4, -1);
+        if (want >= 0 && (size_t)want < len) len = (size_t)want;
+        bool ok = false;
+        if (r && safeRelPath(path) && len <= (16u << 20)) {
+            std::error_code ec;
+            std::filesystem::path dst = std::filesystem::path(r->dir) / path, tmp = dst;
+            tmp += ".tmp";
+            std::filesystem::create_directories(dst.parent_path(), ec);
+            {
+                std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+                f.write(data, (std::streamsize)len);
+                ok = f.good();
+            }
+            if (ok) { // troca de uma vez: se o servidor cair no meio, o arquivo antigo continua inteiro
+                std::filesystem::rename(tmp, dst, ec);
+                ok = !ec;
+            }
+            if (!ok) std::filesystem::remove(tmp, ec);
+        }
+        lua_pushboolean(L, ok);
+        return 1;
+    });
     rt.reg("StartResource", [](lua_State* L) -> int {
         std::string n = luaL_checkstring(L, 1);
         auto& rm = RM(L);

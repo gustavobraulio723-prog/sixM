@@ -213,6 +213,7 @@ sozinhas quando o recurso que as criou para.
 `GetConvar(nome, padrão)`, `GetConvarInt(nome, padrão)` (lista `"convars"` do `server.json`),
 `GetResourceState(nome)`, `GetNumResources()`, `GetResourceByFindIndex(i)`,
 `GetResourceMetadata(recurso, chave, i)`, `LoadResourceFile(recurso, caminho)`,
+`SaveResourceFile(recurso, caminho, texto)` (grava dentro da pasta do recurso; devolve `true`/`false`),
 `StartResource(nome)`, `StopResource(nome)`, `ExecuteCommand('restart mapa')`.
 
 ### Eventos do servidor

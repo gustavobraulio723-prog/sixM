@@ -1,0 +1,282 @@
+// Teste do servidor de exemplo server-data/base-6m: sobe o servidor de verdade com o recurso base-6m,
+// conecta clientes reais por UDP e passa por identidade, dinheiro, grupos, inventário, garagem, chat, admin e salvamento.
+// Rode da raiz do repositório: ./build-linux/base6m_tests
+#include "../net/client.h"
+#include "../server/server.h"
+
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <mutex>
+#include <sstream>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <vector>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
+
+using namespace lvnet;
+namespace fs = std::filesystem;
+
+static int passed = 0, failed = 0;
+static constexpr uint16_t kTeleportFlag = 2; // igual ao do servidor: bit1 de flags avisa um teleporte legítimo
+#define CHECK(c) do { if (!(c)) throw std::runtime_error("falhou: " #c " (linha " + std::to_string(__LINE__) + ")"); } while (0)
+
+struct Logs {
+    std::mutex m;
+    std::vector<std::string> v;
+    void add(const std::string& s) { std::lock_guard l(m); v.push_back(s); }
+    bool has(const std::string& needle) {
+        std::lock_guard l(m);
+        for (auto& s : v)
+            if (s.find(needle) != std::string::npos) return true;
+        return false;
+    }
+    std::string dump() {
+        std::lock_guard l(m);
+        std::string o;
+        for (auto& s : v) o += "    " + s + "\n";
+        return o;
+    }
+};
+
+struct Harness {
+    Logs logs;
+    std::unique_ptr<lvserver::Server> server;
+    std::atomic<bool> stop{false};
+    std::thread th;
+    uint16_t port = 0;
+    explicit Harness(lvserver::Config cfg) {
+        cfg.port = 0;
+        server = std::make_unique<lvserver::Server>([this](const std::string& s) { logs.add(s); });
+        std::string err;
+        if (!server->start(cfg, &err)) throw std::runtime_error(err);
+        port = server->port();
+        th = std::thread([this] { server->run(stop); });
+    }
+    ~Harness() {
+        stop = true;
+        th.join();
+        server->shutdown();
+    }
+};
+
+struct Game : IGameAdapter {
+    PlayerState me;
+    std::vector<std::string> ev; // "nome argsJson"
+    std::vector<std::string> chat;
+    int vehicles = 0;
+    std::string bye;
+    bool getLocalPlayer(PlayerState& out) override { out = me; return true; }
+    void onPlayerJoined(uint16_t, const std::string&, const PlayerState&) override {}
+    void onPlayerUpdate(uint16_t, const PlayerState&) override {}
+    void onPlayerLeft(uint16_t) override {}
+    void onChat(uint16_t, const std::string& name, const std::string& text) override { chat.push_back(name + ": " + text); }
+    void onEntityCreated(uint16_t, EntityKind k, const std::string&, const PlayerState&) override { vehicles += k == EntityKind::Vehicle; }
+    void onEntityRemoved(uint16_t) override {}
+    void onDisconnected(const std::string& why) override { bye = why; }
+    void onServerEvent(const std::string& n, const std::string& a) override { ev.push_back(n + " " + a); }
+    bool got(const std::string& s) {
+        for (auto& e : ev)
+            if (e.find(s) != std::string::npos) return true;
+        for (auto& c : chat)
+            if (c.find(s) != std::string::npos) return true;
+        return false;
+    }
+};
+
+struct Player {
+    Client c;
+    Game g;
+    void pump() { c.update(&g); }
+};
+
+template <class C>
+static bool until(std::vector<Player*> ps, C cond, int ms = 4000) {
+    auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+    while (std::chrono::steady_clock::now() < end) {
+        for (auto* p : ps) p->pump();
+        if (cond()) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return false;
+}
+
+static void join(Harness& h, Player& p, const char* name) {
+    std::string err;
+    CHECK(p.c.connect("127.0.0.1", h.port, name, &err));
+    CHECK(until({&p}, [&] { return p.c.status() == Client::Status::Connected; }));
+}
+
+// manda um comando e espera o texto aparecer para o jogador
+static bool cmd(Player& p, const std::string& line, const std::string& expect, std::vector<Player*> others = {}) {
+    p.c.sendChat(line);
+    others.push_back(&p);
+    return until(others, [&] { return p.g.got(expect); });
+}
+
+template <class F>
+static void test(const char* name, Harness* h, F f) {
+    try { f(); passed++; printf("ok   - %s\n", name); }
+    catch (const std::exception& e) {
+        failed++;
+        printf("FAIL - %s: %s\n", name, e.what());
+        if (h) printf("  log do servidor:\n%s", h->logs.dump().c_str());
+    }
+    fflush(stdout);
+}
+
+int main(int argc, char** argv) {
+#ifdef _WIN32
+    SetConsoleOutputCP(65001);
+#endif
+    fs::path src = argc > 1 ? argv[1] : "server-data/base-6m";
+    if (!fs::exists(src / "server.json")) {
+        printf("não achei %s/server.json: rode da raiz do repositório ou passe a pasta\n", src.string().c_str());
+        return 1;
+    }
+    // cópia numa pasta temporária: o teste não suja os dados do servidor de verdade
+    fs::path tmp = fs::temp_directory_path() / ("base6m-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::create_directories(tmp);
+    fs::copy(src, tmp, fs::copy_options::recursive);
+    std::error_code ec;
+    fs::path dados = tmp / "resources" / "[base]" / "base-6m" / "dados";
+    fs::remove(dados / "personagens.json", ec);
+    fs::remove(dados / "meta.json", ec);
+
+    std::string err;
+    lvserver::Config cfg = lvserver::Config::load((tmp / "server.json").string(), &err);
+    if (!err.empty()) { printf("server.json: %s\n", err.c_str()); return 1; }
+    cfg.resourcesDir = (tmp / "resources").string();
+    cfg.admins = {"Chefe"};
+    cfg.tickRate = 60;
+
+    {
+        Harness h(cfg);
+        Player chefe, ze;
+        test("server.json de exemplo sobe o base-6m sem erro", &h, [&] {
+            CHECK(cfg.resources == std::vector<std::string>{"base-6m"});
+            CHECK(h.logs.has("carregado: 4 grupos, 5 itens, spawn NÃO definido"));
+            CHECK(!h.logs.has("erro") && !h.logs.has("ERRO"));
+        });
+        test("primeira entrada: pede criação, valida e cria identidade completa", &h, [&] {
+            join(h, chefe, "Chefe");
+            CHECK(until({&chefe}, [&] { return chefe.g.got("base6m:abrirCriacao") && chefe.g.got("Primeira vez aqui"); }));
+            CHECK(cmd(chefe, "/saldo", "Sem personagem"));
+            CHECK(cmd(chefe, "/registrar Ana Silva 12", "Idade entre 18 e 90"));
+            CHECK(cmd(chefe, "/registrar Ana S1lva 30", "só com letras"));
+            CHECK(cmd(chefe, "/registrar Ana Silva 30", "Personagem criado!"));
+            CHECK(chefe.g.got("base6m:identidade"));
+            CHECK(cmd(chefe, "/rg", "#1 Ana Silva, 30 anos | RG "));
+            CHECK(chefe.g.got("| Civil"));
+            CHECK(cmd(chefe, "/registrar Outra Pessoa 30", "Você já tem personagem"));
+            // spawn não definido: o servidor não teleporta ninguém
+            CHECK(!chefe.g.got("__lv:teleport"));
+        });
+        test("dinheiro: carteira, banco, depositar, sacar, pix", &h, [&] {
+            join(h, ze, "Zeca");
+            CHECK(cmd(ze, "/registrar Jose Souza 40", "Personagem criado!", {&chefe}));
+            CHECK(cmd(chefe, "/saldo", "Carteira: $500 | Banco: $5000"));
+            CHECK(cmd(chefe, "/depositar 200", "Depositou $200"));
+            CHECK(cmd(chefe, "/sacar 50", "Sacou $50"));
+            CHECK(cmd(chefe, "/depositar 99999", "Uso: /depositar"));
+            CHECK(cmd(chefe, "/pix 2 1000", "Enviou $1000 para #2", {&ze}));
+            CHECK(until({&ze, &chefe}, [&] { return ze.g.got("Recebeu $1000 de #1"); }));
+            CHECK(cmd(ze, "/saldo", "Carteira: $500 | Banco: $6000", {&chefe}));
+            chefe.g.ev.clear();
+            CHECK(cmd(chefe, "/saldo", "Carteira: $350 | Banco: $4150"));
+        });
+        test("admin: só quem está em \"admins\"; /money /group /item /car /tp", &h, [&] {
+            std::string idZe = std::to_string(ze.c.myId()), idChefe = std::to_string(chefe.c.myId());
+            CHECK(cmd(ze, "/money " + idZe + " 999999", "não tem permissão", {&chefe}));
+            CHECK(cmd(chefe, "/money " + idZe + " 250", "#2 agora tem carteira $750 banco $6000", {&ze}));
+            CHECK(cmd(chefe, "/group " + idZe + " bombeiro", "Uso: /group", {&ze}));
+            CHECK(cmd(chefe, "/group " + idZe + " policia", "Grupo alterado", {&ze}));
+            CHECK(until({&ze, &chefe}, [&] { return ze.g.got("Seu emprego agora: Polícia"); }));
+            CHECK(cmd(ze, "/multar 1 150", "Multou #1 em $150", {&chefe}));
+            CHECK(cmd(chefe, "/multar 2 150", "Só a polícia pode multar", {&ze}));
+            CHECK(cmd(chefe, "/item " + idZe + " algema 2", "Item dado", {&ze}));
+            CHECK(cmd(chefe, "/car carroteste guardar", "Veículo carroteste criado", {&ze}));
+            CHECK(until({&chefe, &ze}, [&] { return chefe.g.vehicles == 1; }));
+            CHECK(cmd(chefe, "/tp 10 20 30", "Teleportado para 10.0 20.0 30.0", {&ze}));
+            CHECK(chefe.g.got("__lv:teleport"));
+        });
+        test("inventário e garagem", &h, [&] {
+            CHECK(cmd(ze, "/inv", "2x Algema", {&chefe}));
+            CHECK(cmd(ze, "/usar agua", "Usou Água", {&chefe}));
+            CHECK(cmd(ze, "/usar pizza", "Você não tem esse item", {&chefe}));
+            CHECK(cmd(ze, "/daritem 1 algema 1", "Entregue", {&chefe}));
+            CHECK(until({&ze, &chefe}, [&] { return chefe.g.got("Recebeu 1x Algema"); }));
+            CHECK(cmd(ze, "/garagem", "Garagem vazia", {&chefe}));
+            CHECK(cmd(chefe, "/garagem", "1) carroteste [", {&ze}));
+            CHECK(cmd(chefe, "/retirar 1", "Retirou carroteste", {&ze}));
+            CHECK(until({&chefe, &ze}, [&] { return chefe.g.vehicles == 2; }));
+            CHECK(cmd(chefe, "/guardar", "Veículo guardado", {&ze}));
+        });
+        test("chat RP: /me e /do só para quem está perto, /ooc para todos", &h, [&] {
+            // os dois juntos
+            ze.g.me.x = 10, ze.g.me.y = 20, ze.g.me.z = 30, ze.g.me.flags = kTeleportFlag;
+            chefe.g.me.x = 10, chefe.g.me.y = 20, chefe.g.me.z = 30, chefe.g.me.flags = kTeleportFlag;
+            until({&ze, &chefe}, [] { return false; }, 400);
+            chefe.c.sendChat("/me acena");
+            CHECK(until({&ze, &chefe}, [&] { return ze.g.got("* Ana Silva\",\"acena"); }));
+            chefe.c.sendChat("/do O carro está amassado");
+            CHECK(until({&ze, &chefe}, [&] { return ze.g.got("** Ana Silva\",\"O carro está amassado"); }));
+            // longe: não chega
+            ze.g.me.x = 400; // salto avisado como teleporte, senão o servidor recusa pela velocidade
+            until({&ze, &chefe}, [] { return false; }, 400);
+            chefe.c.sendChat("/me cochicha");
+            chefe.c.sendChat("/ooc alguem ai");
+            CHECK(until({&ze, &chefe}, [&] { return ze.g.got("[OOC] Ana Silva\",\"alguem ai"); }));
+            CHECK(chefe.g.got("cochicha") && !ze.g.got("cochicha"));
+        });
+        test("/kick expulsa e /salvar grava os arquivos", &h, [&] {
+            chefe.c.sendChat("/kick " + std::to_string(ze.c.myId()) + " fora daqui");
+            CHECK(until({&ze, &chefe}, [&] { return ze.c.status() == Client::Status::Disconnected; }));
+            CHECK(cmd(chefe, "/salvar", "Salvo."));
+            CHECK(fs::exists(dados / "personagens.json") && fs::exists(dados / "meta.json"));
+            std::ifstream in(dados / "personagens.json");
+            std::stringstream ss;
+            ss << in.rdbuf();
+            CHECK(ss.str().find("\"nome:Chefe\"") != std::string::npos && ss.str().find("\"sobrenome\":\"Souza\"") != std::string::npos);
+            CHECK(!h.logs.has("erro") && !h.logs.has("ERRO"));
+        });
+        chefe.c.disconnect();
+    }
+    {
+        // servidor ligado de novo, mesma pasta: tudo tem que voltar do arquivo
+        Harness h(cfg);
+        Player chefe, novo;
+        test("depois de reiniciar: personagem, dinheiro, emprego, itens e garagem voltam", &h, [&] {
+            join(h, chefe, "Chefe");
+            CHECK(until({&chefe}, [&] { return chefe.g.got("Bem-vindo de volta, Ana Silva (#1)"); }));
+            CHECK(!chefe.g.got("base6m:abrirCriacao"));
+            CHECK(cmd(chefe, "/saldo", "Carteira: $350 | Banco: $4000"));
+            CHECK(cmd(chefe, "/garagem", "1) carroteste ["));
+            CHECK(cmd(chefe, "/inv", "1x Algema"));
+            join(h, novo, "Zeca");
+            CHECK(until({&novo, &chefe}, [&] { return novo.g.got("Bem-vindo de volta, Jose Souza (#2)"); }));
+            CHECK(cmd(novo, "/emprego", "Seu emprego: Polícia", {&chefe}));
+            CHECK(cmd(novo, "/saldo", "Carteira: $750 | Banco: $6000", {&chefe}));
+            // id novo continua de onde parou
+            Player outro;
+            join(h, outro, "Bia");
+            CHECK(cmd(outro, "/registrar Bia Lima 22", "Personagem criado!", {&chefe, &novo}));
+            CHECK(cmd(outro, "/rg", "#3 Bia Lima, 22 anos", {&chefe, &novo}));
+            outro.c.disconnect();
+            CHECK(!h.logs.has("erro") && !h.logs.has("ERRO"));
+        });
+        chefe.c.disconnect();
+        novo.c.disconnect();
+    }
+    fs::remove_all(tmp, ec);
+    printf("\n%d ok, %d falharam\n", passed, failed);
+    return failed ? 1 : 0;
+}
