@@ -160,14 +160,17 @@ bool TcpListener::open(uint16_t port, std::string* err) {
     return true;
 }
 
-intptr_t TcpListener::accept(int timeoutMs) {
+intptr_t TcpListener::accept(int timeoutMs, uint32_t* peerIp) {
     if (s_ < 0) return -1;
     fd_set rd;
     FD_ZERO(&rd);
     FD_SET((sock_t)s_, &rd);
     timeval tv{timeoutMs / 1000, (timeoutMs % 1000) * 1000};
     if (select((int)s_ + 1, &rd, nullptr, nullptr, &tv) <= 0) return -1;
-    sock_t c = ::accept((sock_t)s_, nullptr, nullptr);
+    sockaddr_in peer{};
+    socklen_t plen = sizeof peer;
+    sock_t c = ::accept((sock_t)s_, (sockaddr*)&peer, &plen);
+    if (peerIp) *peerIp = peer.sin_family == AF_INET ? peer.sin_addr.s_addr : 0;
     return (intptr_t)c < 0 ? -1 : (intptr_t)c;
 }
 

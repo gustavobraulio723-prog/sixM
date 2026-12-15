@@ -208,6 +208,19 @@ int main(int argc, char** argv) {
         CHECK(l.size() == 1 && l[0].display() == "A" && l[0].key() == "h:1234" && l[0].tags[0] == "rp");
         CHECK(throwsWith([] { parseServerList(R"([{"host":"","port":1}])"); }, "inválido"));
         CHECK(throwsWith([] { parseServerList(R"([{"host":"h","port":1,"infoUrl":"http://evil.com/x"}])"); }, "HTTPS"));
+        CHECK(throwsWith([] { parseServerList("[]"); }, "vazia"));
+        CHECK(parseServerList("[]", true).empty()); // lista pública sem ninguém online
+        CHECK(throwsWith([] { parseServerList("{}", true); }, "JSON"));
+        // lista fixa + lista pública do master: fixa primeiro, sem repetir host:porta, com teto
+        auto fixed = parseServerList(R"([{"name":"Fixo","host":"Play.Meu.com","port":30120},{"name":"Local","host":"127.0.0.1","port":30121}])");
+        auto pub = parseServerList(R"([{"name":"Repetido","host":"play.meu.com","port":30120,"players":9,"maxPlayers":64,"ping":12,"lastSeen":3},
+                                       {"name":"Publico A","host":"10.0.0.5","port":30120,"tags":["rp"]},
+                                       {"name":"Publico B","host":"10.0.0.5","port":30121},
+                                       {"name":"Publico C","host":"10.0.0.6","port":30120}])");
+        auto all = mergeServerLists(fixed, pub);
+        CHECK(all.size() == 5 && all[0].name == "Fixo" && all[1].name == "Local" && all[2].name == "Publico A" && all[4].name == "Publico C");
+        CHECK(mergeServerLists(fixed, pub, 2).size() == 4);
+        CHECK(mergeServerLists(fixed, {}).size() == 2 && mergeServerLists({}, pub).size() == 4);
         ServerInfo s;
         s.applyLive(R"({"name":"Leonida RP","players":12,"maxPlayers":64,"tags":["rp","pt-br"],"version":"1.2"})");
         CHECK(s.display() == "Leonida RP" && s.players == 12 && s.maxPlayers == 64 && s.tags.size() == 2 && s.version == "1.2");

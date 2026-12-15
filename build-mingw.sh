@@ -13,7 +13,7 @@ LIBS="-lwinhttp -lbcrypt -lws2_32 -lole32 -lshell32 -luuid -ladvapi32"
 
 obj() { # compila se o .o estiver desatualizado
   local src=$1 o="$OUT/obj/$(echo "$1" | tr '/' '_').o"
-  if [[ ! -f $o || $src -nt $o || src/core/launcher.h -nt $o || online/net/client.h -nt $o || online/net/protocol.h -nt $o || online/script/runtime.h -nt $o || online/server/server.h -nt $o ]]; then $CXX $CXXFLAGS -c "$src" -o "$o"; fi
+  if [[ ! -f $o || $src -nt $o || src/core/launcher.h -nt $o || online/net/client.h -nt $o || online/net/protocol.h -nt $o || online/script/runtime.h -nt $o || online/server/server.h -nt $o || online/master/master.h -nt $o || online/net/socket.h -nt $o ]]; then $CXX $CXXFLAGS -c "$src" -o "$o"; fi
   echo "$o"
 }
 
@@ -62,7 +62,9 @@ SRV="$(obj online/server/server.cpp) $(obj online/server/resources.cpp) $SCRIPT"
 CRES="$(obj online/script/client_resources.cpp)"
 $CXX $(obj online/server/main.cpp) $SRV $NET -o "$OUT/leonida-server.exe" $LDFLAGS -mconsole -lws2_32
 $CXX $(obj online/sim/bots.cpp) $NET -o "$OUT/leonida-bots.exe" $LDFLAGS -mconsole -lws2_32
-$CXX $(obj online/tests/net_tests.cpp) $SRV $NET -o "$OUT/net_tests.exe" $LDFLAGS -mconsole -lws2_32
+MASTER="$(obj online/master/master.cpp)"
+$CXX $(obj online/master/main.cpp) $MASTER $NET -o "$OUT/leonida-master.exe" $LDFLAGS -mconsole -lws2_32
+$CXX $(obj online/tests/net_tests.cpp) $SRV $MASTER $NET -o "$OUT/net_tests.exe" $LDFLAGS -mconsole -lws2_32
 $CXX $(obj online/tests/script_tests.cpp) $SRV $CRES $NET -o "$OUT/script_tests.exe" $LDFLAGS -mconsole -lws2_32
 $CXX $(obj online/tests/voice_tests.cpp) $SRV $NET $VOICE -o "$OUT/voice_tests.exe" $LDFLAGS -mconsole -lws2_32 -lole32
 rm -rf "$OUT/resources" && cp -r online/server/resources "$OUT/resources"

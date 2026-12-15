@@ -83,6 +83,7 @@ Na primeira execução o servidor cria o `server.json` com os padrões. Edite e 
 | `motd` | Mensagem mostrada a quem entra | — |
 | `tags` | Etiquetas da busca (ex.: `rp`, `pt-br`) | `freeroam`, `pt-br` |
 | `port` | Porta do jogo (UDP) e do status (TCP) | `30120` |
+| `master` | Endereço `host:porta` da lista pública (`leonida-master`). Vazio = o servidor não aparece na lista pública | vazio |
 | `maxPlayers` | Limite de jogadores | `64` |
 | `tickRate` | Atualizações por segundo enviadas a cada jogador | `30` |
 | `cullRadius` | Raio, em metros, em que um jogador enxerga os outros | `424` |

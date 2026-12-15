@@ -3,6 +3,7 @@
 #include "../net/discord.h"
 #include <nlohmann/json.hpp>
 #include "../server/server.h"
+#include "../master/master.h"
 #include "../sim/bot.h"
 
 #include <atomic>
@@ -300,6 +301,117 @@ int main() {
         b.details = "x"; // menos de 2 caracteres: o Discord recusaria, então não vai
         auto j2 = nlohmann::json::parse(lvdiscord::Presence::buildActivityJson(b, 1, "2"));
         CHECK(!j2["args"]["activity"].contains("details"));
+    });
+
+    // ---------------------------------------------------------------- lista pública (leonida-master)
+    test("master: heartbeat entra na lista, host = IP de quem mandou, campos limpos", [] {
+        lvmaster::MasterConfig mc;
+        mc.verify = false;
+        lvmaster::Master m(mc);
+        uint32_t ip = htonl(0x0A000005); // 10.0.0.5
+        auto r = m.handle(ip, "GET /heartbeat?port=30120&name=Vice%20Nights&players=3&max=64&tags=freeroam,pt-br,,%01x&ping=12&host=1.2.3.4 HTTP/1.0", 1000);
+        CHECK(r.code == 200);
+        auto j = nlohmann::json::parse(m.handle(0, "GET /servers.json HTTP/1.0", 1000).body);
+        CHECK(j.size() == 1 && j[0]["name"] == "Vice Nights" && j[0]["host"] == "10.0.0.5" && j[0]["port"] == 30120);
+        CHECK(j[0]["players"] == 3 && j[0]["maxPlayers"] == 64 && j[0]["ping"] == 12);
+        CHECK(j[0]["tags"].size() == 3 && j[0]["tags"][2] == "x");
+        // atualiza o mesmo servidor (não duplica); jogadores > max é cortado
+        CHECK(m.handle(ip, "GET /heartbeat?port=30120&name=Vice&players=999&max=10 HTTP/1.0", 2000).code == 200);
+        j = nlohmann::json::parse(m.listJson(2000));
+        CHECK(j.size() == 1 && j[0]["players"] == 10 && j[0]["name"] == "Vice");
+        CHECK(m.handle(ip, "GET /heartbeat?port=0&name=a HTTP/1.0", 2000).code == 400);
+        CHECK(m.handle(ip, "GET /heartbeat?port=1&name=%20 HTTP/1.0", 2000).code == 400);
+        CHECK(m.handle(ip, "POST /heartbeat HTTP/1.0", 2000).code == 405);
+        CHECK(m.handle(htonl(0x7F000001), "GET /heartbeat?port=30120&name=local HTTP/1.0", 2000).code == 403); // loopback só com allowLoopback
+        CHECK(m.handle(0, "GET /heartbeat?port=30120&name=semip HTTP/1.0", 2000).code == 400);
+        CHECK(m.handle(ip, "GET /outra HTTP/1.0", 2000).code == 404);
+        CHECK(m.count(2000) == 1);
+        CHECK(lvmaster::cleanText(std::string(300, 'a'), 80).size() == 80);
+        CHECK(lvmaster::cleanText("ação\x7f\n", 80) == "ação");
+    });
+
+    test("master: servidor some sem heartbeat (ttl)", [] {
+        lvmaster::MasterConfig mc;
+        mc.verify = false;
+        mc.ttlSeconds = 90;
+        lvmaster::Master m(mc);
+        CHECK(m.handle(htonl(0x0A000001), "GET /heartbeat?port=1&name=a HTTP/1.0", 0).code == 200);
+        CHECK(m.count(89000) == 1);
+        CHECK(m.count(91000) == 0);
+        CHECK(nlohmann::json::parse(m.listJson(91000)).empty());
+    });
+
+    test("master: anti-spam (servidores por IP, heartbeats por minuto, teto global)", [] {
+        lvmaster::MasterConfig mc;
+        mc.verify = false;
+        mc.maxServersPerIp = 2;
+        mc.heartbeatsPerMinutePerIp = 5;
+        mc.maxServers = 3;
+        lvmaster::Master m(mc);
+        uint32_t a = htonl(0x0A000001), b = htonl(0x0A000002), c = htonl(0x0A000003);
+        CHECK(m.heartbeat(a, "port=1&name=x", 0).code == 200);
+        CHECK(m.heartbeat(a, "port=2&name=x", 0).code == 200);
+        CHECK(m.heartbeat(a, "port=3&name=x", 0).code == 429); // 3º servidor do mesmo IP
+        CHECK(m.heartbeat(a, "port=1&name=x", 0).code == 200); // atualizar o que já existe pode
+        CHECK(m.heartbeat(a, "port=1&name=x", 0).code == 200);
+        CHECK(m.heartbeat(a, "port=1&name=x", 0).code == 429); // 6º heartbeat no minuto
+        CHECK(m.heartbeat(a, "port=1&name=x", 61000).code == 200); // janela nova
+        CHECK(m.heartbeat(b, "port=1&name=y", 61000).code == 200);
+        CHECK(m.heartbeat(c, "port=1&name=z", 61000).code == 503); // lista cheia
+        CHECK(m.count(61000) == 3);
+    });
+
+    test("master: só lista depois de conferir o info.json (e reconfere de tempos em tempos)", [] {
+        lvmaster::MasterConfig mc;
+        mc.verifyEverySeconds = 300;
+        int calls = 0;
+        bool alive = false;
+        lvmaster::Master m(mc, [&](const lvnet::Address&) { calls++; return alive; });
+        uint32_t ip = htonl(0x0A000009);
+        CHECK(m.heartbeat(ip, "port=5&name=fake", 0).code == 403);
+        CHECK(m.count(0) == 0);
+        alive = true;
+        CHECK(m.heartbeat(ip, "port=5&name=real", 1000).code == 200 && calls == 2);
+        CHECK(m.heartbeat(ip, "port=5&name=real", 30000).code == 200 && calls == 2); // sem reconferir ainda
+        alive = false;
+        CHECK(m.heartbeat(ip, "port=5&name=real", 302000).code == 403 && calls == 3);
+    });
+
+    test("master: servidor de verdade se anuncia por HTTP e o master confere o info.json", [] {
+        std::string err;
+        lvmaster::MasterConfig mc; // verificação real (httpGetPlain no info.json do servidor)
+        mc.allowLoopback = true;
+        lvmaster::Master m(mc);
+        std::atomic<bool> stop{false};
+        // porta fixa alta para o master (o TcpListener não expõe a porta escolhida)
+        lvnet::TcpListener mtcp;
+        uint16_t mport = 0;
+        for (uint16_t p = 39110; p < 39160 && !mport; p++)
+            if (mtcp.open(p, &err)) mport = p;
+        CHECK(mport != 0);
+        std::thread th([&] { lvmaster::serve(m, mtcp, stop, {}); });
+        lvserver::Config cfg;
+        cfg.name = "Teste Público";
+        cfg.tags = {"freeroam", "pt-br"};
+        cfg.master = "127.0.0.1:" + std::to_string(mport);
+        cfg.resources = {};
+        {
+            Harness h(cfg);
+            CHECK(h.server->heartbeatPath().find("name=Teste%20P%C3%BAblico") != std::string::npos);
+            int64_t end = nowMs() + 5000;
+            std::string list;
+            while (nowMs() < end) {
+                list = httpGet(mport, "/servers.json");
+                if (list.size() > 2) break;
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            }
+            auto j = nlohmann::json::parse(list, nullptr, false);
+            CHECK(j.is_array() && j.size() == 1);
+            CHECK(j[0]["name"] == "Teste Público" && j[0]["host"] == "127.0.0.1" && j[0]["port"] == h.port);
+            CHECK(j[0]["tags"][1] == "pt-br" && j[0]["maxPlayers"] == cfg.maxPlayers);
+        }
+        stop = true;
+        th.join();
     });
 
 #ifdef _WIN32

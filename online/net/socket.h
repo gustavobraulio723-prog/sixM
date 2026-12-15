@@ -36,7 +36,7 @@ class TcpListener {
 public:
     ~TcpListener() { close(); }
     bool open(uint16_t port, std::string* err = nullptr);
-    intptr_t accept(int timeoutMs); // -1 se nada chegou
+    intptr_t accept(int timeoutMs, uint32_t* peerIp = nullptr); // -1 se nada chegou; peerIp: IPv4 do outro lado (ordem de rede)
     void close();
 
 private:

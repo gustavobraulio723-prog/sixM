@@ -10,6 +10,7 @@
   "website": "",
   "discord": "",
   "port": 30120,
+  "master": "",
   "maxPlayers": 64,
   "tickRate": 30,
   "cullRadius": 424.0,

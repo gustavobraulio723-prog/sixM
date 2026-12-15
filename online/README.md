@@ -38,6 +38,34 @@ Pacote: `magic u16 ("LV") | protocolo u8 | reservado u8 | token u32 | mensagens�
 
 O servidor também responde HTTP na mesma porta, em TCP: `/info.json` (nome, descrição, jogadores, tags, versão) e `/players.json` (id, nome, ping). O launcher usa os dois.
 
+## Lista pública de servidores (`leonida-master`)
+
+Funciona como o master do FiveM: quem abre um servidor se anuncia, e o launcher mostra todo mundo.
+
+1. Alguém roda o `leonida-master` numa máquina com IP público (`master/`, TCP 30110 por padrão):
+   `leonida-master [--port 30110] [--ttl 90] [--max-per-ip 4] [--max-servers 2000] [--rate 20] [--no-verify] [--allow-local]`
+2. Cada servidor coloca `"master": "ip-ou-dominio:30110"` no `server.json`. Ele manda um heartbeat a cada 30 s
+   (`GET /heartbeat?port=…&name=…&players=…&max=…&tags=…&version=…&description=…&ping=…`). Vazio = não aparece na lista.
+3. O launcher lê `GET /servers.json` pelo `serverListUrl` do `launcher.config.json`, a cada 60 s, e **soma** com a
+   lista fixa (`servers`): os fixos vêm primeiro e o mesmo `host:porta` não repete. Se o master cair, a lista fixa continua.
+
+Proteção contra spam e servidor falso:
+
+- O `host` publicado é sempre o IP de quem mandou o heartbeat (o campo `host` da requisição é ignorado).
+- Antes de listar (e de novo a cada 5 min), o master abre `http://ip:porta/info.json` do servidor. Sem resposta = 403, não entra.
+  Por isso a porta TCP do servidor precisa estar aberta.
+- Limites: 20 heartbeats por minuto por IP, 4 servidores por IP, 2000 no total, 64 conexões ao mesmo tempo.
+- Textos cortados e limpos (nome 80 bytes, descrição 200, 8 tags de 24), números com teto.
+- Sem heartbeat por 90 s, o servidor some da lista.
+- Heartbeat vindo de 127.0.0.1 é recusado (só vale com `--allow-local`, para testar no mesmo PC).
+
+O launcher só aceita `serverListUrl` em **HTTPS** (HTTP só em localhost). O master fala HTTP puro, então em produção
+ponha um proxy HTTPS (Caddy, nginx, Cloudflare) na frente **só do caminho `/servers.json`**. Os heartbeats vão direto
+na porta do master: se passarem pelo proxy, o IP visto seria o do proxy.
+
+Limites honestos: só IPv4; o heartbeat vai em HTTP sem assinatura (quem controla a rede no caminho pode forjar);
+não há banimento manual nem painel. Ainda não existe um master oficial no ar: `serverListUrl` vem vazio.
+
 ## Integração com um jogo (`IGameAdapter`)
 
 ```cpp
