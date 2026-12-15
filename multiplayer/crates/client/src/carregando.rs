@@ -460,8 +460,9 @@ impl Loading {
         let pw = fonts.width(Face::Body, px(18.0), &pct);
         fonts.draw(cv, Face::Body, px(18.0), x + col_w - pw, y + 3.0 * s, &pct, soft, false);
         if self.stage == Stage::Mapa && now.saturating_duration_since(self.started) > Duration::from_secs(25) {
-            y -= 26.0 * s;
-            fonts.draw(cv, Face::Body, px(15.0), x, y, "Na primeira vez o jogo prepara os graficos e pode demorar alguns minutos.", softer, true);
+            // o jogo pede uma tecla no fim do carregamento e a tela cobre o aviso; as teclas passam para o jogo
+            y -= 30.0 * s;
+            fonts.draw(cv, Face::Body, px(19.0), x, y, "Se demorar, aperte ENTER (ou a tecla de continuar do jogo) - o jogo pode estar esperando.", acc, true);
         }
         y -= 40.0 * s;
         let desc = if !info.text.is_empty() {
