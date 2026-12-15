@@ -348,3 +348,12 @@ Não feito: blips (nenhuma nativa confirmada), eventos aleatórios (só via `cru
 - DESCONHECIDO/desligado: blip (nenhuma native de criar), aplicar roupa (sem SET_PED_COMPONENT_VARIATION no catálogo do VI), contagem de modelos, significado dos slots, teclas no jogo. Cliente escrito contra a API de hoje (DrawText2D/comandos `roupas_*`) e dentro do jogo usa a tela de `docs/scripts-nui.md` (SetUi/RegisterKeyMapping E); `Citizen.InvokeNative` é nil lá, então natives ficam desligadas.
 - Bonecos: falta o cliente Rust repassar `base6m:roupas:aplicar` ao ped do boneco e reaplicar quando ele é recriado.
 - Testes: `./build-linux.sh` exit 0; `./build-linux/base6m_tests` 12 ok, exit 0 (3 novos, incl. `online/tests/roupas_test.lua`).
+
+## WIP (paused 2026-12-15): admin menu resource for base-6m — nothing written yet
+Survey only. Already exists: C++ admin console/in-game commands (kick, ban with duration+reason, unban, bans,
+say, players, perms, audit, whitelist) in `online/server/server.cpp` adminCommand; Lua `IsPlayerAceAllowed`,
+`SetEntityCoords` (sends `__lv:teleport`), `ExecuteCommand` (runs as console, deferred); base-6m `server/admin.lua`
+(/tp /car /money /group /kick /item /salvar). Plan when resumed: server/adminmenu.lua with per-action permission
+check (`command.<acao>`, `admin.immune`), client_admin.lua (SetUi menu on F7), new C++ `RevivePlayer` reusing the
+combatTick respawn path (combat_.respawn + `__lv:respawn` + `lv:playerRespawned`; `SetEntityHealth` does not revive),
+waypoint and noclip gated (no measured natives), tests in online/tests/base6m_tests.cpp.
