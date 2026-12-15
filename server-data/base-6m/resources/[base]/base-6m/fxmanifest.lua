@@ -7,6 +7,7 @@ version '0.1.0'
 
 shared_script 'config.lua'
 shared_script 'roupas.lua'
+shared_script 'inventario.lua'
 server_script 'server/db.lua'
 server_script 'server/core.lua'
 server_script 'server/dinheiro.lua'

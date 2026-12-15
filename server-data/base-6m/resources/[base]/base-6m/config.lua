@@ -25,16 +25,29 @@ Config.grupos = {
 }
 Config.grupoInicial = 'civil'
 
--- Itens do inventário. peso em kg.
+-- Itens do inventário. peso em kg. descricao aparece na tela. usavel = false: não tem "Usar"
+-- (o efeito de usar é de cada recurso: escute AddEventHandler('base6m:usouItem', function(src, item) ... end)).
+-- gasta = false: usar não tira o item (ex.: celular abre, algema volta).
 Config.itens = {
-    agua     = { nome = 'Água',      peso = 0.5 },
-    sanduiche= { nome = 'Sanduíche', peso = 0.3 },
-    celular  = { nome = 'Celular',   peso = 0.2 },
-    algema   = { nome = 'Algema',    peso = 0.5 },
-    kitmedico= { nome = 'Kit médico',peso = 1.0 },
+    agua     = { nome = 'Água',      peso = 0.5, descricao = 'Mata a sede.' },
+    sanduiche= { nome = 'Sanduíche', peso = 0.3, descricao = 'Mata a fome.' },
+    celular  = { nome = 'Celular',   peso = 0.2, descricao = 'Seu telefone.', gasta = false },
+    algema   = { nome = 'Algema',    peso = 0.5, descricao = 'Coisa de polícia.', usavel = false },
+    kitmedico= { nome = 'Kit médico',peso = 1.0, descricao = 'Cura ferimentos.' },
 }
 Config.pesoMaximo = 30.0
 Config.itensIniciais = { agua = 2, sanduiche = 2, celular = 1 }
+
+-- Tela do inventário (client_inventario.lua). tecla: nome de tecla do RegisterKeyMapping ('F2', 'TAB', 'I'...).
+-- TAB não é o padrão porque dentro das telas o Tab já passa de uma caixa de texto para outra.
+Config.inventario = {
+    tecla = 'F2',
+    colunas = 5, casas = 20,     -- grade: 5 por linha, 20 casas (vazias aparecem como espaço livre)
+    distanciaDar = 3.0,          -- metros até o jogador mais perto para "Dar" (o servidor mede)
+    distanciaChao = 3.0,         -- metros para ver/pegar o que está no chão
+    toleranciaServidor = 1.5,    -- folga do servidor (posição chega atrasada)
+    chaoMinutos = 10,            -- o que foi largado some depois disso (fica só na memória, não salva)
+}
 
 Config.veiculoInicial = nil -- ex.: 'nome_do_modelo' para dar um carro na garagem no primeiro login
 Config.distanciaChat = 20.0 -- /me e /do só aparecem para quem está perto (metros)
