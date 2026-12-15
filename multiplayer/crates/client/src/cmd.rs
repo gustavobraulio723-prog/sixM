@@ -43,6 +43,8 @@ pub enum Command {
     Carro(crate::carro::Pedido),
     /// Personagem próprio (`modelo.rs`): `modelo <nome|0xhash>`, `modelo volta`, `modelos`, `vestir 0xITEM ...`.
     Modelo(crate::modelo::Pedido),
+    /// Armas (`armas.rs`, só com `armas = 1`): `arma <nome|0xHASH> [municao]`, `tirararmas`, `armas [todas]`, `municao <nome> <n>`.
+    Arma(crate::armas::Pedido),
     /// v47: `scripts` lists the game's script threads; `permitir <nome|0xhash>` widens the allowlist.
     Scripts,
     /// `zerar`: zera o personagem agora (`zerado.rs`, só com `zerado = 1`).
@@ -140,6 +142,7 @@ pub fn parse(line: &str) -> Option<(u64, Command)> {
         ("modelos", []) => Command::Modelo(crate::modelo::Pedido::Listar),
         ("vestir", itens) => Command::Modelo(crate::modelo::Pedido::Vestir(crate::modelo::parse_itens(itens)?)),
         ("zerar", []) => Command::Zerar,
+        (n @ ("arma" | "tirararmas" | "armas" | "municao"), a) => Command::Arma(crate::armas::parse_cmd(n, a)?),
         ("ticks", []) => Command::Ticks,
         ("dumpscripts", []) => Command::Despejo(crate::despejo::Tipo::Scripts),
         ("dumpui", []) => Command::Despejo(crate::despejo::Tipo::Ui),

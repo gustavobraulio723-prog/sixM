@@ -5,6 +5,7 @@
 //! remote players in the game is not implemented yet.
 
 pub mod appearance;
+pub mod armas;
 pub mod blip;
 pub mod icones;
 pub mod chat;

@@ -236,6 +236,7 @@ fn run(generation: u32) -> bool {
     crate::icones::vivo::ligar(false);
     dev::vivo::ligar(false);
     crate::zerado::vivo::ligar(false);
+    crate::armas::vivo::ligar(false);
     crate::clima::vivo::ligar(false);
     crate::hud::vivo::ligar(false);
     crate::pausa::vivo::desligar();
@@ -443,6 +444,15 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     if cfg.carro.ligado || cfg.carro.remotos || cfg.carro.jogadores || cfg.carro.corpo || cfg.carro.pulo {
         let (ok, linhas) = crate::carro::vivo::iniciar(&cfg.carro, mem, base);
         carro_pronto = ok;
+        for l in linhas {
+            log.line(&l);
+        }
+    }
+    // Armas pelo servidor (armas.rs): só com `armas = 1`; conferidas na imagem aqui, rodam do gancho de scripts.
+    let mut armas_pronto = false;
+    if cfg.armas.ligado {
+        let (ok, linhas) = crate::armas::vivo::iniciar(&cfg.armas, mem, base);
+        armas_pronto = ok;
         for l in linhas {
             log.line(&l);
         }
@@ -862,6 +872,19 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             }
         }
 
+        if armas_pronto {
+            if pos.is_some() && !hook::installed() {
+                if let Err(e) = hook::install(base) {
+                    armas_pronto = false;
+                    log.line(&format!("armas: PARADO (script hook failed: {e})"));
+                }
+            }
+            crate::armas::vivo::ligar(armas_pronto && pos.is_some() && hook::installed());
+            for l in crate::armas::vivo::drenar() {
+                log.line(&l);
+            }
+        }
+
         if carro_pronto {
             if pos.is_some() && !hook::installed() {
                 if let Err(e) = hook::install(base) {
@@ -1069,6 +1092,13 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 if Some(id) != s.my_id() {
                     log.line(&format!("aparencia: jogador {id}: {}", look.summary()));
                     puppet::set_look(id, &look);
+                }
+            }
+            if let Some(p) = crate::armas::parse_evento(name, args) {
+                if armas_pronto {
+                    log.line(&format!("armas: servidor {name} {args}: {}", crate::armas::vivo::pedir(p)));
+                } else {
+                    log.line(&format!("armas: {name} ignorado (armas = 0 ou parado)"));
                 }
             }
             if let Some(p) = crate::clima::parse_evento(name, args) {
@@ -1619,6 +1649,13 @@ fn execute(mem: &SelfMem, base: u64, seq: u64, command: &Command, dir: &std::pat
                 "pedido (ver linhas dev:)".to_string()
             } else {
                 "dev = 0 no sixm.ini (ou parado): nada feito".to_string()
+            }
+        }
+        Command::Arma(p) => {
+            if crate::armas::vivo::pronto() {
+                crate::armas::vivo::pedir(p.clone())
+            } else {
+                "armas = 0 no sixm.ini (ou parado): nada feito".to_string()
             }
         }
         Command::Carro(p) => {

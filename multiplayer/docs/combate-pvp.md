@@ -25,7 +25,7 @@ Células lidas no handler de cada nativa; árvore de chamadas (4 níveis) sem 0x
 Fora do código (risco): SET_ENTITY_INVINCIBLE e SET_PED_RELATIONSHIP_GROUP_HASH chegam ao "thread atual"
 (0x04F61E80) no 3º nível. PLAYER_ID devolve um **ponteiro** (não um número) e lê o thread atual.
 
-Armas pelo servidor: NÃO existe GIVE_WEAPON_TO_PED neste jogo. `_GIVE_WEAPON_TO_PED_WITH_OPTIONS`
+Armas pelo servidor: FEITO em `armas.rs` (v48a, ver HANDOFF). Texto antigo: NÃO existe GIVE_WEAPON_TO_PED neste jogo. `_GIVE_WEAPON_TO_PED_WITH_OPTIONS`
 (0x04A87F20): (Ped, struct de 48 bytes c2..c7, qword c8, int c9) -> qword — struct DESCONHECIDA.
 `_REMOVE_PED_WEAPONS_OF_TYPE` (0x04A8C060): (Ped, int tipo) — tipo DESCONHECIDO. Nenhum código chama.
 

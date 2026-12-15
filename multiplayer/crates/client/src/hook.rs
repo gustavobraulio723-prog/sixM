@@ -151,6 +151,7 @@ unsafe extern "system" fn detour(a: usize, b: usize, c: usize, d: usize) -> u64 
     crate::pausa::vivo::script_tick(BASE.load(Ordering::Relaxed));
     crate::carro::vivo::script_tick(BASE.load(Ordering::Relaxed), a as u64);
     crate::modelo::vivo::script_tick(BASE.load(Ordering::Relaxed), a as u64);
+    crate::armas::vivo::script_tick(BASE.load(Ordering::Relaxed));
     // SAFETY: the trampoline holds the original first bytes and jumps back into the function.
     let original: unsafe extern "system" fn(usize, usize, usize, usize) -> u64 =
         unsafe { std::mem::transmute(TRAMPOLINE.load(Ordering::Acquire)) };

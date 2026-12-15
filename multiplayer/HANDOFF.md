@@ -632,3 +632,22 @@ Receita (uma sessão): `cru_sonda = 30`, `cru_celular_fechar = 0`, `cru_controle
   Validação: scripts = tabela com 10+ nomes e 3+ de `NOMES_DE_SCRIPT`; arquivos = 20+ nomes. Senão grava `RECUSADO: ...` no status.
   dumpui também lista cabeçalhos `GFX`/`CFX` (Scaleform) e nomes `*.gfx`/`*.swf` vistos na memória.
 - Se recusar: o TOC decifrado não fica como tabela de texto (ou já foi liberado); próximo passo seria seguir 0x00FC2240 no exe.
+## 2026-12-15 — armas pelo servidor (`armas.rs`, `armas = 0` por padrão, cliente v48a) — medido NO ARQUIVO, NADA rodou no jogo
+- Struct de 48 bytes do `_GIVE_WEAPON_TO_PED_WITH_OPTIONS` (0x04A87F20 -> 0x0192CE10) lida em 0x0192DA80: +0x10 hash da arma
+  (JOAAT minúsculo, `weapon_xxx`), +0x14 hash de item (0 = usa a arma), +0x18 modo da munição (0 = pentes x N, 1 = N balas,
+  3 = infinita, 4 = pente infinito), +0x1C N, +0x24 motivo (o exe usa 0x066532DD = joaat "loadout"), +0x28 modo 0|1|2 (sentido
+  não medido), +0x2C sem espaço (0 = recusa). +0x00..+0x0F não lidos. Detalhes e offsets do pedido no topo de `armas.rs`.
+- A native cria uma tarefa de script com um TOKEN de tipo (0x0192D3C0) cujo tipo não está no exe (token errado derruba o jogo,
+  VISE). Por isso o cliente NÃO chama a native: chama as duas funções de dentro dela (0x0192DA80 monta, 0x0192D2A0 entrega
+  ao inventário) com a mesma trava (0x0AAD44E0); pula só a tarefa. 7 trechos de bytes conferidos na imagem viva antes.
+- Tirar: `_REMOVE_ALL_PED_WEAPONS_OF_CATEGORY` classes 1, 2, 3. Na mão: GET_CURRENT_PED_WEAPON. Lista: tabela de armas do jogo
+  ([0x0A922FC0] +0x14 contagem, [+0x18] offsets, [0x0AB83EC0]+off+0x20 hash) + HAS_PED_GOT_WEAPON. Munição: GET_PED_AMMO_TYPE_FROM_WEAPON
+  + SET/GET_PED_AMMO_BY_TYPE. Busca de 4 níveis sem 0x00A54D90/0x04F61E80/0x04F61F00 em tudo que é chamado.
+- Nomes: só 9 hashes `weapon_*` estão no exe; o resto (pistol, smg...) são nomes do GTA V NÃO conferidos. `N armas todas` loga a tabela real.
+- Console: `N arma <nome|0xHASH> [municao]`, `N tirararmas`, `N armas [todas]`, `N municao <nome> <n>`. ini: `armas = 1`,
+  `arma_modo`, `arma_sem_espaco`, `arma_motivo`. Servidor: `TriggerClientEvent('__lv:arma', id, 'weapon_pistol', 100)` /
+  `('__lv:arma', id, 'tirar')` / `('__lv:arma', id, 'municao', 'weapon_pistol', 50)`; base-6m `server/armas.lua` (`/arma`, `/tirararmas`, admin).
+- Com `armas = 1` o cliente chama `zerado::liberar_armas(true)`: o `zerado` para de tirar armas no nascimento.
+- NÃO medido: se a arma vai para a mão, limites de porte (VISE: 2 longas/2 curtas/1), significado de `arma_modo`.
+- Teste (uma sessão): `armas = 1`, copiar `sixm-core.bin`, `N reload`; `N armas todas` (manda as linhas `armas:`); `N arma minigun 500`;
+  `N armas`; `N tirararmas`; `N armas`. Se `RECUSADO` sem espaço: `arma_sem_espaco = 1` + reload. Se cair: `crashes.log`, `armas = 0`.
