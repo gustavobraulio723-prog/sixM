@@ -14,6 +14,7 @@ Config.migrarPorNome = true  -- personagem antigo guardado pelo nome passa para 
 Config.dinheiroInicial = { carteira = 500, banco = 5000 }
 Config.salarioMinutos = 15 -- de quanto em quanto tempo cai o salário do grupo
 Config.idadeMin, Config.idadeMax = 18, 90
+Config.personagensMax = 3 -- personagens por conta (tela de escolha dentro do jogo)
 Config.salvarSegundos = 60 -- salva o banco local a cada X segundos (e quando alguém sai)
 
 -- Grupos/empregos. Permissões são textos livres; use Base.temPermissao(id, 'policia.algemar').
