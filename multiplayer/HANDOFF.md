@@ -388,3 +388,10 @@ Missões: `story000` NÃO está no padrão. Ele é o modo de jogo (deeplink `ame
 - FALTA: imagem de exemplo em `server-data/base-6m/loading/`; cliente tocar `music` (ideia: symphonia mp3/ogg/wav +
   winmm waveOut, volume `carregando_volume` no sixm.ini, fade junto com `opacity()`); carrossel de `loadingScreen.tips[]`.
   O launcher (`src/core/launcher.h`) ainda espera https em image/music.
+## 2026-12-15 — entrar sem save e pular o "aperte SHIFT" — NADA visto no jogo
+Detalhes e receita de UMA abertura: `docs/entrar-sem-save.md`.
+- Caminho medido: com save o jogo vai de `story000` "continuar" direto ao mapa (visto); sem save pede NEWGAME (prólogo); não há modo sem história nos dados e `defaultgamemode` cai num `int3`. Então "sem save" = dar um save base antes do jogo abrir.
+- `sixm-play`: `save_base = 1` (padrão 0) copia `mods\sixm-save\` (árvore da pasta `saves`) para `<dados VODKA>\7952987A\saves` só se lá não houver `SARC*`; nunca sobrescreve. Pasta de dados: `save_base_dados`, `LARP_DATA_DIR`, `<VODKA>\data`, `%LOCALAPPDATA%\app.skuza.vodka\data`, `%LOCALAPPDATA%\larp\data` (só a que tem `7952987A`; caminho real no PC do dono NÃO conferido: `vodka.exe config`). Resultado em `mods\sixm-play-save.txt`. Save não vai no git.
+- Cliente `continuar.rs`: `auto_continuar = 1` (padrão 0) aperta SHIFT esquerdo por `SendInput` a cada 1,5 s com a janela do jogo na frente, para com jogador no mundo / 40 toques / 150 s. Base: `bindings.ini` (`A = Shift, Enter`) e imports do `vodka.exe` (`GetAsyncKeyState`, raw input). Não sabido se o jogo aceita tecla injetada.
+- Não feito: ped "freemode" (sem native de modelo do jogador medida); prólogo continua se não houver save base.
+- `cargo test --release -p sixm-client -p sixm-play` ok; zigbuild windows ok.

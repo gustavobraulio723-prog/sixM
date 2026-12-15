@@ -323,6 +323,10 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     let mut session_plan = entrada::SessionPlan::new(cfg.entrada_sessao);
     let mut next_session = Instant::now();
     let mut session_seen = false;
+    let mut continuar = crate::continuar::Plano::new(cfg.auto_continuar, Instant::now());
+    if cfg.auto_continuar {
+        log.line("auto_continuar: ligado (aperta SHIFT na tela 'aperte para continuar'; nunca visto no jogo)");
+    }
     // "Jogo cru" (cru.rs): checked against the live image here, run from the script hook.
     let mut cru_pronto = false;
     if cfg.cru.cru {
@@ -569,6 +573,18 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             if let Err(e) = entry_tick(base, &mut entry, pos.is_some(), log) {
                 entry_failed = true;
                 log.line(&format!("entrada: stopped ({e})"));
+            }
+        }
+
+        if continuar.ligado && continuar.acabou.is_none() {
+            if continuar.passo(now, pos.is_some(), game_window_in_front()) {
+                let ok = press_shift();
+                if continuar.toques == 1 || !ok {
+                    log.line(&format!("auto_continuar: SHIFT {} (toque {})", if ok { "mandado" } else { "recusado pelo Windows" }, continuar.toques));
+                }
+            }
+            if let Some(why) = continuar.acabou {
+                log.line(&format!("auto_continuar: parou ({why}) depois de {} toques", continuar.toques));
             }
         }
 
@@ -870,6 +886,57 @@ fn session_tick(mem: &SelfMem, base: u64, plan: &mut entrada::SessionPlan, playe
 }
 
 /// Writes `data` to `<name>` through a temporary file, so a reader never sees half a file.
+/// A janela da frente é deste processo (o jogo).
+fn game_window_in_front() -> bool {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetForegroundWindow() -> isize;
+        fn GetWindowThreadProcessId(hwnd: isize, pid: *mut u32) -> u32;
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentProcessId() -> u32;
+    }
+    // SAFETY: chamadas simples do Win32.
+    unsafe {
+        let w = GetForegroundWindow();
+        let mut pid = 0u32;
+        w != 0 && GetWindowThreadProcessId(w, &mut pid) != 0 && pid == GetCurrentProcessId()
+    }
+}
+
+/// Um toque de SHIFT esquerdo (descer e subir) pelo `SendInput`, com o código de varredura (0x2A),
+/// para chegar igual pela entrada crua e pelo `GetAsyncKeyState`.
+fn press_shift() -> bool {
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct KeybdInput {
+        kind: u32,
+        _p0: u32,
+        vk: u16,
+        scan: u16,
+        flags: u32,
+        time: u32,
+        extra: usize,
+        _pad: [u8; 8],
+    }
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn SendInput(n: u32, inputs: *const KeybdInput, size: i32) -> u32;
+    }
+    const INPUT_KEYBOARD: u32 = 1;
+    const KEYEVENTF_KEYUP: u32 = 2;
+    const VK_LSHIFT: u16 = 0xA0;
+    let down = KeybdInput { kind: INPUT_KEYBOARD, _p0: 0, vk: VK_LSHIFT, scan: 0x2A, flags: 0, time: 0, extra: 0, _pad: [0; 8] };
+    const _: () = assert!(std::mem::size_of::<KeybdInput>() == 40);
+    let up = KeybdInput { flags: KEYEVENTF_KEYUP, ..down };
+    // SAFETY: estruturas INPUT (40 bytes em x64) montadas acima.
+    let a = unsafe { SendInput(1, &down, std::mem::size_of::<KeybdInput>() as i32) };
+    std::thread::sleep(Duration::from_millis(60));
+    let b = unsafe { SendInput(1, &up, std::mem::size_of::<KeybdInput>() as i32) };
+    a == 1 && b == 1
+}
+
 fn write_output(dir: &std::path::Path, name: &str, data: &[u8]) -> std::io::Result<()> {
     let tmp = dir.join(format!("{name}.tmp"));
     std::fs::write(&tmp, data)?;
