@@ -89,7 +89,7 @@ pub const TABELA: &[Nativa] = &[
     Nativa { nome: "MOBILE::_GET_MOBILE_PHONE_STATE_FOR_PED", hash: 0xA0567FFC02A30D36, rva: 0x04C135F0, recurso: Recurso::Celular, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "(Ped: 2 células) -> int", nota: "valores do estado não medidos" },
     Nativa { nome: "MOBILE::_SET_PLAYER_MOBILE_PHONE_MODE", hash: 0xFB2F78A04FC0C8EE, rva: 0x04C17990, recurso: Recurso::Celular, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "(Ped: 2 células, int modo)", nota: "modo 0..2 sem significado medido" },
     Nativa { nome: "UIAPPS::_CLOSE_ALL_UIAPPS", hash: 0xDCF3A5ED52848F08, rva: 0x044BC860, recurso: Recurso::Celular, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "() -> BOOL", nota: "nome é palpite de listagem; efeito desconhecido" },
-    Nativa { nome: "PAD::DISABLE_CONTROL_ACTION", hash: 0xF863094301664992, rva: 0x04BC94F0, recurso: Recurso::Celular, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "(int, Hash ação, BOOL)", nota: "falta o hash da ação que abre o celular e o 1º int" },
+    Nativa { nome: "PAD::DISABLE_CONTROL_ACTION", hash: 0xF863094301664992, rva: 0x04BC94F0, recurso: Recurso::Celular, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "(int, Hash ação, BOOL)", nota: "só com cru_controles (vazio por padrão): (0, hash, bool) todo tick. No arquivo o 1º int só é comparado com 2; o hash é procurado num mapa de entradas. Falta medir qual hash é a seta para cima" },
     Nativa { nome: "SCRIPT::SCRIPT_THREAD_ITERATOR_RESET", hash: 0x232797B2C6C7D147, rva: 0x04461FA0, recurso: Recurso::Missoes, estado: Estado::Confirmado, risco: Risco::Nenhum, celulas: "()", nota: "zera um índice global; usada no levantamento de scripts (a cada 5 s)" },
     Nativa { nome: "SCRIPT::SCRIPT_THREAD_ITERATOR_GET_NEXT_THREAD_ID", hash: 0x817C8283C31C04E9, rva: 0x04461F50, recurso: Recurso::Missoes, estado: Estado::Confirmado, risco: Risco::Nenhum, celulas: "() -> int id (0 = fim)", nota: "levantamento de scripts" },
     Nativa { nome: "SCRIPT::GET_NAME_OF_SCRIPT_WITH_THIS_ID", hash: 0xCA4D7C2F8DB34762, rva: 0x0445E410, recurso: Recurso::Missoes, estado: Estado::Confirmado, risco: Risco::Nenhum, celulas: "(int id) -> Hash 32 bits", nota: "levantamento de scripts; lê thread+0x2b8" },
@@ -277,6 +277,13 @@ pub struct Config {
     pub niveis: [Option<u8>; 7],
     /// `cru_matar`: name hashes of the scripts `cru_missoes` may terminate.
     pub matar: Vec<u32>,
+    /// `cru_matar_modo`: 0 (default) = old way (current thread by id; measured not to work),
+    /// 1 = read the game's thread array and never touch the thread we run in (we must find
+    /// ourselves in it), 2 = like 1 but also when we cannot find ourselves (riskier).
+    pub matar_modo: u8,
+    /// `cru_controles`: input hashes (rage__InputType) for DISABLE_CONTROL_ACTION every tick,
+    /// with the BOOL 3rd argument. Empty (default) = not called.
+    pub controles: Vec<(u32, bool)>,
 }
 
 impl Config {
@@ -298,6 +305,24 @@ impl Config {
             };
         }
         let Some(resto) = chave.strip_prefix("cru_") else { return false };
+        if resto == "matar_modo" {
+            return match valor.parse::<u8>() {
+                Ok(v) if v <= 2 => {
+                    self.matar_modo = v;
+                    true
+                }
+                _ => false,
+            };
+        }
+        if resto == "controles" {
+            return match parse_controles(valor) {
+                Some(l) => {
+                    self.controles = l;
+                    true
+                }
+                None => false,
+            };
+        }
         if resto == "matar" {
             return match parse_matar(valor) {
                 Some(l) => {
@@ -327,7 +352,7 @@ impl Config {
 
     pub fn descrever(&self) -> String {
         let partes: Vec<String> = RECURSOS.iter().map(|(r, n)| format!("{n}={}", self.nivel(*r))).collect();
-        format!("cru={} {} matar={:x?}", self.cru as u8, partes.join(" "), self.matar)
+        format!("cru={} {} matar={:x?} matar_modo={} controles={:x?}", self.cru as u8, partes.join(" "), self.matar, self.matar_modo, self.controles)
     }
 }
 
@@ -348,6 +373,86 @@ pub fn parse_matar(v: &str) -> Option<Vec<u32>> {
         }
     }
     Some(out)
+}
+
+/// Input names accepted in `cru_controles`. Hash and value from ragetools/vi-natives
+/// `enums/latest.json` (rage__InputType); [file] the same (hash, value) pairs are in the user's
+/// executable's parser table (0x25418315 -> 56 at file offset 0x618DA90, 0x43D3B373 -> 375 at
+/// 0x618E984). DISABLE_CONTROL_ACTION looks the hash up in a hash map (0x00B1B050). NOT measured:
+/// which of them is the key that opens the phone (arrow up on the pad).
+pub const CONTROLES_CONHECIDOS: &[(&str, u32)] = &[
+    ("INPUT_PHONE", 0x2541_8315),
+    ("INPUT_CELLPHONE_CANCEL", 0x43D3_B373),
+];
+
+/// `INPUT_PHONE, 0x25418315/1, ...`: a known name or a hash, optional `/0` or `/1` for the
+/// native's BOOL 3rd argument (default 0). Any bad item rejects the whole list.
+pub fn parse_controles(v: &str) -> Option<Vec<(u32, bool)>> {
+    let mut out: Vec<(u32, bool)> = Vec::new();
+    for item in v.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        let (nome, b) = match item.split_once('/') {
+            Some((n, "0")) => (n.trim(), false),
+            Some((n, "1")) => (n.trim(), true),
+            Some(_) => return None,
+            None => (item, false),
+        };
+        let h = match nome.strip_prefix("0x").or_else(|| nome.strip_prefix("0X")) {
+            Some(hex) => u32::from_str_radix(hex, 16).ok()?,
+            None => CONTROLES_CONHECIDOS.iter().find(|(n, _)| n.eq_ignore_ascii_case(nome))?.1,
+        };
+        if h == 0 || out.len() >= 16 {
+            return None;
+        }
+        if !out.iter().any(|(x, _)| *x == h) {
+            out.push((h, b));
+        }
+    }
+    Some(out)
+}
+
+/// One entry of the game's script thread array (see `game::scripts`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Thread {
+    pub ptr: u64,
+    pub id: u32,
+    pub estado: u8,
+    pub nome: u32,
+}
+
+/// Reads the script thread array. `None` when anything is unreadable or implausible.
+pub fn ler_threads(mem: &dyn Mem, base: u64) -> Option<Vec<Thread>> {
+    use game::scripts::*;
+    let arr = mem.u64(base + THREAD_ARRAY as u64)?;
+    let n = mem.u16(base + THREAD_COUNT as u64)? as usize;
+    if n > MAX_THREADS || (n > 0 && (arr < 0x10000 || arr % 8 != 0)) {
+        return None;
+    }
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let ptr = mem.u64(arr + i as u64 * 8)?;
+        if ptr < 0x10000 || ptr % 8 != 0 {
+            return None;
+        }
+        out.push(Thread { ptr, id: mem.u32(ptr + T_ID)?, estado: mem.u8(ptr + T_STATE)?, nome: mem.u32(ptr + T_NAME)? });
+    }
+    Some(out)
+}
+
+/// `cru_matar_modo` 1/2: ids to terminate. Never id 0, never a thread in a state the iterator
+/// skips (4, 5, 6) or 7, never a thread whose pointer is one of `atual` (the interpreter argument
+/// and the object at its +8). Mode 1 also needs one of `atual` to be in the array (we found
+/// ourselves); otherwise `Err` with the reason.
+pub fn decidir_matar_ptr(ts: &[Thread], matar: &[u32], atual: [u64; 2], forcar: bool) -> Result<Vec<u32>, String> {
+    let achou = ts.iter().any(|t| atual.contains(&t.ptr));
+    if !achou && !forcar {
+        return Err(format!("o thread atual ({:#x} / {:#x}) nao esta na lista do jogo", atual[0], atual[1]));
+    }
+    Ok(ts
+        .iter()
+        .filter(|t| t.id != 0 && !(4..=7).contains(&t.estado) && !atual.contains(&t.ptr) && matar.contains(&t.nome))
+        .map(|t| t.id)
+        .take(MAX_MORTES_POR_VEZ)
+        .collect())
 }
 
 /// True when the handler bytes at `base + rva` carry the native's hash the way every handler in
@@ -458,6 +563,14 @@ pub trait Jogo {
     fn chamar(&mut self, n: &'static Nativa, celulas: &[u64]) -> [u64; 4];
     /// Id of the script thread this tick runs in ([file] u32 at thread + 0x348). `None` = unreadable.
     fn id_thread_atual(&self) -> Option<u32>;
+    /// The game's script thread array (`cru_matar_modo` >= 1). `None` = unreadable.
+    fn threads(&self) -> Option<Vec<Thread>> {
+        None
+    }
+    /// Pointers that may be the thread this tick runs in: the interpreter argument and [arg+8].
+    fn atual_ptrs(&self) -> [u64; 2] {
+        [0, 0]
+    }
 }
 
 /// [file] the thread id is the u32 at +0x348 of the thread object (RVA 0x01CD35D0 and
@@ -494,6 +607,9 @@ pub struct Plano {
     scripts: Vec<u32>,
     celular_fechado: u32,
     mortos: u32,
+    controles_logado: bool,
+    foto_threads: Vec<(u64, u32, u8, u32)>,
+    aviso_matar: bool,
     parado: Option<String>,
     pub chamadas: u64,
 }
@@ -511,6 +627,9 @@ impl Plano {
             scripts: Vec::new(),
             celular_fechado: 0,
             mortos: 0,
+            controles_logado: false,
+            foto_threads: Vec::new(),
+            aviso_matar: false,
             parado: None,
             chamadas: 0,
         }
@@ -535,6 +654,9 @@ impl Plano {
         for (r, ids) in PASSOS {
             if self.passo(*r) {
                 out.extend(ids.iter().copied().filter(|i| *i != id::TERMINATE_THREAD || !self.cfg.matar.is_empty()));
+                if *r == Recurso::Celular && !self.cfg.controles.is_empty() {
+                    out.push(id::DISABLE_CONTROL_ACTION);
+                }
             }
         }
         if !out.is_empty() {
@@ -563,6 +685,43 @@ impl Plano {
                 }
             })
             .collect()
+    }
+
+    fn matar_por_ponteiro(&mut self, jogo: &mut dyn Jogo, log: &mut Vec<String>) {
+        let Some(ts) = jogo.threads() else {
+            log.push("cru: matar_modo: nao consegui ler a lista de threads do jogo; nada encerrado".into());
+            return;
+        };
+        let atual = jogo.atual_ptrs();
+        let foto: Vec<(u64, u32, u8, u32)> = ts.iter().map(|t| (t.ptr, t.id, t.estado, t.nome)).collect();
+        if foto != self.foto_threads {
+            let linhas: Vec<String> = ts
+                .iter()
+                .map(|t| {
+                    let eu = if atual.contains(&t.ptr) { " <- ESTE (nosso tick)" } else { "" };
+                    let nome = nome_de_script(t.nome).unwrap_or("?");
+                    format!("{:#x} id {} estado {} nome {:#010x}({nome}){eu}", t.ptr, t.id, t.estado, t.nome)
+                })
+                .collect();
+            log.push(format!("cru: threads do jogo ({}), arg {:#x}, [arg+8] {:#x}: {}", ts.len(), atual[0], atual[1], linhas.join(" | ")));
+            self.foto_threads = foto;
+        }
+        match decidir_matar_ptr(&ts, &self.cfg.matar, atual, self.cfg.matar_modo >= 2) {
+            Err(e) => {
+                if !self.aviso_matar {
+                    self.aviso_matar = true;
+                    log.push(format!("cru: matar_modo 1: {e}; nada encerrado (matar_modo = 2 encerra mesmo assim)"));
+                }
+            }
+            Ok(ids) => {
+                for tid in ids {
+                    let nome = ts.iter().find(|t| t.id == tid).map_or(0, |t| t.nome);
+                    self.chamar(jogo, id::TERMINATE_THREAD, &[tid as u64]);
+                    self.mortos += 1;
+                    log.push(format!("cru: TERMINATE_THREAD id {tid} script {nome:#010x} (total {})", self.mortos));
+                }
+            }
+        }
     }
 
     fn parar(&mut self, por_que: String, log: &mut Vec<String>) {
@@ -660,6 +819,19 @@ impl Plano {
             }
         }
 
+        // [file] DISABLE_CONTROL_ACTION (0x04BC94F0 -> 0x04BED290): 1st int only compared with 2
+        // (then sets one global byte), hash looked up in the input hash map, BOOL passed on.
+        if self.passo(Recurso::Celular) && !self.cfg.controles.is_empty() {
+            for k in 0..self.cfg.controles.len() {
+                let (h, b) = self.cfg.controles[k];
+                self.chamar(jogo, id::DISABLE_CONTROL_ACTION, &[0, h as u64, b as u64]);
+            }
+            if !self.controles_logado {
+                self.controles_logado = true;
+                log.push(format!("cru: celular: DISABLE_CONTROL_ACTION(0, hash, bool) todo tick para {:x?}", self.cfg.controles));
+            }
+        }
+
         if self.passo(Recurso::Policia) && agora_ms >= self.prox_procurado {
             self.prox_procurado = agora_ms + PROCURADO_CADA_MS;
             if let Some(j) = pegar(self, jogo) {
@@ -707,7 +879,9 @@ impl Plano {
                 log.push(format!("cru: scripts rodando: {} threads, {} nomes: {}", lista.len(), nomes.len(), texto.join(" ")));
                 self.scripts = nomes;
             }
-            if !self.cfg.matar.is_empty() {
+            if !self.cfg.matar.is_empty() && self.cfg.matar_modo >= 1 {
+                self.matar_por_ponteiro(jogo, &mut log);
+            } else if !self.cfg.matar.is_empty() {
                 let atual = jogo.id_thread_atual().or_else(|| {
                     let v = self.chamar(jogo, id::GET_ID_OF_THIS_THREAD, &[])[0] as u32;
                     (v != 0).then_some(v)
@@ -748,6 +922,8 @@ mod tests {
         cursor: usize,
         atual: Option<u32>,
         sem_fim: bool,
+        tabela: Option<Vec<Thread>>,
+        ptrs: [u64; 2],
     }
 
     impl Jogo for Falso {
@@ -778,6 +954,94 @@ mod tests {
         fn id_thread_atual(&self) -> Option<u32> {
             self.atual
         }
+        fn threads(&self) -> Option<Vec<Thread>> {
+            self.tabela.clone()
+        }
+        fn atual_ptrs(&self) -> [u64; 2] {
+            self.ptrs
+        }
+    }
+
+    fn th(ptr: u64, id: u32, estado: u8, nome: u32) -> Thread {
+        Thread { ptr, id, estado, nome }
+    }
+
+    #[test]
+    fn controles_parse_e_chamada() {
+        assert_eq!(parse_controles("INPUT_PHONE, 0x43d3b373/1"), Some(vec![(0x2541_8315, false), (0x43D3_B373, true)]));
+        assert_eq!(parse_controles(""), Some(vec![]));
+        assert_eq!(parse_controles("input_phone/1, INPUT_PHONE"), Some(vec![(0x2541_8315, true)]));
+        for ruim in ["INPUT_NADA", "0x0", "0xZZ", "INPUT_PHONE/2"] {
+            assert_eq!(parse_controles(ruim), None, "{ruim}");
+        }
+        let mut c = so("celular", "1");
+        let p = Plano::novo(c.clone());
+        assert!(!p.usadas().contains(&id::DISABLE_CONTROL_ACTION), "vazio = nao chama");
+        assert!(c.set("cru_controles", "INPUT_PHONE/1"));
+        let mut p = Plano::novo(c);
+        assert!(p.usadas().contains(&id::DISABLE_CONTROL_ACTION));
+        let mut j = jogo();
+        let log = p.tick(0, &mut j);
+        p.tick(4, &mut j);
+        let d: Vec<&Vec<u64>> = j.chamadas.iter().filter(|c| c.0 == "PAD::DISABLE_CONTROL_ACTION").map(|c| &c.1).collect();
+        assert_eq!(d, [&vec![0, 0x2541_8315, 1], &vec![0, 0x2541_8315, 1]], "todo tick");
+        assert_eq!(log.iter().filter(|l| l.contains("DISABLE_CONTROL_ACTION")).count(), 1);
+        // cru = 0: nothing
+        let mut c = Config::default();
+        assert!(c.set("cru_controles", "INPUT_PHONE"));
+        assert!(Plano::novo(c).usadas().is_empty());
+    }
+
+    #[test]
+    fn ler_threads_da_memoria() {
+        use crate::game::scripts::*;
+        let base = 0x1_4000_0000u64;
+        let mut m = FakeMem::default();
+        m.put_u64(base + THREAD_ARRAY as u64, 0x5000_0000);
+        m.put(base + THREAD_COUNT as u64, vec![2, 0]);
+        m.put_u64(0x5000_0000, 0x6000_0000);
+        m.put_u64(0x5000_0008, 0x7000_0000);
+        for (t, id, st, nome) in [(0x6000_0000u64, 9u32, 2u8, 0xAAu32), (0x7000_0000, 0, 0, 0xBB)] {
+            let mut b = vec![0u8; 0x400];
+            b[T_NAME as usize..T_NAME as usize + 4].copy_from_slice(&nome.to_le_bytes());
+            b[T_STATE as usize] = st;
+            b[T_ID as usize..T_ID as usize + 4].copy_from_slice(&id.to_le_bytes());
+            m.put(t, b);
+        }
+        assert_eq!(ler_threads(&m, base), Some(vec![th(0x6000_0000, 9, 2, 0xAA), th(0x7000_0000, 0, 0, 0xBB)]));
+        m.put_front(0x5000_0008, 1u64.to_le_bytes().to_vec());
+        assert_eq!(ler_threads(&m, base), None, "ponteiro absurdo");
+    }
+
+    #[test]
+    fn matar_por_ponteiro() {
+        let story = joaat("story000");
+        let ts = vec![th(0x100, 0, 2, story), th(0x200, 5, 2, story), th(0x300, 6, 4, story), th(0x400, 7, 2, 0x1), th(0x500, 8, 2, story)];
+        assert_eq!(decidir_matar_ptr(&ts, &[story], [0x500, 0], false), Ok(vec![5]), "nunca id 0, estado 4..7, o nosso");
+        assert!(decidir_matar_ptr(&ts, &[story], [0x999, 0x998], false).is_err(), "sem nos achar: modo 1 nao mata");
+        assert_eq!(decidir_matar_ptr(&ts, &[story], [0x999, 0x998], true), Ok(vec![5, 8]));
+
+        let mut c = so("missoes", "1");
+        assert!(c.set("cru_matar", "story000") && c.set("cru_matar_modo", "1"));
+        assert!(!c.set("cru_matar_modo", "3"));
+        let mut j = jogo();
+        j.tabela = Some(ts.clone());
+        j.ptrs = [0x100, 0x777];
+        let mut p = Plano::novo(c.clone());
+        let log = p.tick(0, &mut j);
+        let mortes: Vec<&Vec<u64>> = j.chamadas.iter().filter(|c| c.0 == "SCRIPT::TERMINATE_THREAD").map(|c| &c.1).collect();
+        assert_eq!(mortes, [&vec![5u64], &vec![8u64]]);
+        assert!(log.iter().any(|l| l.contains("threads do jogo (5)") && l.contains("<- ESTE")), "{log:?}");
+        assert!(!nomes(&j).contains(&"GET_ID_OF_THIS_THREAD"));
+        // not found + mode 1: warn once, kill nothing
+        let mut j = jogo();
+        j.tabela = Some(ts);
+        j.ptrs = [0x999, 0];
+        let mut p = Plano::novo(c);
+        let log = p.tick(0, &mut j);
+        assert!(log.iter().any(|l| l.contains("nao esta na lista")));
+        assert!(!nomes(&j).contains(&"TERMINATE_THREAD"));
+        assert!(!p.tick(5000, &mut j).iter().any(|l| l.contains("nao esta na lista")), "aviso uma vez so");
     }
 
     fn cfg(linhas: &[(&str, &str)]) -> Config {
@@ -1106,6 +1370,13 @@ pub mod vivo {
                 .and_then(|p| m.u32(p + THREAD_ID_OFF))
                 .filter(|id| *id != 0)
                 .or_else(|| m.u32(self.thread + THREAD_ID_OFF).filter(|id| *id != 0))
+        }
+        fn threads(&self) -> Option<Vec<Thread>> {
+            ler_threads(&crate::win::SelfMem, self.base)
+        }
+        fn atual_ptrs(&self) -> [u64; 2] {
+            let m = crate::win::SelfMem;
+            [self.thread, m.u64(self.thread + crate::game::scripts::ARG_THREAD).unwrap_or(0)]
         }
     }
 

@@ -140,6 +140,29 @@ pub mod entry {
     pub const STOP_PLAYER_SWITCH: u32 = 0x0446_4E70; // 0xF96536DD12A0B022
 }
 
+/// Script threads (module `cru`, key `cru_matar_modo`).
+/// [file 2026-12-15, SHA-256 e95020b2...8993, objdump] NOT yet read in the running game.
+pub mod scripts {
+    /// Global pointer to the array of script thread pointers (u64 each).
+    /// [file] SCRIPT_THREAD_ITERATOR_GET_NEXT_THREAD_ID (handler 0x04461F50) -> 0x05A286E0 ->
+    /// 0x01CD35B0: `mov rdx,[0x149df7858]; mov rcx,[rdx+idx*8]`.
+    pub const THREAD_ARRAY: u32 = 0x09DF_7858;
+    /// u16 number of entries in that array ([file] 0x01CD35B6 `movzx edx, word [0x149df7860]`).
+    pub const THREAD_COUNT: u32 = 0x09DF_7860;
+    /// u32 thread id ([file] the iterator returns it; TERMINATE_THREAD and the id->thread map at
+    /// 0x04F61F30 key on it). The iterator skips id 0.
+    pub const T_ID: u64 = 0x348;
+    /// u8 state ([file] the iterator skips 4, 5, 6; GET_NAME_OF_SCRIPT_WITH_THIS_ID also refuses 7).
+    pub const T_STATE: u64 = 0x344;
+    /// u32 script name hash ([file] GET_NAME_OF_SCRIPT_WITH_THIS_ID 0x0445E410 -> 0x05E52510
+    /// returns `[thread + 0x2b8]`).
+    pub const T_NAME: u64 = 0x2B8;
+    /// The interpreter argument (= TLS+0x1478 per HANDOFF) holds at +8 the object whose +0x348 the
+    /// game reads as "current thread id" ([file] 0x04F61F00). [game 2026-12-15] that value was
+    /// 8/15/18/24, not in the iterator's list; the argument's own +0x348 read 0.
+    pub const ARG_THREAD: u64 = 0x8;
+}
+
 /// How the game starts a session (module `entrada`, key `entrada_sessao`).
 /// [file] every item below was read from the disassembly of the user's executable on 2026-12-14
 /// (capstone, file SHA-256 e95020b2...8993). NOTHING here has been read or called in the running

@@ -31,6 +31,9 @@ cru = 0                # 0 desligado (padrão) | 1 liga todas as partes abaixo n
 # cru_policia = 1      # polícia e trânsito fazem parte do jogo cru: ligam junto com cru = 1
 # cru_transito = 1
 # cru_matar = story000, 0x1234ABCD    # scripts que cru_missoes pode encerrar (nome ou hash); vazio = nenhum
+# cru_matar_modo = 0   # 0 antigo (não funciona) | 1 lista de threads da memória, só se achar o nosso thread | 2 mesmo sem achar
+# cru_controles =      # ex.: INPUT_PHONE/1 -> DISABLE_CONTROL_ACTION(0, hash, bool) todo tick; vazio = nada
+# Receita de teste: HANDOFF.md, seção "cru v34".
 ```
 
 Com `cru = 0` nada é chamado, mesmo com as outras chaves escritas. O ini é lido de novo a cada `reload`.
