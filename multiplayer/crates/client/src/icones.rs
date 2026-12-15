@@ -69,6 +69,10 @@ pub struct Config {
     /// script atual (vtable +0xA8 do handler), então tenta em cada tick de script com handler != 0, em lotes.
     /// SET_BLIP_DISPLAY / SET_BLIP_ALPHA / SET_BLIP_HIDDEN_ON_LEGEND NÃO existem no catálogo deste exe.
     pub modo: Modo,
+    /// `icones_sujo = 1`: depois da nativa, liga o bit 0 de +0x114 (lock or) para o jogo refazer o blip.
+    pub sujo: bool,
+    /// `icones_longe = x,y,z` (padrão 0,-60000,0).
+    pub longe: [f32; 3],
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -76,11 +80,19 @@ pub enum Modo {
     #[default]
     Escala,
     Remover,
+    /// SET_BLIP_COORDS 0x044C28C0 (int @0, Vector3 @8 = 16 bytes x|y<<32, z): mesmo caminho do
+    /// SET_BLIP_SCALE (pool, sem handler, objeto de posição +0xB0 vtable +0x60). Joga o blip para longe.
+    Longe,
 }
+
+pub const SET_BLIP_COORDS: Nat = Nat { nome: "SET_BLIP_COORDS", hash: 0x1DC2_B631_B009_8B0A, rva: 0x044C_28C0 };
+/// [file] u16 em +0x114: bit 0 liga a atualização por quadro do blip (0x02A57410, chamada no laço
+/// 0x006C63F2 que anda o pool em lotes de 64); no fim ela liga o bit 1 (`lock or word [+0x114],2`).
+pub const B_BANDEIRAS: u64 = 0x114;
 
 impl Config {
     pub fn padrao() -> Config {
-        Config { ligado: false, manter: Vec::new(), escala: 0.0, intervalo_ms: 3000, modo: Modo::Escala }
+        Config { ligado: false, manter: Vec::new(), escala: 0.0, intervalo_ms: 3000, modo: Modo::Escala, sujo: false, longe: [0.0, -60000.0, 0.0] }
     }
     pub fn set(&mut self, k: &str, v: &str) -> bool {
         let v = v.trim();
@@ -106,8 +118,17 @@ impl Config {
                 self.modo = match v {
                     "escala" => Modo::Escala,
                     "remover" => Modo::Remover,
+                    "longe" => Modo::Longe,
                     _ => return false,
                 }
+            }
+            "icones_sujo" => self.sujo = v == "1",
+            "icones_longe" => {
+                let p: Vec<f32> = v.split(',').filter_map(|s| s.trim().parse().ok()).collect();
+                if p.len() != 3 || p.iter().any(|x| !x.is_finite()) {
+                    return false;
+                }
+                self.longe = [p[0], p[1], p[2]];
             }
             "icones_intervalo" => match v.parse::<u64>() {
                 Ok(ms) if (250..=60_000).contains(&ms) => self.intervalo_ms = ms,
@@ -119,7 +140,7 @@ impl Config {
     }
     pub fn descrever(&self) -> String {
         let m: Vec<String> = self.manter.iter().map(|h| format!("{h:#010x}")).collect();
-        format!("icones={} icones_modo={:?} icones_manter=[{}] icones_escala={} icones_intervalo={}", self.ligado as u8, self.modo, m.join(","), self.escala, self.intervalo_ms)
+        format!("icones={} icones_modo={:?} icones_sujo={} icones_longe={:?} icones_manter=[{}] icones_escala={} icones_intervalo={}", self.ligado as u8, self.modo, self.sujo as u8, self.longe, m.join(","), self.escala, self.intervalo_ms)
     }
 }
 
@@ -264,6 +285,9 @@ pub fn conferir(mem: &dyn crate::mem::Mem, base: u64) -> Result<(), String> {
     if !crate::blip::conferir(mem, base, &crate::blip::REMOVE_BLIP) || !crate::blip::conferir_handler_atual(mem, base) {
         return Err("REMOVE_BLIP ou handler do script atual nao batem com o arquivo".into());
     }
+    if !crate::blip::conferir(mem, base, &SET_BLIP_COORDS) {
+        return Err("SET_BLIP_COORDS nao bate com o arquivo".into());
+    }
     if mem.bytes(base + ACHAR_RVA as u64, ACHAR_BYTES.len()).is_none_or(|b| b != ACHAR_BYTES) {
         return Err(format!("os bytes em {ACHAR_RVA:#010x} (busca no pool) nao sao os do arquivo"));
     }
@@ -377,14 +401,30 @@ pub mod vivo {
             return;
         }
         let escala = v.cfg.escala.to_bits() as u64;
+        let l = v.cfg.longe;
+        let por_h: std::collections::HashMap<i32, u64> = itens.iter().map(|i| (i.handle, i.addr)).collect();
         for h in alvo.iter().take(1024) {
-            // SAFETY: handler conferido em `iniciar`; (int @0, f32 @8) lidos do handler; thread de script.
-            unsafe { crate::hook::call_native(base, SET_BLIP_SCALE.rva, &[*h as u32 as u64, escala]) };
+            let hc = *h as u32 as u64;
+            if v.cfg.modo == Modo::Longe {
+                let c = [hc, l[0].to_bits() as u64 | (l[1].to_bits() as u64) << 32, l[2].to_bits() as u64];
+                // SAFETY: handler conferido; (int @0, Vector3 16 bytes @8) lidos do handler; thread de script.
+                unsafe { crate::hook::call_native(base, SET_BLIP_COORDS.rva, &c) };
+            } else {
+                // SAFETY: handler conferido em `iniciar`; (int @0, f32 @8) lidos do handler; thread de script.
+                unsafe { crate::hook::call_native(base, SET_BLIP_SCALE.rva, &[hc, escala]) };
+            }
+            if v.cfg.sujo {
+                if let Some(a) = por_h.get(h) {
+                    // SAFETY: blip vivo do pool (lido agora, +0x14A == 0); o jogo usa `lock or word` no mesmo campo.
+                    let w = unsafe { &*((a + B_BANDEIRAS) as *const std::sync::atomic::AtomicU16) };
+                    w.fetch_or(1, Ordering::SeqCst);
+                }
+            }
         }
         v.passadas += 1;
         if alvo.len() != v.ultimo_n {
             v.ultimo_n = alvo.len();
-            v.log.push(format!("icones: passada {}: {} blips, escala {} em {}", v.passadas, itens.len(), v.cfg.escala, alvo.len()));
+            v.log.push(format!("icones: passada {}: {} blips, modo {:?} sujo {} em {}", v.passadas, itens.len(), v.cfg.modo, v.cfg.sujo as u8, alvo.len()));
         }
     }
 }
@@ -472,6 +512,8 @@ mod tests {
         assert!(!c.set("icones_intervalo", "10"));
         assert!(c.set("icones_modo", "remover") && c.modo == Modo::Remover);
         assert!(!c.set("icones_modo", "x"));
+        assert!(c.set("icones_modo", "longe") && c.set("icones_longe", "1, 2,3") && c.longe == [1.0, 2.0, 3.0]);
+        assert!(!c.set("icones_longe", "1,2"));
         assert!(!c.set("outra", "1"));
     }
 }
