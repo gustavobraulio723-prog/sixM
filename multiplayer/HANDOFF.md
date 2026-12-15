@@ -189,3 +189,10 @@ Open decisions / next steps:
 - `crates/client/src/entrada.rs` (decision logic, unit-tested), `win.rs::entry_tick`, `game::entry` (10 catalogue RVAs, none called by us yet). `sixm.ini`: `entrada = 0|1|2` (default 0), `entrada_pos = x, y, z`.
 - 1 = only reads state natives (loading screen, cutscene, fade, player switch) every 500 ms and logs changes; 2 = also SHUTDOWN_LOADING_SCREEN, STOP_PLAYER_SWITCH and one teleport with the measured deferred-coords native.
 - UNKNOWN, no code: starting without a save/menu, stopping a cutscene, fade in, SET_PLAYER_CONTROL arguments. Plan and exact measuring recipe (strings, xrefs, breakpoints): `docs/entrada-direta.md`.
+
+## 2026-12-14 — "jogo cru": module `cru` (off by default, never run in the game)
+- `crates/client/src/cru.rs` (native table, config, `Plano` decision logic with tests, `vivo` = runs it from the script hook), one line in `hook.rs`, `win.rs` start-up/log glue, `net.rs` keys. `sixm.ini`: `cru = 0|1`, `cru_celular|missoes|blips|hud|eventos|policia|transito = 0|1|2`, `cru_matar = names/hashes`.
+- The game executable was available in the cloud workspace this time (same SHA-256). For the 68 natives in `cru::TABELA` the argument cells were read from the handler's disassembly. Every handler writes its own hash with `mov rcx, imm64` (48 B9) on the negative-arg-count path; the client checks that in the live image before the first call.
+- [file] RVA 0x00A54D90 (the crash of SET_ENTITY_AS_MISSION_ENTITY) = current thread id (0x04F61E80, TLS +0x1478) -> thread -> `[thread + 0x378]`. Thread id is the u32 at thread+0x348. A 3-level direct-call search flags REMOVE_BLIP, DOES_BLIP_EXIST, _SET_OBJECTIVE_BLIP_ACTIVE, _REQUEST_THREAD_EXIT (and DELETE_PED) with the same pattern; they stay locked.
+- Usable now: phone closed when seen open; script survey + TERMINATE_THREAD for names in `cru_matar` (empty by default); objective text cleared; wanted level off; vehicle/ped density 0 every frame. UNKNOWN: blips (no confirmed native at all), which scripts are missions, stopping the phone from opening, cutscenes.
+- Table, puppet risk, test order and measuring recipes: `docs/jogo-cru.md`.

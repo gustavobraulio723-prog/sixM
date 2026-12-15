@@ -6,7 +6,7 @@ use crate::game::{self, BUILD};
 use crate::mem::Mem;
 use crate::cmd::{self, Command};
 use crate::link::{self, Link};
-use crate::{entrada, hook, net, pe, probe, puppet};
+use crate::{cru, entrada, hook, net, pe, probe, puppet};
 use std::ffi::c_void;
 use std::fs::File;
 use std::io::Write;
@@ -212,6 +212,7 @@ fn run(generation: u32) -> bool {
         log.line(&format!("reload: handed over {} created ped(s)", peds.len()));
     }
     // Only a reload request ends the sync loop. Leave the game as we found it.
+    cru::vivo::ligar(false);
     puppet::enable(false);
     match hook::uninstall() {
         Ok(()) => log.line("reload: script hook removed; handing over to the new client"),
@@ -283,6 +284,18 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     let mut entry = entrada::Plan::new(cfg.entrada, cfg.entrada_pos);
     let mut next_entry = Instant::now();
     let mut entry_failed = false;
+    // "Jogo cru" (cru.rs): checked against the live image here, run from the script hook.
+    let mut cru_pronto = false;
+    if cfg.cru.cru {
+        let (ok, linhas) = cru::vivo::iniciar(&cfg.cru, mem, base);
+        cru_pronto = ok;
+        for l in linhas {
+            log.line(&l);
+        }
+        if cfg.cru.nivel(cru::Recurso::Transito) > 0 && cfg.puppets && !cfg.spawn {
+            log.line("cru: transito tira os pedestres da rua; com puppets = 1 e spawn = 0 nao vai haver pedestre para emprestar. Use spawn = 1.");
+        }
+    }
     loop {
         std::thread::sleep(TICK);
         let now = Instant::now();
@@ -327,6 +340,23 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 log.line(&format!("pos x={:.2} y={:.2} z={:.2} heading={}", p[0], p[1], p[2], heading.map_or("?".to_string(), |h| format!("{h:.0}"))));
                 // every second for the first 5 minutes, then every 10 s
                 next_pos_log = now + Duration::from_secs(if started.elapsed() < Duration::from_secs(300) { 1 } else { 10 });
+            }
+        }
+
+        if cru_pronto {
+            if pos.is_some() && !hook::installed() {
+                match hook::install(base) {
+                    Ok(()) => log.line("cru: script hook installed"),
+                    Err(e) => {
+                        cru_pronto = false;
+                        log.line(&format!("cru: PARADO (script hook failed: {e})"));
+                    }
+                }
+            }
+            // Only while the local player exists: nothing is called in menus or loading.
+            cru::vivo::ligar(cru_pronto && pos.is_some() && hook::installed());
+            for l in cru::vivo::drenar() {
+                log.line(&l);
             }
         }
 
