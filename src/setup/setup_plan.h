@@ -65,4 +65,49 @@ inline Action decide(const File& f, int64_t existingSize, const std::function<st
 // A pasta escolhida é a do jogo? (tem o executável)
 inline bool looksLikeGameDir(const fs::path& d, const std::string& exe) { return fileSize(d / widen(exe)) > 0; }
 
+// bindings.ini do VODKA (pasta do jogo): seta para cima = DpadUp abre o celular do GTA VI e o bloqueio
+// dentro do jogo não pega (medido). Troca só a linha `DpadUp = ...` por `DpadUp = none`, mantém o resto
+// (CRLF também). false = nada a mudar. Igual ao sixm-play (multiplayer/crates/play).
+inline bool fixBindings(const std::string& in, std::string& out) {
+    out.clear();
+    bool changed = false;
+    size_t i = 0;
+    while (i < in.size()) {
+        size_t nl = in.find('\n', i);
+        size_t end = nl == std::string::npos ? in.size() : nl + 1;
+        std::string line = in.substr(i, end - i);
+        size_t bodyLen = line.size();
+        while (bodyLen && (line[bodyLen - 1] == '\n' || line[bodyLen - 1] == '\r')) bodyLen--;
+        std::string body = line.substr(0, bodyLen), eol = line.substr(bodyLen);
+        size_t eq = body.find('=');
+        auto trim = [](std::string v) {
+            size_t a = v.find_first_not_of(" \t"), b = v.find_last_not_of(" \t");
+            return a == std::string::npos ? std::string() : v.substr(a, b - a + 1);
+        };
+        if (eq != std::string::npos && trim(body)[0] != '#' && toLower(trim(body.substr(0, eq))) == "dpadup" &&
+            toLower(trim(body.substr(eq + 1))) != "none") {
+            out += body.substr(0, eq) + "= none" + eol;
+            changed = true;
+        } else {
+            out += line;
+        }
+        i = end;
+    }
+    return changed;
+}
+
+// Aplica em <pasta>\bindings.ini com uma cópia única bindings-backup-multisix.ini. Sem arquivo: nada
+// (o VODKA cria o padrão no 1º uso; o sixm-play corrige no próximo início).
+inline void fixBindingsFile(const fs::path& dir) {
+    try {
+        fs::path f = dir / L"bindings.ini";
+        if (fileSize(f) <= 0) return;
+        std::string in = readFileText(f), out;
+        if (!fixBindings(in, out)) return;
+        fs::path bak = dir / L"bindings-backup-multisix.ini";
+        if (fileSize(bak) < 0) writeFileText(bak, in);
+        writeFileText(f, out);
+    } catch (...) {}
+}
+
 } // namespace lv::setup

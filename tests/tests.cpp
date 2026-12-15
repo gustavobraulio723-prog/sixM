@@ -377,6 +377,11 @@ int main(int argc, char** argv) {
         CHECK(setup::decide(m.files[0], 3, sha) == setup::Action::SkipSame);
         CHECK(setup::decide(m.files[0], 3, bad) == setup::Action::Download);
         CHECK(setup::decide(m.files[1], 99, bad) == setup::Action::KeepPlayer);
+        std::string bo;
+        CHECK(setup::fixBindings("# DpadUp = Up\r\nHorn = N\r\nDpadUp = Up\r\nX = 1\r\n", bo));
+        CHECK(bo == "# DpadUp = Up\r\nHorn = N\r\nDpadUp = none\r\nX = 1\r\n");
+        { std::string b2; CHECK(!setup::fixBindings(bo, b2)); }
+        CHECK(!setup::fixBindings("A = Shift\n", bo));
         CHECK(setup::decide(m.files[1], -1, bad) == setup::Action::Download);
         auto with = [&](const char* from, const char* to) { std::string t = ok; t.replace(t.find(from), strlen(from), to); return t; };
         CHECK(throwsWith([&] { setup::parseManifest(with("vodka.exe", "../vodka.exe")); }, "fora"));

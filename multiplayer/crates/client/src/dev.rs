@@ -89,7 +89,8 @@ pub const TPM_PRAZO_MS: u64 = 8000;
 pub struct Config {
     /// `dev = 0|1`. Sem isso nada aqui roda.
     pub ligado: bool,
-    /// `dev_tecla = F6` (F1..F12 ou código virtual em hex). Liga/desliga o noclip. F10 é do VODKA: recusado.
+    /// `dev_tecla = F3` (F1..F12 ou código virtual em hex). Liga/desliga o noclip. F5..F10 são do VODKA
+    /// (F5 a pé, F6 cursor, F7 1a pessoa, F8 câmera, F9 HUD, F10 menu) e T é do chat: recusados.
     pub tecla: u16,
     /// `noclip_vel` metros por segundo (padrão 10).
     pub vel: f32,
@@ -101,7 +102,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { ligado: false, tecla: 0x75, vel: 10.0, rapido: 5.0, giro: 0.0 }
+        Config { ligado: false, tecla: 0x72, vel: 10.0, rapido: 5.0, giro: 0.0 }
     }
 }
 
@@ -112,8 +113,8 @@ pub fn tecla(v: &str) -> Option<u16> {
     } else {
         u16::from_str_radix(v.trim_start_matches("0x").trim_start_matches("0X"), 16).ok().filter(|v| (1..=0xFE).contains(v))?
     };
-    // F10 = menu do VODKA; T = chat
-    (vk != 0x79 && vk != 0x54).then_some(vk)
+    // F5..F10 = teclas ao vivo do VODKA (README/bindings.ini); T = chat
+    (!(0x74..=0x79).contains(&vk) && vk != 0x54).then_some(vk)
 }
 
 impl Config {
@@ -735,9 +736,10 @@ mod tests {
     #[test]
     fn ini_e_tecla() {
         let mut c = Config::default();
-        assert_eq!(c.tecla, 0x75, "F6");
+        assert_eq!(c.tecla, 0x72, "F3");
         assert!(c.set("dev", "1") && c.ligado);
-        assert!(c.set("dev_tecla", "F7") && c.tecla == 0x76);
+        assert!(c.set("dev_tecla", "F4") && c.tecla == 0x73);
+        assert!(!c.set("dev_tecla", "F6"), "F6 e do VODKA (cursor)");
         assert!(!c.set("dev_tecla", "F10"), "F10 e do VODKA");
         assert!(!c.set("dev_tecla", "54"), "T e do chat");
         assert!(c.set("dev_tecla", "0x24") && c.tecla == 0x24);

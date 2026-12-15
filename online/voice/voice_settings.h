@@ -14,7 +14,7 @@ constexpr int kFrame = 960;   // amostras por pacote (20 ms)
 struct Settings {
     bool enabled = true;
     bool pushToTalk = true;      // false = automático (detecção de voz)
-    int pttKey = 0x4E;           // N (código de tecla virtual do Windows, como no FiveM)
+    int pttKey = 0x42;           // B (código de tecla virtual do Windows). N é a buzina do VODKA (bindings.ini)
     int rangeKey = 0x7A;         // F11: troca o alcance (sussurrar / normal / gritar)
     int muteKey = 0;             // 0 = sem atalho
     std::string inputDevice;     // vazio = padrão do Windows

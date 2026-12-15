@@ -21,9 +21,15 @@
 //!    the map, which was seen in the game; with none it asks for a new game (prologue). Never
 //!    overwrites anything. See `docs/entrar-sem-save.md`.
 //!
+//! 6. VODKA's `bindings.ini` (in the `-gamepath` folder, and in VODKA's data folder if one is
+//!    there) gets `DpadUp = none`: VODKA maps arrow-up to the pad's d-pad up, which opens the GTA VI
+//!    phone, and blocking the control inside the game does not stop it (measured). Only that line
+//!    changes; a one-time copy `bindings-backup-multisix.ini` is kept. No file: nothing (VODKA
+//!    writes its defaults on the first run; the next start patches them).
+//!
 //! The argument names are the ones the repository's launcher passes (`launchArgs` in
-//! `launcher.config.json`). `-gamepath` and `-online` are accepted and not used: the game
-//! folder is the one already chosen in VODKA.
+//! `launcher.config.json`). `-online` is accepted and not used; `-gamepath` is only used for
+//! `bindings.ini` (the game itself starts from the folder already chosen in VODKA).
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 use std::path::{Path, PathBuf};
@@ -186,6 +192,11 @@ fn run(args: &[String]) -> Result<String, String> {
     let env_data = std::env::var_os("LARP_DATA_DIR").map(PathBuf::from);
     let save_line = seed_base_save(&ini_text, &mods, &vodka, local.as_deref(), env_data.as_deref());
     let _ = std::fs::write(mods.join("sixm-play-save.txt"), format!("{save_line}\r\n"));
+    let given_data = ini_value(&ini_text, "save_base_dados").filter(|v| !v.is_empty()).map(PathBuf::from);
+    let mut bind_dirs: Vec<PathBuf> = args.gamepath.iter().cloned().collect();
+    bind_dirs.extend(find_data_dir(given_data.as_deref(), env_data.as_deref(), &vodka, local.as_deref()));
+    let bind_line = bind_dirs.iter().map(|d| fix_bindings_file(d)).collect::<Vec<_>>().join("; ");
+    let _ = std::fs::write(mods.join("sixm-play-bindings.txt"), format!("{bind_line}\r\n"));
     std::process::Command::new(vodka.join("vodka-launcher.exe"))
         .arg("--play")
         .current_dir(&vodka)
@@ -203,6 +214,42 @@ fn run(args: &[String]) -> Result<String, String> {
         None => "chat: 6M-chat.exe not found".to_string(),
     };
     Ok(format!("started VODKA quick play from {}; {save_line}; server {}; {chat}", vodka.display(), args.server.as_deref().unwrap_or("(as in sixm.ini)")))
+}
+
+/// `DpadUp = <anything>` -> `DpadUp = none`, every other byte kept (CRLF too). `None` = nothing to change.
+fn fix_bindings(text: &str) -> Option<String> {
+    let mut out = String::with_capacity(text.len());
+    let mut changed = false;
+    for line in text.split_inclusive('\n') {
+        let body = line.trim_end_matches(['\r', '\n']);
+        let end = &line[body.len()..];
+        match body.split_once('=') {
+            Some((k, v)) if !body.trim_start().starts_with('#') && k.trim().eq_ignore_ascii_case("DpadUp") && !v.trim().eq_ignore_ascii_case("none") => {
+                out.push_str(k);
+                out.push_str("= none");
+                out.push_str(end);
+                changed = true;
+            }
+            _ => out.push_str(line),
+        }
+    }
+    changed.then_some(out)
+}
+
+/// Patches `<dir>\bindings.ini` (see 6. above). Returns a line for the log.
+fn fix_bindings_file(dir: &Path) -> String {
+    let file = dir.join("bindings.ini");
+    let Ok(bytes) = std::fs::read(&file) else { return format!("bindings: no {}", file.display()) };
+    let text = String::from_utf8_lossy(&bytes);
+    let Some(new) = fix_bindings(&text) else { return format!("bindings: {} ok", file.display()) };
+    let backup = dir.join("bindings-backup-multisix.ini");
+    if !backup.exists() {
+        let _ = std::fs::write(&backup, &bytes);
+    }
+    match std::fs::write(&file, new) {
+        Ok(()) => format!("bindings: {} DpadUp = none", file.display()),
+        Err(e) => format!("bindings: cannot write {}: {e}", file.display()),
+    }
 }
 
 fn ini_value<'a>(ini: &'a str, key: &str) -> Option<&'a str> {
@@ -324,6 +371,26 @@ mod tests {
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn bindings_dpad_up_is_turned_off() {
+        let t = "# DpadUp = Up\r\nHorn = N\r\nDpadUp = Up\r\nDpadDown = Down\r\n";
+        let f = fix_bindings(t).unwrap();
+        assert_eq!(f, "# DpadUp = Up\r\nHorn = N\r\nDpadUp = none\r\nDpadDown = Down\r\n");
+        assert_eq!(fix_bindings(&f), None, "second run changes nothing");
+        assert_eq!(fix_bindings("DpadUp=Up, W"), Some("DpadUp= none".into()));
+        assert_eq!(fix_bindings("A = Shift\n"), None);
+        let d = std::env::temp_dir().join(format!("sixm-bind-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        assert!(fix_bindings_file(&d).starts_with("bindings: no"));
+        std::fs::write(d.join("bindings.ini"), t).unwrap();
+        fix_bindings_file(&d);
+        std::fs::write(d.join("bindings.ini"), t).unwrap();
+        fix_bindings_file(&d);
+        assert_eq!(std::fs::read_to_string(d.join("bindings-backup-multisix.ini")).unwrap(), t);
+        assert_eq!(std::fs::read_to_string(d.join("bindings.ini")).unwrap(), f);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

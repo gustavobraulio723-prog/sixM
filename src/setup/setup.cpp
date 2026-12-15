@@ -107,7 +107,7 @@ static std::string askGamePath(const fs::path& cfg, const std::string& exe) {
         auto j = nlohmann::json::parse(readFileText(cfg), nullptr, false);
         if (j.is_object() && j.contains("game") && j["game"].is_object()) cur = j["game"].value("path", "");
     } catch (...) {}
-    if (!cur.empty() && setup::looksLikeGameDir(u8path(cur), exe)) return cur;
+    if (!cur.empty() && setup::looksLikeGameDir(u8path(cur), exe)) return setup::fixBindingsFile(u8path(cur)), cur;
     std::wstring msg = L"Agora escolha a pasta do GTA VI.\n\nÉ a pasta onde está o arquivo " + widen(exe) + L".";
     MessageBoxW(gWnd, msg.c_str(), L"6M - pasta do jogo", MB_OK | MB_ICONINFORMATION);
     for (;;) {
@@ -115,6 +115,7 @@ static std::string askGamePath(const fs::path& cfg, const std::string& exe) {
         if (p.empty()) return {};
         if (setup::looksLikeGameDir(u8path(p), exe)) {
             saveConfigGamePath(cfg, p);
+            setup::fixBindingsFile(u8path(p));
             return p;
         }
         std::wstring m = L"Nessa pasta não tem o " + widen(exe) + L".\n\nQuer escolher outra pasta?";

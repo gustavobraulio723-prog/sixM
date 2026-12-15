@@ -967,7 +967,7 @@ mod preview {
         let mut cv = Canvas::new(1920, 1080);
         let mut c = Chat::default();
         let t = Instant::now();
-        for l in ["voz: microfone \"padrão do Windows\" · aperte N para falar", "Servidor: Oliveira entrou no servidor", "Base: Bem-vindo de volta, Ian Oliveira (#1).", "Oliveira: ola", "> /money 1 1999", "Base: #1 agora tem carteira $2499 banco $5100", "Amigo: bora pra praia, chega aí que eu to perto do posto de gasolina na saída da cidade"] {
+        for l in ["voz: microfone \"padrão do Windows\" · aperte B para falar", "Servidor: Oliveira entrou no servidor", "Base: Bem-vindo de volta, Ian Oliveira (#1).", "Oliveira: ola", "> /money 1 1999", "Base: #1 agora tem carteira $2499 banco $5100", "Amigo: bora pra praia, chega aí que eu to perto do posto de gasolina na saída da cidade"] {
             c.push(l, t);
         }
         c.key(Key::Open);
