@@ -12,6 +12,9 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 sixm-proto = { path = "../proto" }
 fontdue = "0.9.5"
+mlua = { version = "0.12.3", features = ["lua54", "vendored"] }
+serde_json = "1"
+sha2 = "0.10"
 
 [dev-dependencies]
 sixm-server = { path = "../server" }

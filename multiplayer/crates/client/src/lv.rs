@@ -208,6 +208,19 @@ pub mod account_op {
     pub const DELETE: u8 = 5;
 }
 
+/// `Msg::Event` (reliable): rid u16, name str8, JSON args str16 (`TriggerServerEvent`).
+pub fn encode_event(token: u32, rid: u16, name: &str, args: &str) -> Vec<u8> {
+    let mut body = rid.to_le_bytes().to_vec();
+    put_str8(&mut body, name);
+    let a = if args.len() <= 8000 { args } else { "[]" };
+    body.extend_from_slice(&(a.len() as u16).to_le_bytes());
+    body.extend_from_slice(a.as_bytes());
+    let mut out = Vec::new();
+    header(&mut out, token);
+    message(&mut out, MSG_EVENT, &body);
+    out
+}
+
 /// `Msg::Account` (reliable): rid u16, op u8, JSON str16. The server answers with the same op.
 pub fn encode_account(token: u32, rid: u16, op: u8, json: &str) -> Vec<u8> {
     let j = &json.as_bytes()[..json.len().min(4000)];
@@ -710,6 +723,15 @@ impl Link for Session {
         true
     }
 
+    fn send_event(&mut self, name: &str, args: &str) -> bool {
+        let rid = self.next_rid;
+        self.next_rid = self.next_rid.wrapping_add(1).max(1);
+        let packet = encode_event(self.token, rid, name, args);
+        let _ = self.sock.send(&packet);
+        self.rel_out.push((rid, packet, Instant::now(), 1));
+        true
+    }
+
     fn send_account(&mut self, op: u8, json: &str) -> bool {
         let rid = self.next_rid;
         self.next_rid = self.next_rid.wrapping_add(1).max(1);
@@ -854,6 +876,20 @@ mod tests {
         assert_eq!(h.len(), base);
         assert!(is_valid_license(&lic) && !is_valid_license("lv1-") && !is_valid_license(&lic.to_uppercase()));
         assert_eq!(format!("{:?}", Credentials { license: lic, password: "x".into() }), "Credentials { license: set, password: set }");
+    }
+
+    #[test]
+    fn event_layout_matches_the_server_reader() {
+        let p = encode_event(9, 5, "loja:comprar", "[1,\"a\"]");
+        // header 8, tipo 1, tamanho 2, rid 2, nome str8, args str16
+        assert_eq!(&p[8..9], &[MSG_EVENT]);
+        let body = &p[11..];
+        assert_eq!(u16::from_le_bytes([p[9], p[10]]) as usize, body.len());
+        assert_eq!(&body[..2], &5u16.to_le_bytes());
+        assert_eq!(body[2] as usize, "loja:comprar".len());
+        assert_eq!(&body[3..15], b"loja:comprar");
+        assert_eq!(u16::from_le_bytes([body[15], body[16]]), 7);
+        assert_eq!(&body[17..], b"[1,\"a\"]");
     }
 
     #[test]

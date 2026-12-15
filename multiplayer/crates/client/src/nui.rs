@@ -1,0 +1,1125 @@
+//! Telas dos scripts (a "NUI" do 6M, sem HTML). Um script manda a tela como uma
+//! tabela Lua (que chega aqui como JSON, ver `scripts.rs`); aqui ela vira uma
+//! árvore de elementos, ganha posição (layout em pixels de uma tela 1080p),
+//! é desenhada com `tela.rs` e responde a mouse e teclado. Nada aqui depende do
+//! Windows nem do jogo: tudo tem teste. API para quem escreve scripts:
+//! `docs/scripts-nui.md`.
+
+use crate::tela::{Canvas, Face, Fonts, Rgba};
+use serde_json::{Map, Value};
+use std::collections::HashMap;
+
+const MAX_DEPTH: usize = 24;
+const MAX_NODES: usize = 2000;
+const MAX_TEXT: usize = 2000;
+const MAX_ITEMS: usize = 500;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Column,
+    Row,
+    Text,
+    Button,
+    Input,
+    List,
+    Space,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Align {
+    Start,
+    Center,
+    End,
+}
+
+/// Um elemento da tela, já conferido.
+#[derive(Clone, Debug)]
+pub struct Node {
+    pub kind: Kind,
+    pub children: Vec<Node>,
+    pub width: Option<f32>,
+    pub height: Option<f32>,
+    pub bg: Option<Rgba>,
+    pub radius: f32,
+    pub padding: f32,
+    pub gap: f32,
+    pub align: Align,
+    pub text: String,
+    pub size: f32,
+    pub color: Option<Rgba>,
+    pub title: bool,
+    pub action: String,
+    pub data: Value,
+    pub id: String,
+    pub value: Option<String>,
+    pub hint: String,
+    pub max: usize,
+    pub items: Vec<(String, Value)>,
+    pub selected: Option<usize>,
+    pub rows: usize,
+    pub disabled: bool,
+}
+
+/// Onde a raiz fica na tela.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Anchor {
+    /// 0 = esquerda/topo, 0.5 = centro, 1 = direita/baixo
+    pub ax: f32,
+    pub ay: f32,
+    pub dx: f32,
+    pub dy: f32,
+}
+
+/// `#rrggbb` ou `#rrggbbaa` (também sem `#`).
+pub fn parse_color(s: &str) -> Option<Rgba> {
+    let h = s.trim().trim_start_matches('#');
+    if !(h.len() == 6 || h.len() == 8) || !h.is_ascii() {
+        return None;
+    }
+    let b = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).ok();
+    let a = if h.len() == 8 { f32::from(b(6)?) / 255.0 } else { 1.0 };
+    Some(Rgba(b(0)?, b(2)?, b(4)?, a))
+}
+
+fn num(o: &Map<String, Value>, k: &str) -> Option<f32> {
+    o.get(k).and_then(Value::as_f64).map(|v| v as f32).filter(|v| v.is_finite())
+}
+
+fn text_of(v: Option<&Value>) -> String {
+    let s = match v {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Number(n)) => n.to_string(),
+        Some(Value::Bool(b)) => b.to_string(),
+        _ => String::new(),
+    };
+    s.chars().take(MAX_TEXT).collect()
+}
+
+/// Os filhos de uma tabela: a parte de lista (chaves "1", "2", ... depois da
+/// conversão de `scripts.rs`) ou o campo `filhos`.
+fn children_of(o: &Map<String, Value>) -> Vec<&Value> {
+    if let Some(Value::Array(a)) = o.get("filhos") {
+        return a.iter().collect();
+    }
+    let mut n: Vec<(usize, &Value)> = o.iter().filter_map(|(k, v)| k.parse::<usize>().ok().map(|i| (i, v))).collect();
+    n.sort_by_key(|(i, _)| *i);
+    n.into_iter().map(|(_, v)| v).collect()
+}
+
+/// Converte a tabela do script. Erros viram texto para o log do script.
+pub fn parse(v: &Value) -> Result<(Node, Anchor, String), String> {
+    let o = v.as_object().ok_or("a tela precisa ser uma tabela com campos (tipo = 'coluna', ...)")?;
+    let mut count = 0;
+    let node = parse_node(v, 0, &mut count)?;
+    let (ax, ay) = match o.get("posicao").and_then(Value::as_str).unwrap_or("centro") {
+        "centro" => (0.5, 0.5),
+        "esquerda" => (0.0, 0.5),
+        "direita" => (1.0, 0.5),
+        "topo" => (0.5, 0.0),
+        "baixo" => (0.5, 1.0),
+        "topo-esquerda" => (0.0, 0.0),
+        "topo-direita" => (1.0, 0.0),
+        "baixo-esquerda" => (0.0, 1.0),
+        "baixo-direita" => (1.0, 1.0),
+        p => return Err(format!("posicao '{p}' desconhecida")),
+    };
+    let anchor = Anchor { ax, ay, dx: num(o, "x").unwrap_or(0.0), dy: num(o, "y").unwrap_or(0.0) };
+    Ok((node, anchor, text_of(o.get("esc"))))
+}
+
+fn parse_node(v: &Value, depth: usize, count: &mut usize) -> Result<Node, String> {
+    if depth > MAX_DEPTH {
+        return Err("tela com níveis demais".into());
+    }
+    *count += 1;
+    if *count > MAX_NODES {
+        return Err(format!("tela com mais de {MAX_NODES} elementos"));
+    }
+    let o = v.as_object().ok_or("cada elemento precisa ser uma tabela")?;
+    let tipo = o.get("tipo").and_then(Value::as_str).unwrap_or("coluna");
+    let kind = match tipo {
+        "coluna" => Kind::Column,
+        "linha" => Kind::Row,
+        "texto" => Kind::Text,
+        "botao" | "botão" => Kind::Button,
+        "entrada" => Kind::Input,
+        "lista" => Kind::List,
+        "espaco" | "espaço" => Kind::Space,
+        t => return Err(format!("tipo '{t}' desconhecido")),
+    };
+    let mut children = Vec::new();
+    if matches!(kind, Kind::Column | Kind::Row) {
+        for c in children_of(o) {
+            if c.get("visivel") == Some(&Value::Bool(false)) {
+                continue;
+            }
+            children.push(parse_node(c, depth + 1, count)?);
+        }
+    }
+    let color = |k: &str| -> Result<Option<Rgba>, String> {
+        match o.get(k) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(s)) => parse_color(s).map(Some).ok_or_else(|| format!("cor '{s}' inválida (use '#rrggbb' ou '#rrggbbaa')")),
+            Some(_) => Err(format!("{k} precisa ser texto '#rrggbb'")),
+        }
+    };
+    let align = match o.get("alinhar").and_then(Value::as_str) {
+        Some("centro") => Align::Center,
+        Some("direita") => Align::End,
+        _ => Align::Start,
+    };
+    let mut items = Vec::new();
+    if let Some(list) = o.get("itens") {
+        let list: Vec<&Value> = match list {
+            Value::Array(a) => a.iter().collect(),
+            Value::Object(m) => children_of(m),
+            _ => Vec::new(),
+        };
+        for it in list.into_iter().take(MAX_ITEMS) {
+            match it {
+                Value::Object(m) => items.push((text_of(m.get("texto")), m.get("dados").cloned().unwrap_or(Value::Null))),
+                other => items.push((text_of(Some(other)), Value::Null)),
+            }
+        }
+    }
+    let pos = |k: &str| num(o, k).map(|v| v.clamp(0.0, 8000.0));
+    Ok(Node {
+        kind,
+        children,
+        width: pos("largura"),
+        height: pos("altura"),
+        bg: color("fundo")?,
+        radius: pos("raio").unwrap_or(0.0),
+        padding: pos("padding").unwrap_or(0.0),
+        gap: pos("espaco").unwrap_or(0.0),
+        align,
+        text: text_of(o.get("texto")),
+        size: num(o, "tamanho").unwrap_or(20.0).clamp(6.0, 200.0),
+        color: color("cor")?,
+        title: o.get("fonte").and_then(Value::as_str) == Some("titulo"),
+        action: text_of(o.get("acao")),
+        data: o.get("dados").cloned().unwrap_or(Value::Null),
+        id: text_of(o.get("id")),
+        value: o.get("valor").map(|v| text_of(Some(v))),
+        hint: text_of(o.get("dica")),
+        max: num(o, "max").map_or(200, |m| m.clamp(1.0, 2000.0) as usize),
+        items,
+        selected: num(o, "selecionado").filter(|v| *v >= 1.0).map(|v| v as usize - 1),
+        rows: num(o, "linhas").map_or(6, |v| v.clamp(1.0, 40.0) as usize),
+        disabled: o.get("desligado").and_then(Value::as_bool).unwrap_or(false),
+    })
+}
+
+// ---------------------------------------------------------------- layout
+
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct Rect {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+impl Rect {
+    pub fn contains(&self, x: f32, y: f32) -> bool {
+        x >= self.x && y >= self.y && x < self.x + self.w && y < self.y + self.h
+    }
+}
+
+/// Um pedaço já posicionado (em pixels 1080p).
+#[derive(Clone, Debug)]
+pub struct Placed {
+    pub rect: Rect,
+    /// Caminho do elemento na árvore (índices dos filhos).
+    pub path: Vec<usize>,
+    pub kind: Kind,
+    /// Texto quebrado em linhas (texto/botão).
+    pub lines: Vec<String>,
+}
+
+pub const INPUT_H: f32 = 44.0;
+pub const ROW_H: f32 = 40.0;
+const BUTTON_PAD_X: f32 = 18.0;
+const BUTTON_H: f32 = 44.0;
+
+fn line_h(size: f32) -> f32 {
+    (size * 1.3).round()
+}
+
+fn face(n: &Node) -> Face {
+    if n.title { Face::Cond } else { Face::Body }
+}
+
+fn px(size: f32) -> u16 {
+    size.round().clamp(6.0, 200.0) as u16
+}
+
+/// Tamanho do elemento. `avail` = largura que o pai oferece; `stretch` = ocupar toda.
+fn measure(n: &Node, avail: f32, stretch: bool, f: &mut Fonts) -> (f32, f32) {
+    let fixed_w = n.width.map(|w| w.min(avail.max(0.0)));
+    match n.kind {
+        Kind::Space => (n.width.unwrap_or(0.0), n.height.unwrap_or(0.0)),
+        Kind::Text => {
+            let max = fixed_w.unwrap_or(avail);
+            let lines = f.wrap(face(n), px(n.size), &n.text, max, 0.0);
+            let w = fixed_w.unwrap_or_else(|| if stretch { avail } else { lines.iter().map(|l| f.width(face(n), px(n.size), l)).fold(0.0, f32::max).min(avail) });
+            (w, n.height.unwrap_or(lines.len() as f32 * line_h(n.size)))
+        }
+        Kind::Button => {
+            let tw = f.width(face(n), px(n.size), &n.text) + BUTTON_PAD_X * 2.0;
+            let w = fixed_w.unwrap_or(if stretch { avail } else { tw.min(avail) });
+            (w, n.height.unwrap_or(BUTTON_H.max(line_h(n.size) + 12.0)))
+        }
+        Kind::Input => (fixed_w.unwrap_or(if stretch { avail } else { 260.0_f32.min(avail) }), n.height.unwrap_or(INPUT_H)),
+        Kind::List => {
+            let rows = n.rows.min(n.items.len().max(1));
+            (fixed_w.unwrap_or(if stretch { avail } else { 320.0_f32.min(avail) }), n.height.unwrap_or(rows as f32 * ROW_H))
+        }
+        Kind::Column => {
+            let inner = fixed_w.unwrap_or(avail) - n.padding * 2.0;
+            let mut w: f32 = 0.0;
+            let mut h = 0.0;
+            for (i, c) in n.children.iter().enumerate() {
+                let (cw, ch) = measure(c, inner.max(0.0), false, f);
+                w = w.max(cw);
+                h += ch + if i > 0 { n.gap } else { 0.0 };
+            }
+            let w = fixed_w.unwrap_or(if stretch { avail } else { (w + n.padding * 2.0).min(avail) });
+            (w, n.height.unwrap_or(h + n.padding * 2.0))
+        }
+        Kind::Row => {
+            let mut left = fixed_w.unwrap_or(avail) - n.padding * 2.0;
+            let mut w = 0.0;
+            let mut h: f32 = 0.0;
+            for (i, c) in n.children.iter().enumerate() {
+                let g = if i > 0 { n.gap } else { 0.0 };
+                let (cw, ch) = measure(c, (left - g).max(0.0), false, f);
+                w += cw + g;
+                left -= cw + g;
+                h = h.max(ch);
+            }
+            let w = fixed_w.unwrap_or(if stretch { avail } else { (w + n.padding * 2.0).min(avail) });
+            (w, n.height.unwrap_or(h + n.padding * 2.0))
+        }
+    }
+}
+
+fn place(n: &Node, x: f32, y: f32, w: f32, h: f32, path: &mut Vec<usize>, out: &mut Vec<Placed>, f: &mut Fonts) {
+    let lines = match n.kind {
+        Kind::Text => f.wrap(face(n), px(n.size), &n.text, w, 0.0),
+        Kind::Button => vec![n.text.clone()],
+        _ => Vec::new(),
+    };
+    out.push(Placed { rect: Rect { x, y, w, h }, path: path.clone(), kind: n.kind, lines });
+    let inner_w = (w - n.padding * 2.0).max(0.0);
+    match n.kind {
+        Kind::Column => {
+            let mut cy = y + n.padding;
+            for (i, c) in n.children.iter().enumerate() {
+                // na coluna, quem não tem largura ocupa a largura toda (menos texto com alinhamento)
+                let stretch = c.width.is_none() && !(c.kind == Kind::Text && n.align != Align::Start) && c.kind != Kind::Space;
+                let (cw, ch) = measure(c, inner_w, stretch, f);
+                let cx = match n.align {
+                    Align::Start => x + n.padding,
+                    Align::Center => x + n.padding + (inner_w - cw) / 2.0,
+                    Align::End => x + n.padding + inner_w - cw,
+                };
+                path.push(i);
+                place(c, cx, cy, cw, ch, path, out, f);
+                path.pop();
+                cy += ch + n.gap;
+            }
+        }
+        Kind::Row => {
+            let mut cx = x + n.padding;
+            let inner_h = (h - n.padding * 2.0).max(0.0);
+            for (i, c) in n.children.iter().enumerate() {
+                let left = (x + w - n.padding - cx).max(0.0);
+                let (cw, ch) = measure(c, left, false, f);
+                let cy = y + n.padding + (inner_h - ch) / 2.0;
+                path.push(i);
+                place(c, cx, cy, cw, ch, path, out, f);
+                path.pop();
+                cx += cw + n.gap;
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Posiciona a tela inteira numa área de `vw` x 1080.
+pub fn layout(root: &Node, anchor: Anchor, vw: f32, f: &mut Fonts) -> Vec<Placed> {
+    let (w, h) = measure(root, vw, false, f);
+    let x = (vw - w) * anchor.ax + anchor.dx;
+    let y = (1080.0 - h) * anchor.ay + anchor.dy;
+    let mut out = Vec::new();
+    place(root, x, y, w, h, &mut Vec::new(), &mut out, f);
+    out
+}
+
+pub fn node_at<'a>(root: &'a Node, path: &[usize]) -> Option<&'a Node> {
+    let mut n = root;
+    for &i in path {
+        n = n.children.get(i)?;
+    }
+    Some(n)
+}
+
+// ---------------------------------------------------------------- estado e entrada
+
+/// Tecla para uma tela com foco.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UiKey {
+    Char(char),
+    Backspace,
+    Enter,
+    Escape,
+    Tab,
+    Up,
+    Down,
+}
+
+/// Uma ação para o script: `RegisterNuiCallback(acao, fn)` recebe `data`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Action {
+    pub action: String,
+    pub data: Value,
+}
+
+/// Uma tela de um recurso, com o que o jogador já mexeu nela.
+pub struct Screen {
+    pub root: Node,
+    pub anchor: Anchor,
+    pub esc: String,
+    placed: Vec<Placed>,
+    placed_vw: f32,
+    /// texto das entradas por id
+    pub values: HashMap<String, String>,
+    /// último `valor` que o script mandou para cada id (para saber quando trocar)
+    given: HashMap<String, String>,
+    /// item selecionado e primeira linha visível de cada lista (pelo caminho)
+    pub lists: HashMap<Vec<usize>, (Option<usize>, usize)>,
+    pub focus: Option<Vec<usize>>,
+    pub hover: Option<Vec<usize>>,
+}
+
+impl Screen {
+    pub fn new(v: &Value) -> Result<Screen, String> {
+        let (root, anchor, esc) = parse(v)?;
+        let mut s = Screen {
+            root,
+            anchor,
+            esc,
+            placed: Vec::new(),
+            placed_vw: 0.0,
+            values: HashMap::new(),
+            given: HashMap::new(),
+            lists: HashMap::new(),
+            focus: None,
+            hover: None,
+        };
+        s.sync_inputs();
+        Ok(s)
+    }
+
+    /// Troca a árvore mantendo o que o jogador digitou/escolheu.
+    pub fn update(&mut self, v: &Value) -> Result<(), String> {
+        let (root, anchor, esc) = parse(v)?;
+        self.root = root;
+        self.anchor = anchor;
+        self.esc = esc;
+        self.placed_vw = 0.0;
+        self.sync_inputs();
+        if self.focus.as_ref().is_some_and(|p| node_at(&self.root, p).is_none_or(|n| !matches!(n.kind, Kind::Input | Kind::List))) {
+            self.focus = None;
+        }
+        Ok(())
+    }
+
+    fn sync_inputs(&mut self) {
+        let mut inputs = Vec::new();
+        let mut lists = Vec::new();
+        walk(&self.root, &mut Vec::new(), &mut |n, p| match n.kind {
+            Kind::Input if !n.id.is_empty() => inputs.push((n.id.clone(), n.value.clone().unwrap_or_default())),
+            Kind::List => lists.push((p.to_vec(), n.selected, n.items.len())),
+            _ => {}
+        });
+        for (id, given) in inputs {
+            if self.given.get(&id) != Some(&given) || !self.values.contains_key(&id) {
+                self.values.insert(id.clone(), given.clone());
+                self.given.insert(id, given);
+            }
+        }
+        let mut keep = HashMap::new();
+        for (p, sel, len) in lists {
+            let (old_sel, top) = self.lists.get(&p).copied().unwrap_or((None, 0));
+            let s = sel.or(old_sel).filter(|i| *i < len);
+            keep.insert(p, (s, top.min(len.saturating_sub(1))));
+        }
+        self.lists = keep;
+    }
+
+    pub fn placed(&mut self, vw: f32, f: &mut Fonts) -> &[Placed] {
+        if self.placed_vw != vw {
+            self.placed = layout(&self.root, self.anchor, vw, f);
+            self.placed_vw = vw;
+        }
+        &self.placed
+    }
+
+    /// O elemento clicável em (x, y) (pixels 1080p) e, numa lista, a linha.
+    pub fn hit(&mut self, x: f32, y: f32, vw: f32, f: &mut Fonts) -> Option<(Vec<usize>, Option<usize>)> {
+        let placed = self.placed(vw, f).to_vec();
+        for p in placed.iter().rev() {
+            if !p.rect.contains(x, y) {
+                continue;
+            }
+            let n = node_at(&self.root, &p.path)?;
+            match p.kind {
+                Kind::Button if !n.disabled => return Some((p.path.clone(), None)),
+                Kind::Input => return Some((p.path.clone(), None)),
+                Kind::List => {
+                    let top = self.lists.get(&p.path).map_or(0, |l| l.1);
+                    let row = top + ((y - p.rect.y) / ROW_H) as usize;
+                    return Some((p.path.clone(), (row < n.items.len()).then_some(row)));
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// O mouse passou para (x, y). Devolve true se precisa redesenhar.
+    pub fn mouse_move(&mut self, x: f32, y: f32, vw: f32, f: &mut Fonts) -> bool {
+        let h = self.hit(x, y, vw, f).map(|(p, _)| p);
+        let changed = h != self.hover;
+        self.hover = h;
+        changed
+    }
+
+    /// Clique esquerdo em (x, y). Pode virar uma ação.
+    pub fn click(&mut self, x: f32, y: f32, vw: f32, f: &mut Fonts) -> Option<Action> {
+        let (path, row) = self.hit(x, y, vw, f)?;
+        let n = node_at(&self.root, &path)?.clone();
+        match n.kind {
+            Kind::Button => self.action(&n.action, n.data.clone(), None),
+            Kind::Input => {
+                self.focus = Some(path);
+                None
+            }
+            Kind::List => {
+                let row = row?;
+                let e = self.lists.entry(path.clone()).or_insert((None, 0));
+                e.0 = Some(row);
+                self.focus = Some(path);
+                self.action(&n.action, n.items[row].1.clone(), Some(row))
+            }
+            _ => None,
+        }
+    }
+
+    /// Roda do mouse sobre uma lista.
+    pub fn wheel(&mut self, x: f32, y: f32, steps: i32, vw: f32, f: &mut Fonts) -> bool {
+        let Some((path, _)) = self.hit(x, y, vw, f) else { return false };
+        let Some(n) = node_at(&self.root, &path) else { return false };
+        if n.kind != Kind::List {
+            return false;
+        }
+        let max_top = n.items.len().saturating_sub(n.rows);
+        let e = self.lists.entry(path).or_insert((None, 0));
+        let top = (e.1 as i32 - steps).clamp(0, max_top as i32) as usize;
+        let changed = top != e.1;
+        e.1 = top;
+        changed
+    }
+
+    fn focusables(&self) -> Vec<Vec<usize>> {
+        let mut v = Vec::new();
+        walk(&self.root, &mut Vec::new(), &mut |n, p| {
+            if matches!(n.kind, Kind::Input | Kind::List) {
+                v.push(p.to_vec())
+            }
+        });
+        v
+    }
+
+    /// Uma tecla com esta tela na frente.
+    pub fn key(&mut self, k: UiKey) -> Option<Action> {
+        if self.focus.is_none() && matches!(k, UiKey::Char(_) | UiKey::Tab | UiKey::Up | UiKey::Down | UiKey::Enter) {
+            self.focus = self.focusables().into_iter().next();
+            if k == UiKey::Tab {
+                return None;
+            }
+        }
+        if k == UiKey::Escape {
+            return if self.esc.is_empty() { None } else { self.action(&self.esc.clone(), Value::Null, None) };
+        }
+        if k == UiKey::Tab {
+            let all = self.focusables();
+            let i = all.iter().position(|p| Some(p) == self.focus.as_ref()).map_or(0, |i| (i + 1) % all.len().max(1));
+            self.focus = all.get(i).cloned();
+            return None;
+        }
+        let path = self.focus.clone()?;
+        let n = node_at(&self.root, &path)?.clone();
+        match (n.kind, k) {
+            (Kind::Input, UiKey::Char(c)) if !c.is_control() => {
+                let v = self.values.entry(n.id.clone()).or_default();
+                if v.chars().count() < n.max {
+                    v.push(c);
+                }
+                None
+            }
+            (Kind::Input, UiKey::Backspace) => {
+                self.values.entry(n.id.clone()).or_default().pop();
+                None
+            }
+            (Kind::Input, UiKey::Enter) if !n.action.is_empty() => self.action(&n.action, n.data.clone(), None),
+            (Kind::List, UiKey::Up | UiKey::Down) if !n.items.is_empty() => {
+                let e = self.lists.entry(path).or_insert((None, 0));
+                let cur = e.0;
+                let next = match (k, cur) {
+                    (UiKey::Up, Some(i)) => i.saturating_sub(1),
+                    (UiKey::Down, Some(i)) => (i + 1).min(n.items.len() - 1),
+                    _ => 0,
+                };
+                e.0 = Some(next);
+                // a linha escolhida sempre visível
+                if next < e.1 {
+                    e.1 = next;
+                } else if next >= e.1 + n.rows {
+                    e.1 = next + 1 - n.rows;
+                }
+                None
+            }
+            (Kind::List, UiKey::Enter) => {
+                let sel = self.lists.get(&path).and_then(|l| l.0)?;
+                self.action(&n.action, n.items.get(sel)?.1.clone(), Some(sel))
+            }
+            _ => None,
+        }
+    }
+
+    fn action(&self, action: &str, data: Value, index: Option<usize>) -> Option<Action> {
+        if action.is_empty() {
+            return None;
+        }
+        let mut d = Map::new();
+        d.insert("acao".into(), Value::String(action.into()));
+        d.insert("dados".into(), data);
+        if let Some(i) = index {
+            d.insert("indice".into(), Value::from(i + 1));
+        }
+        let vals: Map<String, Value> = self.values.iter().map(|(k, v)| (k.clone(), Value::String(v.clone()))).collect();
+        d.insert("valores".into(), Value::Object(vals));
+        Some(Action { action: action.into(), data: Value::Object(d) })
+    }
+
+    /// O retângulo (pixels 1080p) que a tela ocupa.
+    pub fn bounds(&mut self, vw: f32, f: &mut Fonts) -> Rect {
+        self.placed(vw, f).first().map(|p| p.rect).unwrap_or_default()
+    }
+
+    /// Desenha em `cv`. `s` = escala (altura / 1080).
+    pub fn draw(&mut self, cv: &mut Canvas, f: &mut Fonts) {
+        let s = cv.h as f32 / 1080.0;
+        let vw = cv.w as f32 / s;
+        let placed = self.placed(vw, f).to_vec();
+        for p in &placed {
+            let Some(n) = node_at(&self.root, &p.path) else { continue };
+            let r = p.rect;
+            let (x, y, w, h) = (r.x * s, r.y * s, r.w * s, r.h * s);
+            let hovered = self.hover.as_ref() == Some(&p.path);
+            let focused = self.focus.as_ref() == Some(&p.path);
+            let size = px(n.size * s);
+            let fc = face(n);
+            match n.kind {
+                Kind::Column | Kind::Row | Kind::Space => {
+                    if let Some(bg) = n.bg {
+                        cv.rect(x, y, w, h, n.radius * s, bg);
+                    }
+                }
+                Kind::Text => {
+                    if let Some(bg) = n.bg {
+                        cv.rect(x, y, w, h, n.radius * s, bg);
+                    }
+                    let c = n.color.unwrap_or(TEXT);
+                    let mut ty = y;
+                    for l in &p.lines {
+                        let lw = f.width(fc, size, l);
+                        let tx = match n.align {
+                            Align::Start => x,
+                            Align::Center => x + (w - lw) / 2.0,
+                            Align::End => x + w - lw,
+                        };
+                        f.draw(cv, fc, size, tx, ty, l, c, false);
+                        ty += line_h(n.size) * s;
+                    }
+                }
+                Kind::Button => {
+                    let mut bg = n.bg.unwrap_or(BUTTON);
+                    if n.disabled {
+                        bg.3 *= 0.45;
+                    } else if hovered {
+                        bg = lighten(bg);
+                    }
+                    cv.rect(x, y, w, h, n.radius.max(6.0) * s, bg);
+                    let mut c = n.color.unwrap_or(TEXT);
+                    if n.disabled {
+                        c.3 *= 0.5;
+                    }
+                    let tw = f.width(fc, size, &n.text);
+                    let ty = y + (h - f32::from(size) * 1.15) / 2.0;
+                    f.draw(cv, fc, size, x + (w - tw) / 2.0, ty, &n.text, c, false);
+                }
+                Kind::Input => {
+                    cv.rect(x, y, w, h, n.radius.max(6.0) * s, n.bg.unwrap_or(FIELD));
+                    if focused {
+                        cv.rect(x, y, (3.0 * s).max(2.0), h, 1.5 * s, ACCENT);
+                    }
+                    let pad = 12.0 * s;
+                    let ty = y + (h - f32::from(size) * 1.15) / 2.0;
+                    let value = self.values.get(&n.id).cloned().unwrap_or_default();
+                    let mut shown: &str = &value;
+                    while f.width(fc, size, shown) > w - pad * 2.0 - 4.0 * s && !shown.is_empty() {
+                        let mut it = shown.chars();
+                        it.next();
+                        shown = it.as_str();
+                    }
+                    let end = if shown.is_empty() {
+                        f.draw(cv, fc, size, x + pad, ty, &n.hint, DIM, false);
+                        x + pad
+                    } else {
+                        f.draw(cv, fc, size, x + pad, ty, shown, n.color.unwrap_or(TEXT), false)
+                    };
+                    if focused {
+                        cv.rect(end + 1.0, ty, (2.0 * s).max(1.0), f32::from(size) * 1.1, 0.0, ACCENT);
+                    }
+                }
+                Kind::List => {
+                    if let Some(bg) = n.bg {
+                        cv.rect(x, y, w, h, n.radius * s, bg);
+                    }
+                    let (sel, top) = self.lists.get(&p.path).copied().unwrap_or((None, 0));
+                    let rh = ROW_H * s;
+                    for (k, (text, _)) in n.items.iter().enumerate().skip(top).take(n.rows) {
+                        let ry = y + (k - top) as f32 * rh;
+                        if ry + rh > y + h + 0.5 {
+                            break;
+                        }
+                        if sel == Some(k) {
+                            cv.rect(x, ry, w, rh, 4.0 * s, if focused { ROW_SEL } else { ROW_SEL_DIM });
+                            cv.rect(x, ry, (3.0 * s).max(2.0), rh, 1.5 * s, ACCENT);
+                        }
+                        let ty = ry + (rh - f32::from(size) * 1.15) / 2.0;
+                        f.draw(cv, fc, size, x + 12.0 * s, ty, text, n.color.unwrap_or(TEXT), false);
+                    }
+                    if n.items.len() > n.rows {
+                        // barrinha de rolagem
+                        let frac = n.rows as f32 / n.items.len() as f32;
+                        let bh = (h * frac).max(12.0 * s);
+                        let by = y + (h - bh) * (top as f32 / (n.items.len() - n.rows) as f32);
+                        cv.rect(x + w - 4.0 * s, by, 3.0 * s, bh, 1.5 * s, DIM);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn walk(n: &Node, path: &mut Vec<usize>, f: &mut dyn FnMut(&Node, &[usize])) {
+    f(n, path);
+    for (i, c) in n.children.iter().enumerate() {
+        path.push(i);
+        walk(c, path, f);
+        path.pop();
+    }
+}
+
+fn lighten(c: Rgba) -> Rgba {
+    let l = |v: u8| (f32::from(v) + (255.0 - f32::from(v)) * 0.18) as u8;
+    Rgba(l(c.0), l(c.1), l(c.2), (c.3 + 0.1).min(1.0))
+}
+
+const ACCENT: Rgba = crate::tela::ACCENT;
+const TEXT: Rgba = Rgba(255, 255, 255, 1.0);
+const DIM: Rgba = Rgba(189, 179, 214, 0.85);
+const BUTTON: Rgba = Rgba(255, 95, 162, 0.92);
+const FIELD: Rgba = Rgba(16, 12, 30, 0.85);
+const ROW_SEL: Rgba = Rgba(255, 95, 162, 0.30);
+const ROW_SEL_DIM: Rgba = Rgba(255, 255, 255, 0.12);
+
+// ---------------------------------------------------------------- todas as telas
+
+/// As telas abertas (de todos os recursos), em ordem: a última fica por cima.
+#[derive(Default)]
+pub struct Screens {
+    list: Vec<((String, String), Screen)>,
+    pub focus_keys: bool,
+    pub focus_mouse: bool,
+    pub cursor: Option<(f32, f32)>,
+    /// Precisa redesenhar.
+    pub dirty: bool,
+}
+
+impl Screens {
+    pub fn set(&mut self, res: &str, name: &str, v: &Value) -> Result<(), String> {
+        self.dirty = true;
+        let key = (res.to_string(), name.to_string());
+        if let Some((_, s)) = self.list.iter_mut().find(|(k, _)| *k == key) {
+            return s.update(v);
+        }
+        self.list.push((key, Screen::new(v)?));
+        Ok(())
+    }
+
+    pub fn remove(&mut self, res: &str, name: &str) {
+        let before = self.list.len();
+        self.list.retain(|((r, n), _)| !(r == res && n == name));
+        self.dirty |= before != self.list.len();
+    }
+
+    /// Tudo de um recurso (parou ou o cliente desconectou).
+    pub fn remove_resource(&mut self, res: &str) {
+        let before = self.list.len();
+        self.list.retain(|((r, _), _)| r != res);
+        self.dirty |= before != self.list.len();
+    }
+
+    pub fn clear(&mut self) {
+        self.dirty |= !self.list.is_empty() || self.focused();
+        self.list.clear();
+        self.focus_keys = false;
+        self.focus_mouse = false;
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.list.is_empty()
+    }
+
+    pub fn names(&self) -> Vec<(String, String)> {
+        self.list.iter().map(|(k, _)| k.clone()).collect()
+    }
+
+    pub fn focused(&self) -> bool {
+        self.focus_keys || self.focus_mouse
+    }
+
+    pub fn set_focus(&mut self, keys: bool, mouse: bool) {
+        self.dirty |= keys != self.focus_keys || mouse != self.focus_mouse;
+        self.focus_keys = keys;
+        self.focus_mouse = mouse;
+    }
+
+    /// Tecla com foco: vai para a tela de cima. Devolve (recurso, ação).
+    pub fn key(&mut self, k: UiKey) -> Option<(String, Action)> {
+        if !self.focus_keys {
+            return None;
+        }
+        self.dirty = true;
+        let ((res, _), s) = self.list.last_mut()?;
+        s.key(k).map(|a| (res.clone(), a))
+    }
+
+    /// Cursor em pixels 1080p (já convertido pela escala da imagem).
+    pub fn mouse_move(&mut self, x: f32, y: f32, vw: f32, f: &mut Fonts) {
+        self.cursor = Some((x, y));
+        if !self.focus_mouse {
+            return;
+        }
+        let mut over = false;
+        for (_, s) in self.list.iter_mut().rev() {
+            if over {
+                self.dirty |= s.hover.take().is_some();
+                continue;
+            }
+            self.dirty |= s.mouse_move(x, y, vw, f);
+            over = s.hover.is_some() || s.bounds(vw, f).contains(x, y);
+        }
+        self.dirty = true; // o cursor mudou de lugar
+    }
+
+    pub fn click(&mut self, x: f32, y: f32, vw: f32, f: &mut Fonts) -> Option<(String, Action)> {
+        if !self.focus_mouse {
+            return None;
+        }
+        self.dirty = true;
+        let n = self.list.len();
+        for i in (0..n).rev() {
+            let inside = self.list[i].1.bounds(vw, f).contains(x, y);
+            if !inside {
+                continue;
+            }
+            // a tela clicada vem para cima (recebe o teclado)
+            let item = self.list.remove(i);
+            self.list.push(item);
+            let ((res, _), s) = self.list.last_mut().unwrap();
+            return s.click(x, y, vw, f).map(|a| (res.clone(), a));
+        }
+        None
+    }
+
+    pub fn wheel(&mut self, steps: i32, vw: f32, f: &mut Fonts) {
+        let Some((x, y)) = self.cursor else { return };
+        if !self.focus_mouse {
+            return;
+        }
+        for (_, s) in self.list.iter_mut().rev() {
+            if s.bounds(vw, f).contains(x, y) {
+                self.dirty |= s.wheel(x, y, steps, vw, f);
+                return;
+            }
+        }
+    }
+
+    /// A tela inteira mudou de tamanho: refaz as posições.
+    pub fn invalidate(&mut self) {
+        for (_, s) in &mut self.list {
+            s.placed_vw = 0.0;
+        }
+        self.dirty = true;
+    }
+
+    /// Desenha todas as telas e o cursor (com o mouse no foco).
+    pub fn draw(&mut self, cv: &mut Canvas, f: &mut Fonts) {
+        self.dirty = false;
+        for (_, s) in &mut self.list {
+            s.draw(cv, f);
+        }
+        if self.focus_mouse {
+            if let Some((x, y)) = self.cursor {
+                let s = cv.h as f32 / 1080.0;
+                draw_cursor(cv, x * s, y * s, s);
+            }
+        }
+    }
+
+    pub fn screen_mut(&mut self, res: &str, name: &str) -> Option<&mut Screen> {
+        self.list.iter_mut().find(|((r, n), _)| r == res && n == name).map(|(_, s)| s)
+    }
+}
+
+/// Uma setinha simples (o VODKA solta o cursor do Windows, mas por cima do
+/// quadro ele pode não aparecer; desenhar o nosso garante).
+fn draw_cursor(cv: &mut Canvas, x: f32, y: f32, s: f32) {
+    let size = (18.0 * s).max(10.0);
+    for i in 0..size as i32 {
+        let fi = i as f32;
+        let w = fi * 0.6;
+        cv.rect(x - 1.0, y + fi - 1.0, w + 2.0, 1.0 + 2.0, 0.0, Rgba(0, 0, 0, 0.7));
+        cv.rect(x, y + fi, w, 1.0, 0.0, Rgba(255, 255, 255, 1.0));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn menu() -> Value {
+        json!({
+            "tipo": "coluna", "posicao": "centro", "largura": 400, "padding": 20, "espaco": 10, "esc": "fechar",
+            "1": {"tipo": "texto", "texto": "MENU", "tamanho": 30, "fonte": "titulo"},
+            "2": {"tipo": "entrada", "id": "nome", "dica": "Nome", "acao": "enviar"},
+            "3": {"tipo": "botao", "texto": "Enviar", "acao": "enviar", "dados": {"x": 1}},
+            "4": {"tipo": "lista", "acao": "escolher", "linhas": 2, "itens": [
+                {"texto": "A", "dados": "a"}, {"texto": "B", "dados": "b"}, {"texto": "C", "dados": "c"}]}
+        })
+    }
+
+    #[test]
+    fn colors() {
+        assert_eq!(parse_color("#ff0000"), Some(Rgba(255, 0, 0, 1.0)));
+        assert_eq!(parse_color("00ff0080").map(|c| c.1), Some(255));
+        assert!((parse_color("#00000080").unwrap().3 - 0.502).abs() < 0.01);
+        assert_eq!(parse_color("#fff"), None);
+        assert_eq!(parse_color("#gg0000"), None);
+    }
+
+    #[test]
+    fn parse_errors_are_readable() {
+        assert!(parse(&json!({"tipo": "janela"})).unwrap_err().contains("janela"));
+        assert!(parse(&json!({"posicao": "lua"})).unwrap_err().contains("lua"));
+        assert!(parse(&json!({"fundo": "vermelho"})).unwrap_err().contains("vermelho"));
+        assert!(parse(&json!([1, 2])).is_err());
+        // profundidade
+        let mut v = json!({"tipo": "texto"});
+        for _ in 0..40 {
+            v = json!({"tipo": "coluna", "1": v});
+        }
+        assert!(parse(&v).is_err());
+    }
+
+    #[test]
+    fn children_in_order_and_hidden_skipped() {
+        let (n, ..) = parse(&json!({"tipo": "linha", "2": {"tipo": "texto", "texto": "b"}, "1": {"tipo": "texto", "texto": "a"},
+            "3": {"tipo": "texto", "texto": "c", "visivel": false}})).unwrap();
+        let t: Vec<_> = n.children.iter().map(|c| c.text.as_str()).collect();
+        assert_eq!(t, ["a", "b"]);
+        let (n, ..) = parse(&json!({"filhos": [{"tipo": "espaco"}]})).unwrap();
+        assert_eq!(n.children.len(), 1);
+    }
+
+    #[test]
+    fn column_layout_centered_and_stretched() {
+        let mut f = Fonts::load();
+        let (root, anchor, _) = parse(&menu()).unwrap();
+        let p = layout(&root, anchor, 1920.0, &mut f);
+        let r = p[0].rect;
+        assert_eq!(r.w, 400.0);
+        assert!((r.x - 760.0).abs() < 0.01, "centro x {}", r.x);
+        assert!((r.y + r.h / 2.0 - 540.0).abs() < 0.01, "centro y");
+        // filhos dentro, um embaixo do outro, entrada esticada
+        let input = p.iter().find(|q| q.kind == Kind::Input).unwrap();
+        assert_eq!(input.rect.w, 360.0);
+        assert_eq!(input.rect.x, r.x + 20.0);
+        let mut last = 0.0;
+        for q in p.iter().skip(1) {
+            assert!(q.rect.y >= last, "ordem");
+            last = q.rect.y + q.rect.h;
+            assert!(q.rect.x >= r.x && q.rect.x + q.rect.w <= r.x + r.w + 0.01);
+        }
+        assert!((last + 20.0 - (r.y + r.h)).abs() < 0.01, "padding de baixo");
+        let list = p.iter().find(|q| q.kind == Kind::List).unwrap();
+        assert_eq!(list.rect.h, 2.0 * ROW_H);
+    }
+
+    #[test]
+    fn row_layout_and_anchors() {
+        let mut f = Fonts::load();
+        let v = json!({"tipo": "linha", "posicao": "baixo-direita", "x": -10, "y": -10, "espaco": 8,
+            "1": {"tipo": "espaco", "largura": 50, "altura": 20}, "2": {"tipo": "espaco", "largura": 30, "altura": 40}});
+        let (root, anchor, _) = parse(&v).unwrap();
+        let p = layout(&root, anchor, 2560.0, &mut f);
+        assert_eq!(p[0].rect, Rect { x: 2560.0 - 88.0 - 10.0, y: 1080.0 - 40.0 - 10.0, w: 88.0, h: 40.0 });
+        assert_eq!(p[1].rect.x, p[0].rect.x);
+        assert_eq!(p[2].rect.x, p[0].rect.x + 58.0);
+        assert_eq!(p[1].rect.y, p[0].rect.y + 10.0, "centrado na altura da linha");
+    }
+
+    #[test]
+    fn text_wraps_inside_fixed_width() {
+        let mut f = Fonts::load();
+        let v = json!({"tipo": "coluna", "largura": 200, "1": {"tipo": "texto", "texto": "palavra ".repeat(20)}});
+        let (root, anchor, _) = parse(&v).unwrap();
+        let p = layout(&root, anchor, 1920.0, &mut f);
+        assert!(p[1].lines.len() > 3);
+        assert_eq!(p[0].rect.h, p[1].lines.len() as f32 * line_h(20.0));
+    }
+
+    #[test]
+    fn click_button_gives_action_with_values() {
+        let mut f = Fonts::load();
+        let mut s = Screen::new(&menu()).unwrap();
+        let p = s.placed(1920.0, &mut f).to_vec();
+        let input = p.iter().find(|q| q.kind == Kind::Input).unwrap().rect;
+        assert_eq!(s.click(input.x + 5.0, input.y + 5.0, 1920.0, &mut f), None);
+        for c in "Ian".chars() {
+            s.key(UiKey::Char(c));
+        }
+        s.key(UiKey::Backspace);
+        let b = p.iter().find(|q| q.kind == Kind::Button).unwrap().rect;
+        let a = s.click(b.x + 1.0, b.y + 1.0, 1920.0, &mut f).unwrap();
+        assert_eq!(a.action, "enviar");
+        assert_eq!(a.data["valores"]["nome"], "Ia");
+        assert_eq!(a.data["dados"]["x"], 1);
+        // Enter na entrada também manda
+        s.focus = Some(input_path(&s));
+        assert_eq!(s.key(UiKey::Enter).unwrap().action, "enviar");
+        // fora de tudo: nada
+        assert_eq!(s.click(5.0, 5.0, 1920.0, &mut f), None);
+    }
+
+    fn input_path(s: &Screen) -> Vec<usize> {
+        let mut out = None;
+        walk(&s.root, &mut Vec::new(), &mut |n, p| {
+            if n.kind == Kind::Input {
+                out = Some(p.to_vec())
+            }
+        });
+        out.unwrap()
+    }
+
+    #[test]
+    fn list_keys_scroll_and_click() {
+        let mut f = Fonts::load();
+        let mut s = Screen::new(&menu()).unwrap();
+        s.key(UiKey::Tab); // entrada
+        s.key(UiKey::Tab); // lista
+        s.key(UiKey::Down);
+        s.key(UiKey::Down);
+        s.key(UiKey::Down);
+        let lp = s.focus.clone().unwrap();
+        assert_eq!(s.lists[&lp], (Some(2), 1), "C escolhido e rolou");
+        let a = s.key(UiKey::Enter).unwrap();
+        assert_eq!((a.action.as_str(), &a.data["dados"], &a.data["indice"]), ("escolher", &json!("c"), &json!(3)));
+        // clique na 1ª linha visível (B, porque rolou 1)
+        let r = s.placed(1920.0, &mut f).iter().find(|q| q.kind == Kind::List).unwrap().rect;
+        let a = s.click(r.x + 3.0, r.y + 3.0, 1920.0, &mut f).unwrap();
+        assert_eq!(a.data["dados"], "b");
+        assert!(s.wheel(r.x + 3.0, r.y + 3.0, 1, 1920.0, &mut f), "rola para cima");
+        assert!(!s.wheel(r.x + 3.0, r.y + 3.0, 1, 1920.0, &mut f), "já no topo");
+        assert_eq!(s.key(UiKey::Escape).unwrap().action, "fechar");
+    }
+
+    #[test]
+    fn update_keeps_typed_text_unless_script_changes_it() {
+        let mut s = Screen::new(&menu()).unwrap();
+        s.key(UiKey::Char('x'));
+        assert_eq!(s.values["nome"], "x");
+        s.update(&menu()).unwrap();
+        assert_eq!(s.values["nome"], "x", "mesma tela: mantém");
+        let mut m = menu();
+        m["2"]["valor"] = json!("novo");
+        s.update(&m).unwrap();
+        assert_eq!(s.values["nome"], "novo", "o script mandou outro valor");
+    }
+
+    #[test]
+    fn screens_focus_order_and_removal() {
+        let mut f = Fonts::load();
+        let mut all = Screens::default();
+        all.set("a", "menu", &menu()).unwrap();
+        all.set("b", "hud", &json!({"tipo": "texto", "texto": "HUD", "posicao": "topo-esquerda"})).unwrap();
+        assert!(all.key(UiKey::Escape).is_none(), "sem foco, nada");
+        all.set_focus(true, true);
+        // tecla vai para a de cima (b, sem esc)
+        assert!(all.key(UiKey::Escape).is_none());
+        // clicar no menu traz o menu para cima
+        let p = all.screen_mut("a", "menu").unwrap().placed(1920.0, &mut f).to_vec();
+        let b = p.iter().find(|q| q.kind == Kind::Button).unwrap().rect;
+        let (res, act) = all.click(b.x + 2.0, b.y + 2.0, 1920.0, &mut f).unwrap();
+        assert_eq!((res.as_str(), act.action.as_str()), ("a", "enviar"));
+        assert_eq!(all.key(UiKey::Escape).unwrap().1.action, "fechar");
+        all.remove_resource("a");
+        assert_eq!(all.names(), vec![("b".to_string(), "hud".to_string())]);
+        all.clear();
+        assert!(all.is_empty() && !all.focused());
+    }
+
+    #[test]
+    fn draws_inside_its_bounds() {
+        let mut f = Fonts::load();
+        let mut all = Screens::default();
+        all.set("a", "menu", &menu()).unwrap();
+        all.set_focus(true, false);
+        let mut cv = Canvas::new(1920, 1080);
+        all.draw(&mut cv, &mut f);
+        let r = all.screen_mut("a", "menu").unwrap().bounds(1920.0, &mut f);
+        let mut painted = 0;
+        for y in 0..1080usize {
+            for x in 0..1920usize {
+                if cv.px[(y * 1920 + x) * 4 + 3] > 0 {
+                    painted += 1;
+                    assert!(r.contains(x as f32 + 0.5, y as f32 + 0.5) || (x as f32 >= r.x - 1.0 && x as f32 <= r.x + r.w + 1.0), "fora em {x},{y}");
+                }
+            }
+        }
+        assert!(painted > 5000, "{painted}");
+        // 4K: escala 2
+        let mut cv4 = Canvas::new(3840, 2160);
+        all.invalidate();
+        all.draw(&mut cv4, &mut f);
+        assert!(cv4.px.chunks(4).filter(|p| p[3] > 0).count() > painted * 3);
+    }
+}

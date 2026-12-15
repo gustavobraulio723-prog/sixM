@@ -1,0 +1,1096 @@
+//! Scripts de cliente (como os `client_script` do FiveM). Ao conectar, o cliente
+//! baixa do servidor (`http://ip:porta/resources.json` e `/files/<recurso>/<arquivo>`,
+//! o mesmo índice que o `leonida-server` já publica) os `shared_script` e
+//! `client_script` de cada recurso, confere o SHA-256, guarda em
+//! `mods\sixm-cache\` e roda cada recurso num Lua 5.4 próprio e isolado.
+//!
+//! Os scripts não chamam natives do jogo: falam com o servidor (eventos), com o
+//! chat e com as telas (`nui.rs`). API para quem escreve: `docs/scripts-nui.md`.
+//! Nada aqui depende do Windows: tudo tem teste.
+
+use crate::nui;
+use mlua::{Function, HookTriggers, Lua, LuaOptions, MultiValue, StdLib, Table, Value as LuaValue, VmState};
+use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, channel};
+use std::time::{Duration, Instant};
+
+/// Tempo máximo de processador de uma chamada a um script (laço infinito é parado).
+pub const CALL_LIMIT: Duration = Duration::from_secs(2);
+pub const MEMORY_LIMIT: usize = 64 << 20;
+const MAX_FILE: u64 = 4 << 20;
+const MAX_TOTAL: u64 = 64 << 20;
+
+// ---------------------------------------------------------------- índice e download
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FileEntry {
+    pub path: String,
+    pub size: u64,
+    pub sha256: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ResEntry {
+    pub name: String,
+    pub shared: Vec<String>,
+    pub client: Vec<String>,
+    pub files: Vec<FileEntry>,
+}
+
+/// Um recurso pronto para rodar: os scripts na ordem (shared, depois client).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Loaded {
+    pub name: String,
+    pub scripts: Vec<(String, String)>,
+}
+
+/// Caminho relativo seguro (sem `..`, sem raiz, sem `\`, sem `:`).
+pub fn safe_path(p: &str) -> bool {
+    !p.is_empty()
+        && p.len() < 400
+        && !p.starts_with('/')
+        && !p.contains('\\')
+        && !p.contains(':')
+        && !p.contains('\0')
+        && p.split('/').all(|s| !s.is_empty() && s != "." && s != "..")
+}
+
+fn strings(v: Option<&Value>) -> Vec<String> {
+    v.and_then(Value::as_array).map(|a| a.iter().filter_map(|s| s.as_str().map(str::to_owned)).collect()).unwrap_or_default()
+}
+
+/// Lê o `/resources.json` do servidor.
+pub fn parse_index(text: &str) -> Result<Vec<ResEntry>, String> {
+    let v: Value = serde_json::from_str(text).map_err(|e| format!("resources.json inválido: {e}"))?;
+    let list = v.get("resources").and_then(Value::as_array).ok_or("resources.json sem \"resources\"")?;
+    let mut out = Vec::new();
+    for r in list {
+        let name = r.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+        if !safe_path(&name) || name.contains('/') {
+            return Err(format!("nome de recurso inválido: {name:?}"));
+        }
+        let mut files = Vec::new();
+        for f in r.get("files").and_then(Value::as_array).into_iter().flatten() {
+            let path = f.get("path").and_then(Value::as_str).unwrap_or("").to_string();
+            if !safe_path(&path) {
+                return Err(format!("{name}: caminho inválido {path:?}"));
+            }
+            files.push(FileEntry {
+                path,
+                size: f.get("size").and_then(Value::as_u64).unwrap_or(0),
+                sha256: f.get("sha256").and_then(Value::as_str).unwrap_or("").to_ascii_lowercase(),
+            });
+        }
+        out.push(ResEntry { name, shared: strings(r.get("sharedScripts")), client: strings(r.get("clientScripts")), files });
+    }
+    Ok(out)
+}
+
+/// Só os scripts Lua (o que o cliente roda) são baixados.
+pub fn wanted(r: &ResEntry) -> Vec<&FileEntry> {
+    r.shared.iter().chain(r.client.iter()).filter(|p| p.ends_with(".lua")).filter_map(|p| r.files.iter().find(|f| &f.path == p)).collect()
+}
+
+pub fn sha256_hex(data: &[u8]) -> String {
+    Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Separa o corpo de uma resposta HTTP/1.x; erro se o status não for 200.
+pub fn parse_http(resp: &[u8]) -> Result<Vec<u8>, String> {
+    let end = resp.windows(4).position(|w| w == b"\r\n\r\n").ok_or("resposta HTTP sem cabeçalho")?;
+    let head = String::from_utf8_lossy(&resp[..end]);
+    let status = head.lines().next().unwrap_or("");
+    let code = status.split_whitespace().nth(1).unwrap_or("");
+    if code != "200" {
+        return Err(format!("HTTP {status}"));
+    }
+    Ok(resp[end + 4..].to_vec())
+}
+
+/// GET simples (o servidor fala HTTP/1.0 na mesma porta, em TCP).
+pub fn http_get(addr: SocketAddr, path: &str, max: u64) -> Result<Vec<u8>, String> {
+    let mut s = TcpStream::connect_timeout(&addr, Duration::from_secs(5)).map_err(|e| format!("{addr}: {e}"))?;
+    let _ = s.set_read_timeout(Some(Duration::from_secs(30)));
+    s.write_all(format!("GET {path} HTTP/1.0\r\nHost: {addr}\r\nConnection: close\r\n\r\n").as_bytes()).map_err(|e| e.to_string())?;
+    let mut buf = Vec::new();
+    s.take(max + 4096).read_to_end(&mut buf).map_err(|e| e.to_string())?;
+    parse_http(&buf)
+}
+
+fn url_path(s: &str) -> String {
+    s.bytes()
+        .map(|b| if b.is_ascii_alphanumeric() || b"-_./~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
+        .collect()
+}
+
+/// Baixa (ou acha no cache) os scripts de todos os recursos. `get(caminho)` faz o GET.
+pub fn sync(get: &mut dyn FnMut(&str, u64) -> Result<Vec<u8>, String>, cache: &Path) -> Result<(Vec<Loaded>, Vec<String>), String> {
+    let index = get("/resources.json", 4 << 20)?;
+    let index = parse_index(&String::from_utf8_lossy(&index))?;
+    let mut notes = Vec::new();
+    let mut total = 0u64;
+    let mut out = Vec::new();
+    for r in &index {
+        let mut scripts = Vec::new();
+        for f in wanted(r) {
+            if f.size > MAX_FILE {
+                return Err(format!("{}/{}: arquivo grande demais ({} bytes)", r.name, f.path, f.size));
+            }
+            total += f.size;
+            if total > MAX_TOTAL {
+                return Err("scripts do servidor passam de 64 MB".into());
+            }
+            let local = cache.join(&r.name).join(&f.path);
+            let cached = std::fs::read(&local).ok().filter(|d| sha256_hex(d) == f.sha256);
+            let data = match cached {
+                Some(d) => d,
+                None => {
+                    let d = get(&format!("/files/{}", url_path(&format!("{}/{}", r.name, f.path))), f.size)?;
+                    if sha256_hex(&d) != f.sha256 {
+                        return Err(format!("{}/{}: SHA-256 não confere", r.name, f.path));
+                    }
+                    if let Some(dir) = local.parent() {
+                        let _ = std::fs::create_dir_all(dir);
+                    }
+                    let _ = std::fs::write(&local, &d);
+                    notes.push(format!("baixado {}/{} ({} bytes)", r.name, f.path, d.len()));
+                    d
+                }
+            };
+            scripts.push((f.path.clone(), String::from_utf8_lossy(&data).into_owned()));
+        }
+        if !scripts.is_empty() {
+            out.push(Loaded { name: r.name.clone(), scripts });
+        }
+    }
+    Ok((out, notes))
+}
+
+// ---------------------------------------------------------------- Lua <-> JSON
+
+/// Tabela Lua -> JSON. Sequência pura (1..n) vira lista; o resto vira objeto
+/// (chaves numéricas viram texto "1", "2"...: é assim que os filhos de uma tela chegam a `nui.rs`).
+pub fn lua_to_json(v: &LuaValue, depth: usize) -> Value {
+    if depth > 32 {
+        return Value::Null;
+    }
+    match v {
+        LuaValue::Nil => Value::Null,
+        LuaValue::Boolean(b) => Value::Bool(*b),
+        LuaValue::Integer(i) => Value::from(*i),
+        LuaValue::Number(n) => serde_json::Number::from_f64(*n).map_or(Value::Null, Value::Number),
+        LuaValue::String(s) => Value::String(s.to_string_lossy()),
+        LuaValue::Table(t) => {
+            let mut pairs: Vec<(LuaValue, LuaValue)> = t.pairs::<LuaValue, LuaValue>().flatten().take(100_000).collect();
+            let n = pairs.len();
+            let is_seq = n > 0 && pairs.iter().all(|(k, _)| matches!(k, LuaValue::Integer(i) if *i >= 1 && *i as usize <= n));
+            if is_seq {
+                pairs.sort_by_key(|(k, _)| k.as_integer().unwrap_or(0));
+                Value::Array(pairs.iter().map(|(_, v)| lua_to_json(v, depth + 1)).collect())
+            } else if n == 0 {
+                Value::Object(Map::new())
+            } else {
+                let mut m = Map::new();
+                for (k, v) in &pairs {
+                    let key = match k {
+                        LuaValue::String(s) => s.to_string_lossy(),
+                        LuaValue::Integer(i) => i.to_string(),
+                        LuaValue::Number(f) => f.to_string(),
+                        LuaValue::Boolean(b) => b.to_string(),
+                        _ => continue,
+                    };
+                    m.insert(key, lua_to_json(v, depth + 1));
+                }
+                Value::Object(m)
+            }
+        }
+        _ => Value::Null, // funções, userdata: não atravessam
+    }
+}
+
+pub fn json_to_lua(lua: &Lua, v: &Value) -> mlua::Result<LuaValue> {
+    Ok(match v {
+        Value::Null => LuaValue::Nil,
+        Value::Bool(b) => LuaValue::Boolean(*b),
+        Value::Number(n) => n.as_i64().map_or_else(|| LuaValue::Number(n.as_f64().unwrap_or(0.0)), LuaValue::Integer),
+        Value::String(s) => LuaValue::String(lua.create_string(s)?),
+        Value::Array(a) => {
+            let t = lua.create_table()?;
+            for (i, x) in a.iter().enumerate() {
+                t.raw_set(i + 1, json_to_lua(lua, x)?)?;
+            }
+            LuaValue::Table(t)
+        }
+        Value::Object(m) => {
+            let t = lua.create_table()?;
+            for (k, x) in m {
+                t.raw_set(k.as_str(), json_to_lua(lua, x)?)?;
+            }
+            LuaValue::Table(t)
+        }
+    })
+}
+
+// ---------------------------------------------------------------- um recurso
+
+/// O que o cliente sabe do mundo (posições vêm do servidor/cliente, sem natives).
+#[derive(Clone, Debug, Default)]
+pub struct World {
+    pub my_id: u16,
+    pub my_name: String,
+    pub pos: [f32; 3],
+    pub heading: f32,
+    /// outros jogadores perto: id, nome, posição
+    pub players: Vec<(u16, String, [f32; 3])>,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum UiOp {
+    Set(String, Value),
+    Remove(String),
+}
+
+/// O que um script pediu durante uma chamada.
+#[derive(Default, Debug)]
+pub struct Outbox {
+    pub server_events: Vec<(String, String)>,
+    pub local_events: Vec<(String, Value)>,
+    pub ui: Vec<UiOp>,
+    pub focus: Option<(bool, bool)>,
+    pub logs: Vec<String>,
+    pub commands: Vec<String>,
+    pub keymaps: Vec<(String, String)>,
+    pub exec: Vec<String>,
+    pub notes: Vec<String>,
+}
+
+const PRELUDE: &str = r#"
+local _handlers, _net, _cmds, _nui, _threads = {}, {}, {}, {}, {}
+local _log, _now = __log, __now
+local function _err(e) _log('erro: ' .. tostring(e)) end
+local function _run(fn, ...)
+    local co = coroutine.create(fn)
+    local ok, w = coroutine.resume(co, ...)
+    if not ok then _err(w)
+    elseif coroutine.status(co) == 'suspended' then _threads[#_threads + 1] = { co = co, at = _now() + (tonumber(w) or 0) } end
+end
+function Wait(ms)
+    if not coroutine.isyieldable() then error('Wait só funciona dentro de CreateThread, SetTimeout, eventos e callbacks', 2) end
+    coroutine.yield(ms or 0)
+end
+function CreateThread(fn) _run(fn) end
+function SetTimeout(ms, fn) _run(function() Wait(ms) fn() end) end
+Citizen = { Wait = Wait, CreateThread = CreateThread, SetTimeout = SetTimeout }
+function __tick(now)
+    local list = _threads
+    _threads = {}
+    for _, t in ipairs(list) do
+        if t.at <= now then
+            local ok, w = coroutine.resume(t.co)
+            if not ok then _err(w)
+            elseif coroutine.status(t.co) == 'suspended' then _threads[#_threads + 1] = { co = t.co, at = now + (tonumber(w) or 0) } end
+        else _threads[#_threads + 1] = t end
+    end
+    return #_threads
+end
+function AddEventHandler(name, fn)
+    local l = _handlers[name] or {}
+    _handlers[name] = l
+    local h = { name = name, fn = fn }
+    l[#l + 1] = h
+    return h
+end
+function RemoveEventHandler(h)
+    local l = h and _handlers[h.name]
+    if not l then return end
+    for i, x in ipairs(l) do if x == h then table.remove(l, i) return end end
+end
+function RegisterNetEvent(name, fn) _net[name] = true if fn then return AddEventHandler(name, fn) end end
+RegisterClientEvent = RegisterNetEvent
+function TriggerEvent(name, ...) __emit(name, { ... }, select('#', ...)) end
+function TriggerServerEvent(name, ...) __send(name, { ... }, select('#', ...)) end
+function __dispatch(name, args, net)
+    if net and not _net[name] then return false end
+    local l = _handlers[name]
+    if not l or #l == 0 then return false end
+    for _, h in ipairs({ table.unpack(l) }) do _run(h.fn, table.unpack(args, 1, args.n or #args)) end
+    return true
+end
+function RegisterCommand(name, fn) _cmds[name] = fn __cmd(name) end
+function __command(name, args, raw) local f = _cmds[name] if f then _run(f, 0, args, raw) return true end return false end
+function ExecuteCommand(line) __exec(tostring(line)) end
+function RegisterKeyMapping(cmd, desc, dev, key) __keymap(tostring(cmd), tostring(key)) end
+function RegisterNuiCallback(a, fn) _nui[a] = fn end
+RegisterNUICallback = RegisterNuiCallback
+function __nui(a, data) local f = _nui[a] if f then _run(f, data, function() end) return true end return false end
+function SetUi(name, t) __ui(tostring(name), t) end
+function RemoveUi(name) __ui(tostring(name), nil) end
+function SetNuiFocus(k, m) __focus(k and true or false, m and true or false) end
+function IsNuiFocused() return __focused() end
+local _warned = {}
+local function _missing(n) return function() if not _warned[n] then _warned[n] = true _log(n .. ' não existe no 6M (veja docs/scripts-nui.md)') end end end
+SendNUIMessage = _missing('SendNUIMessage (use SetUi)')
+DrawText2D = _missing('DrawText2D (use SetUi)')
+local vmt = {}
+vmt.__index = vmt
+vmt.__add = function(a, b) return vector3(a.x + b.x, a.y + b.y, a.z + b.z) end
+vmt.__sub = function(a, b) return vector3(a.x - b.x, a.y - b.y, a.z - b.z) end
+vmt.__len = function(a) return math.sqrt(a.x * a.x + a.y * a.y + a.z * a.z) end
+vmt.__tostring = function(a) return ('vector3(%.2f, %.2f, %.2f)'):format(a.x, a.y, a.z) end
+function vector3(x, y, z) return setmetatable({ x = x or 0, y = y or 0, z = z or 0 }, vmt) end
+function PlayerId() return __world().id end
+function PlayerPedId() return __world().id end
+function GetPlayerPed(id) if id == -1 or id == nil then return __world().id end return id end
+function GetPlayerServerId(id) if id == -1 then return __world().id end return id end
+function GetPlayerFromServerId(id) return id end
+function GetActivePlayers()
+    local w, out = __world(), {}
+    if w.id ~= 0 then out[1] = w.id end
+    for _, p in ipairs(w.players) do out[#out + 1] = p.id end
+    return out
+end
+local function _find(id)
+    local w = __world()
+    if id == w.id or id == -1 then return { name = w.name, x = w.x, y = w.y, z = w.z, h = w.h } end
+    for _, p in ipairs(w.players) do if p.id == id then return p end end
+end
+function GetPlayerName(id) local p = _find(id) return p and p.name or '' end
+function DoesEntityExist(e) return _find(e) ~= nil end
+function GetEntityCoords(e) local p = _find(e) if not p then return vector3() end return vector3(p.x, p.y, p.z) end
+function GetEntityHeading(e) local p = _find(e) return p and p.h or 0.0 end
+function ShowNotification(text) __note(tostring(text)) end
+function print(...)
+    local t = table.pack(...)
+    for i = 1, t.n do t[i] = tostring(t[i]) end
+    _log(table.concat(t, '\t'))
+end
+local _load = load
+load = function(c, n, m, e) return _load(c, n, 't', e) end
+"#;
+
+/// Um recurso rodando no seu próprio Lua.
+pub struct Runtime {
+    pub name: String,
+    lua: Lua,
+    out: Rc<RefCell<Outbox>>,
+    deadline: Arc<AtomicU64>,
+    epoch: Instant,
+}
+
+fn ms_since(epoch: Instant) -> u64 {
+    epoch.elapsed().as_millis() as u64
+}
+
+impl Runtime {
+    pub fn new(name: &str, world: Rc<RefCell<World>>, focus: Rc<RefCell<bool>>) -> mlua::Result<Runtime> {
+        let lua = Lua::new_with(StdLib::TABLE | StdLib::STRING | StdLib::MATH | StdLib::COROUTINE | StdLib::UTF8, LuaOptions::default())?;
+        lua.set_memory_limit(MEMORY_LIMIT)?;
+        let epoch = Instant::now();
+        let deadline = Arc::new(AtomicU64::new(u64::MAX));
+        let d = deadline.clone();
+        lua.set_global_hook(HookTriggers::new().every_nth_instruction(20_000), move |_, _| {
+            if ms_since(epoch) > d.load(Ordering::Relaxed) {
+                Err(mlua::Error::runtime(format!("script parado: passou de {} s sem devolver o controle (laço sem Wait?)", CALL_LIMIT.as_secs())))
+            } else {
+                Ok(VmState::Continue)
+            }
+        })?;
+        let out = Rc::new(RefCell::new(Outbox::default()));
+        let g = lua.globals();
+        let o = out.clone();
+        g.set("__log", lua.create_function(move |_, s: String| Ok(o.borrow_mut().logs.push(s)))?)?;
+        g.set("__now", lua.create_function(move |_, ()| Ok(ms_since(epoch)))?)?;
+        g.set("GetGameTimer", lua.create_function(move |_, ()| Ok(ms_since(epoch)))?)?;
+        let rn = name.to_string();
+        g.set("GetCurrentResourceName", lua.create_function(move |_, ()| Ok(rn.clone()))?)?;
+        let args_of = |t: &Table, n: usize| -> Value { Value::Array((1..=n).map(|i| lua_to_json(&t.raw_get(i).unwrap_or(LuaValue::Nil), 0)).collect()) };
+        let o = out.clone();
+        g.set(
+            "__send",
+            lua.create_function(move |_, (name, t, n): (String, Table, usize)| {
+                let args = args_of(&t, n).to_string();
+                if args.len() > 8000 {
+                    return Err(mlua::Error::runtime("TriggerServerEvent: argumentos grandes demais (máx. 8000 bytes)"));
+                }
+                o.borrow_mut().server_events.push((name, args));
+                Ok(())
+            })?,
+        )?;
+        let o = out.clone();
+        g.set("__emit", lua.create_function(move |_, (name, t, n): (String, Table, usize)| Ok(o.borrow_mut().local_events.push((name, args_of(&t, n)))))?)?;
+        let o = out.clone();
+        g.set(
+            "__ui",
+            lua.create_function(move |_, (name, t): (String, LuaValue)| {
+                let op = match &t {
+                    LuaValue::Nil => UiOp::Remove(name),
+                    v => UiOp::Set(name, lua_to_json(v, 0)),
+                };
+                Ok(o.borrow_mut().ui.push(op))
+            })?,
+        )?;
+        let o = out.clone();
+        let f = focus.clone();
+        g.set(
+            "__focus",
+            lua.create_function(move |_, (k, m): (bool, bool)| {
+                *f.borrow_mut() = k || m;
+                Ok(o.borrow_mut().focus = Some((k, m)))
+            })?,
+        )?;
+        g.set("__focused", lua.create_function(move |_, ()| Ok(*focus.borrow()))?)?;
+        let o = out.clone();
+        g.set("__cmd", lua.create_function(move |_, n: String| Ok(o.borrow_mut().commands.push(n)))?)?;
+        let o = out.clone();
+        g.set("__keymap", lua.create_function(move |_, (c, k): (String, String)| Ok(o.borrow_mut().keymaps.push((c, k))))?)?;
+        let o = out.clone();
+        g.set("__exec", lua.create_function(move |_, l: String| Ok(o.borrow_mut().exec.push(l)))?)?;
+        let o = out.clone();
+        g.set("__note", lua.create_function(move |_, l: String| Ok(o.borrow_mut().notes.push(l)))?)?;
+        g.set(
+            "__world",
+            lua.create_function(move |lua, ()| {
+                let w = world.borrow();
+                let t = lua.create_table()?;
+                t.set("id", w.my_id)?;
+                t.set("name", w.my_name.as_str())?;
+                t.set("x", w.pos[0])?;
+                t.set("y", w.pos[1])?;
+                t.set("z", w.pos[2])?;
+                t.set("h", w.heading)?;
+                let ps = lua.create_table()?;
+                for (i, (id, name, p)) in w.players.iter().enumerate() {
+                    let e = lua.create_table()?;
+                    e.set("id", *id)?;
+                    e.set("name", name.as_str())?;
+                    e.set("x", p[0])?;
+                    e.set("y", p[1])?;
+                    e.set("z", p[2])?;
+                    ps.raw_set(i + 1, e)?;
+                }
+                t.set("players", ps)?;
+                Ok(t)
+            })?,
+        )?;
+        let json = lua.create_table()?;
+        json.set("encode", lua.create_function(|_, v: LuaValue| Ok(lua_to_json(&v, 0).to_string()))?)?;
+        json.set(
+            "decode",
+            lua.create_function(|lua, s: String| match serde_json::from_str::<Value>(&s) {
+                Ok(v) => json_to_lua(lua, &v),
+                Err(_) => Ok(LuaValue::Nil),
+            })?,
+        )?;
+        g.set("json", json)?;
+        let rt = Runtime { name: name.to_string(), lua, out, deadline, epoch };
+        rt.guarded(|lua| lua.load(PRELUDE).set_name("=6m-prelude").exec())?;
+        Ok(rt)
+    }
+
+    /// Roda `f` com o limite de tempo ligado.
+    fn guarded<R>(&self, f: impl FnOnce(&Lua) -> mlua::Result<R>) -> mlua::Result<R> {
+        self.deadline.store(ms_since(self.epoch) + CALL_LIMIT.as_millis() as u64, Ordering::Relaxed);
+        let r = f(&self.lua);
+        self.deadline.store(u64::MAX, Ordering::Relaxed);
+        r
+    }
+
+    fn call(&self, func: &str, args: impl mlua::IntoLuaMulti) -> mlua::Result<LuaValue> {
+        self.guarded(|lua| lua.globals().get::<Function>(func)?.call::<LuaValue>(args))
+    }
+
+    /// Roda um arquivo do recurso.
+    pub fn exec(&self, file: &str, src: &str) -> mlua::Result<()> {
+        self.guarded(|lua| lua.load(src).set_name(format!("@{}/{}", self.name, file)).exec())
+    }
+
+    pub fn tick(&self) -> mlua::Result<()> {
+        let now = ms_since(self.epoch);
+        self.call("__tick", now).map(|_| ())
+    }
+
+    /// Entrega um evento. `net` = veio do servidor (precisa de RegisterNetEvent).
+    pub fn dispatch(&self, name: &str, args: &Value, net: bool) -> mlua::Result<bool> {
+        let args = match args {
+            Value::Array(_) => args.clone(),
+            other => Value::Array(vec![other.clone()]),
+        };
+        let n = args.as_array().map_or(0, Vec::len);
+        let t = json_to_lua(&self.lua, &args)?;
+        if let LuaValue::Table(t) = &t {
+            t.raw_set("n", n)?;
+        }
+        Ok(self.call("__dispatch", (name, t, net))?.as_boolean().unwrap_or(false))
+    }
+
+    pub fn command(&self, name: &str, args: &[&str], raw: &str) -> mlua::Result<bool> {
+        let t = self.lua.create_sequence_from(args.iter().copied())?;
+        Ok(self.call("__command", (name, t, raw))?.as_boolean().unwrap_or(false))
+    }
+
+    pub fn nui(&self, action: &str, data: &Value) -> mlua::Result<bool> {
+        let d = json_to_lua(&self.lua, data)?;
+        Ok(self.call("__nui", (action, d))?.as_boolean().unwrap_or(false))
+    }
+
+    pub fn take(&self) -> Outbox {
+        std::mem::take(&mut *self.out.borrow_mut())
+    }
+
+    /// Avalia uma expressão (testes).
+    pub fn eval(&self, src: &str) -> mlua::Result<Value> {
+        self.guarded(|lua| lua.load(src).eval::<MultiValue>().map(|m| m.into_iter().next().map_or(Value::Null, |v| lua_to_json(&v, 0))))
+    }
+}
+
+// ---------------------------------------------------------------- teclas
+
+/// Nome de tecla do `RegisterKeyMapping` -> código virtual do Windows.
+pub fn vk_of(key: &str) -> Option<u16> {
+    let k = key.trim().to_ascii_uppercase();
+    let b = k.as_bytes();
+    if b.len() == 1 && (b[0].is_ascii_uppercase() || b[0].is_ascii_digit()) {
+        return Some(u16::from(b[0])); // 'A'..'Z' = 0x41.., '0'..'9' = 0x30..
+    }
+    if let Some(n) = k.strip_prefix('F').and_then(|n| n.parse::<u16>().ok()).filter(|n| (1..=12).contains(n)) {
+        return Some(0x6F + n);
+    }
+    if let Some(n) = k.strip_prefix("NUMPAD").and_then(|n| n.parse::<u16>().ok()).filter(|n| *n <= 9) {
+        return Some(0x60 + n);
+    }
+    Some(match k.as_str() {
+        "PAGEUP" => 0x21,
+        "PAGEDOWN" => 0x22,
+        "END" => 0x23,
+        "HOME" => 0x24,
+        "INSERT" => 0x2D,
+        "DELETE" => 0x2E,
+        "LMENU" | "ALT" => 0x12,
+        "CAPITAL" | "CAPSLOCK" => 0x14,
+        _ => return None,
+    })
+}
+
+// ---------------------------------------------------------------- todos os recursos
+
+/// O que o laço do cliente precisa fazer depois de um passo dos scripts.
+#[derive(Default, Debug)]
+pub struct Out {
+    pub server_events: Vec<(String, String)>,
+    /// linhas para o chat ("Autor: texto")
+    pub chat: Vec<String>,
+    /// linhas para o sixm-client.log
+    pub logs: Vec<String>,
+    /// comandos que nenhum script tem: vão para o servidor como chat "/..."
+    pub server_commands: Vec<String>,
+}
+
+#[derive(Default)]
+pub struct Scripts {
+    runtimes: Vec<Runtime>,
+    pub world: Rc<RefCell<World>>,
+    focus_flag: Rc<RefCell<bool>>,
+    pub screens: nui::Screens,
+    commands: HashMap<String, usize>,
+    keymaps: Vec<(u16, String)>,
+    download: Option<Receiver<Result<(Vec<Loaded>, Vec<String>), String>>>,
+    pending: Vec<(String, Value)>,
+    out: Out,
+}
+
+impl Scripts {
+    /// Baixa os scripts do servidor em segundo plano; `poll` os inicia quando chegarem.
+    pub fn start_download(&mut self, server: SocketAddr, cache: PathBuf) {
+        let (tx, rx) = channel();
+        self.download = Some(rx);
+        std::thread::spawn(move || {
+            let mut get = |p: &str, max: u64| http_get(server, p, max);
+            let _ = tx.send(sync(&mut get, &cache));
+        });
+    }
+
+    /// Para tudo (desconectou): telas, foco, comandos.
+    pub fn stop_all(&mut self) {
+        if !self.runtimes.is_empty() {
+            self.out.logs.push(format!("scripts: parados ({} recursos)", self.runtimes.len()));
+        }
+        self.runtimes.clear();
+        self.commands.clear();
+        self.keymaps.clear();
+        self.screens.clear();
+        *self.focus_flag.borrow_mut() = false;
+        self.download = None;
+    }
+
+    pub fn running(&self) -> Vec<String> {
+        self.runtimes.iter().map(|r| r.name.clone()).collect()
+    }
+
+    /// Inicia os recursos (troca os que já rodavam).
+    pub fn start(&mut self, loaded: Vec<Loaded>) {
+        self.stop_all();
+        for l in loaded {
+            let rt = match Runtime::new(&l.name, self.world.clone(), self.focus_flag.clone()) {
+                Ok(rt) => rt,
+                Err(e) => {
+                    self.out.logs.push(format!("scripts: [{}] não iniciou: {e}", l.name));
+                    continue;
+                }
+            };
+            self.runtimes.push(rt);
+            let i = self.runtimes.len() - 1;
+            for (file, src) in &l.scripts {
+                if let Err(e) = self.runtimes[i].exec(file, src) {
+                    self.out.logs.push(format!("scripts: [{}] erro em {file}: {e}", l.name));
+                }
+                self.drain(i);
+            }
+            self.out.logs.push(format!("scripts: [{}] iniciado ({} arquivos)", l.name, l.scripts.len()));
+        }
+        let names: Vec<String> = self.running();
+        for i in 0..self.runtimes.len() {
+            for n in &names {
+                let r = self.runtimes[i].dispatch("onClientResourceStart", &Value::Array(vec![Value::String(n.clone())]), false);
+                self.after(i, r);
+            }
+        }
+        self.settle();
+    }
+
+    fn after<T>(&mut self, i: usize, r: mlua::Result<T>) -> Option<T> {
+        match r {
+            Ok(v) => {
+                self.drain(i);
+                Some(v)
+            }
+            Err(e) => {
+                self.out.logs.push(format!("scripts: [{}] {e}", self.runtimes[i].name));
+                self.drain(i);
+                None
+            }
+        }
+    }
+
+    /// Recolhe o que o recurso `i` pediu.
+    fn drain(&mut self, i: usize) {
+        let name = self.runtimes[i].name.clone();
+        let o = self.runtimes[i].take();
+        for l in o.logs {
+            self.out.logs.push(format!("[{name}] {l}"));
+        }
+        self.out.server_events.extend(o.server_events);
+        for c in o.commands {
+            self.commands.insert(c, i);
+        }
+        for (cmd, key) in o.keymaps {
+            match vk_of(&key) {
+                Some(vk) => {
+                    self.keymaps.retain(|(v, c)| !(*v == vk && *c == cmd));
+                    self.keymaps.push((vk, cmd));
+                }
+                None => self.out.logs.push(format!("[{name}] RegisterKeyMapping: tecla '{key}' desconhecida")),
+            }
+        }
+        for op in o.ui {
+            match op {
+                UiOp::Set(n, v) => {
+                    if let Err(e) = self.screens.set(&name, &n, &v) {
+                        self.out.logs.push(format!("[{name}] SetUi('{n}'): {e}"));
+                    }
+                }
+                UiOp::Remove(n) => self.screens.remove(&name, &n),
+            }
+        }
+        if let Some((k, m)) = o.focus {
+            self.screens.set_focus(k, m);
+        }
+        for n in o.notes {
+            self.out.chat.push(format!("6M: {n}"));
+        }
+        for line in o.exec {
+            self.run_command(&line);
+        }
+        for (ev, args) in o.local_events {
+            self.pending.push((ev, args));
+        }
+    }
+
+    /// Entrega os eventos locais (TriggerEvent) a todos os recursos.
+    fn settle(&mut self) {
+        for _ in 0..16 {
+            let evs = std::mem::take(&mut self.pending);
+            if evs.is_empty() {
+                return;
+            }
+            for (ev, args) in evs {
+                if ev == "chat:addMessage" {
+                    if let Some(l) = crate::chat::from_add_message(&args.to_string()) {
+                        self.out.chat.push(l);
+                    }
+                }
+                for i in 0..self.runtimes.len() {
+                    let r = self.runtimes[i].dispatch(&ev, &args, false);
+                    self.after(i, r);
+                }
+            }
+        }
+        self.pending.clear();
+        self.out.logs.push("scripts: eventos locais em cadeia demais; parei".into());
+    }
+
+    /// Evento do servidor (TriggerClientEvent).
+    pub fn server_event(&mut self, name: &str, args_json: &str) {
+        let args: Value = serde_json::from_str(args_json).unwrap_or(Value::Array(Vec::new()));
+        for i in 0..self.runtimes.len() {
+            let r = self.runtimes[i].dispatch(name, &args, true);
+            self.after(i, r);
+        }
+        self.settle();
+    }
+
+    /// "/cmd a b" ou "cmd a b": roda um comando local; senão vai para o servidor.
+    /// Devolve true se um script tinha o comando.
+    pub fn run_command(&mut self, line: &str) -> bool {
+        let raw = line.trim().trim_start_matches('/');
+        let mut parts = raw.split_whitespace();
+        let Some(name) = parts.next() else { return false };
+        let args: Vec<&str> = parts.collect();
+        if let Some(&i) = self.commands.get(name) {
+            if i < self.runtimes.len() {
+                let r = self.runtimes[i].command(name, &args, raw);
+                self.after(i, r);
+                self.settle();
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Comando local, ou para o servidor (ExecuteCommand).
+    fn exec_or_server(&mut self, line: &str) {
+        if !self.run_command(line) {
+            self.out.server_commands.push(format!("/{}", line.trim().trim_start_matches('/')));
+        }
+    }
+
+    /// Uma tecla do jogo (sem foco nas telas, chat fechado).
+    pub fn key_down(&mut self, vk: u16) {
+        let cmds: Vec<String> = self.keymaps.iter().filter(|(v, _)| *v == vk).map(|(_, c)| c.clone()).collect();
+        for c in cmds {
+            self.exec_or_server(&c);
+        }
+    }
+
+    /// As teclas que algum script mapeou.
+    pub fn watched_keys(&self) -> Vec<u16> {
+        self.keymaps.iter().map(|(v, _)| *v).collect()
+    }
+
+    fn action(&mut self, hit: Option<(String, nui::Action)>) {
+        let Some((res, a)) = hit else { return };
+        let Some(i) = self.runtimes.iter().position(|r| r.name == res) else { return };
+        let r = self.runtimes[i].nui(&a.action, &a.data);
+        if self.after(i, r) == Some(false) {
+            self.out.logs.push(format!("[{res}] ação '{}' sem RegisterNuiCallback", a.action));
+        }
+        self.settle();
+    }
+
+    pub fn ui_key(&mut self, k: nui::UiKey) {
+        let hit = self.screens.key(k);
+        self.action(hit);
+    }
+
+    pub fn ui_click(&mut self, x: f32, y: f32, vw: f32, f: &mut crate::tela::Fonts) {
+        let hit = self.screens.click(x, y, vw, f);
+        self.action(hit);
+    }
+
+    /// Uma tecla/clique que chegou da janela do jogo. Devolve true se ficou com
+    /// os scripts (o chat não deve ver). Com o chat aberto, tudo vai para o chat.
+    pub fn input(&mut self, key: &crate::tela::Key, chat_open: bool, vw: f32, f: &mut crate::tela::Fonts) -> bool {
+        use crate::tela::Key;
+        use nui::UiKey;
+        if chat_open {
+            return false;
+        }
+        if let Key::Vk(vk) = key {
+            if !self.screens.focused() {
+                self.key_down(*vk);
+            }
+            return true;
+        }
+        if !self.screens.focused() {
+            return false;
+        }
+        match *key {
+            Key::Char(c) => self.ui_key(UiKey::Char(c)),
+            Key::Enter => self.ui_key(UiKey::Enter),
+            Key::Escape => self.ui_key(UiKey::Escape),
+            Key::Backspace => self.ui_key(UiKey::Backspace),
+            Key::Tab => self.ui_key(UiKey::Tab),
+            Key::Up => self.ui_key(UiKey::Up),
+            Key::Down => self.ui_key(UiKey::Down),
+            Key::MouseLeft => {
+                if let Some((x, y)) = self.screens.cursor {
+                    self.ui_click(x, y, vw, f);
+                }
+            }
+            Key::Wheel(n) => self.screens.wheel(n, vw, f),
+            Key::Open | Key::Vk(_) => {}
+        }
+        true
+    }
+
+    /// Há scripts rodando ou baixando.
+    pub fn active(&self) -> bool {
+        !self.runtimes.is_empty() || self.download.is_some() || !self.screens.is_empty()
+    }
+
+    /// Um passo (a cada volta do laço do cliente): timers, Wait, download.
+    pub fn poll(&mut self) -> Out {
+        if let Some(rx) = &self.download {
+            match rx.try_recv() {
+                Ok(Ok((loaded, notes))) => {
+                    self.download = None;
+                    self.out.logs.extend(notes.into_iter().map(|n| format!("scripts: {n}")));
+                    self.start(loaded);
+                }
+                Ok(Err(e)) => {
+                    self.download = None;
+                    self.out.logs.push(format!("scripts: não baixei os scripts do servidor ({e})"));
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.download = None,
+                Err(_) => {}
+            }
+        }
+        for i in 0..self.runtimes.len() {
+            let r = self.runtimes[i].tick();
+            self.after(i, r);
+        }
+        self.settle();
+        std::mem::take(&mut self.out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn one(src: &str) -> Scripts {
+        let mut s = Scripts::default();
+        s.start(vec![Loaded { name: "teste".into(), scripts: vec![("client.lua".into(), src.into())] }]);
+        s
+    }
+
+    #[test]
+    fn paths_are_checked() {
+        assert!(safe_path("client.lua") && safe_path("html/a b.lua"));
+        for bad in ["", "../x.lua", "a/../../x", "/etc/passwd", "C:/x", "a\\b", "a//b", "./a"] {
+            assert!(!safe_path(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn index_and_http_parse() {
+        let idx = r#"{"revision":3,"resources":[{"name":"base","sharedScripts":["config.lua"],"clientScripts":["client.lua","x.js"],
+            "files":[{"path":"config.lua","size":3,"sha256":"AB"},{"path":"client.lua","size":5,"sha256":"cd"},{"path":"x.js","size":1,"sha256":"ef"}]}]}"#;
+        let r = parse_index(idx).unwrap();
+        assert_eq!(r[0].files[0].sha256, "ab");
+        let w: Vec<_> = wanted(&r[0]).iter().map(|f| f.path.clone()).collect();
+        assert_eq!(w, ["config.lua", "client.lua"], "shared antes, só .lua");
+        assert!(parse_index(r#"{"resources":[{"name":"../x"}]}"#).is_err());
+        assert!(parse_index(r#"{"resources":[{"name":"a","files":[{"path":"../../x"}]}]}"#).is_err());
+        assert_eq!(parse_http(b"HTTP/1.0 200 OK\r\nA: b\r\n\r\nbody").unwrap(), b"body");
+        assert!(parse_http(b"HTTP/1.0 404 Not Found\r\n\r\n{}").unwrap_err().contains("404"));
+        assert_eq!(url_path("base/a b.lua"), "base/a%20b.lua");
+    }
+
+    #[test]
+    fn sync_downloads_checks_sha_and_uses_cache() {
+        let dir = std::env::temp_dir().join(format!("sixm-scripts-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let src = b"print('oi')";
+        let index = json!({"resources":[{"name":"r","clientScripts":["c.lua"],"files":[{"path":"c.lua","size":src.len(),"sha256":sha256_hex(src)}]}]}).to_string();
+        let mut calls = Vec::new();
+        let mut get = |p: &str, _: u64| -> Result<Vec<u8>, String> {
+            calls.push(p.to_string());
+            Ok(if p == "/resources.json" { index.clone().into_bytes() } else { src.to_vec() })
+        };
+        let (l, notes) = sync(&mut get, &dir).unwrap();
+        assert_eq!(l, vec![Loaded { name: "r".into(), scripts: vec![("c.lua".into(), "print('oi')".into())] }]);
+        assert_eq!(notes.len(), 1);
+        let (_, notes) = sync(&mut get, &dir).unwrap();
+        assert!(notes.is_empty(), "segunda vez vem do cache");
+        assert_eq!(calls, ["/resources.json", "/files/r/c.lua", "/resources.json"]);
+        // conteúdo trocado no caminho: recusa
+        let mut bad = |p: &str, _: u64| -> Result<Vec<u8>, String> { Ok(if p == "/resources.json" { index.clone().into_bytes() } else { b"x".to_vec() }) };
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(sync(&mut bad, &dir).unwrap_err().contains("SHA-256"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lua_json_round_trip() {
+        let rt = Runtime::new("t", Default::default(), Default::default()).unwrap();
+        assert_eq!(rt.eval("return {1, 2, 'x'}").unwrap(), json!([1, 2, "x"]));
+        assert_eq!(rt.eval("return {tipo='coluna', {tipo='texto'}}").unwrap(), json!({"tipo": "coluna", "1": {"tipo": "texto"}}));
+        assert_eq!(rt.eval("return json.encode({a=1})").unwrap(), json!("{\"a\":1}"));
+        assert_eq!(rt.eval("return json.decode('[1,{\"b\":true}]')[2].b").unwrap(), json!(true));
+        assert_eq!(rt.eval("return #(vector3(3,4,0) - vector3(0,0,0))").unwrap(), json!(5.0));
+    }
+
+    #[test]
+    fn sandbox_has_no_io_os_require_or_binary_load() {
+        let rt = Runtime::new("t", Default::default(), Default::default()).unwrap();
+        assert_eq!(rt.eval("return type(io), type(os), type(require), type(dofile), type(debug)").unwrap(), json!("nil"));
+        assert_eq!(rt.eval("return (load('\\27Lua'))").unwrap(), Value::Null);
+        assert_eq!(rt.eval("return load('return 7')()").unwrap(), json!(7));
+    }
+
+    #[test]
+    fn endless_loop_is_stopped() {
+        let rt = Runtime::new("t", Default::default(), Default::default()).unwrap();
+        let t = Instant::now();
+        let e = rt.exec("x.lua", "local i = 0 while true do i = i + 1 end").unwrap_err().to_string();
+        assert!(e.contains("script parado"), "{e}");
+        assert!(t.elapsed() < CALL_LIMIT + Duration::from_secs(2));
+        // dentro de uma thread também
+        let mut s = one("CreateThread(function() Wait(0) while true do end end)");
+        let t = Instant::now();
+        std::thread::sleep(Duration::from_millis(5));
+        let out = s.poll();
+        assert!(out.logs.iter().any(|l| l.contains("script parado")), "{:?}", out.logs);
+        assert!(t.elapsed() < CALL_LIMIT + Duration::from_secs(2));
+        // e o recurso continua vivo
+        assert!(s.run_command("nada") == false);
+    }
+
+    #[test]
+    fn events_threads_and_server_events() {
+        let mut s = one(
+            r#"
+            RegisterNetEvent('srv:oi', function(a, b) TriggerServerEvent('cli:resposta', a + b, nil, 'x') end)
+            AddEventHandler('so:local', function() TriggerServerEvent('nao:deveria') end)
+            CreateThread(function() Wait(30) TriggerServerEvent('depois') end)
+            AddEventHandler('onClientResourceStart', function(n) print('start ' .. n) end)
+        "#,
+        );
+        let out = s.poll();
+        assert!(out.logs.iter().any(|l| l == "[teste] start teste"), "{:?}", out.logs);
+        s.server_event("srv:oi", "[2, 3]");
+        s.server_event("so:local", "[]"); // sem RegisterNetEvent: o servidor não chega
+        let out = s.poll();
+        assert_eq!(out.server_events, vec![("cli:resposta".into(), "[5,null,\"x\"]".into())]);
+        std::thread::sleep(Duration::from_millis(40));
+        assert_eq!(s.poll().server_events, vec![("depois".into(), "[]".into())]);
+    }
+
+    #[test]
+    fn local_events_cross_resources_and_chat() {
+        let mut s = Scripts::default();
+        s.start(vec![
+            Loaded { name: "a".into(), scripts: vec![("c.lua".into(), "RegisterCommand('oi', function(src, args) TriggerEvent('b:ping', args[1]) end)".into())] },
+            Loaded {
+                name: "b".into(),
+                scripts: vec![(
+                    "c.lua".into(),
+                    "AddEventHandler('b:ping', function(x) TriggerEvent('chat:addMessage', {args={'B', 'pong ' .. x}}) ShowNotification('ok') end)".into(),
+                )],
+            },
+        ]);
+        s.poll();
+        assert!(s.run_command("/oi 42"));
+        assert!(!s.run_command("/naoexiste"));
+        let out = s.poll();
+        let mut chat = out.chat.clone();
+        chat.sort();
+        assert_eq!(chat, vec!["6M: ok".to_string(), "B: pong 42".to_string()]);
+    }
+
+    #[test]
+    fn keymaps_and_exec_fallback_to_server() {
+        let mut s = one("RegisterCommand('menu', function() print('abriu') end) RegisterKeyMapping('menu', 'x', 'keyboard', 'F2') RegisterKeyMapping('car', 'x', 'keyboard', 'k') RegisterKeyMapping('y', 'x', 'keyboard', 'nada')");
+        let out = s.poll();
+        assert!(out.logs.iter().any(|l| l.contains("'nada' desconhecida")));
+        assert_eq!(s.watched_keys(), vec![0x71, 0x4B]);
+        s.key_down(0x71);
+        s.key_down(0x4B);
+        let out = s.poll();
+        assert!(out.logs.contains(&"[teste] abriu".to_string()));
+        assert_eq!(out.server_commands, vec!["/car".to_string()]);
+        assert_eq!(vk_of("f12"), Some(0x7B));
+        assert_eq!(vk_of("NUMPAD5"), Some(0x65));
+        assert_eq!(vk_of("e"), Some(0x45));
+    }
+
+    #[test]
+    fn ui_round_trip_from_lua_to_callback() {
+        let mut f = crate::tela::Fonts::load();
+        let mut s = one(
+            r#"
+            RegisterCommand('menu', function()
+                SetUi('m', { tipo='coluna', largura=300, padding=10, esc='fechar',
+                    { tipo='entrada', id='nome', valor='Ian' },
+                    { tipo='botao', texto='OK', acao='ok', dados={ preco=10 } } })
+                SetNuiFocus(true, true)
+            end)
+            RegisterNuiCallback('ok', function(d) TriggerServerEvent('comprou', d.valores.nome, d.dados.preco, IsNuiFocused()) end)
+            RegisterNuiCallback('fechar', function() RemoveUi('m') SetNuiFocus(false, false) end)
+            SetUi('ruim', { tipo='janela' })
+        "#,
+        );
+        let out = s.poll();
+        assert!(out.logs.iter().any(|l| l.contains("SetUi('ruim')") && l.contains("janela")), "{:?}", out.logs);
+        s.run_command("menu");
+        assert!(s.screens.focused());
+        let p = s.screens.screen_mut("teste", "m").unwrap().placed(1920.0, &mut f).to_vec();
+        let b = p.iter().find(|q| q.kind == nui::Kind::Button).unwrap().rect;
+        s.ui_click(b.x + 1.0, b.y + 1.0, 1920.0, &mut f);
+        assert_eq!(s.poll().server_events, vec![("comprou".into(), "[\"Ian\",10,true]".into())]);
+        s.ui_key(nui::UiKey::Escape);
+        assert!(s.screens.is_empty() && !s.screens.focused());
+        s.stop_all();
+        assert!(!s.run_command("menu"), "parado, sem comandos");
+    }
+
+    #[test]
+    fn window_input_routing() {
+        use crate::tela::Key;
+        let mut f = crate::tela::Fonts::load();
+        let mut s = one(
+            r#"
+            RegisterCommand('m', function()
+                SetUi('m', { tipo='coluna', largura=300, esc='x', { tipo='entrada', id='t', acao='ok' } })
+                SetNuiFocus(true, true)
+            end)
+            RegisterKeyMapping('m', 'x', 'keyboard', 'F2')
+            RegisterNuiCallback('ok', function(d) TriggerServerEvent('ok', d.valores.t) end)
+            RegisterNuiCallback('x', function() SetNuiFocus(false, false) end)
+        "#,
+        );
+        s.poll();
+        assert!(!s.input(&Key::Char('a'), false, 1920.0, &mut f), "sem foco: letra é do chat/jogo");
+        assert!(!s.input(&Key::Vk(0x71), true, 1920.0, &mut f), "chat aberto: tudo do chat");
+        assert!(s.input(&Key::Vk(0x71), false, 1920.0, &mut f));
+        assert!(s.screens.focused());
+        for c in "oi".chars() {
+            assert!(s.input(&Key::Char(c), false, 1920.0, &mut f));
+        }
+        s.input(&Key::Enter, false, 1920.0, &mut f);
+        assert_eq!(s.poll().server_events, vec![("ok".into(), "[\"oi\"]".into())]);
+        s.input(&Key::Escape, false, 1920.0, &mut f);
+        assert!(!s.screens.focused());
+        assert!(!s.input(&Key::Char('a'), false, 1920.0, &mut f));
+    }
+}

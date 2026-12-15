@@ -351,6 +351,9 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     let mut tela_next_hook = Instant::now();
     let mut tela_checked = false;
     let tela_started = Instant::now();
+    // Scripts de cliente e telas dos scripts (scripts.rs, nui.rs): baixados do servidor ao conectar.
+    let mut scripts = crate::scripts::Scripts::default();
+    let mut ui_shown = false;
     // voz 3D: sixm_voice.dll na mesma pasta (voz.rs); sem ele o resto segue igual
     let voz = match voz::Voz::load(dir) {
         Ok(v) => {
@@ -402,8 +405,28 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 tela_chat.push(line, now);
             }
             tela_seen = chat.pushed();
+            let (mut w, mut h) = layer.output();
+            if w == 0 || h == 0 || (w as usize) * (h as usize) > crate::tela::MAX_PIXELS {
+                (w, h) = (1920, 1080);
+            }
+            let vw = w as f32 * 1080.0 / h as f32;
+            if scripts.screens.focus_mouse {
+                if let Some((fx, fy)) = crate::tela::win::cursor() {
+                    let (x, y) = (fx * vw, fy * 1080.0);
+                    if scripts.screens.cursor != Some((x, y)) {
+                        scripts.screens.mouse_move(x, y, vw, tela_fonts.get_or_insert_with(crate::tela::Fonts::load));
+                    }
+                }
+            }
             for key in crate::tela::win::take_keys() {
+                if scripts.input(&key, tela_chat.open, vw, tela_fonts.get_or_insert_with(crate::tela::Fonts::load)) {
+                    continue;
+                }
                 if let Some(text) = tela_chat.key(key) {
+                    if text.starts_with('/') && scripts.run_command(&text) {
+                        chat.push(format!("> {text}"));
+                        continue;
+                    }
                     let sent = session.as_mut().is_some_and(|s| s.send_chat(&text));
                     log.line(&format!("tela: chat {}", if sent { "enviado" } else { "nao enviado (sem conexao)" }));
                     if sent && text.starts_with('/') {
@@ -413,12 +436,13 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 }
             }
             crate::tela::win::set_open(tela_chat.open);
-            let (mut w, mut h) = layer.output();
-            if w == 0 || h == 0 || (w as usize) * (h as usize) > crate::tela::MAX_PIXELS {
-                (w, h) = (1920, 1080);
-            }
+            crate::tela::win::set_nui(scripts.screens.focus_keys && !tela_chat.open, scripts.screens.focus_mouse);
+            crate::tela::win::set_watch(&scripts.watched_keys());
             let resized = tela_canvas.as_ref().is_some_and(|c| c.w != w || c.h != h);
-            if resized || tela_chat.needs_draw(now) {
+            if resized {
+                scripts.screens.invalidate();
+            }
+            if resized || tela_chat.needs_draw(now) || scripts.screens.dirty {
                 let cv = match tela_canvas.as_mut() {
                     Some(c) if c.w == w && c.h == h => c,
                     _ => tela_canvas.insert(crate::tela::Canvas::new(w, h)),
@@ -426,11 +450,16 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 cv.clear();
                 let fonts = tela_fonts.get_or_insert_with(crate::tela::Fonts::load);
                 tela_chat.draw(cv, fonts, now);
-                if tela_chat.visible(now) {
-                    let part = (!resized).then(|| crate::tela::Chat::region(w, h));
-                    layer.publish(Some(cv), tela_chat.open, part);
+                scripts.screens.draw(cv, fonts);
+                let ui_now = !scripts.screens.is_empty() || scripts.screens.focused();
+                if tela_chat.visible(now) || ui_now {
+                    // só a região do chat quando não há (nem havia) tela de script
+                    let part = (!resized && !ui_now && !ui_shown).then(|| crate::tela::Chat::region(w, h));
+                    layer.publish(Some(cv), tela_chat.open || scripts.screens.focused(), part);
+                    ui_shown = ui_now;
                 } else {
                     layer.publish(None, false, None);
+                    ui_shown = false;
                 }
             }
         }
@@ -535,6 +564,10 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                     if let Some((op, json)) = conta.conectou(!creds.license.is_empty()) {
                         s.send_account(op, &json);
                     }
+                    if cfg.protocol == link::Protocol::Lv {
+                        scripts.start_download(server, dir.join("sixm-cache"));
+                        log.line("scripts: baixando os scripts de cliente do servidor");
+                    }
                     session = Some(s);
                     local_combat = combat::Local::default();
                     remote_names.clear();
@@ -562,7 +595,15 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 let _ = write_output(dir, "sixm-chat.txt", chat.render().as_bytes());
             }
         }
-        let Some(s) = session.as_mut() else { continue };
+        if session.is_none() && scripts.active() {
+            scripts.stop_all();
+        }
+        let Some(s) = session.as_mut() else {
+            for l in scripts.poll().logs {
+                log.line(&l);
+            }
+            continue;
+        };
         if let Some(v) = voz.as_ref() {
             for _ in 0..20 {
                 let Some((seq, range, opus)) = v.take() else { break };
@@ -627,6 +668,42 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                     let _ = write_output(dir, "sixm-chat.txt", chat.render().as_bytes());
                 }
             }
+        }
+        // scripts de cliente: eventos do servidor, posições, timers; o que pediram vai ao servidor e ao chat
+        {
+            let mut w = scripts.world.borrow_mut();
+            w.my_id = s.my_id().unwrap_or(0);
+            w.my_name = cfg.name.clone();
+            if let Some(p) = pos {
+                w.pos = [p[0] as f32, p[1] as f32, p[2] as f32];
+            }
+            if let Some(hd) = heading {
+                w.heading = hd;
+            }
+            if let Some(remotes) = &events.remotes {
+                w.players = remotes.iter().map(|r| (r.id, r.name.clone(), r.pos)).collect();
+            }
+        }
+        for (name, args) in &events.server_events {
+            if !name.starts_with("__lv:") {
+                scripts.server_event(name, args);
+            }
+        }
+        let out = scripts.poll();
+        for l in &out.logs {
+            log.line(l);
+        }
+        for (name, args) in &out.server_events {
+            s.send_event(name, args);
+        }
+        for c in &out.server_commands {
+            s.send_chat(c);
+        }
+        if !out.chat.is_empty() {
+            for l in out.chat {
+                chat.push(l);
+            }
+            let _ = write_output(dir, "sixm-chat.txt", chat.render().as_bytes());
         }
         if let (Some((to, tries)), true) = (server_tp, pos.is_some()) {
             if now >= next_tp {
