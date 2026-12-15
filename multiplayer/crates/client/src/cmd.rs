@@ -33,6 +33,8 @@ pub enum Command {
     /// Hora / clima pelo console, igual aos eventos `__lv:clock` / `__lv:weather` (`clima.rs`):
     /// `hora <h> <m> [s]` (hora parada), `hora off`, `clima <NOME|0xHASH> [segundos]`, `clima off`.
     Clima(crate::clima::Pedido),
+    /// HUD limpo (`hud.rs`, só com `hud = 1`): `hud`, `radar 0|1|off`, `hudmsg <tipos>|todos|off`, `hudmissao 0|1`.
+    Hud(crate::hud::Pedido),
     /// Ferramentas de desenvolvedor (`dev.rs`, só com `dev = 1`): `noclip|god|invis|freeze [on|off]`, `heal`, `tpm`, `dev`.
     Dev(crate::dev::Pedido),
     /// Carros (`carro.rs`): `carro <modelo|0xHASH>`, `apagarcarro`, `trancarcarro <n>`.
@@ -100,6 +102,7 @@ pub fn parse(line: &str) -> Option<(u64, Command)> {
             let n = |v: &str| v.parse::<f32>().ok().filter(|v| v.is_finite() && v.abs() < 100_000.0);
             Command::Blip(crate::blip::Pedido::Gps(Some([n(x)?, n(y)?, n(z)?])))
         }
+        (n @ ("hud" | "radar" | "hudmsg" | "hudmissao"), a) => Command::Hud(crate::hud::parse_cmd(n, a)?),
         ("hora", [off]) if off.eq_ignore_ascii_case("off") => Command::Clima(crate::clima::Pedido::Hora(None)),
         ("hora", [h, m, rest @ ..]) if rest.len() <= 1 => {
             let s = match rest.first() {
@@ -181,6 +184,8 @@ mod tests {
         );
         assert_eq!(parse("14 blipoff 1"), Some((14, Command::Blip(Pedido::Tirar(1)))));
         assert_eq!(parse("20 hora 12 0"), Some((20, Command::Clima(crate::clima::Pedido::Hora(crate::clima::Hora::nova(12, 0, 0, 0))))));
+        assert_eq!(parse("30 radar 0"), Some((30, Command::Hud(crate::hud::Pedido::Radar(0)))));
+        assert_eq!(parse("31 hudmsg todos"), Some((31, Command::Hud(crate::hud::Pedido::Parar(crate::hud::Parar::Todos)))));
         assert_eq!(parse("21 hora off"), Some((21, Command::Clima(crate::clima::Pedido::Hora(None)))));
         assert_eq!(parse("22 hora 25 0"), None);
         assert_eq!(

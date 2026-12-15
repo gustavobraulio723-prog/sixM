@@ -47,6 +47,8 @@ pub struct Config {
     pub blip: crate::blip::Config,
     /// `clima = 0|1`, `hora_fixa`, `clima_fixo`: hora e clima do servidor (see `clima.rs`). Off by default.
     pub clima: crate::clima::Config,
+    /// `hud = 0|1` + `hud_*`: HUD limpo de RP (see `hud.rs`). Off by default.
+    pub hud: crate::hud::Config,
     /// `dev = 0|1` and `dev_tecla`, `noclip_*`: developer tools of the local player (see `dev.rs`). Off by default.
     pub dev: crate::dev::Config,
     /// `carros`, `carros_remotos`, `carro_trancar`: vehicles in the game (see `carro.rs`). Off by default.
@@ -73,7 +75,7 @@ impl Default for LookConfig {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, walk: false, protocol: crate::link::Protocol::Lv, entrada: crate::entrada::Mode::Off, entrada_pos: None, entrada_sessao: crate::entrada::SessionMode::Off, cru: crate::cru::Config::default(), combat: false, pvp: crate::pvp::Config::default(), personagem: None, auto_continuar: false, look: LookConfig::default(), blip: crate::blip::Config::default(), clima: crate::clima::Config::default(), dev: crate::dev::Config::default(), carro: crate::carro::Config::default(), modelo: crate::modelo::Config::default() }
+        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, walk: false, protocol: crate::link::Protocol::Lv, entrada: crate::entrada::Mode::Off, entrada_pos: None, entrada_sessao: crate::entrada::SessionMode::Off, cru: crate::cru::Config::default(), combat: false, pvp: crate::pvp::Config::default(), personagem: None, auto_continuar: false, look: LookConfig::default(), blip: crate::blip::Config::default(), clima: crate::clima::Config::default(), hud: crate::hud::Config::default(), dev: crate::dev::Config::default(), carro: crate::carro::Config::default(), modelo: crate::modelo::Config::default() }
     }
 }
 
@@ -125,6 +127,9 @@ pub fn parse_ini(text: &str) -> Config {
             }
             k if k == "blips" || k.starts_with("blip_") => {
                 cfg.blip.set(k, v);
+            }
+            k if k == "hud" || k.starts_with("hud_") => {
+                cfg.hud.set(k, v);
             }
             k @ ("clima" | "hora_fixa" | "clima_fixo") => {
                 cfg.clima.set(k, v);

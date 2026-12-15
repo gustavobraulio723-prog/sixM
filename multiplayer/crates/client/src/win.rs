@@ -235,6 +235,7 @@ fn run(generation: u32) -> bool {
     blip::vivo::ligar(false);
     dev::vivo::ligar(false);
     crate::clima::vivo::ligar(false);
+    crate::hud::vivo::ligar(false);
     puppet::enable(false);
     match hook::uninstall() {
         Ok(()) => log.line("reload: script hook removed; handing over to the new client"),
@@ -381,6 +382,16 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     if cfg.clima.ligado {
         let (ok, linhas) = crate::clima::vivo::iniciar(&cfg.clima, mem, base);
         clima_pronto = ok;
+        for l in linhas {
+            log.line(&l);
+        }
+    }
+    // HUD limpo (hud.rs): conferido na imagem aqui, roda do gancho de scripts.
+    let mut hud_pronto = false;
+    let mut proxima_hud = Instant::now();
+    if cfg.hud.ligado {
+        let (ok, linhas) = crate::hud::vivo::iniciar(&cfg.hud, mem, base);
+        hud_pronto = ok;
         for l in linhas {
             log.line(&l);
         }
@@ -730,6 +741,25 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 }
             }
             for l in crate::clima::vivo::drenar() {
+                log.line(&l);
+            }
+        }
+
+        if hud_pronto {
+            if pos.is_some() && !hook::installed() {
+                if let Err(e) = hook::install(base) {
+                    hud_pronto = false;
+                    log.line(&format!("hud: PARADO (script hook failed: {e})"));
+                }
+            }
+            crate::hud::vivo::ligar(hud_pronto && pos.is_some() && hook::installed());
+            if Instant::now() >= proxima_hud {
+                proxima_hud = Instant::now() + Duration::from_millis(200);
+                if let Some(t) = crate::hud::ler_tipos(mem, base) {
+                    crate::hud::vivo::set_tipos(t);
+                }
+            }
+            for l in crate::hud::vivo::drenar() {
                 log.line(&l);
             }
         }
@@ -1371,6 +1401,7 @@ fn execute(mem: &SelfMem, base: u64, seq: u64, command: &Command, dir: &std::pat
             let _ = write_output(dir, &format!("sixm-out-{seq}.txt"), text.as_bytes());
             text.trim_end().to_string()
         }
+        Command::Hud(p) => crate::hud::vivo::pedir(p.clone()),
         Command::Clima(p) => {
             if crate::clima::vivo::pronto() {
                 crate::clima::vivo::pedir(p.clone());

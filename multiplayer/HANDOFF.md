@@ -562,3 +562,16 @@ Retoma o "veículos estilo FiveM" pausado acima. Detalhes e receita: `docs/carro
 - Launcher: antes de abrir o jogo, `findVodkaDir` (launcher\jogo, launcher, pasta acima, Programs\6M\jogo, %LOCALAPPDATA%\VODKA);
   se não achar, mostra "rode o 6M-Setup.exe" (`kVodkaMissingMsg`).
 - Link para o amigo: `hosting/6M-Setup.exe` no GitHub. NÃO testado num Windows (sem wine aqui; testes só compilados).
+## 2026-12-15 — HUD limpo de RP (`hud.rs`, `hud = 0` por padrão) — medido NO ARQUIVO, NADA rodou no jogo
+- [file] Células e caminhos no topo de `crates/client/src/hud.rs` (objdump + capstone; busca de 4 níveis sem 0x00A54D90/0x04F61E80/0x04F61F00, controle PAUSE_CLOCK achado). Usadas: `_SET_SHOW_MINIMAP_OVERRIDE` (BOOL -> byte `[g_minimapMgr+0x488]`; quem lê NÃO achado, efeito de 0/1 desconhecido), `_STOP_ALL_HUD_MESSAGES_OF_TYPE` (põe {3, tipo} na fila hudMsgMgr+0x1418; hudMsgMgr = u64 em RVA 0x09E249B0), `_SET_MISSION_HUD_OBJECTIVE/LIST/NOTIFICATION_VISIBLE` (BOOL; só agem se o HUD de missão existe, u64 RVA 0x09E24DE0), `_SET_IDENTITY_DISCOVERY_FEED_ENABLED`, `_CLEAR_CACHED_OBJECTIVE`, `_GET_PAUSE_STATE_FLAGS` (só log).
+- [file] Lista de mensagens ativas do HUD: contagem u32 em hudMsgMgr+0x143C, array u64 em +0x1440, tipo u32 em entrada+0x48. O laço lê a cada 200 ms e loga os tipos na tela. NÃO medido: se é o mesmo número que o STOP recebe.
+- NÃO existem neste jogo: HIDE_HUD_COMPONENT_THIS_FRAME, DISPLAY_RADAR/HUD, THEFEED_*, CLEAR_HELP, bigmap, nome de rua/área. Sem nativa: mapa grande, nome de rua, dinheiro da história, itens do menu de pausa (não feito). Estrelas de procurado: já some com `cru_policia` (visto). CLEAR_FLOATING_HELP não usada (id = chave de tabela desconhecida).
+- ini: `hud`, `hud_radar -1|0|1`, `hud_missao`, `hud_feed`, `hud_mensagens 0|1|2`, `hud_parar = 3, 7 | todos`, `hud_pausa`. Console: `N hud`, `N radar 0|1|off`, `N hudmsg <tipos>|todos|off`, `N hudmissao 0|1`.
+
+### Teste de UMA sessão (copiar `sixm-core.bin` novo para `VODKA\mods`, `N reload` depois de mudar o ini)
+1. No `sixm.ini`: `hud = 1`, `hud_mensagens = 1`, `hud_pausa = 1`. `N reload`. No log tem que aparecer `hud: hud=1 ...`. Se aparecer `hud: PARADO`, mandar o log e parar.
+2. Jogar até aparecer um balão de ajuda / texto de missão / aviso na tela. Mandar as linhas `hud: tipos de mensagem na tela agora: [...]` (dizer o que estava na tela naquela hora).
+3. Escrever `N hudmsg todos`. A mensagem some na hora e não volta? Se o jogo cair: mandar `crashes.log`, e trocar por um tipo só (`N hudmsg 3`, um número da linha do passo 2).
+4. `N radar 0`: o minimapa sumiu? `N radar 1`: voltou / ficou sempre? `N radar off` devolve ao jogo. Dizer o que viu.
+5. Com uma missão ou objetivo na tela: `N hudmissao 1`. O texto do objetivo sumiu?
+6. Abrir e fechar o menu de pausa (ESC): mandar as linhas `hud: pausa bits`.

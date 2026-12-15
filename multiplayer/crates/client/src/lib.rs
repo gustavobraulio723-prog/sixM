@@ -16,6 +16,7 @@ pub mod cru;
 pub mod dev;
 pub mod entrada;
 pub mod game;
+pub mod hud;
 pub mod link;
 pub mod look;
 pub mod lv;
