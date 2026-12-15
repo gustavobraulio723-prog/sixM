@@ -1,0 +1,1142 @@
+//! "Jogo cru": the map without the single-player furniture, like an empty FiveM server.
+//! OFF by default (`cru = 0` in `sixm.ini`). NOTHING in this file has run in the game yet.
+//!
+//! `cru = 1` turns every feature below on at level 1; each has its own key to change that:
+//! `cru_celular`, `cru_missoes`, `cru_blips`, `cru_hud`, `cru_eventos`, `cru_policia`,
+//! `cru_transito` = 0 (off) | 1 (only natives marked `Confirmado`) | 2 (also `Incerto`).
+//! `cru_matar = name, 0xHASH, ...` lists the scripts `cru_missoes` may terminate (empty = none).
+//!
+//! Rules of this module (see `multiplayer/docs/jogo-cru.md` for the table and the test order):
+//! - Every native comes from the VISE catalogue (hash + RVA). Its argument cells were read from
+//!   the handler in the user's executable (SHA-256 e95020b2...8993) on 2026-12-14; that is what
+//!   `Confirmado` and `Incerto` mean. `Incerto` = cells confirmed, but the name or the effect is a
+//!   low-confidence reading. `Desconhecido` = listed only, never called.
+//! - A native whose code reaches the "calling script's handler" (RVA 0x00A54D90, the crash of
+//!   SET_ENTITY_AS_MISSION_ENTITY in HANDOFF.md) is never called: `Risco::HandlerScript`.
+//! - Before the first call the live handler bytes must contain `48 B9 <hash>`, as they do in the
+//!   file. First mismatch or implausible result stops the whole module.
+//!
+//! The decision logic has no game or Windows code (`Plano` talks to a `Jogo` trait); the glue that
+//! runs it on a game script thread is `vivo`, at the end.
+
+use crate::game;
+use crate::mem::Mem;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Recurso {
+    /// Helpers shared by the features (PLAYER_PED_ID).
+    Base,
+    Celular,
+    Missoes,
+    Blips,
+    Hud,
+    Eventos,
+    Policia,
+    Transito,
+}
+
+pub const RECURSOS: [(Recurso, &str); 7] = [
+    (Recurso::Celular, "celular"),
+    (Recurso::Missoes, "missoes"),
+    (Recurso::Blips, "blips"),
+    (Recurso::Hud, "hud"),
+    (Recurso::Eventos, "eventos"),
+    (Recurso::Policia, "policia"),
+    (Recurso::Transito, "transito"),
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Estado {
+    /// Cells read from the handler in the file and the values we pass have a known meaning.
+    Confirmado,
+    /// Cells read from the handler in the file; name or effect is a low-confidence reading.
+    Incerto,
+    /// Listed only. Never called by this module.
+    Desconhecido,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Risco {
+    Nenhum,
+    /// Reads the id of the script thread it is called from (RVA 0x04F61E80 / 0x04F61F00): the
+    /// effect is tied to whichever script our hook happens to run in.
+    ThreadAtual,
+    /// Reaches RVA 0x00A54D90, which returns `[thread + 0x378]`; that was null in our hook and
+    /// crashed the game twice. Never called.
+    HandlerScript,
+}
+
+#[derive(Debug)]
+pub struct Nativa {
+    pub nome: &'static str,
+    pub hash: u64,
+    pub rva: u32,
+    pub recurso: Recurso,
+    pub estado: Estado,
+    pub risco: Risco,
+    /// Argument and result cells as read from the handler in the file.
+    pub celulas: &'static str,
+    pub nota: &'static str,
+}
+
+// Generated from the VISE catalogue (profiles/natives.1.0.2.1.json); the test
+// `tabela_confere_com_o_catalogo` compares it again when that file is on the machine.
+pub const TABELA: &[Nativa] = &[
+    Nativa { nome: "PLAYER::PLAYER_PED_ID", hash: 0x6471F11FF69D8A77, rva: 0x04504480, recurso: Recurso::Base, estado: Estado::Confirmado, risco: Risco::Nenhum, celulas: "() -> Ped (2 células)", nota: "já chamada no jogo por nós (HANDOFF); dá o ped do jogador para as outras" },
+    Nativa { nome: "MOBILE::_IS_PED_MOBILE_PHONE_ACTIVE", hash: 0x7030AF245D52AA90, rva: 0x04C18200, recurso: Recurso::Celular, estado: Estado::Confirmado, risco: Risco::Nenhum, celulas: "(Ped: 2 células) -> BOOL", nota: "lida a cada 250 ms" },
+    Nativa { nome: "MOBILE::_DESTROY_MOBILE_PHONE_FOR_PED", hash: 0x90BBF18029130F9D, rva: 0x04C12E30, recurso: Recurso::Celular, estado: Estado::Confirmado, risco: Risco::Nenhum, celulas: "(Ped: 2 células, BOOL, BOOL)", nota: "(jogador, 0, 0) quando a leitura acima dá 1; no arquivo é o mesmo caminho de _SET_MOBILE_PHONE_STATE_FOR_PED(ped, -1)" },
+    Nativa { nome: "MOBILE::_SET_MOBILE_PHONE_STATE_FOR_PED", hash: 0xC0E4642E65478112, rva: 0x04C16E80, recurso: Recurso::Celular, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "(Ped: 2 células, int estado)", nota: "não usada: -1 cai no mesmo código da nativa acima; outros estados (0, 5, 7) sem significado medido" },
+    Nativa { nome: "MOBILE::_GET_MOBILE_PHONE_STATE_FOR_PED", hash: 0xA0567FFC02A30D36, rva: 0x04C135F0, recurso: Recurso::Celular, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "(Ped: 2 células) -> int", nota: "valores do estado não medidos" },
+    Nativa { nome: "MOBILE::_SET_PLAYER_MOBILE_PHONE_MODE", hash: 0xFB2F78A04FC0C8EE, rva: 0x04C17990, recurso: Recurso::Celular, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "(Ped: 2 células, int modo)", nota: "modo 0..2 sem significado medido" },
+    Nativa { nome: "UIAPPS::_CLOSE_ALL_UIAPPS", hash: 0xDCF3A5ED52848F08, rva: 0x044BC860, recurso: Recurso::Celular, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "() -> BOOL", nota: "nome é palpite de listagem; efeito desconhecido" },
+    Nativa { nome: "PAD::DISABLE_CONTROL_ACTION", hash: 0xF863094301664992, rva: 0x04BC94F0, recurso: Recurso::Celular, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "(int, Hash ação, BOOL)", nota: "falta o hash da ação que abre o celular e o 1º int" },
+    Nativa { nome: "SCRIPT::SCRIPT_THREAD_ITERATOR_RESET", hash: 0x232797B2C6C7D147, rva: 0x04461FA0, recurso: Recurso::Missoes, estado: Estado::Confirmado, risco: Risco::Nenhum, celulas: "()", nota: "zera um índice global; usada no levantamento de scripts (a cada 5 s)" },
+    Nativa { nome: "SCRIPT::SCRIPT_THREAD_ITERATOR_GET_NEXT_THREAD_ID", hash: 0x817C8283C31C04E9, rva: 0x04461F50, recurso: Recurso::Missoes, estado: Estado::Confirmado, risco: Risco::Nenhum, celulas: "() -> int id (0 = fim)", nota: "levantamento de scripts" },
+    Nativa { nome: "SCRIPT::GET_NAME_OF_SCRIPT_WITH_THIS_ID", hash: 0xCA4D7C2F8DB34762, rva: 0x0445E410, recurso: Recurso::Missoes, estado: Estado::Confirmado, risco: Risco::Nenhum, celulas: "(int id) -> Hash 32 bits", nota: "levantamento de scripts; lê thread+0x2b8" },
+    Nativa { nome: "SCRIPT::TERMINATE_THREAD", hash: 0xBF15E5AD7812AD51, rva: 0x04468B10, recurso: Recurso::Missoes, estado: Estado::Confirmado, risco: Risco::Nenhum, celulas: "(int id)", nota: "só para scripts cujo nome está em cru_matar (lista vazia por padrão); nunca para o script em que o nosso gancho está rodando" },
+    Nativa { nome: "SCRIPT::_REQUEST_THREAD_EXIT", hash: 0xA8529B93821B9BCE, rva: 0x04461290, recurso: Recurso::Missoes, estado: Estado::Desconhecido, risco: Risco::HandlerScript, celulas: "(int id)", nota: "PERIGO: chega em 0x00A54D90 (handler do script chamador), o mesmo padrão do crash de SET_ENTITY_AS_MISSION_ENTITY" },
+    Nativa { nome: "MISC::SET_MISSION_FLAG", hash: 0x37A6A63FE57FA549, rva: 0x03E90DF0, recurso: Recurso::Missoes, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "(BOOL)", nota: "grava 1 byte global; não se sabe qual valor ajuda (no GTA V, 1 é que segura eventos aleatórios)" },
+    Nativa { nome: "MISC::_MARK_GAME_MODE_FOR_EXIT", hash: 0x669E392E14195EE9, rva: 0x03C0F620, recurso: Recurso::Missoes, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "()", nota: "efeito no modo história não medido; pode derrubar a sessão" },
+    Nativa { nome: "SCRIPT::GET_ID_OF_THIS_THREAD", hash: 0x9410969FAAADA3CB, rva: 0x04468FF0, recurso: Recurso::Missoes, estado: Estado::Desconhecido, risco: Risco::ThreadAtual, celulas: "() -> int", nota: "não usada: o id do script atual é lido direto de thread+0x348" },
+    Nativa { nome: "MAP::_SET_BLIP_TYPE_ENABLED", hash: 0xF2E464A4CC623307, rva: 0x044C2B70, recurso: Recurso::Blips, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "(Hash tipo, BOOL)", nota: "faltam os hashes dos tipos de blip (tabela montada em tempo de execução)" },
+    Nativa { nome: "MAP::_SET_SHOW_MINIMAP_OVERRIDE", hash: 0xA1EA197B49682366, rva: 0x044C3CF0, recurso: Recurso::Blips, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "(BOOL)", nota: "grava 1 byte do minimapa (+0x488); não se sabe se 1 mostra ou esconde" },
+    Nativa { nome: "MAP::_SET_RADAR_CONFIG_TYPE", hash: 0x6E0415B22141DB98, rva: 0x044C3B40, recurso: Recurso::Blips, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "(Hash config)", nota: "só se conhece city (0xEEC15169, o normal); falta uma config sem ícones" },
+    Nativa { nome: "MAP::_GET_RADAR_BLIPS_BY_CATEGORY", hash: 0x85C1827BF34DD7A0, rva: 0x044BF400, recurso: Recurso::Blips, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "(8 ponteiros para arrays de script)", nota: "formato do array de script não medido" },
+    Nativa { nome: "MAP::_CLEAR_BLIP", hash: 0xD1E674FEFE46D735, rva: 0x044BCF00, recurso: Recurso::Blips, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "(int blip) -> BOOL", nota: "precisa de ids de blip (não temos como listar)" },
+    Nativa { nome: "MAP::_SET_REGION_BLIP_DISABLED", hash: 0x5B5F6F49EEC1A08B, rva: 0x044BCFB0, recurso: Recurso::Blips, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "(int id da região)", nota: "ids de região desconhecidos" },
+    Nativa { nome: "MAP::REMOVE_BLIP", hash: 0xB8555AB50D3C3625, rva: 0x044C2080, recurso: Recurso::Blips, estado: Estado::Desconhecido, risco: Risco::HandlerScript, celulas: "(ponteiro para o blip)", nota: "PERIGO: chega em 0x00A54D90 (handler do script chamador)" },
+    Nativa { nome: "MAP::DOES_BLIP_EXIST", hash: 0xBF7F4C4E327D05E8, rva: 0x044BDB20, recurso: Recurso::Blips, estado: Estado::Desconhecido, risco: Risco::HandlerScript, celulas: "(int blip) -> BOOL", nota: "PERIGO: chega em 0x00A54D90" },
+    Nativa { nome: "MAP::_SET_OBJECTIVE_BLIP_ACTIVE", hash: 0x08D576189DCC9F68, rva: 0x044C3790, recurso: Recurso::Blips, estado: Estado::Desconhecido, risco: Risco::HandlerScript, celulas: "(int blip, BOOL) -> BOOL", nota: "PERIGO: chega em 0x00A54D90" },
+    Nativa { nome: "UILOG::_CLEAR_CACHED_OBJECTIVE", hash: 0xD884BE07200F2BE8, rva: 0x044BC7A0, recurso: Recurso::Hud, estado: Estado::Confirmado, risco: Risco::Nenhum, celulas: "()", nota: "a cada 1 s; apaga o texto de objetivo guardado" },
+    Nativa { nome: "HUD::_UI_DESTROY_MISSION_HUD", hash: 0x450048896ACC781D, rva: 0x044CC2B0, recurso: Recurso::Hud, estado: Estado::Incerto, risco: Risco::Nenhum, celulas: "()", nota: "a cada 1 s; fecha o HUD de missão se existir (no arquivo: não faz nada quando o ponteiro global é nulo)" },
+    Nativa { nome: "HUD::CLEAR_FLOATING_HELP", hash: 0xB43236C66B9511CB, rva: 0x04BC7A50, recurso: Recurso::Hud, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "(int, int)", nota: "os dois ints sem significado medido" },
+    Nativa { nome: "HUD::_STOP_ALL_HUD_MESSAGES_OF_TYPE", hash: 0xD462AAF772414BFB, rva: 0x044BD000, recurso: Recurso::Hud, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "(int tipo)", nota: "tipos desconhecidos (um script passa 4)" },
+    Nativa { nome: "HUD::_SET_MISSION_HUD_OBJECTIVE_VISIBLE", hash: 0xCFD6BFD1A35A78BB, rva: 0x044CDBF0, recurso: Recurso::Hud, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "(BOOL)", nota: "só vale com o HUD de missão ativo; nome é palpite" },
+    Nativa { nome: "HUD::_DISABLE_PENDING_ITEMS_THIS_FRAME", hash: 0xAEB8E37D5C576D96, rva: 0x03E83BE0, recurso: Recurso::Hud, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "()", nota: "não se sabe o que some da tela" },
+    Nativa { nome: "EVENT::_DISABLE_SHOCKING_EVENTS", hash: 0x9E6374B199417259, rva: 0x03C07420, recurso: Recurso::Eventos, estado: Estado::Incerto, risco: Risco::Nenhum, celulas: "(BOOL)", nota: "(1) a cada 2 s; grava 1 byte global. Desliga reação de pedestres a sustos, não é evento aleatório de roteiro" },
+    Nativa { nome: "EVENT::_SET_SUPPRESS_AMBIENT_EVENTS", hash: 0xE2FA57BA011ABD92, rva: 0x03C16390, recurso: Recurso::Eventos, estado: Estado::Incerto, risco: Risco::Nenhum, celulas: "(BOOL)", nota: "(1) a cada 2 s; grava 1 byte global vizinho; nome é estimativa fraca" },
+    Nativa { nome: "MISC::_SELECT_WORLD_EVENT_ASYNC", hash: 0xDA34BB10F77B476C, rva: 0x04A8DB90, recurso: Recurso::Eventos, estado: Estado::Desconhecido, risco: Risco::ThreadAtual, celulas: "(int, Any, int) -> tarefa", nota: "é como o story000 sorteia eventos; usa o script atual; não há nativa para desligar o sorteio" },
+    Nativa { nome: "MISC::_CLEAR_FORCED_EVENT", hash: 0xD9EAEE483BF333D0, rva: 0x0445C860, recurso: Recurso::Eventos, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "(Hash evento)", nota: "hashes de evento desconhecidos" },
+    Nativa { nome: "ANIMSCENE::_IS_CUTSCENE_PLAYING", hash: 0x5729033625EDA6F2, rva: 0x04BF56C0, recurso: Recurso::Eventos, estado: Estado::Desconhecido, risco: Risco::ThreadAtual, celulas: "() -> BOOL", nota: "só leitura (já está no módulo entrada); não existe nativa de parar cutscene no catálogo" },
+    Nativa { nome: "PLAYER::GET_MAX_WANTED_LEVEL", hash: 0x1D4867B52FB3052E, rva: 0x03E86760, recurso: Recurso::Policia, estado: Estado::Confirmado, risco: Risco::Nenhum, celulas: "() -> int", nota: "lida uma vez, antes da primeira troca, e escrita no log (para poder voltar)" },
+    Nativa { nome: "PLAYER::SET_MAX_WANTED_LEVEL", hash: 0x11DC91E6D75B42D3, rva: 0x03E90B70, recurso: Recurso::Policia, estado: Estado::Confirmado, risco: Risco::Nenhum, celulas: "(int nível)", nota: "(0) a cada 2 s; grava um global" },
+    Nativa { nome: "PED::SET_CREATE_RANDOM_COPS", hash: 0xFDB2AC92EFD1974D, rva: 0x04BD5F60, recurso: Recurso::Policia, estado: Estado::Confirmado, risco: Risco::Nenhum, celulas: "(BOOL)", nota: "(0) a cada 2 s; grava 2 bytes globais" },
+    Nativa { nome: "PLAYER::GET_PLAYER_WANTED_LEVEL", hash: 0xF6740262543ACD06, rva: 0x03E885A0, recurso: Recurso::Policia, estado: Estado::Confirmado, risco: Risco::Nenhum, celulas: "(Ped: 2 células) -> int", nota: "lida a cada 1 s" },
+    Nativa { nome: "PLAYER::CLEAR_PLAYER_WANTED_LEVEL", hash: 0x6D738559B1B46693, rva: 0x03E83400, recurso: Recurso::Policia, estado: Estado::Confirmado, risco: Risco::Nenhum, celulas: "(Ped: 2 células)", nota: "só quando a leitura acima dá 1..6" },
+    Nativa { nome: "PLAYER::SET_POLICE_IGNORE_PLAYER", hash: 0x3CDC5451252F7504, rva: 0x03E90FF0, recurso: Recurso::Policia, estado: Estado::Confirmado, risco: Risco::Nenhum, celulas: "(Ped: 2 células, BOOL)", nota: "(jogador, 1) a cada 2 s" },
+    Nativa { nome: "LAW::_SET_WANTED_SUPPRESSED", hash: 0xBD98CF676638B3A1, rva: 0x03E91E30, recurso: Recurso::Policia, estado: Estado::Incerto, risco: Risco::Nenhum, celulas: "(BOOL)", nota: "(1) a cada 2 s; no arquivo: bit 7 do byte de lei 0x0A1E8940" },
+    Nativa { nome: "LAW::_SET_ALL_POLICE_IGNORE_PED", hash: 0xCC94A82A03884C23, rva: 0x03E8FFC0, recurso: Recurso::Policia, estado: Estado::Incerto, risco: Risco::Nenhum, celulas: "(Ped: 2 células, BOOL)", nota: "(jogador, 1) a cada 2 s" },
+    Nativa { nome: "LAW::_SET_FORCE_SUPPRESS_INCIDENTS", hash: 0xD41C3E867A5D4652, rva: 0x03E90630, recurso: Recurso::Policia, estado: Estado::Incerto, risco: Risco::Nenhum, celulas: "(BOOL)", nota: "(1) a cada 2 s; bit 5 do mesmo byte" },
+    Nativa { nome: "LAW::_DISABLE_INCIDENTS_THIS_FRAME", hash: 0x6BB683296837DCDB, rva: 0x03E83BA0, recurso: Recurso::Policia, estado: Estado::Incerto, risco: Risco::Nenhum, celulas: "()", nota: "todo quadro" },
+    Nativa { nome: "PLAYER::SET_DISPATCH_COPS_FOR_PLAYER", hash: 0x7042B9CCAD69C9EC, rva: 0x03E90440, recurso: Recurso::Policia, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "(int, BOOL)", nota: "o 1º int não é o ped (1 célula só); significado não medido" },
+    Nativa { nome: "LAW::SUPPRESS_CRIME_THIS_FRAME", hash: 0x2A828C7687AE881B, rva: 0x03E926E0, recurso: Recurso::Policia, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "(Ped: 2 células, Hash crime, int, int, int)", nota: "hashes de crime desconhecidos" },
+    Nativa { nome: "LAW::_SET_INVESTIGATIONS_SUPPRESSED", hash: 0x17F3890A33BB0E1C, rva: 0x03E90930, recurso: Recurso::Policia, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "(BOOL)", nota: "nome é estimativa fraca; os scripts só usam em cutscene" },
+    Nativa { nome: "VEHICLE::SET_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME", hash: 0x03D84ECC9F9C8B14, rva: 0x04A92990, recurso: Recurso::Transito, estado: Estado::Confirmado, risco: Risco::Nenhum, celulas: "(float)", nota: "(0.0) todo quadro" },
+    Nativa { nome: "VEHICLE::SET_RANDOM_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME", hash: 0x6F1E15F3E06E2BBB, rva: 0x04A90FD0, recurso: Recurso::Transito, estado: Estado::Confirmado, risco: Risco::Nenhum, celulas: "(float)", nota: "(0.0) todo quadro" },
+    Nativa { nome: "VEHICLE::SET_PARKED_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME", hash: 0xC729E2B501205689, rva: 0x04A908C0, recurso: Recurso::Transito, estado: Estado::Confirmado, risco: Risco::Nenhum, celulas: "(float)", nota: "(0.0) todo quadro" },
+    Nativa { nome: "PED::SET_PED_DENSITY_MULTIPLIER_THIS_FRAME", hash: 0x20E10293D13ADD21, rva: 0x04BD8960, recurso: Recurso::Transito, estado: Estado::Confirmado, risco: Risco::Nenhum, celulas: "(float)", nota: "(0.0) todo quadro" },
+    Nativa { nome: "PED::SET_SCENARIO_PED_DENSITY_MULTIPLIER_THIS_FRAME", hash: 0x5E3FC76785AA9EBC, rva: 0x04BDB5E0, recurso: Recurso::Transito, estado: Estado::Confirmado, risco: Risco::Nenhum, celulas: "(float)", nota: "(0.0) todo quadro" },
+    Nativa { nome: "VEHICLE::SET_RANDOM_TRAINS", hash: 0x817D5675EEA93911, rva: 0x04A90F80, recurso: Recurso::Transito, estado: Estado::Confirmado, risco: Risco::Nenhum, celulas: "(BOOL)", nota: "(0) a cada 2 s" },
+    Nativa { nome: "VEHICLE::SET_RANDOM_BOATS", hash: 0xB1C924780BB2BB92, rva: 0x04A90F30, recurso: Recurso::Transito, estado: Estado::Confirmado, risco: Risco::Nenhum, celulas: "(BOOL)", nota: "(0) a cada 2 s" },
+    Nativa { nome: "VEHICLE::_SET_VEHICLE_DENSITY_MULTIPLIER_ON_ROADS_THIS_FRAME", hash: 0x48E24B3273B0167D, rva: 0x04A92940, recurso: Recurso::Transito, estado: Estado::Incerto, risco: Risco::Nenhum, celulas: "(float)", nota: "(0.0) todo quadro" },
+    Nativa { nome: "PED::_SET_WANDERING_PED_DENSITY_MULTIPLIER_THIS_FRAME", hash: 0x1DF591DA54F2AAC0, rva: 0x04BDBD40, recurso: Recurso::Transito, estado: Estado::Incerto, risco: Risco::Nenhum, celulas: "(float)", nota: "(0.0) todo quadro" },
+    Nativa { nome: "VEHICLE::_SET_VEHICLE_DENSITY_MULTIPLIER_CAP", hash: 0x5500241FDEFFE663, rva: 0x04A928F0, recurso: Recurso::Transito, estado: Estado::Incerto, risco: Risco::Nenhum, celulas: "(float)", nota: "(0.0) a cada 2 s; no arquivo: grava 2 floats globais (teto dos carros andando e dos estacionados); fica até fechar o jogo" },
+    Nativa { nome: "VEHICLE::_SET_PARKED_VEHICLE_DENSITY_MULTIPLIER_CAP", hash: 0xE0650B81A99AC517, rva: 0x04A90870, recurso: Recurso::Transito, estado: Estado::Incerto, risco: Risco::Nenhum, celulas: "(float)", nota: "(0.0) a cada 2 s; grava 1 float global; fica até fechar o jogo" },
+    Nativa { nome: "POPULATION::_SET_MAX_AMBIENT_PED_DENSITY_MULTIPLIER", hash: 0x370CEFE995818886, rva: 0x04506C90, recurso: Recurso::Transito, estado: Estado::Incerto, risco: Risco::Nenhum, celulas: "(float 0..1)", nota: "(0.0) a cada 2 s; fica até fechar o jogo" },
+    Nativa { nome: "POPULATION::DISABLE_AMBIENT_ROAD_POPULATION", hash: 0x577DA37A39233D5C, rva: 0x044FE260, recurso: Recurso::Transito, estado: Estado::Desconhecido, risco: Risco::ThreadAtual, celulas: "(BOOL, BOOL)", nota: "usa o script atual (o pedido fica preso ao script em que o gancho cair); os 2 BOOL sem significado medido" },
+    Nativa { nome: "POPULATION::_ENABLE_AMBIENT_POPULATION_TYPE", hash: 0xBEF170AE2373F20A, rva: 0x044FE620, recurso: Recurso::Transito, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "(BOOL, int tipo 0..3)", nota: "o que é cada tipo não foi medido" },
+    Nativa { nome: "VEHICLE::_CLEAR_AMBIENT_VEHICLE_POPULATION", hash: 0xDDC1721536129101, rva: 0x03CCE090, recurso: Recurso::Transito, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "()", nota: "apagaria os carros que já existem; não se sabe se pega carros de jogadores" },
+    Nativa { nome: "VEHICLE::SET_VEHICLE_POPULATION_BUDGET", hash: 0x9A7EE6A1D6661AD0, rva: 0x03CD8BC0, recurso: Recurso::Transito, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "(int)", nota: "escala do valor desconhecida" },
+    Nativa { nome: "VEHICLE::SET_DISABLE_RANDOM_TRAINS_THIS_FRAME", hash: 0x178990082BD779FC, rva: 0x04A8EFB0, recurso: Recurso::Transito, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "() (não lê nenhuma célula)", nota: "no arquivo o handler está vazio: não faz nada neste build" },
+    Nativa { nome: "PED::_CLEAR_ALL_PED_POPULATION", hash: 0x61911F28A157AEF7, rva: 0x04BC7700, recurso: Recurso::Transito, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "(BOOL, BOOL, BOOL)", nota: "PROIBIDA: apaga todos os peds do pool, inclusive os bonecos dos outros jogadores" },
+    Nativa { nome: "MISC::CLEAR_AREA_OF_PEDS", hash: 0x13EF4B1E67AE2185, rva: 0x04BC77D0, recurso: Recurso::Transito, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "(Vector3: 2 células, float raio, BOOL, BOOL, BOOL)", nota: "PROIBIDA: apaga peds por área, inclusive os bonecos dos outros jogadores" },
+];
+
+/// Índices em `TABELA`.
+pub mod id {
+    pub const PLAYER_PED_ID: usize = 0;
+    pub const IS_PED_MOBILE_PHONE_ACTIVE: usize = 1;
+    pub const DESTROY_MOBILE_PHONE_FOR_PED: usize = 2;
+    pub const SET_MOBILE_PHONE_STATE_FOR_PED: usize = 3;
+    pub const GET_MOBILE_PHONE_STATE_FOR_PED: usize = 4;
+    pub const SET_PLAYER_MOBILE_PHONE_MODE: usize = 5;
+    pub const CLOSE_ALL_UIAPPS: usize = 6;
+    pub const DISABLE_CONTROL_ACTION: usize = 7;
+    pub const SCRIPT_THREAD_ITERATOR_RESET: usize = 8;
+    pub const SCRIPT_THREAD_ITERATOR_GET_NEXT_THREAD_ID: usize = 9;
+    pub const GET_NAME_OF_SCRIPT_WITH_THIS_ID: usize = 10;
+    pub const TERMINATE_THREAD: usize = 11;
+    pub const REQUEST_THREAD_EXIT: usize = 12;
+    pub const SET_MISSION_FLAG: usize = 13;
+    pub const MARK_GAME_MODE_FOR_EXIT: usize = 14;
+    pub const GET_ID_OF_THIS_THREAD: usize = 15;
+    pub const SET_BLIP_TYPE_ENABLED: usize = 16;
+    pub const SET_SHOW_MINIMAP_OVERRIDE: usize = 17;
+    pub const SET_RADAR_CONFIG_TYPE: usize = 18;
+    pub const GET_RADAR_BLIPS_BY_CATEGORY: usize = 19;
+    pub const CLEAR_BLIP: usize = 20;
+    pub const SET_REGION_BLIP_DISABLED: usize = 21;
+    pub const REMOVE_BLIP: usize = 22;
+    pub const DOES_BLIP_EXIST: usize = 23;
+    pub const SET_OBJECTIVE_BLIP_ACTIVE: usize = 24;
+    pub const CLEAR_CACHED_OBJECTIVE: usize = 25;
+    pub const UI_DESTROY_MISSION_HUD: usize = 26;
+    pub const CLEAR_FLOATING_HELP: usize = 27;
+    pub const STOP_ALL_HUD_MESSAGES_OF_TYPE: usize = 28;
+    pub const SET_MISSION_HUD_OBJECTIVE_VISIBLE: usize = 29;
+    pub const DISABLE_PENDING_ITEMS_THIS_FRAME: usize = 30;
+    pub const DISABLE_SHOCKING_EVENTS: usize = 31;
+    pub const SET_SUPPRESS_AMBIENT_EVENTS: usize = 32;
+    pub const SELECT_WORLD_EVENT_ASYNC: usize = 33;
+    pub const CLEAR_FORCED_EVENT: usize = 34;
+    pub const IS_CUTSCENE_PLAYING: usize = 35;
+    pub const GET_MAX_WANTED_LEVEL: usize = 36;
+    pub const SET_MAX_WANTED_LEVEL: usize = 37;
+    pub const SET_CREATE_RANDOM_COPS: usize = 38;
+    pub const GET_PLAYER_WANTED_LEVEL: usize = 39;
+    pub const CLEAR_PLAYER_WANTED_LEVEL: usize = 40;
+    pub const SET_POLICE_IGNORE_PLAYER: usize = 41;
+    pub const SET_WANTED_SUPPRESSED: usize = 42;
+    pub const SET_ALL_POLICE_IGNORE_PED: usize = 43;
+    pub const SET_FORCE_SUPPRESS_INCIDENTS: usize = 44;
+    pub const DISABLE_INCIDENTS_THIS_FRAME: usize = 45;
+    pub const SET_DISPATCH_COPS_FOR_PLAYER: usize = 46;
+    pub const SUPPRESS_CRIME_THIS_FRAME: usize = 47;
+    pub const SET_INVESTIGATIONS_SUPPRESSED: usize = 48;
+    pub const SET_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME: usize = 49;
+    pub const SET_RANDOM_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME: usize = 50;
+    pub const SET_PARKED_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME: usize = 51;
+    pub const SET_PED_DENSITY_MULTIPLIER_THIS_FRAME: usize = 52;
+    pub const SET_SCENARIO_PED_DENSITY_MULTIPLIER_THIS_FRAME: usize = 53;
+    pub const SET_RANDOM_TRAINS: usize = 54;
+    pub const SET_RANDOM_BOATS: usize = 55;
+    pub const SET_VEHICLE_DENSITY_MULTIPLIER_ON_ROADS_THIS_FRAME: usize = 56;
+    pub const SET_WANDERING_PED_DENSITY_MULTIPLIER_THIS_FRAME: usize = 57;
+    pub const SET_VEHICLE_DENSITY_MULTIPLIER_CAP: usize = 58;
+    pub const SET_PARKED_VEHICLE_DENSITY_MULTIPLIER_CAP: usize = 59;
+    pub const SET_MAX_AMBIENT_PED_DENSITY_MULTIPLIER: usize = 60;
+    pub const DISABLE_AMBIENT_ROAD_POPULATION: usize = 61;
+    pub const ENABLE_AMBIENT_POPULATION_TYPE: usize = 62;
+    pub const CLEAR_AMBIENT_VEHICLE_POPULATION: usize = 63;
+    pub const SET_VEHICLE_POPULATION_BUDGET: usize = 64;
+    pub const SET_DISABLE_RANDOM_TRAINS_THIS_FRAME: usize = 65;
+    pub const CLEAR_ALL_PED_POPULATION: usize = 66;
+    pub const CLEAR_AREA_OF_PEDS: usize = 67;
+}
+
+/// Script names seen in ragetools/vi-natives' notes (names of the scripts' source files). Used
+/// only to label hashes in the log and to accept names in `cru_matar`. NOT measured by us: that
+/// a running thread's name hash is the joaat of one of these is known for `story000` only
+/// (0x5B5EEFFE, quoted by vi-natives). Which of them are missions is not known either.
+pub const NOMES_DE_SCRIPT: &[&str] = &[
+    "acthub", "activityhub", "addictrecoverycenter", "airportheistarmouredtruck", "airportheistbondbeach",
+    "airportheistbondbusintro", "airportheistcateringtruck", "airportheistdrone", "airportheistfinale",
+    "airportheistgangintegrationintro", "arcadegamehunter", "arcadegamesurvivor", "bankheistfinale",
+    "bankheistprepacquireexplosives", "bankheistprepcartelkidnap", "bankheistpreprescuesafecracker",
+    "bankheistprepstealsafe", "basketballchallengedowntown", "beachbumpreacherrant", "billionairefinale",
+    "billionairepenthouse", "billionairepickup", "billionaireprecinctassault", "boatdisaster",
+    "brokendowncarracer", "brokendowncarwanted", "clubmeet", "clubscuffle", "clubstealcar", "clubvideo",
+    "coastguardcargoship", "coastguardstealhelis", "compoundcriminalcartheftring",
+    "compoundcriminaldrugkingpin", "compoundkoltdocks", "compoundkoltworkvangarage", "couchloader",
+    "cubanintro", "dirtracerfinale", "drugplaneaftermath", "farmhouseemergency", "fightchallenge",
+    "freewaychallenge", "gamemodes", "gunnut", "hangoutpartnertattoo", "introprologue", "lifeguardtower",
+    "meditationminigame", "mistermangrovehelicopterhunt", "moneykidnap", "moneypartyhard", "motelambulance",
+    "motelgetpainkillers", "motelmudclub", "narcoboatrunner", "overpassidiots", "planesmuggling",
+    "planesmugglingdoublecross", "policechopperhunt", "realestate", "regions", "robberboatchase",
+    "robbergetvehicle", "shared", "story000", "targetpracticefriendlyfire", "targetpracticerednecks",
+    "treasurehuntercharter", "vehicleracing", "worldevents",
+];
+
+/// Jenkins one-at-a-time over the lower-cased name: the game's 32-bit name hash.
+pub fn joaat(s: &str) -> u32 {
+    let mut h = 0u32;
+    for b in s.bytes() {
+        h = h.wrapping_add(b.to_ascii_lowercase() as u32);
+        h = h.wrapping_add(h << 10);
+        h ^= h >> 6;
+    }
+    h = h.wrapping_add(h << 3);
+    h ^= h >> 11;
+    h.wrapping_add(h << 15)
+}
+
+pub fn nome_de_script(hash: u32) -> Option<&'static str> {
+    NOMES_DE_SCRIPT.iter().copied().find(|n| joaat(n) == hash)
+}
+
+/// The `cru*` keys of `sixm.ini`.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct Config {
+    /// `cru = 1`. With 0 (default) nothing in this module runs, whatever the other keys say.
+    pub cru: bool,
+    /// `cru_<recurso> = 0|1|2`, in the order of `RECURSOS`. `None` = not in the file = 1.
+    pub niveis: [Option<u8>; 7],
+    /// `cru_matar`: name hashes of the scripts `cru_missoes` may terminate.
+    pub matar: Vec<u32>,
+}
+
+impl Config {
+    /// Takes one `key = value` pair. Returns false when the key is not ours or the value is bad
+    /// (a bad value changes nothing).
+    pub fn set(&mut self, chave: &str, valor: &str) -> bool {
+        let valor = valor.trim();
+        if chave == "cru" {
+            return match valor {
+                "0" => {
+                    self.cru = false;
+                    true
+                }
+                "1" => {
+                    self.cru = true;
+                    true
+                }
+                _ => false,
+            };
+        }
+        let Some(resto) = chave.strip_prefix("cru_") else { return false };
+        if resto == "matar" {
+            return match parse_matar(valor) {
+                Some(l) => {
+                    self.matar = l;
+                    true
+                }
+                None => false,
+            };
+        }
+        let Some(i) = RECURSOS.iter().position(|(_, n)| *n == resto) else { return false };
+        match valor.parse::<u8>() {
+            Ok(v) if v <= 2 => {
+                self.niveis[i] = Some(v);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// 0 = off, 1 = `Confirmado` natives only, 2 = also `Incerto`.
+    pub fn nivel(&self, r: Recurso) -> u8 {
+        if !self.cru {
+            return 0;
+        }
+        RECURSOS.iter().position(|(x, _)| *x == r).map_or(0, |i| self.niveis[i].unwrap_or(1))
+    }
+
+    pub fn descrever(&self) -> String {
+        let partes: Vec<String> = RECURSOS.iter().map(|(r, n)| format!("{n}={}", self.nivel(*r))).collect();
+        format!("cru={} {} matar={:x?}", self.cru as u8, partes.join(" "), self.matar)
+    }
+}
+
+/// `nome, 0xHASH, ...`. A name becomes its joaat. Any bad item rejects the whole list.
+pub fn parse_matar(v: &str) -> Option<Vec<u32>> {
+    let mut out = Vec::new();
+    for item in v.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        let h = match item.strip_prefix("0x").or_else(|| item.strip_prefix("0X")) {
+            Some(hex) => u32::from_str_radix(hex, 16).ok()?,
+            None if item.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') => joaat(item),
+            None => return None,
+        };
+        if h == 0 || out.len() >= 64 {
+            return None;
+        }
+        if !out.contains(&h) {
+            out.push(h);
+        }
+    }
+    Some(out)
+}
+
+/// True when the handler bytes at `base + rva` carry the native's hash the way every handler in
+/// the file does: `mov rcx, <hash>` (48 B9 imm64) on its "negative argument count" path.
+/// [file] for the natives in `TABELA` the pattern sits between +0x2A and +0x7B of the handler.
+pub fn conferir(mem: &dyn Mem, base: u64, n: &Nativa) -> bool {
+    if n.rva < game::BUILD.text_rva.0 || n.rva >= game::BUILD.text_rva.1 {
+        return false;
+    }
+    let Some(code) = mem.bytes(base + n.rva as u64, 0x100) else { return false };
+    let mut pat = [0u8; 10];
+    pat[0] = 0x48;
+    pat[1] = 0xB9;
+    pat[2..].copy_from_slice(&n.hash.to_le_bytes());
+    code.windows(10).any(|w| w == pat)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Arg {
+    /// One cell holding a 32-bit int or a BOOL (0 / 1).
+    Int(i32),
+    /// One cell holding an f32.
+    F32(f32),
+    /// The two cells PLAYER_PED_ID returned.
+    Jogador,
+}
+
+/// A native that is simply called again and again with fixed arguments.
+pub struct Ajuste {
+    /// Index in `TABELA`; its `recurso` and `estado` decide when it runs.
+    pub nativa: usize,
+    pub args: &'static [Arg],
+    /// Minimum time between two calls. 0 = "this frame" natives: every tick `vivo` lets through.
+    pub cada_ms: u32,
+}
+
+/// "This frame" natives must be repeated every frame; the tick throttle in `vivo` bounds them.
+const QUADRO: u32 = 0;
+/// Persistent switches are written again every 2 s in case a game script changes them back.
+const LENTO: u32 = 2000;
+const ZERO: &[Arg] = &[Arg::F32(0.0)];
+const NAO: &[Arg] = &[Arg::Int(0)];
+const SIM: &[Arg] = &[Arg::Int(1)];
+const JOGADOR_SIM: &[Arg] = &[Arg::Jogador, Arg::Int(1)];
+
+pub const AJUSTES: &[Ajuste] = &[
+    Ajuste { nativa: id::CLEAR_CACHED_OBJECTIVE, args: &[], cada_ms: 1000 },
+    Ajuste { nativa: id::UI_DESTROY_MISSION_HUD, args: &[], cada_ms: 1000 },
+    Ajuste { nativa: id::DISABLE_SHOCKING_EVENTS, args: SIM, cada_ms: LENTO },
+    Ajuste { nativa: id::SET_SUPPRESS_AMBIENT_EVENTS, args: SIM, cada_ms: LENTO },
+    Ajuste { nativa: id::SET_MAX_WANTED_LEVEL, args: NAO, cada_ms: LENTO },
+    Ajuste { nativa: id::SET_CREATE_RANDOM_COPS, args: NAO, cada_ms: LENTO },
+    Ajuste { nativa: id::SET_POLICE_IGNORE_PLAYER, args: JOGADOR_SIM, cada_ms: LENTO },
+    Ajuste { nativa: id::SET_WANTED_SUPPRESSED, args: SIM, cada_ms: LENTO },
+    Ajuste { nativa: id::SET_ALL_POLICE_IGNORE_PED, args: JOGADOR_SIM, cada_ms: LENTO },
+    Ajuste { nativa: id::SET_FORCE_SUPPRESS_INCIDENTS, args: SIM, cada_ms: LENTO },
+    Ajuste { nativa: id::DISABLE_INCIDENTS_THIS_FRAME, args: &[], cada_ms: QUADRO },
+    Ajuste { nativa: id::SET_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME, args: ZERO, cada_ms: QUADRO },
+    Ajuste { nativa: id::SET_RANDOM_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME, args: ZERO, cada_ms: QUADRO },
+    Ajuste { nativa: id::SET_PARKED_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME, args: ZERO, cada_ms: QUADRO },
+    Ajuste { nativa: id::SET_PED_DENSITY_MULTIPLIER_THIS_FRAME, args: ZERO, cada_ms: QUADRO },
+    Ajuste { nativa: id::SET_SCENARIO_PED_DENSITY_MULTIPLIER_THIS_FRAME, args: ZERO, cada_ms: QUADRO },
+    Ajuste { nativa: id::SET_VEHICLE_DENSITY_MULTIPLIER_ON_ROADS_THIS_FRAME, args: ZERO, cada_ms: QUADRO },
+    Ajuste { nativa: id::SET_WANDERING_PED_DENSITY_MULTIPLIER_THIS_FRAME, args: ZERO, cada_ms: QUADRO },
+    Ajuste { nativa: id::SET_RANDOM_TRAINS, args: NAO, cada_ms: LENTO },
+    Ajuste { nativa: id::SET_RANDOM_BOATS, args: NAO, cada_ms: LENTO },
+    Ajuste { nativa: id::SET_VEHICLE_DENSITY_MULTIPLIER_CAP, args: ZERO, cada_ms: LENTO },
+    Ajuste { nativa: id::SET_PARKED_VEHICLE_DENSITY_MULTIPLIER_CAP, args: ZERO, cada_ms: LENTO },
+    Ajuste { nativa: id::SET_MAX_AMBIENT_PED_DENSITY_MULTIPLIER, args: ZERO, cada_ms: LENTO },
+];
+
+/// Natives used by the hand-written steps of `Plano::tick` (not in `AJUSTES`), per feature.
+const PASSOS: &[(Recurso, &[usize])] = &[
+    (Recurso::Celular, &[id::IS_PED_MOBILE_PHONE_ACTIVE, id::DESTROY_MOBILE_PHONE_FOR_PED]),
+    (
+        Recurso::Missoes,
+        &[
+            id::SCRIPT_THREAD_ITERATOR_RESET,
+            id::SCRIPT_THREAD_ITERATOR_GET_NEXT_THREAD_ID,
+            id::GET_NAME_OF_SCRIPT_WITH_THIS_ID,
+            id::TERMINATE_THREAD,
+        ],
+    ),
+    (Recurso::Policia, &[id::GET_MAX_WANTED_LEVEL, id::GET_PLAYER_WANTED_LEVEL, id::CLEAR_PLAYER_WANTED_LEVEL]),
+];
+
+/// Level a feature must have for a native of this state to be called.
+fn nivel_minimo(e: Estado) -> u8 {
+    match e {
+        Estado::Confirmado => 1,
+        Estado::Incerto => 2,
+        Estado::Desconhecido => u8::MAX,
+    }
+}
+
+/// What the plan needs from the game. The real one calls handlers on a script thread.
+pub trait Jogo {
+    fn chamar(&mut self, n: &'static Nativa, celulas: &[u64]) -> [u64; 4];
+    /// Id of the script thread this tick runs in ([file] u32 at thread + 0x348). `None` = unreadable.
+    fn id_thread_atual(&self) -> Option<u32>;
+}
+
+/// [file] the thread id is the u32 at +0x348 of the thread object (RVA 0x01CD35D0 and
+/// 0x04F61ED8 both read it); TERMINATE_THREAD ignores id 0.
+pub const THREAD_ID_OFF: u64 = 0x348;
+
+const CELULAR_CADA_MS: u64 = 250;
+const PROCURADO_CADA_MS: u64 = 1000;
+const SCRIPTS_CADA_MS: u64 = 5000;
+/// The thread iterator must end long before this; if it does not, something is wrong.
+const MAX_THREADS: usize = 4096;
+const MAX_MORTES_POR_VEZ: usize = 16;
+const SEM_JOGADOR_ESPERA_MS: u64 = 250;
+
+/// Which threads to terminate: the ones whose name is in `matar`, never id 0, never the thread
+/// our own tick is running in (we return into its interpreter right after).
+pub fn decidir_matar(lista: &[(u32, u32)], matar: &[u32], atual: u32) -> Vec<u32> {
+    lista
+        .iter()
+        .filter(|(id, hash)| *id != 0 && *id != atual && *hash != 0 && matar.contains(hash))
+        .map(|(id, _)| *id)
+        .take(MAX_MORTES_POR_VEZ)
+        .collect()
+}
+
+pub struct Plano {
+    cfg: Config,
+    proximo: Vec<u64>,
+    ja_logado: Vec<bool>,
+    prox_celular: u64,
+    prox_procurado: u64,
+    prox_scripts: u64,
+    max_lido: bool,
+    scripts: Vec<u32>,
+    celular_fechado: u32,
+    mortos: u32,
+    parado: Option<String>,
+    pub chamadas: u64,
+}
+
+impl Plano {
+    pub fn novo(cfg: Config) -> Plano {
+        Plano {
+            cfg,
+            proximo: vec![0; AJUSTES.len()],
+            ja_logado: vec![false; AJUSTES.len()],
+            prox_celular: 0,
+            prox_procurado: 0,
+            prox_scripts: 0,
+            max_lido: false,
+            scripts: Vec::new(),
+            celular_fechado: 0,
+            mortos: 0,
+            parado: None,
+            chamadas: 0,
+        }
+    }
+
+    pub fn parado(&self) -> Option<&str> {
+        self.parado.as_deref()
+    }
+
+    fn ativa(&self, i: usize) -> bool {
+        let n = &TABELA[i];
+        n.risco == Risco::Nenhum && self.cfg.nivel(n.recurso) >= nivel_minimo(n.estado)
+    }
+
+    fn passo(&self, r: Recurso) -> bool {
+        self.cfg.nivel(r) >= 1
+    }
+
+    /// Indices in `TABELA` of every native this plan can call with its configuration.
+    pub fn usadas(&self) -> Vec<usize> {
+        let mut out: Vec<usize> = AJUSTES.iter().map(|a| a.nativa).filter(|i| self.ativa(*i)).collect();
+        for (r, ids) in PASSOS {
+            if self.passo(*r) {
+                out.extend(ids.iter().copied().filter(|i| *i != id::TERMINATE_THREAD || !self.cfg.matar.is_empty()));
+            }
+        }
+        if !out.is_empty() {
+            out.push(id::PLAYER_PED_ID);
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
+    /// One line per feature: what will be called and what stays off.
+    pub fn resumo(&self) -> Vec<String> {
+        let usadas = self.usadas();
+        RECURSOS
+            .iter()
+            .map(|(r, nome)| {
+                let nivel = self.cfg.nivel(*r);
+                let n = usadas.iter().filter(|i| TABELA[**i].recurso == *r).count();
+                let travadas = TABELA.iter().filter(|t| t.recurso == *r).count() - n;
+                if nivel == 0 {
+                    format!("cru: {nome}: desligado")
+                } else if n == 0 {
+                    format!("cru: {nome}: nivel {nivel}, mas NENHUMA nativa liberada neste nivel ({travadas} travadas); nada sera chamado")
+                } else {
+                    format!("cru: {nome}: nivel {nivel}, {n} nativa(s) em uso, {travadas} travada(s)")
+                }
+            })
+            .collect()
+    }
+
+    fn parar(&mut self, por_que: String, log: &mut Vec<String>) {
+        log.push(format!("cru: PARADO ({por_que}); nada mais sera chamado ate o proximo reload"));
+        self.parado = Some(por_que);
+    }
+
+    fn chamar(&mut self, jogo: &mut dyn Jogo, i: usize, celulas: &[u64]) -> [u64; 4] {
+        self.chamadas += 1;
+        jogo.chamar(&TABELA[i], celulas)
+    }
+
+    /// Runs everything that is due at `agora_ms`. Must be called on a game script thread, at most
+    /// once at a time. Returns the lines for the log.
+    pub fn tick(&mut self, agora_ms: u64, jogo: &mut dyn Jogo) -> Vec<String> {
+        let mut log = Vec::new();
+        if self.parado.is_some() || !self.cfg.cru {
+            return log;
+        }
+        // The player ped is asked for at most once per tick, and only when something needs it.
+        let mut jogador: Option<Option<(u64, u64)>> = None;
+        let mut pegar = |p: &mut Plano, jogo: &mut dyn Jogo| -> Option<(u64, u64)> {
+            *jogador.get_or_insert_with(|| {
+                let r = p.chamar(jogo, id::PLAYER_PED_ID, &[]);
+                (r[0] != 0 || r[1] != 0).then_some((r[0], r[1]))
+            })
+        };
+
+        if self.passo(Recurso::Policia) && !self.max_lido {
+            self.max_lido = true;
+            let v = self.chamar(jogo, id::GET_MAX_WANTED_LEVEL, &[])[0] as u32 as i32;
+            if !(0..=6).contains(&v) {
+                self.parar(format!("GET_MAX_WANTED_LEVEL devolveu {v}, fora de 0..6"), &mut log);
+                return log;
+            }
+            log.push(format!("cru: policia: nivel maximo de procurado era {v} (para voltar: SET_MAX_WANTED_LEVEL {v})"));
+        }
+
+        for (k, a) in AJUSTES.iter().enumerate() {
+            if !self.ativa(a.nativa) || agora_ms < self.proximo[k] {
+                continue;
+            }
+            let mut celulas = [0u64; 8];
+            let mut n = 0;
+            let mut falta_jogador = false;
+            for arg in a.args {
+                match *arg {
+                    Arg::Int(v) => {
+                        celulas[n] = v as u32 as u64;
+                        n += 1;
+                    }
+                    Arg::F32(v) => {
+                        celulas[n] = v.to_bits() as u64;
+                        n += 1;
+                    }
+                    Arg::Jogador => match pegar(self, jogo) {
+                        Some(j) => {
+                            celulas[n] = j.0;
+                            celulas[n + 1] = j.1;
+                            n += 2;
+                        }
+                        None => falta_jogador = true,
+                    },
+                }
+            }
+            if falta_jogador {
+                self.proximo[k] = agora_ms + SEM_JOGADOR_ESPERA_MS;
+                continue;
+            }
+            self.chamar(jogo, a.nativa, &celulas[..n]);
+            self.proximo[k] = agora_ms + a.cada_ms as u64;
+            if !self.ja_logado[k] {
+                self.ja_logado[k] = true;
+                log.push(format!("cru: primeira chamada de {} {:?}", TABELA[a.nativa].nome, a.args));
+            }
+        }
+
+        if self.passo(Recurso::Celular) && agora_ms >= self.prox_celular {
+            self.prox_celular = agora_ms + CELULAR_CADA_MS;
+            if let Some(j) = pegar(self, jogo) {
+                match self.chamar(jogo, id::IS_PED_MOBILE_PHONE_ACTIVE, &[j.0, j.1])[0] {
+                    0 => {}
+                    1 => {
+                        self.chamar(jogo, id::DESTROY_MOBILE_PHONE_FOR_PED, &[j.0, j.1, 0, 0]);
+                        self.celular_fechado += 1;
+                        if self.celular_fechado == 1 || self.celular_fechado % 20 == 0 {
+                            log.push(format!("cru: celular aberto -> _DESTROY_MOBILE_PHONE_FOR_PED ({} vez(es))", self.celular_fechado));
+                        }
+                    }
+                    v => {
+                        self.parar(format!("_IS_PED_MOBILE_PHONE_ACTIVE devolveu {v:#x}, que nao e 0 nem 1"), &mut log);
+                        return log;
+                    }
+                }
+            }
+        }
+
+        if self.passo(Recurso::Policia) && agora_ms >= self.prox_procurado {
+            self.prox_procurado = agora_ms + PROCURADO_CADA_MS;
+            if let Some(j) = pegar(self, jogo) {
+                let v = self.chamar(jogo, id::GET_PLAYER_WANTED_LEVEL, &[j.0, j.1])[0] as u32 as i32;
+                if !(0..=6).contains(&v) {
+                    self.parar(format!("GET_PLAYER_WANTED_LEVEL devolveu {v}, fora de 0..6"), &mut log);
+                    return log;
+                }
+                if v > 0 {
+                    self.chamar(jogo, id::CLEAR_PLAYER_WANTED_LEVEL, &[j.0, j.1]);
+                    log.push(format!("cru: policia: procurado nivel {v} -> CLEAR_PLAYER_WANTED_LEVEL"));
+                }
+            }
+        }
+
+        if self.passo(Recurso::Missoes) && agora_ms >= self.prox_scripts {
+            self.prox_scripts = agora_ms + SCRIPTS_CADA_MS;
+            // The iterator is one global index ([file] RVA 0x058856C0 / 0x01CD35B0), so the whole
+            // walk happens inside this one tick.
+            self.chamar(jogo, id::SCRIPT_THREAD_ITERATOR_RESET, &[]);
+            let mut lista: Vec<(u32, u32)> = Vec::new();
+            loop {
+                let tid = self.chamar(jogo, id::SCRIPT_THREAD_ITERATOR_GET_NEXT_THREAD_ID, &[])[0] as u32;
+                if tid == 0 {
+                    break;
+                }
+                if lista.len() >= MAX_THREADS {
+                    self.parar(format!("o iterador de scripts nao terminou em {MAX_THREADS} passos"), &mut log);
+                    return log;
+                }
+                let hash = self.chamar(jogo, id::GET_NAME_OF_SCRIPT_WITH_THIS_ID, &[tid as u64])[0] as u32;
+                lista.push((tid, hash));
+            }
+            let mut nomes: Vec<u32> = lista.iter().map(|(_, h)| *h).filter(|h| *h != 0).collect();
+            nomes.sort_unstable();
+            nomes.dedup();
+            if nomes != self.scripts {
+                let texto: Vec<String> = nomes
+                    .iter()
+                    .map(|h| match nome_de_script(*h) {
+                        Some(n) => format!("{h:#010x}({n})"),
+                        None => format!("{h:#010x}"),
+                    })
+                    .collect();
+                log.push(format!("cru: scripts rodando: {} threads, {} nomes: {}", lista.len(), nomes.len(), texto.join(" ")));
+                self.scripts = nomes;
+            }
+            if !self.cfg.matar.is_empty() {
+                match jogo.id_thread_atual() {
+                    Some(atual) => {
+                        for tid in decidir_matar(&lista, &self.cfg.matar, atual) {
+                            let hash = lista.iter().find(|(i, _)| *i == tid).map_or(0, |(_, h)| *h);
+                            self.chamar(jogo, id::TERMINATE_THREAD, &[tid as u64]);
+                            self.mortos += 1;
+                            log.push(format!("cru: TERMINATE_THREAD id {tid} script {hash:#010x} (total {})", self.mortos));
+                        }
+                    }
+                    None => log.push("cru: nao consegui ler o id do script atual; nenhum script foi encerrado desta vez".into()),
+                }
+            }
+        }
+        log
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mem::FakeMem;
+
+    #[derive(Default)]
+    struct Falso {
+        chamadas: Vec<(&'static str, Vec<u64>)>,
+        jogador: (u64, u64),
+        celular: u64,
+        procurado: u64,
+        maximo: u64,
+        threads: Vec<(u32, u32)>,
+        cursor: usize,
+        atual: Option<u32>,
+        sem_fim: bool,
+    }
+
+    impl Jogo for Falso {
+        fn chamar(&mut self, n: &'static Nativa, celulas: &[u64]) -> [u64; 4] {
+            self.chamadas.push((n.nome, celulas.to_vec()));
+            let um = |v: u64| [v, 0, 0, 0];
+            match n.nome.split("::").nth(1).unwrap() {
+                "PLAYER_PED_ID" => [self.jogador.0, self.jogador.1, 0, 0],
+                "_IS_PED_MOBILE_PHONE_ACTIVE" => um(self.celular),
+                "GET_PLAYER_WANTED_LEVEL" => um(self.procurado),
+                "GET_MAX_WANTED_LEVEL" => um(self.maximo),
+                "SCRIPT_THREAD_ITERATOR_RESET" => {
+                    self.cursor = 0;
+                    um(0)
+                }
+                "SCRIPT_THREAD_ITERATOR_GET_NEXT_THREAD_ID" => {
+                    if self.sem_fim {
+                        return um(7);
+                    }
+                    let v = self.threads.get(self.cursor).map_or(0, |t| t.0);
+                    self.cursor += 1;
+                    um(v as u64)
+                }
+                "GET_NAME_OF_SCRIPT_WITH_THIS_ID" => um(self.threads.iter().find(|t| t.0 as u64 == celulas[0]).map_or(0, |t| t.1) as u64),
+                _ => um(0),
+            }
+        }
+        fn id_thread_atual(&self) -> Option<u32> {
+            self.atual
+        }
+    }
+
+    fn cfg(linhas: &[(&str, &str)]) -> Config {
+        let mut c = Config::default();
+        for (k, v) in linhas {
+            assert!(c.set(k, v), "{k} = {v}");
+        }
+        c
+    }
+
+    fn so(recurso: &str, nivel: &str) -> Config {
+        let mut c = cfg(&[("cru", "1")]);
+        for (_, n) in RECURSOS {
+            assert!(c.set(&format!("cru_{n}"), if n == recurso { nivel } else { "0" }));
+        }
+        c
+    }
+
+    fn jogo() -> Falso {
+        Falso { jogador: (0xAAAA, 0xBBBB), maximo: 5, atual: Some(1), ..Default::default() }
+    }
+
+    fn nomes(f: &Falso) -> Vec<&'static str> {
+        f.chamadas.iter().map(|c| c.0.split("::").nth(1).unwrap()).collect()
+    }
+
+    #[test]
+    fn tabela_e_coerente() {
+        for (i, n) in TABELA.iter().enumerate() {
+            assert!(n.rva >= game::BUILD.text_rva.0 && n.rva < game::BUILD.text_rva.1, "{}", n.nome);
+            assert!(TABELA[..i].iter().all(|o| o.rva != n.rva && o.hash != n.hash && o.nome != n.nome), "repetida: {}", n.nome);
+            if n.risco == Risco::HandlerScript {
+                assert_eq!(n.estado, Estado::Desconhecido, "{} chega no handler do script e nao pode ser chamada", n.nome);
+            }
+        }
+        assert_eq!(TABELA[id::PLAYER_PED_ID].rva, game::native::PLAYER_PED_ID);
+        assert_eq!(TABELA[id::CLEAR_AREA_OF_PEDS].nome, "MISC::CLEAR_AREA_OF_PEDS", "o modulo id acompanha a tabela");
+    }
+
+    #[test]
+    fn so_chama_nativa_liberada() {
+        let passos: Vec<usize> = PASSOS.iter().flat_map(|(_, ids)| ids.iter().copied()).collect();
+        for i in AJUSTES.iter().map(|a| a.nativa).chain(passos) {
+            let n = &TABELA[i];
+            assert_ne!(n.estado, Estado::Desconhecido, "{}", n.nome);
+            assert_eq!(n.risco, Risco::Nenhum, "{}", n.nome);
+        }
+        for (r, ids) in PASSOS {
+            assert!(ids.iter().all(|i| TABELA[*i].recurso == *r && TABELA[*i].estado == Estado::Confirmado));
+        }
+        // Natives that delete peds would delete the other players' puppets: never in use.
+        let tudo = cfg(&[("cru", "1"), ("cru_transito", "2"), ("cru_matar", "story000")]);
+        let usadas = Plano::novo(tudo).usadas();
+        for proibida in [id::CLEAR_ALL_PED_POPULATION, id::CLEAR_AREA_OF_PEDS, id::CLEAR_AMBIENT_VEHICLE_POPULATION] {
+            assert!(!usadas.contains(&proibida));
+        }
+        for a in AJUSTES {
+            let celulas: usize = a.args.iter().map(|x| if *x == Arg::Jogador { 2 } else { 1 }).sum();
+            assert!(celulas <= 8);
+        }
+    }
+
+    #[test]
+    fn tabela_confere_com_o_catalogo() {
+        // Only where the VISE checkout exists (the development machine); skipped elsewhere.
+        let Ok(texto) = std::fs::read_to_string("/home/claude/ref/VISE/profiles/natives.1.0.2.1.json") else { return };
+        for n in TABELA {
+            let nome = format!("\"name\": \"{}\"", n.nome);
+            let pos = texto.find(&nome).unwrap_or_else(|| panic!("{} nao esta no catalogo", n.nome));
+            let bloco = &texto[pos.saturating_sub(45)..(pos + nome.len() + 40).min(texto.len())];
+            assert!(bloco.contains(&format!("\"hash\": \"0x{:016X}\"", n.hash)), "hash de {}", n.nome);
+            assert!(bloco.contains(&format!("\"rva\": \"0x{:08X}\"", n.rva)), "rva de {}", n.nome);
+        }
+    }
+
+    #[test]
+    fn config_padrao_desligada_e_chaves() {
+        let c = Config::default();
+        assert!(RECURSOS.iter().all(|(r, _)| c.nivel(*r) == 0));
+        // sub-keys alone do nothing while cru = 0
+        let c = cfg(&[("cru_policia", "2")]);
+        assert_eq!(c.nivel(Recurso::Policia), 0);
+        // cru = 1: everything at level 1, police and traffic included
+        let c = cfg(&[("cru", "1")]);
+        assert!(RECURSOS.iter().all(|(r, _)| c.nivel(*r) == 1));
+        let c = cfg(&[("cru", "1"), ("cru_transito", "0"), ("cru_hud", "2")]);
+        assert_eq!((c.nivel(Recurso::Transito), c.nivel(Recurso::Hud), c.nivel(Recurso::Celular)), (0, 2, 1));
+        let ini = crate::net::parse_ini("cru = 1\ncru_blips = 0 # comentario\nCRU_MATAR = story000\ncru_hud = 9\n");
+        assert_eq!((ini.cru.cru, ini.cru.nivel(Recurso::Blips), ini.cru.nivel(Recurso::Hud)), (true, 0, 1));
+        assert_eq!(ini.cru.matar, [0x5B5E_EFFE]);
+        assert_eq!(crate::net::parse_ini("server = 127.0.0.1:1\n").cru, Config::default());
+        let mut c = Config::default();
+        assert!(!c.set("cru", "sim") && !c.set("cru_hud", "3") && !c.set("cru_nada", "1") && !c.set("server", "1"));
+        assert_eq!(c, Config::default());
+    }
+
+    #[test]
+    fn joaat_e_lista_de_matar() {
+        assert_eq!(joaat("story000"), 0x5B5E_EFFE);
+        assert_eq!(joaat("Story000"), 0x5B5E_EFFE);
+        assert_eq!(nome_de_script(0x5B5E_EFFE), Some("story000"));
+        assert_eq!(parse_matar("story000, 0xDEADBEEF ,story000"), Some(vec![0x5B5E_EFFE, 0xDEAD_BEEF]));
+        assert_eq!(parse_matar(""), Some(vec![]));
+        assert_eq!(parse_matar("0xZZ"), None);
+        assert_eq!(parse_matar("a b"), None);
+        assert_eq!(parse_matar("0x0"), None);
+        let lista = [(1, 10), (2, 20), (3, 20), (0, 20), (4, 0)];
+        assert_eq!(decidir_matar(&lista, &[20], 3), vec![2], "nunca o script atual, nunca id 0");
+        assert!(decidir_matar(&lista, &[], 9).is_empty());
+        assert!(decidir_matar(&lista, &[0], 9).is_empty());
+    }
+
+    #[test]
+    fn desligado_nao_chama_nada() {
+        let mut j = jogo();
+        let mut p = Plano::novo(cfg(&[("cru_celular", "2"), ("cru_matar", "story000")]));
+        assert!(p.tick(0, &mut j).is_empty() && p.tick(10_000, &mut j).is_empty());
+        assert!(j.chamadas.is_empty() && p.usadas().is_empty());
+    }
+
+    #[test]
+    fn celular_fecha_so_quando_aberto() {
+        let mut j = jogo();
+        let mut p = Plano::novo(so("celular", "1"));
+        p.tick(0, &mut j);
+        assert_eq!(nomes(&j), ["PLAYER_PED_ID", "_IS_PED_MOBILE_PHONE_ACTIVE"]);
+        assert_eq!(j.chamadas[1].1, [0xAAAA, 0xBBBB]);
+        p.tick(100, &mut j);
+        assert_eq!(j.chamadas.len(), 2, "no maximo uma leitura a cada 250 ms");
+        j.celular = 1;
+        let log = p.tick(250, &mut j);
+        assert_eq!(j.chamadas.last().unwrap(), &("MOBILE::_DESTROY_MOBILE_PHONE_FOR_PED", vec![0xAAAA, 0xBBBB, 0, 0]));
+        assert_eq!(log.len(), 1);
+    }
+
+    #[test]
+    fn sem_jogador_nada_que_precisa_dele_e_chamado() {
+        let mut j = Falso { maximo: 5, ..Default::default() };
+        let mut p = Plano::novo(cfg(&[("cru", "1"), ("cru_missoes", "0"), ("cru_policia", "2")]));
+        p.tick(0, &mut j);
+        p.tick(250, &mut j);
+        for (nome, celulas) in &j.chamadas {
+            let n = TABELA.iter().find(|n| n.nome == *nome).unwrap();
+            assert!(!n.celulas.starts_with("(Ped"), "{nome} {celulas:?}");
+        }
+        assert_eq!(nomes(&j).iter().filter(|n| **n == "PLAYER_PED_ID").count(), 2, "uma pergunta por tick");
+    }
+
+    #[test]
+    fn resultado_estranho_para_tudo() {
+        let mut j = jogo();
+        j.celular = 0x1234;
+        let mut p = Plano::novo(cfg(&[("cru", "1")]));
+        let log = p.tick(0, &mut j);
+        assert!(log.last().unwrap().contains("PARADO"), "{log:?}");
+        assert!(p.parado().is_some());
+        let antes = j.chamadas.len();
+        assert!(p.tick(10_000, &mut j).is_empty());
+        assert_eq!(j.chamadas.len(), antes, "depois do primeiro erro nada mais e chamado");
+
+        let mut j = jogo();
+        j.maximo = 99;
+        let mut p = Plano::novo(so("policia", "1"));
+        p.tick(0, &mut j);
+        assert_eq!(nomes(&j), ["GET_MAX_WANTED_LEVEL"], "parou antes de trocar qualquer coisa");
+
+        let mut j = jogo();
+        j.sem_fim = true;
+        let mut p = Plano::novo(so("missoes", "1"));
+        p.tick(0, &mut j);
+        assert!(p.parado().unwrap().contains("iterador"));
+    }
+
+    #[test]
+    fn policia_niveis_e_frequencia() {
+        let mut j = jogo();
+        j.procurado = 3;
+        let mut p = Plano::novo(so("policia", "1"));
+        let log = p.tick(0, &mut j);
+        assert_eq!(
+            nomes(&j),
+            [
+                "GET_MAX_WANTED_LEVEL",
+                "SET_MAX_WANTED_LEVEL",
+                "SET_CREATE_RANDOM_COPS",
+                "PLAYER_PED_ID",
+                "SET_POLICE_IGNORE_PLAYER",
+                "GET_PLAYER_WANTED_LEVEL",
+                "CLEAR_PLAYER_WANTED_LEVEL"
+            ]
+        );
+        assert_eq!(j.chamadas[1].1, [0]);
+        assert_eq!(j.chamadas[4].1, [0xAAAA, 0xBBBB, 1]);
+        assert!(log[0].contains("era 5"));
+        let antes = j.chamadas.len();
+        p.tick(500, &mut j);
+        assert_eq!(j.chamadas.len(), antes, "nada vence antes de 1 s");
+        j.procurado = 0;
+        p.tick(1000, &mut j);
+        assert_eq!(nomes(&j)[antes..], ["PLAYER_PED_ID", "GET_PLAYER_WANTED_LEVEL"]);
+        // level 2 adds the uncertain ones, the per-frame one on every tick
+        let mut j = jogo();
+        let mut p = Plano::novo(so("policia", "2"));
+        p.tick(0, &mut j);
+        p.tick(4, &mut j);
+        assert_eq!(nomes(&j).iter().filter(|n| **n == "_DISABLE_INCIDENTS_THIS_FRAME").count(), 2);
+        assert_eq!(nomes(&j).iter().filter(|n| **n == "_SET_WANTED_SUPPRESSED").count(), 1);
+    }
+
+    #[test]
+    fn transito_zera_densidade_todo_tick() {
+        let mut j = jogo();
+        let mut p = Plano::novo(so("transito", "1"));
+        for t in [0, 4, 8] {
+            p.tick(t, &mut j);
+        }
+        let n = nomes(&j);
+        assert_eq!(n.iter().filter(|x| x.ends_with("DENSITY_MULTIPLIER_THIS_FRAME")).count(), 5 * 3);
+        assert_eq!(n.iter().filter(|x| x.starts_with("SET_RANDOM_")).count(), 2 + 3, "trens e barcos uma vez, RANDOM_VEHICLE em todo tick");
+        assert!(j.chamadas.iter().filter(|c| c.0.contains("DENSITY")).all(|c| c.1 == [0]), "0.0f em uma celula");
+        assert!(!n.contains(&"PLAYER_PED_ID"), "transito nao precisa do jogador");
+        assert!(!n.iter().any(|x| x.contains("CAP") || x.contains("CLEAR")));
+        p.tick(2000, &mut j);
+        assert_eq!(nomes(&j).iter().filter(|x| **x == "SET_RANDOM_TRAINS").count(), 2);
+    }
+
+    #[test]
+    fn missoes_lista_scripts_e_so_mata_o_que_esta_na_lista() {
+        let story = joaat("story000");
+        let mut j = jogo();
+        j.threads = vec![(1, story), (2, 0x1111), (3, story)];
+        let mut p = Plano::novo(so("missoes", "1"));
+        let log = p.tick(0, &mut j);
+        assert!(log[0].contains("3 threads, 2 nomes") && log[0].contains("(story000)"), "{log:?}");
+        assert!(!nomes(&j).contains(&"TERMINATE_THREAD"), "lista vazia nao mata nada");
+        assert!(p.tick(5000, &mut j).is_empty(), "sem mudanca, sem linha nova");
+        assert!(!p.usadas().contains(&id::TERMINATE_THREAD));
+
+        let mut c = so("missoes", "1");
+        assert!(c.set("cru_matar", "story000"));
+        let mut j = jogo();
+        j.threads = vec![(1, story), (2, 0x1111), (3, story)];
+        let mut p = Plano::novo(c.clone());
+        p.tick(0, &mut j);
+        let mortes: Vec<&Vec<u64>> = j.chamadas.iter().filter(|c| c.0 == "SCRIPT::TERMINATE_THREAD").map(|c| &c.1).collect();
+        assert_eq!(mortes, [&vec![3u64]], "o thread 1 e o script em que estamos");
+        // unknown current thread: nothing is terminated
+        let mut j = jogo();
+        j.atual = None;
+        j.threads = vec![(2, story)];
+        Plano::novo(c).tick(0, &mut j);
+        assert!(!nomes(&j).contains(&"TERMINATE_THREAD"));
+    }
+
+    #[test]
+    fn blips_e_eventos_nao_tem_nativa_no_nivel_1() {
+        let p = Plano::novo(cfg(&[("cru", "1")]));
+        let usadas = p.usadas();
+        assert!(usadas.iter().all(|i| TABELA[*i].recurso != Recurso::Blips && TABELA[*i].recurso != Recurso::Eventos));
+        let r = p.resumo();
+        assert!(r.iter().any(|l| l.contains("blips") && l.contains("NENHUMA")), "{r:?}");
+        assert!(Plano::novo(so("blips", "2")).usadas().is_empty(), "blips: tudo desconhecido");
+        assert_eq!(Plano::novo(so("eventos", "2")).usadas().len(), 3);
+    }
+
+    #[test]
+    fn conferir_exige_o_hash_no_handler() {
+        let base = 0x7ff6_0000_0000u64;
+        let n = &TABELA[id::SET_MAX_WANTED_LEVEL];
+        let mut code = vec![0x90u8; 0x100];
+        code[0x39] = 0x48;
+        code[0x3A] = 0xB9;
+        code[0x3B..0x43].copy_from_slice(&n.hash.to_le_bytes());
+        let mut m = FakeMem::default();
+        m.put(base + n.rva as u64, code.clone());
+        assert!(conferir(&m, base, n));
+        code[0x40] ^= 1;
+        let mut m = FakeMem::default();
+        m.put(base + n.rva as u64, code);
+        assert!(!conferir(&m, base, n));
+        assert!(!conferir(&FakeMem::default(), base, n));
+    }
+}
+
+/// Runs the plan on a game script thread, from the interpreter hook.
+#[cfg(windows)]
+pub mod vivo {
+    use super::*;
+    use crate::hook;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::Mutex;
+    use std::time::Instant;
+
+    /// Script threads tick many times per frame; one tick of ours per 4 ms is enough to reach
+    /// every frame's burst of script updates and bounds the "this frame" natives.
+    const TICK_MINIMO_MS: u64 = 4;
+    const MAX_LINHAS: usize = 256;
+
+    struct Vivo {
+        plano: Plano,
+        inicio: Instant,
+        log: Vec<String>,
+    }
+
+    static LIGADO: AtomicBool = AtomicBool::new(false);
+    static ULTIMO_MS: AtomicU64 = AtomicU64::new(0);
+    static ESTADO: Mutex<Option<Vivo>> = Mutex::new(None);
+
+    struct Real {
+        base: u64,
+        thread: u64,
+    }
+
+    impl Jogo for Real {
+        fn chamar(&mut self, n: &'static Nativa, celulas: &[u64]) -> [u64; 4] {
+            // SAFETY: `n` is a catalogue handler whose live bytes were checked by `iniciar`, the
+            // cells follow the layout read from that handler, and we are on a script thread.
+            unsafe { hook::call_native(self.base, n.rva, celulas) }
+        }
+        fn id_thread_atual(&self) -> Option<u32> {
+            crate::win::SelfMem.u32(self.thread + THREAD_ID_OFF).filter(|id| *id != 0)
+        }
+    }
+
+    /// Checks every native the configuration will use against the live image and prepares the
+    /// plan. Returns (ready, log lines). Nothing is called until `ligar(true)`.
+    pub fn iniciar(cfg: &Config, mem: &dyn Mem, base: u64) -> (bool, Vec<String>) {
+        LIGADO.store(false, Ordering::Release);
+        let plano = Plano::novo(cfg.clone());
+        let mut linhas = vec![format!("cru: {} (experimental, nunca rodou no jogo)", cfg.descrever())];
+        linhas.extend(plano.resumo());
+        let usadas = plano.usadas();
+        if let Some(ruim) = usadas.iter().map(|i| &TABELA[*i]).find(|n| !conferir(mem, base, n)) {
+            linhas.push(format!("cru: PARADO antes de comecar: o codigo em {:#010x} nao tem o hash de {}; nada sera chamado", ruim.rva, ruim.nome));
+            return (false, linhas);
+        }
+        if usadas.is_empty() {
+            linhas.push("cru: nada a chamar com esta configuracao".into());
+            return (false, linhas);
+        }
+        linhas.push(format!("cru: {} nativas conferidas na imagem do jogo", usadas.len()));
+        // Written before anything is called: after a crash this is the list of suspects.
+        let nomes: Vec<&str> = usadas.iter().map(|i| TABELA[*i].nome.split("::").nth(1).unwrap_or(TABELA[*i].nome)).collect();
+        linhas.push(format!("cru: vai chamar: {}", nomes.join(", ")));
+        match ESTADO.lock() {
+            Ok(mut e) => *e = Some(Vivo { plano, inicio: Instant::now(), log: Vec::new() }),
+            Err(_) => return (false, linhas),
+        }
+        ULTIMO_MS.store(0, Ordering::Release);
+        (true, linhas)
+    }
+
+    /// The worker turns this on while the local player exists and the hook is installed.
+    pub fn ligar(sim: bool) {
+        LIGADO.store(sim, Ordering::Release);
+    }
+
+    pub fn drenar() -> Vec<String> {
+        ESTADO.try_lock().ok().and_then(|mut e| e.as_mut().map(|v| std::mem::take(&mut v.log))).unwrap_or_default()
+    }
+
+    /// Called from the interpreter hook on every script tick. Returns at once unless due.
+    pub fn script_tick(base: u64, thread: u64) {
+        if !LIGADO.load(Ordering::Acquire) {
+            return;
+        }
+        // try_lock: script threads run in parallel; one takes the tick, none waits.
+        let Ok(mut guarda) = ESTADO.try_lock() else { return };
+        let Some(v) = guarda.as_mut() else { return };
+        let agora = v.inicio.elapsed().as_millis() as u64 + TICK_MINIMO_MS;
+        if agora < ULTIMO_MS.load(Ordering::Relaxed) + TICK_MINIMO_MS {
+            return;
+        }
+        ULTIMO_MS.store(agora, Ordering::Relaxed);
+        let linhas = v.plano.tick(agora, &mut Real { base, thread });
+        if v.log.len() < MAX_LINHAS {
+            v.log.extend(linhas);
+        }
+        if v.plano.parado().is_some() {
+            LIGADO.store(false, Ordering::Release);
+        }
+    }
+}

@@ -25,11 +25,13 @@ pub struct Config {
     pub entrada_pos: Option<[f32; 3]>,
     /// `entrada_sessao = 0|1|2|3`: session start (see `entrada::SessionMode`). Off by default.
     pub entrada_sessao: crate::entrada::SessionMode,
+    /// `cru = 0|1` and the `cru_*` keys: the "raw game" switches (see `cru.rs`). Off by default.
+    pub cru: crate::cru::Config,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, walk: false, protocol: crate::link::Protocol::Lv, entrada: crate::entrada::Mode::Off, entrada_pos: None, entrada_sessao: crate::entrada::SessionMode::Off }
+        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, walk: false, protocol: crate::link::Protocol::Lv, entrada: crate::entrada::Mode::Off, entrada_pos: None, entrada_sessao: crate::entrada::SessionMode::Off, cru: crate::cru::Config::default() }
     }
 }
 
@@ -55,6 +57,9 @@ pub fn parse_ini(text: &str) -> Config {
                 "sixm" => cfg.protocol = crate::link::Protocol::Sixm,
                 _ => {}
             },
+            k if k == "cru" || k.starts_with("cru_") => {
+                cfg.cru.set(k, v);
+            }
             _ => {}
         }
     }
