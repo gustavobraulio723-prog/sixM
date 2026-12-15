@@ -233,6 +233,36 @@ int main() {
         CHECK(msg);
     });
 
+    test("chat: limite de taxa, corte UTF-8 e caracteres de controle", [] {
+        std::string u = "aé"; // 'a' + 2 bytes
+        truncateUtf8(u, 2);
+        CHECK(u == "a");
+        Harness h(lvserver::Config{});
+        Player a, b;
+        b.bot.cx = 20;
+        std::string err;
+        a.net.connect("127.0.0.1", h.port, "Ana", &err);
+        b.net.connect("127.0.0.1", h.port, "Beto", &err);
+        pump({&a, &b}, 800);
+        for (int i = 0; i < 10; ++i) a.net.sendChat("msg" + std::to_string(i));
+        pump({&a, &b}, 600);
+        int got = 0;
+        for (auto& m : b.bot.chat) got += m.rfind("Ana: msg", 0) == 0;
+        CHECK(got == kChatBurst);
+        int warned = 0;
+        for (auto& m : a.bot.chat) warned += m.find("Calma") != std::string::npos;
+        CHECK(warned == 1); // um aviso só, não um por mensagem barrada
+        // depois de esperar, volta a passar; texto longo é cortado sem partir caractere
+        pump({&a, &b}, kChatRefillMs + 300);
+        std::string longo(kMaxChatBytes - 1, 'x');
+        longo += "ção\x01";
+        a.net.sendChat(longo);
+        pump({&a, &b}, 600);
+        bool cut = false;
+        for (auto& m : b.bot.chat) cut |= m == "Ana: " + std::string(kMaxChatBytes - 1, 'x');
+        CHECK(cut);
+    });
+
     test("servidor cheio recusa e kick desconecta", [] {
         lvserver::Config cfg;
         cfg.maxPlayers = 1;

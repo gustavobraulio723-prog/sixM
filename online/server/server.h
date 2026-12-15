@@ -131,6 +131,9 @@ private:
         int voiceThisSecond = 0;
         int64_t voiceWindow = 0;
         uint8_t voiceRange = 0;
+        double chatTokens = lvnet::kChatBurst; // balde de fichas do limite de chat
+        int64_t chatRefillAt = 0;
+        bool chatWarned = false;
     };
 
     void receive();
@@ -141,6 +144,7 @@ private:
     void sendWelcome(Client& c);
     void queueReliable(Client& c, lvnet::Msg type, const std::function<void(lvnet::Writer&)>& body);
     void broadcastChat(uint16_t from, const std::string& text);
+    bool chatAllowed(Client& c, int64_t now);
     void sendBye(const lvnet::Address& to, uint32_t token, const std::string& reason);
     void removeClient(uint16_t id, const std::string& reason, bool notify);
     std::string uniqueName(const std::string& wanted);

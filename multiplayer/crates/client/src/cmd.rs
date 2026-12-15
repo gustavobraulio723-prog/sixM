@@ -24,6 +24,8 @@ pub enum Command {
     Ticks,
     /// Create a test ped 2 m from the local player and hold it there for a minute.
     Spawn,
+    /// Send a chat line to the server (`N say texto` or `N /comando args`).
+    Say { text: String },
     /// Stop this client and let the loader start the newest `sixm-core.bin`.
     Reload,
 }
@@ -35,6 +37,18 @@ fn hex(s: &str) -> Option<u64> {
 }
 
 pub fn parse(line: &str) -> Option<(u64, Command)> {
+    // Chat keeps its spaces, so it is taken from the raw line.
+    let trimmed = line.trim_start();
+    let (seq_text, rest) = trimmed.split_once(char::is_whitespace).unwrap_or((trimmed, ""));
+    let rest = rest.trim_start();
+    if let Ok(seq) = seq_text.parse::<u64>() {
+        let say = rest.get(..4).filter(|w| w.eq_ignore_ascii_case("say ")).map(|_| &rest[4..]);
+        let text = say.or_else(|| rest.starts_with('/').then_some(rest));
+        if let Some(text) = text {
+            let text = crate::chat::clean(text);
+            return (!text.is_empty()).then_some((seq, Command::Say { text }));
+        }
+    }
     let mut it = line.split_whitespace();
     let seq: u64 = it.next()?.parse().ok()?;
     let name = it.next()?.to_ascii_lowercase();
@@ -99,13 +113,16 @@ mod tests {
             Some((8, Command::Native { rva: 0x3cd7220, runs: 100, hz: 20, args: vec![1, 2, u64::MAX] }))
         );
         assert_eq!(parse("9 ticks"), Some((9, Command::Ticks)));
+        assert_eq!(parse("10 say  bora  na orla "), Some((10, Command::Say { text: "bora  na orla".into() })));
+        assert_eq!(parse("11 /car adder"), Some((11, Command::Say { text: "/car adder".into() })));
+        assert_eq!(parse("12 SAY oi"), Some((12, Command::Say { text: "oi".into() })));
     }
 
     #[test]
     fn rejects_bad_commands() {
         for bad in [
             "", "peds", "x peds", "1 nope", "1 read 10", "1 read zz 10", "1 read 10 0", "1 read 10 2000000",
-            "1 probe 0 10", "1 probe 10 100", "1 write 10 abc", "1 write 10 zz", "1 write 10", "1 peds extra", "1 comps 1ffffffff", "1 native", "1 native zz", "1 native 1ffffffff", "1 nativeloop 10 0 20", "1 nativeloop 10 5 100",
+            "1 probe 0 10", "1 probe 10 100", "1 write 10 abc", "1 write 10 zz", "1 write 10", "1 peds extra", "1 comps 1ffffffff", "1 native", "1 native zz", "1 native 1ffffffff", "1 nativeloop 10 0 20", "1 nativeloop 10 5 100", "1 say ", "1 say", "x say oi",
         ] {
             assert_eq!(parse(bad), None, "{bad:?}");
         }

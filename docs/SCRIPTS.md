@@ -189,6 +189,7 @@ TriggerClientEvent('evento', alvo, ...)   -- alvo = id do jogador ou -1 (todos)
 - No console do servidor, `source` = 0.
 - `restrito = true`: só o console e os nomes em `"admins"`.
 - `TriggerClientEvent('chat:addMessage', alvo, { color = {r,g,b}, args = {'Autor', 'texto'} })` escreve no chat.
+- Limites do chat (valem também para `/comandos`): 200 bytes por mensagem (o servidor corta sem partir letra com acento e tira caracteres de controle) e 5 mensagens seguidas, depois uma a cada 1,5 s. Quem passa disso recebe um aviso e a mensagem não chega a ninguém nem ao `chatMessage`.
 
 ### Entidades (veículos, props, peds)
 

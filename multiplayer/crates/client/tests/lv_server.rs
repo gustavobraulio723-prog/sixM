@@ -131,3 +131,59 @@ fn ghost_follows_the_real_player_through_the_online_server() {
     assert!(dy.abs() < 0.6, "ghost lags {dy} m behind in y"); // one or two network ticks at 1.5 m/s
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn chat_goes_through_the_online_server() {
+    let Some(bin) = server_binary() else {
+        eprintln!("SKIPPED: online server not built (run ./build-linux.sh at the repository root)");
+        return;
+    };
+    let port = UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let dir = std::env::temp_dir().join(format!("sixm-chat-test-{port}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let _server = Server(
+        Command::new(bin).current_dir(&dir).args(["--port", &port.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap(),
+    );
+    let addr: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
+    let mut a = link::connect(Protocol::Lv, addr, "ian", Duration::from_secs(5)).expect("client A connects");
+    let mut b = link::connect(Protocol::Lv, addr, "amigo", Duration::from_secs(5)).expect("client B connects");
+
+    let mut got_a: Vec<String> = Vec::new();
+    let mut got_b: Vec<String> = Vec::new();
+    let pump = |a: &mut Box<dyn link::Link>, b: &mut Box<dyn link::Link>, got_a: &mut Vec<String>, got_b: &mut Vec<String>, secs: f64| {
+        let until = Instant::now() + Duration::from_secs_f64(secs);
+        while Instant::now() < until {
+            a.send_position([-1857.5, -2389.0, 4.9], [0.0; 3], Some(90.0));
+            b.send_position([-1850.0, -2380.0, 5.0], [0.0; 3], Some(0.0));
+            std::thread::sleep(Duration::from_millis(50));
+            got_a.extend(a.poll().chat);
+            got_b.extend(b.poll().chat);
+        }
+    };
+    // let both learn each other's names from snapshots first
+    pump(&mut a, &mut b, &mut got_a, &mut got_b, 1.0);
+
+    // a plain line reaches everyone, with the author's name; an unknown command is answered only to the sender
+    assert!(a.send_chat("bora na orla"));
+    assert!(a.send_chat("/naoexiste 1 2"));
+    assert!(!a.send_chat(" \n "), "empty text is not sent");
+    pump(&mut a, &mut b, &mut got_a, &mut got_b, 1.5);
+    assert_eq!(got_b.iter().filter(|l| *l == "ian: bora na orla").count(), 1, "{got_b:?}");
+    assert_eq!(got_a.iter().filter(|l| *l == "ian: bora na orla").count(), 1, "{got_a:?}");
+    assert!(got_a.iter().any(|l| l == "Servidor: Comando desconhecido: /naoexiste"), "{got_a:?}");
+    assert!(!got_b.iter().any(|l| l.contains("naoexiste")), "{got_b:?}");
+
+    // flood: only the burst passes, the sender gets one warning
+    got_a.clear();
+    got_b.clear();
+    for i in 0..12 {
+        assert!(b.send_chat(&format!("spam{i}")));
+    }
+    pump(&mut a, &mut b, &mut got_a, &mut got_b, 1.0);
+    let passed = got_a.iter().filter(|l| l.starts_with("amigo: spam")).count();
+    assert_eq!(passed, 5, "{got_a:?}");
+    assert_eq!(got_b.iter().filter(|l| l.contains("Calma")).count(), 1, "{got_b:?}");
+    a.close();
+    b.close();
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -18,6 +18,16 @@ namespace lvnet {
 constexpr uint16_t kMagic = 0x564C; // "LV"
 constexpr uint8_t kProtocol = 1;
 constexpr size_t kMaxPacket = 1200; // abaixo do MTU típico da internet
+constexpr size_t kMaxChatBytes = 200;  // texto de chat (bytes UTF-8); o servidor corta sem quebrar caractere
+constexpr int kChatBurst = 5;           // mensagens de chat seguidas permitidas
+constexpr int kChatRefillMs = 1500;     // uma mensagem a mais a cada 1,5 s depois da rajada
+// Corta `s` em no máximo `max` bytes sem partir um caractere UTF-8 ao meio.
+inline void truncateUtf8(std::string& s, size_t max) {
+    if (s.size() <= max) return;
+    size_t n = max;
+    while (n > 0 && ((unsigned char)s[n] & 0xC0) == 0x80) --n;
+    s.resize(n);
+}
 constexpr const char* kVersion = "1.0.0";
 
 enum class Msg : uint8_t {

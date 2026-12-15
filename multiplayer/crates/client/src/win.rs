@@ -277,6 +277,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     let mut next_cmd_check = Instant::now();
     let mut hook_failed = false;
     let mut next_puppet_log = Instant::now();
+    let mut chat = crate::chat::History::default();
     loop {
         std::thread::sleep(TICK);
         let now = Instant::now();
@@ -294,8 +295,17 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                         }
                         return;
                     }
-                    let summary = execute(mem, base, seq, &command, dir);
-                    log.line(&format!("cmd {seq} {command:?}: {summary}"));
+                    if let Command::Say { text } = &command {
+                        let sent = session.as_mut().is_some_and(|s| s.send_chat(text));
+                        log.line(&format!("cmd {seq} say: {}", if sent { "sent" } else { "not sent (not connected or protocol without chat)" }));
+                        if sent {
+                            chat.push(format!("> {text}"));
+                            let _ = write_output(dir, "sixm-chat.txt", chat.render().as_bytes());
+                        }
+                    } else {
+                        let summary = execute(mem, base, seq, &command, dir);
+                        log.line(&format!("cmd {seq} {command:?}: {summary}"));
+                    }
                 }
             }
         }
@@ -359,8 +369,12 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             prev = Some((p, now));
         }
         let events = s.poll();
-        for line in events.chat {
-            log.line(&format!("chat {line}"));
+        if !events.chat.is_empty() {
+            for line in events.chat {
+                log.line(&format!("chat {line}"));
+                chat.push(line);
+            }
+            let _ = write_output(dir, "sixm-chat.txt", chat.render().as_bytes());
         }
         if let Some(remotes) = events.remotes {
             let mut names: Vec<String> = remotes.iter().map(|r| if r.name.is_empty() { format!("#{}", r.id) } else { r.name.clone() }).collect();
@@ -462,7 +476,7 @@ fn execute(mem: &SelfMem, base: u64, seq: u64, command: &Command, dir: &std::pat
             }
             Err(e) => format!("script hook failed: {e}"),
         },
-        Command::Reload => "handled by the main loop".to_string(),
+        Command::Reload | Command::Say { .. } => "handled by the main loop".to_string(),
         Command::Ticks => format!("{} script ticks seen", hook::TICKS.load(std::sync::atomic::Ordering::Relaxed)),
         Command::Native { rva, runs, hz, args } => {
             let timeout = Duration::from_secs(5 + (*runs as u64) / (*hz as u64).max(1) * 2);
