@@ -97,3 +97,29 @@ icones = 1
 # icones_escala = 0
 # icones_intervalo = 3000
 ```
+
+## Como o jogo faz os ícones (modelo, 2026-12-15) — medido no arquivo; partes marcadas NÃO medidas
+
+**Resumo simples:** cada ícone do mapa é um "blip" numa lista grande do jogo (o pool, ~800 a 1400 vivos).
+Cada blip tem um **estilo** (um número tipo 0xc43f3a7c) que diz como ele aparece. Os estilos ficam numa
+tabela do jogo (`N estilos` lista todos). Mover o blip para longe tira ~80% dos ícones; uns 160
+(estilos 0x50a12a3a, 0x76743d16, 0xde6e2c29, ...) voltam sozinhos, porque o dono recoloca ou o objeto de
+posição deles ignora a troca.
+
+**Técnico:**
+- Pool: ponteiro RVA 0x07BC6828 (+0 itens, +8 tamanho 0x150, +0xC vagas, +0x10 usados, +0x28 bandeiras, +0x30 máscara).
+  Criar: 0x00C1C150 (pega vaga, 0x02A58430 zera e grava handle em +0x140, 0x02A57580 põe o estilo).
+- Blip: +0x40/+0x44/+0x48 pilha de estilos (u32), +0x88 estilo base, +0xB0 objeto de posição
+  (vtable +0x28 lê, +0x60 põe posição, +0x68 escala), +0x100..+0x10C floats (a update compara; parece faixa
+  de distância, NÃO medido), +0x114 u16 bandeiras (bit 0 = atualizar neste quadro), +0x11B byte,
+  +0x128 sprite próprio, +0x140 handle, +0x14A apagando, +0x14B estado (1 pendente, 2 em update).
+- Atualização por quadro: laço 0x006C63F2 (lotes de 64) -> 0x0534B2E0 e 0x02A57410.
+- Tabela de estilos: RVA 0x0999AA00 (ponteiro), 0x0999AA08 (u16 contagem), entradas de 0x28 bytes ordenadas
+  por hash. O significado dos campos NÃO foi medido (`N estilos` despeja crus; a categoria da legenda deve
+  estar aí ou nos dados apontados).
+- Natives sem handler (acham pelo pool): SET_BLIP_SCALE, SET_BLIP_COORDS, GET_BLIP_COORDS, DOES_BLIP_EXIST.
+  Com handler (só blips do script do tick): REMOVE_BLIP, _BLIP_SET_STYLE, BLIP_ADD_FOR_COORDS.
+- Não existem neste exe: SET_BLIP_DISPLAY, SET_BLIP_ALPHA, SET_BLIP_HIDDEN_ON_LEGEND.
+- NÃO achado ainda: a barra de legenda (categorias) e a lista HISTÓRIA; onde o mapa lê "visível".
+
+**Criar um ícone nosso:** `blips = 1` e `N blip <id> <x> <y> <z> <estilo hex>` com um estilo real do `N blips`/`N estilos`.

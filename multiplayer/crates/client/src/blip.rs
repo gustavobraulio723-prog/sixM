@@ -536,8 +536,11 @@ pub mod vivo {
         let Some(acao) = acao else { return };
         let r = executar(&acao, &mut Real { base });
         if r == Resultado::Esperar {
+            // Tenta de novo já no próximo tick (outro thread de script), como carro.rs (455e497): com o
+            // intervalo de 50 ms caía sempre no mesmo primeiro thread, que não tem handler.
+            ULTIMO_MS.store(0, Ordering::Relaxed);
             v.esperas += 1;
-            if v.esperas == 1 || v.esperas % 200 == 0 {
+            if v.esperas == 1 || v.esperas % 20000 == 0 {
                 v.log.push(format!("blip: esperando um script com handler ({} ticks sem)", v.esperas));
             }
         }

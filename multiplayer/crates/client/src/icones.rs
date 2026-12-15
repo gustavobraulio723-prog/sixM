@@ -258,6 +258,35 @@ pub fn despejo(mem: &dyn crate::mem::Mem, itens: &[Item], n: usize) -> String {
     s
 }
 
+/// [file] Tabela de estilos de blip: ponteiro em RVA 0x0999AA00, contagem u16 em 0x0999AA08; entradas de
+/// 0x28 bytes ordenadas pelo u32 hash em +0 (busca binária 0x013CAC80, que devolve entrada+8). Usada por
+/// SetStyle 0x02A57580 e 0x02A574D0; o blip guarda uma pilha de estilos (+0x40 cap, +0x44 n, +0x48 u32*),
+/// e o primeiro vai para +0x88. 0x02A56E30 compara o u32 em entrada+0xC (dado+4) entre estilos da pilha.
+pub const ESTILOS_PTR: u32 = 0x0999_AA00;
+pub const ESTILOS_N: u32 = 0x0999_AA08;
+
+/// Texto do `N estilos`: cada estilo com os 0x28 bytes crus e quantos blips vivos o usam.
+pub fn estilos(mem: &dyn crate::mem::Mem, base: u64, itens: &[Item]) -> String {
+    let (Some(p), Some(n)) = (mem.u64(base + ESTILOS_PTR as u64), mem.u16(base + ESTILOS_N as u64)) else {
+        return "estilos: tabela ilegivel\n".into();
+    };
+    let mut s = format!("estilos: tabela {p:#x} n {n}\n");
+    let Some(b) = mem.bytes(p, n as usize * 0x28) else {
+        s.push_str("estilos: entradas ilegiveis\n");
+        return s;
+    };
+    for (i, e) in b.chunks(0x28).enumerate() {
+        let h = u32::from_le_bytes(e[0..4].try_into().unwrap());
+        let vivos = itens.iter().filter(|it| it.estilo == h).count();
+        s.push_str(&format!("{i:4} {h:#010x} vivos {vivos:4}:"));
+        for w in e[4..].chunks(4) {
+            s.push_str(&format!(" {:08x}", u32::from_le_bytes(w.try_into().unwrap())));
+        }
+        s.push('\n');
+    }
+    s
+}
+
 /// Texto do `N blips`.
 pub fn listar(itens: &[Item], nossos: &[i32]) -> String {
     let mut s = format!("{} blips\n", itens.len());
@@ -559,6 +588,20 @@ mod tests {
         cab[0xC..0x10].copy_from_slice(&5u32.to_le_bytes());
         m.put(0x10_0000, cab);
         assert!(ler(&m, BASE).is_err());
+    }
+
+    #[test]
+    fn tabela_de_estilos() {
+        let mut m = FakeMem::default();
+        m.put_u64(BASE + ESTILOS_PTR as u64, 0x50_0000);
+        m.put(BASE + ESTILOS_N as u64, vec![2, 0]);
+        let mut t = vec![0u8; 0x50];
+        t[0..4].copy_from_slice(&0x10u32.to_le_bytes());
+        t[0x28..0x2C].copy_from_slice(&0x20u32.to_le_bytes());
+        m.put(0x50_0000, t);
+        let it = vec![Item { vaga: 0, handle: 1, estilo: 0x20, sprite: 0, addr: 0 }];
+        let s = estilos(&m, BASE, &it);
+        assert!(s.contains("n 2") && s.contains("0x00000020 vivos    1"), "{s}");
     }
 
     #[test]

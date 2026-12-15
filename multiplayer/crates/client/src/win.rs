@@ -1632,6 +1632,12 @@ fn execute(mem: &SelfMem, base: u64, seq: u64, command: &Command, dir: &std::pat
             Ok(()) => crate::modelo::vivo::pedir(p.clone()),
             Err(e) => format!("script hook failed: {e}"),
         },
+        Command::Estilos => {
+            let itens = crate::icones::ler(mem, base).unwrap_or_default();
+            let text = crate::icones::estilos(mem, base, &itens);
+            let _ = write_output(dir, &format!("sixm-out-{seq}.txt"), text.as_bytes());
+            text.lines().next().unwrap_or("").to_string()
+        }
         Command::Blips => {
             let text = match crate::icones::conferir(mem, base).and_then(|_| crate::icones::ler(mem, base)) {
                 Ok(v) => format!("{}\n{}{}", crate::icones::diagnostico(mem, base), crate::icones::listar(&v, &blip::vivo::handles()), crate::icones::despejo(mem, &v, 10)),
