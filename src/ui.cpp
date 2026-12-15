@@ -224,6 +224,31 @@ void doRefresh(bool forceDeep) {
         A->gc = gc;
     }
 
+    // Auto-atualização do launcher (uma vez por execução): troca o 6M.exe e reabre.
+    static bool triedSelfUpdate = false;
+    if (!triedSelfUpdate) {
+        triedSelfUpdate = true;
+        try {
+            if (lv::selfUpdate(man, kVersion, A->cancel)) {
+                wchar_t self[32768];
+                DWORD n = GetModuleFileNameW(nullptr, self, 32768);
+                if (n > 0 && n < 32768) {
+                    STARTUPINFOW si{sizeof si};
+                    PROCESS_INFORMATION pi{};
+                    std::wstring cmd = L"\"" + std::wstring(self) + L"\"";
+                    if (CreateProcessW(self, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+                        CloseHandle(pi.hThread);
+                        CloseHandle(pi.hProcess);
+                        ExitProcess(0);
+                    }
+                }
+            }
+        } catch (const std::exception& e) {
+            std::lock_guard lk(A->m);
+            A->status = std::string("Atualização do launcher falhou: ") + e.what();
+        }
+    }
+
     auto found = lv::findGame(gcfg, gc.executable, preferred);
     if (!found) {
         std::lock_guard lk(A->m);
@@ -2909,6 +2934,7 @@ void setupStyle() {
 // ================================================================== API
 
 void init() {
+    lv::cleanupSelfUpdate();
     A = new App();
     H = new HostState();
     A->cfgPath = lv::exeDir() / L"launcher.config.json";
