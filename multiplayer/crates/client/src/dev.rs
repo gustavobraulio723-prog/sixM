@@ -214,6 +214,11 @@ pub fn passo(pos: [f32; 3], yaw: f32, t: Teclas, dt: f32, cfg: &Config) -> [f32;
 pub trait Jogo {
     fn chamar(&mut self, n: Nat, celulas: &[u64]) -> [u64; 4];
     fn teclas(&mut self) -> Teclas;
+    /// Apaga do boneco TODOS os pedidos de congelar (fila 0) e sem colisão (fila 2), de qualquer script
+    /// (até de scripts que já acabaram). Devolve quantos apagou. Ver `limpar` em `vivo`.
+    fn limpar_pedidos(&mut self, _e: [u64; 2]) -> usize {
+        0
+    }
 }
 
 fn f(v: f32) -> u64 {
@@ -317,6 +322,7 @@ impl Dev {
                 self.noclip = liga(self.noclip, v);
                 self.pos = None;
                 if antes && !self.noclip {
+                    self.chao_pedido = true;
                     self.soltar_todos_ate = self.ultimo.unwrap_or(0) + SOLTAR_MS;
                 }
                 self.log.push(format!("dev: noclip {}", if self.noclip { "LIGADO (WASD anda, E sobe, Q desce, SHIFT rapido)" } else { "desligado" }));
@@ -513,6 +519,8 @@ impl Dev {
         j.chamar(SET_ENTITY_COLLISION, &[e[0], e[1], 1, 0, 0]);
         if self.chao_pedido {
             self.chao_pedido = false;
+            let n = j.limpar_pedidos(e);
+            self.log.push(format!("dev: soltar: {n} pedidos presos (congelar/sem colisao) apagados direto no boneco"));
             let p = vec(&j.chamar(GET_ENTITY_COORDS, &[e[0], e[1], 1]));
             if p.iter().all(|c| c.is_finite()) && p != [0.0; 3] {
                 let mut z = 0f32;
@@ -573,6 +581,10 @@ pub mod vivo {
             // SAFETY: handler conferido por `iniciar`; células como lidas do handler no arquivo; thread de script.
             unsafe { hook::call_native(self.base, n.rva, celulas) }
         }
+        fn limpar_pedidos(&mut self, e: [u64; 2]) -> usize {
+            // SAFETY: funções e layout medidos no exe (ver `limpar`); thread de script.
+            unsafe { limpar(self.base, e) }
+        }
         fn teclas(&mut self) -> Teclas {
             if !crate::tela::win::teclas_livres() {
                 return Teclas::default();
@@ -580,6 +592,62 @@ pub mod vivo {
             // SAFETY: chamada simples do Win32.
             let k = |vk: i32| unsafe { GetAsyncKeyState(vk) } as u16 & 0x8000 != 0;
             Teclas { w: k(0x57), a: k(0x41), s: k(0x53), d: k(0x44), q: k(0x51), e: k(0x45), shift: k(0x10) }
+        }
+    }
+
+    /// [file] medido no exe e95020b2...8993 (capstone, v44):
+    /// FREEZE_ENTITY_POSITION -> 0x03C32630 e SET_ENTITY_COLLISION -> 0x03C27BA0: entidade = 0x007BA630(&Entity);
+    /// se byte [ent+0x30] == 3, obj = 0x051CCAF0(ent); fila = obj+0x10; congelar usa a fila 0, sem colisão a
+    /// fila 2; chave u64 = id do script atual (lo, 0x011712A0) | 0x48391B87 << 32 (0x01171290).
+    /// Ligar = inserir (0x01A33B30), desligar = 0x01171240 -> remover 0x019D0A70(fila, n, chave).
+    /// Tabela n: [fila + n*16 + 8] u32 = nº de grupos, [fila + n*16 + 16] = ponteiro dos grupos; grupo = 0x90 bytes:
+    /// 16 bytes de controle (>= 0 = ocupado) + 16 chaves u64 em +0x10. Um script que já acabou deixa o pedido
+    /// para sempre (desligar só apaga a chave do script atual): aqui apagamos toda chave com 0x48391B87.
+    unsafe fn limpar(base: u64, e: [u64; 2]) -> usize {
+        type Ent = unsafe extern "win64" fn(*const u64) -> u64;
+        type Obj = unsafe extern "win64" fn(u64) -> u64;
+        type Rem = unsafe extern "win64" fn(u64, u32, u64) -> u64;
+        const MARCA: u32 = 0x4839_1B87;
+        unsafe {
+            let ent_de: Ent = std::mem::transmute((base + 0x007B_A630) as usize);
+            let obj_de: Obj = std::mem::transmute((base + 0x051C_CAF0) as usize);
+            let rem: Rem = std::mem::transmute((base + 0x019D_0A70) as usize);
+            let h = [e[0], e[1]];
+            let ent = ent_de(h.as_ptr());
+            if ent == 0 || *((ent + 0x30) as *const u8) != 3 {
+                return 0;
+            }
+            let obj = obj_de(ent);
+            if obj == 0 {
+                return 0;
+            }
+            let fila = obj + 0x10;
+            let mut n = 0;
+            for slot in [0u32, 2] {
+                let t = fila + slot as u64 * 16 + 8;
+                let grupos = *(t as *const u32) as u64;
+                let g = *((t + 8) as *const u64);
+                if g == 0 || grupos == 0 || grupos > 256 {
+                    continue;
+                }
+                let mut chaves = Vec::new();
+                for gi in 0..grupos {
+                    let gp = g + gi * 0x90;
+                    for i in 0..16u64 {
+                        if *((gp + i) as *const i8) >= 0 {
+                            let k = *((gp + 0x10 + i * 8) as *const u64);
+                            if (k >> 32) as u32 == MARCA {
+                                chaves.push(k);
+                            }
+                        }
+                    }
+                }
+                for k in chaves {
+                    rem(fila, slot, k);
+                    n += 1;
+                }
+            }
+            n
         }
     }
 
