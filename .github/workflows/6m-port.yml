@@ -83,7 +83,7 @@ jobs:
           $out = "6m"
           Expand-Archive $zip.FullName -DestinationPath $out
           New-Item -ItemType Directory -Force "$out/mods" | Out-Null
-          Copy-Item multiplayer/bin/sixm_client.dll, multiplayer/bin/sixm-core.bin, multiplayer/bin/sixm.ini "$out/mods/"
+          Copy-Item multiplayer/bin/sixm_client.dll, multiplayer/bin/sixm-core.bin, multiplayer/bin/sixm.ini, multiplayer/bin/sixm_voice.dll "$out/mods/"
           Copy-Item multiplayer/bin/sixm-play.exe "$out/"
           Copy-Item vodka/LICENSE "$out/LICENSE-VODKA.txt"
           @"

@@ -356,3 +356,56 @@ fn server_password_goes_in_the_hello() {
     ok.close();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Voice through the real server: a packet reaches a player within its range (with the speaker id,
+/// seq and range), never one outside it, and the server's `__lv:voice` event parses for `voz.rs`.
+#[test]
+fn voice_goes_only_to_players_in_range() {
+    let Some(bin) = server_binary() else {
+        eprintln!("SKIPPED: online server not built (run ./build-linux.sh at the repository root)");
+        return;
+    };
+    let port = UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let dir = std::env::temp_dir().join(format!("sixm-voice-test-{port}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let _server = Server(
+        Command::new(bin).current_dir(&dir).args(["--port", &port.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap(),
+    );
+    let addr: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
+    let mut a = link::connect(Protocol::Lv, addr, "ian", &Default::default(), Duration::from_secs(5)).expect("A");
+    let mut near = link::connect(Protocol::Lv, addr, "perto", &Default::default(), Duration::from_secs(5)).expect("near");
+    let mut far = link::connect(Protocol::Lv, addr, "longe", &Default::default(), Duration::from_secs(5)).expect("far");
+    let a_id = a.my_id().unwrap();
+    let mut voice_event = None;
+    let mut got_near = Vec::new();
+    let mut got_far = Vec::new();
+    let start = Instant::now();
+    let mut seq = 0u16;
+    while start.elapsed() < Duration::from_secs(3) {
+        a.send_position([0.0, 0.0, 10.0], [0.0; 3], Some(0.0));
+        near.send_position([4.0, 0.0, 10.0], [0.0; 3], Some(0.0));
+        far.send_position([60.0, 0.0, 10.0], [0.0; 3], Some(0.0));
+        if start.elapsed() > Duration::from_millis(800) {
+            assert!(a.send_voice(seq, 8, &[0xF8, 0xFF, 0xFE, seq as u8]));
+            seq += 1;
+        }
+        std::thread::sleep(Duration::from_millis(40));
+        for (name, args) in a.poll().server_events {
+            if name == "__lv:voice" {
+                voice_event = sixm_client::voz::parse_server_voice(&args);
+            }
+        }
+        got_near.extend(near.poll().voice);
+        got_far.extend(far.poll().voice);
+    }
+    assert!(seq > 20);
+    assert!(got_near.len() as u16 > seq / 2, "near got {} of {seq}", got_near.len());
+    assert!(got_near.iter().all(|v| v.speaker == a_id && v.range == 8 && v.opus.len() == 4 && v.opus[3] == v.seq as u8), "{:?}", &got_near[..1]);
+    assert!(got_far.is_empty(), "far got {}", got_far.len());
+    let (enabled, ranges) = voice_event.expect("__lv:voice on join");
+    assert!(enabled && !ranges.is_empty(), "{ranges:?}");
+    a.close();
+    near.close();
+    far.close();
+    let _ = std::fs::remove_dir_all(&dir);
+}

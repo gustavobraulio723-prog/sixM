@@ -293,3 +293,21 @@ Não feito nesta rodada: 2 (`lv.rs`), 5 (instalador/VODKA), 6 (chat na tela) e o
   as cores, abre com T, digita e grava "N say ..." no sixm-cmd.txt. No wine o foco do teclado não
   passou sozinho para a janela (limitação do wine sem gerenciador de foco do Windows); no Windows
   real ainda NÃO foi visto.
+
+## Voz dentro do jogo (15/12, cliente v30)
+
+- O cliente Rust agora fala `Msg::Voice` (10): `lv::encode_voice` / `Incoming::Voice`, `Link::send_voice`,
+  `Events.voice`. O áudio é o motor de `online/voice` compilado como `mods\sixm_voice.dll`
+  (`online/voice/voice_dll.cpp`, feito pelo `./build-mingw.sh`; cópia em `multiplayer/bin`, levada ao
+  mods pelo 6m-port.yml). `voz.rs` carrega o DLL e passa: posição e direção do jogador local (as que o
+  laço já lê para mandar ao servidor; `compass_from_game` converte a direção), posições dos outros
+  (snapshots), o evento `__lv:voice` (voz ligada e alcances do servidor) e os pacotes nos dois sentidos.
+- Configuração: a do launcher (`%LOCALAPPDATA%\LeonidaVI\voice.json`), relida a cada 1 s. Aperte para
+  falar (padrão N) ou automático; F11 troca o alcance; avisos ("Voz: alcance Gritar (20 m)", microfone
+  aberto/erro) vão para o log e para o sixm-chat.txt (aparecem no 6M-chat).
+- O laço lê a rede a cada 50 ms, então a voz chega em rajadas: o Mixer ganhou `setBuffering` e o DLL usa
+  6 pacotes (120 ms) de início e segura até 200 ms de atraso no meio da fala.
+- Log: `voz: sixm_voice.dll carregado` ou `voz: desligada (motivo)`, e `voz: servidor liga alcances [...]`.
+- Testado: lv_server `voice_goes_only_to_players_in_range` (servidor real: chega a quem está a 4 m com
+  id/seq/alcance certos, não chega a quem está a 60 m), testes de voz.rs e lv.rs, o DLL no wine (abre,
+  recebe pacotes, fecha; sem placa de som avisa "não consegui abrir a saída de som"). NÃO testado no jogo.

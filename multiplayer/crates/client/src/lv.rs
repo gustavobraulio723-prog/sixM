@@ -26,7 +26,9 @@ const MSG_CHAT: u8 = 6;
 const MSG_REL_ACK: u8 = 7;
 const MSG_BYE: u8 = 8;
 const MSG_EVENT: u8 = 9;
-/// 10 is `Voice` (not spoken by this client; unknown types are skipped).
+/// C->S seq u16, range u8 (m), Opus...; S->C speaker u16, seq u16, range u8, Opus... (unreliable).
+/// `Msg::Voice` in `online/net/protocol.h`; audio is done by `sixm_voice.dll` (`voz.rs`).
+const MSG_VOICE: u8 = 10;
 const MSG_ACCOUNT: u8 = 11;
 const MSG_VITALS: u8 = 12;
 const MSG_LOADOUT: u8 = 13;
@@ -119,6 +121,18 @@ fn put_str8(out: &mut Vec<u8>, s: &str) {
     let b = &s.as_bytes()[..s.len().min(255)];
     out.push(b.len() as u8);
     out.extend_from_slice(b);
+}
+
+/// `Msg::Voice` C->S, laid out like `Client::sendVoice` in `online/net/client.cpp`.
+pub fn encode_voice(token: u32, seq: u16, range_m: u8, opus: &[u8]) -> Vec<u8> {
+    let mut body = Vec::with_capacity(opus.len() + 3);
+    body.extend_from_slice(&seq.to_le_bytes());
+    body.push(range_m);
+    body.extend_from_slice(opus);
+    let mut out = Vec::with_capacity(body.len() + 12);
+    header(&mut out, token);
+    message(&mut out, MSG_VOICE, &body);
+    out
 }
 
 /// `Msg::Loadout`: weapon in hand plus the health/armour the game shows (-1 = cannot read).
@@ -326,6 +340,16 @@ pub enum Incoming {
     Vitals(Vec<(u16, Vitals)>),
     /// Reply to `encode_account` (reliable): op and JSON `{"ok":…, …}`.
     Account { rid: u16, op: u8, json: String },
+    /// 20 ms of someone's voice (Opus), relayed by the server only to players in range.
+    Voice(Voice),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Voice {
+    pub speaker: u16,
+    pub seq: u16,
+    pub range: u8,
+    pub opus: Vec<u8>,
 }
 
 /// Splits a datagram into messages. `None` when the header is not ours.
@@ -385,6 +409,10 @@ pub fn parse_packet(data: &[u8]) -> Option<(u32, Vec<Incoming>)> {
             MSG_ACCOUNT => {
                 let (rid, op, json) = (b.u16(), b.u8(), b.str16());
                 b.ok.then_some(Incoming::Account { rid, op, json })
+            }
+            MSG_VOICE => {
+                let (speaker, seq, range) = (b.u16(), b.u16(), b.u8());
+                (b.ok && b.left() > 0).then(|| Incoming::Voice(Voice { speaker, seq, range, opus: b.take(b.left()).to_vec() }))
             }
             MSG_VITALS => {
                 let n = b.u8();
@@ -622,6 +650,11 @@ impl Link for Session {
                         }
                     }
                     Incoming::Vitals(list) => events.vitals.extend(list),
+                    Incoming::Voice(v) => {
+                        if events.voice.len() < 512 {
+                            events.voice.push(v);
+                        }
+                    }
                     Incoming::Account { rid, op, json } => {
                         let mut ack = Vec::new();
                         header(&mut ack, self.token);
@@ -684,6 +717,13 @@ impl Link for Session {
         let _ = self.sock.send(&packet);
         self.rel_out.push((rid, packet, Instant::now(), 1));
         true
+    }
+
+    fn send_voice(&mut self, seq: u16, range_m: u8, opus: &[u8]) -> bool {
+        if opus.is_empty() || opus.len() > 1000 {
+            return false;
+        }
+        self.sock.send(&encode_voice(self.token, seq, range_m, opus)).is_ok()
     }
 
     fn send_loadout(&mut self, loadout: &Loadout) {
@@ -938,5 +978,18 @@ mod tests {
         }
         assert_eq!(quantize_heading(-90.0), quantize_heading(270.0));
         assert_eq!(quantize_heading(360.0), 0);
+    }
+
+    #[test]
+    fn voice_layout_like_the_cpp_client() {
+        let p = encode_voice(0x01020304, 0x0A0B, 8, &[1, 2, 3]);
+        // header (8) + kind + len u16 + seq u16 + range + opus
+        assert_eq!(&p[8..], &[MSG_VOICE, 6, 0, 0x0B, 0x0A, 8, 1, 2, 3]);
+        let mut s2c = Vec::new();
+        header(&mut s2c, 0x01020304);
+        message(&mut s2c, MSG_VOICE, &[7, 0, 0x0B, 0x0A, 20, 9, 9]);
+        message(&mut s2c, MSG_VOICE, &[7, 0, 1, 0, 20]); // no audio: dropped
+        let (_, msgs) = parse_packet(&s2c).unwrap();
+        assert_eq!(msgs, vec![Incoming::Voice(Voice { speaker: 7, seq: 0x0A0B, range: 20, opus: vec![9, 9] })]);
     }
 }

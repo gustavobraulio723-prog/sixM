@@ -31,6 +31,8 @@ pub struct Events {
     pub vitals: Vec<(u16, crate::combat::Vitals)>,
     /// Account replies (op, JSON). `lv` only.
     pub account: Vec<(u8, String)>,
+    /// Voice packets from players in range. `lv` only.
+    pub voice: Vec<crate::lv::Voice>,
 }
 
 pub trait Link {
@@ -42,6 +44,10 @@ pub trait Link {
     fn send_loadout(&mut self, _loadout: &crate::combat::Loadout) {}
     /// Account request (`lv::account_op`). False when this protocol has no accounts.
     fn send_account(&mut self, _op: u8, _json: &str) -> bool {
+        false
+    }
+    /// 20 ms of our voice (Opus). False when this protocol has no voice.
+    fn send_voice(&mut self, _seq: u16, _range_m: u8, _opus: &[u8]) -> bool {
         false
     }
     /// Returns the shot's sequence number when it was sent.

@@ -21,6 +21,7 @@ pub mod pe;
 pub mod probe;
 pub mod spawn;
 pub mod vehicle;
+pub mod voz;
 
 #[cfg(windows)]
 mod hook;

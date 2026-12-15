@@ -54,6 +54,10 @@ public:
     void setSpeakerPos(uint16_t speaker, float x, float y, float z);
     void setVolume(float v) { volume_ = v; }
     void setDeafened(bool d) { deafened_ = d; }
+    // Buffer de jitter: quantos pacotes esperar antes de começar a tocar (padrão 3 = 60 ms) e,
+    // com holdMs > 0, quanto tempo segurar em silêncio (sem pular a sequência) quando os pacotes
+    // atrasam no meio da fala. O cliente do jogo lê a rede a cada 50 ms, então chega em rajadas.
+    void setBuffering(int startPackets, int holdMs) { startPackets_ = startPackets < 1 ? 1 : startPackets; holdMs_ = holdMs; }
     // estéreo intercalado (L, R), chamado pela thread de áudio
     void render(float* out, int frames);
     bool talking(uint16_t speaker, int64_t nowMs);
@@ -83,6 +87,7 @@ private:
     float lx_ = 0, ly_ = 0, lz_ = 0, lh_ = 0;
     float volume_ = 1;
     bool deafened_ = false;
+    int startPackets_ = 3, holdMs_ = 0;
 };
 
 } // namespace lvvoice

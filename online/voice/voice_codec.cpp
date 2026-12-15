@@ -123,7 +123,7 @@ bool Mixer::nextFrame(Speaker& s) {
     };
     if (!s.playing) {
         // buffer de jitter: espera 3 pacotes (60 ms) ou que a fala curta termine de chegar
-        if (s.packets.size() < 3 && steadyMs() - s.arrived < 80) return false;
+        if ((int)s.packets.size() < startPackets_ && steadyMs() - s.arrived < 80 + 20 * (startPackets_ - 3)) return false;
         s.playing = true;
         s.expected = earliest();
         s.missing = 0;
@@ -152,6 +152,10 @@ bool Mixer::nextFrame(Speaker& s) {
             s.missing = 0;
             return nextFrame(s);
         }
+    } else if (holdMs_ > 0 && steadyMs() - s.arrived < holdMs_) {
+        // a rajada seguinte ainda pode chegar: 20 ms de silêncio sem avançar a sequência
+        s.pcm.assign(kFrame, 0.f);
+        return true;
     } else {
         s.playing = false; // acabou a fala
         s.pcm.clear();

@@ -13,7 +13,7 @@ LIBS="-lwinhttp -lbcrypt -lws2_32 -lole32 -lshell32 -luuid -ladvapi32"
 
 obj() { # compila se o .o estiver desatualizado
   local src=$1 o="$OUT/obj/$(echo "$1" | tr '/' '_').o"
-  if [[ ! -f $o || $src -nt $o || src/core/launcher.h -nt $o || online/net/client.h -nt $o || online/net/protocol.h -nt $o || online/script/runtime.h -nt $o || online/server/server.h -nt $o || online/master/master.h -nt $o || online/net/socket.h -nt $o ]]; then $CXX $CXXFLAGS -c "$src" -o "$o"; fi
+  if [[ ! -f $o || $src -nt $o || src/core/launcher.h -nt $o || online/net/client.h -nt $o || online/net/protocol.h -nt $o || online/voice/voice_codec.h -nt $o || online/script/runtime.h -nt $o || online/server/server.h -nt $o || online/master/master.h -nt $o || online/net/socket.h -nt $o ]]; then $CXX $CXXFLAGS -c "$src" -o "$o"; fi
   echo "$o"
 }
 
@@ -72,6 +72,8 @@ $CXX $(obj online/tests/net_tests.cpp) $SRV $MASTER $NET -o "$OUT/net_tests.exe"
 $CXX $(obj online/tests/script_tests.cpp) $SRV $CRES $NET -o "$OUT/script_tests.exe" $LDFLAGS -mconsole -lws2_32
 $CXX $(obj online/tests/voice_tests.cpp) $SRV $NET $VOICE -o "$OUT/voice_tests.exe" $LDFLAGS -mconsole -lws2_32 -lole32
 rm -rf "$OUT/resources" && cp -r online/server/resources "$OUT/resources"
+# voz do cliente do jogo (o cliente Rust carrega da pasta mods)
+$CXX $CXXFLAGS -shared online/voice/voice_dll.cpp $VOICE -o "$OUT/sixm_voice.dll" $LDFLAGS -lole32
 $CXX $(obj online/sim/viewer.cpp) $(obj online/sim/nui_win.cpp) $(obj src/art.cpp) $IMGUI $NET $CRES $SCRIPT $VOICE "$OUT/obj/app.res.o" -o "$OUT/LeonidaClient.exe" $LDFLAGS -mwindows -municode \
   -ldcomp -lole32 -luuid -lws2_32 -ld3d11 -ldxgi -ld3dcompiler_47 -lgdi32 -limm32 -luser32 -lshell32 -ldwmapi -lwindowscodecs
 $CXX $APP $IMGUI $CORE $(obj online/net/discord.cpp) $VOICEBASE "$OUT/obj/app.res.o" -o "$OUT/6M.exe" $LDFLAGS -mwindows -municode \

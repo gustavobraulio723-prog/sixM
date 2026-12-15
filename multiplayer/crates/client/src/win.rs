@@ -6,7 +6,7 @@ use crate::game::{self, BUILD};
 use crate::mem::Mem;
 use crate::cmd::{self, Command};
 use crate::link::{self, Link};
-use crate::{combat, cru, entrada, hook, net, pe, probe, puppet};
+use crate::{combat, cru, entrada, hook, net, pe, probe, puppet, voz};
 use std::ffi::c_void;
 use std::fs::File;
 use std::io::Write;
@@ -335,6 +335,18 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
         }
     }
     let mut chat = crate::chat::History::default();
+    // voz 3D: sixm_voice.dll na mesma pasta (voz.rs); sem ele o resto segue igual
+    let voz = match voz::Voz::load(dir) {
+        Ok(v) => {
+            log.line("voz: sixm_voice.dll carregado");
+            Some(v)
+        }
+        Err(e) => {
+            log.line(&format!("voz: desligada ({e})"));
+            None
+        }
+    };
+    let mut voz_compass = 0.0f32;
     let mut local_combat = combat::Local::default();
     let mut server_tp: Option<([f32; 3], u8)> = None;
     let mut next_tp = Instant::now();
@@ -460,7 +472,31 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 Err(_) => {}
             }
         }
+        if let Some(v) = voz.as_ref() {
+            if let Some(h) = heading {
+                voz_compass = voz::compass_from_game(h);
+            }
+            if let Some(p) = pos {
+                v.listener([p[0] as f32, p[1] as f32, p[2] as f32], voz_compass);
+            }
+            v.update(session.is_some());
+            let mut notes = false;
+            while let Some(n) = v.note() {
+                log.line(&n);
+                chat.push(n);
+                notes = true;
+            }
+            if notes {
+                let _ = write_output(dir, "sixm-chat.txt", chat.render().as_bytes());
+            }
+        }
         let Some(s) = session.as_mut() else { continue };
+        if let Some(v) = voz.as_ref() {
+            for _ in 0..20 {
+                let Some((seq, range, opus)) = v.take() else { break };
+                s.send_voice(seq, range, &opus);
+            }
+        }
         if let Some(p) = pos {
             let vel = match prev {
                 Some((pp, t)) if now.duration_since(t).as_secs_f64() > 0.001 => {
@@ -473,6 +509,24 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             prev = Some((p, now));
         }
         let events = s.poll();
+        if let Some(v) = voz.as_ref() {
+            for pkt in &events.voice {
+                v.incoming(pkt);
+            }
+            for (name, args) in &events.server_events {
+                if name == "__lv:voice" {
+                    if let Some((enabled, ranges)) = voz::parse_server_voice(args) {
+                        v.server(enabled, &ranges);
+                        log.line(&format!("voz: servidor {} alcances {ranges:?}", if enabled { "liga" } else { "desliga" }));
+                    }
+                }
+            }
+            if let Some(remotes) = &events.remotes {
+                for r in remotes {
+                    v.speaker(r.id, r.pos);
+                }
+            }
+        }
         for (op, json) in &events.account {
             let (next, line) = conta.resposta(*op, json);
             log.line(&line);
