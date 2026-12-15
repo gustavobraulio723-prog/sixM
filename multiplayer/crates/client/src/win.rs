@@ -1461,6 +1461,95 @@ fn regioes_legiveis() -> Vec<(u64, usize)> {
     v
 }
 
+/// Achados do último `textoachar`: (endereço, bytes originais com o terminador, é UTF-16).
+static TEXTOS_ACHADOS: std::sync::Mutex<Vec<(u64, Vec<u8>, bool)>> = std::sync::Mutex::new(Vec::new());
+
+fn texto_utf16(t: &str) -> Vec<u8> {
+    t.encode_utf16().flat_map(|c| c.to_le_bytes()).collect()
+}
+
+/// Procura o texto exato (terminado em 0) em UTF-8 e UTF-16LE, em segundo plano; até 64 achados.
+fn texto_achar(t: String, seq: u64, dir: &std::path::Path) -> String {
+    if DESPEJANDO.swap(true, Ordering::AcqRel) {
+        return "textoachar: ja tem uma varredura rodando, espere".to_string();
+    }
+    let dir = dir.to_path_buf();
+    std::thread::spawn(move || {
+        let mem = SelfMem;
+        let mut alvo8 = t.as_bytes().to_vec();
+        alvo8.push(0);
+        let mut alvo16 = texto_utf16(&t);
+        alvo16.extend_from_slice(&[0, 0]);
+        let mut achados: Vec<(u64, Vec<u8>, bool)> = Vec::new();
+        const PEDACO: usize = 64 * 1024 * 1024;
+        let mut buf = Vec::new();
+        'fora: for (base, tam) in regioes_legiveis() {
+            let mut o = 0usize;
+            while o < tam {
+                let n = (tam - o).min(PEDACO);
+                buf.resize(n, 0);
+                if mem.read(base + o as u64, &mut buf) {
+                    for (alvo, u16) in [(&alvo8, false), (&alvo16, true)] {
+                        let mut i = 0;
+                        while let Some(p) = buf[i..].windows(alvo.len()).position(|w| w == alvo.as_slice()) {
+                            let at = i + p;
+                            // Começo de string: byte anterior 0 (ou início do pedaço).
+                            let ok = at == 0 || buf[at - 1] == 0;
+                            if ok {
+                                achados.push((base + (o + at) as u64, alvo.clone(), u16));
+                                if achados.len() >= 64 {
+                                    break 'fora;
+                                }
+                            }
+                            i = at + 1;
+                        }
+                    }
+                }
+                if o + n >= tam {
+                    break;
+                }
+                o += n - 1024;
+            }
+        }
+        let mut s = format!("textoachar {t:?}: {} achados\n", achados.len());
+        for (a, _, u) in &achados {
+            s.push_str(&format!("{a:#x} {}\n", if *u { "utf16" } else { "utf8" }));
+        }
+        let _ = write_output(&dir, &format!("sixm-out-{seq}.txt"), s.as_bytes());
+        if let Ok(mut g) = TEXTOS_ACHADOS.lock() {
+            *g = achados;
+        }
+        DESPEJANDO.store(false, Ordering::Release);
+    });
+    format!("textoachar: procurando em segundo plano, resultado em sixm-out-{seq}.txt")
+}
+
+/// Troca um texto achado: confere que os bytes ainda são os originais e que o novo cabe; completa com 0.
+fn texto_troca(addr: u64, novo: &str) -> String {
+    let Ok(g) = TEXTOS_ACHADOS.lock() else { return "textotroca: erro interno".into() };
+    let Some((_, orig, u16)) = g.iter().find(|(a, _, _)| *a == addr).cloned() else {
+        return "textotroca: endereco nao veio do ultimo textoachar".into();
+    };
+    drop(g);
+    let mut novo_b = if u16 { texto_utf16(novo) } else { novo.as_bytes().to_vec() };
+    if novo_b.len() + if u16 { 2 } else { 1 } > orig.len() {
+        return format!("textotroca: texto novo maior que o original ({} bytes cabem)", orig.len() - if u16 { 2 } else { 1 });
+    }
+    let agora = SelfMem.bytes(addr, orig.len());
+    if agora.as_deref() != Some(orig.as_slice()) {
+        return "textotroca: o texto no endereco mudou, nada escrito (rode textoachar de novo)".into();
+    }
+    novo_b.resize(orig.len(), 0);
+    let mut written = 0usize;
+    // SAFETY: o kernel valida o destino; endereço e tamanho vêm de um texto que acabamos de reler.
+    let ok = unsafe { WriteProcessMemory(GetCurrentProcess(), addr as *mut c_void, novo_b.as_ptr().cast(), novo_b.len(), &mut written) };
+    if ok != 0 && written == novo_b.len() {
+        format!("textotroca {addr:#x}: trocado ({} bytes)", written)
+    } else {
+        "textotroca: escrita falhou (pagina so leitura?)".into()
+    }
+}
+
 /// v49d: varre a memória numa linha própria (só leitura, por ReadProcessMemory) e grava os arquivos em mods\.
 fn despejar(tipo: crate::despejo::Tipo, dir: &std::path::Path) -> String {
     use crate::despejo::{Despejo, Tipo};
@@ -1606,6 +1695,8 @@ fn execute(mem: &SelfMem, base: u64, seq: u64, command: &Command, dir: &std::pat
             format!("dumpscripts: {res}")
         }
         Command::Despejo(tipo) => despejar(*tipo, dir),
+        Command::TextoAchar(t) => texto_achar(t.clone(), seq, dir),
+        Command::TextoTroca { addr, novo } => texto_troca(*addr, novo),
         Command::Ticks => format!("{} script ticks seen", hook::TICKS.load(std::sync::atomic::Ordering::Relaxed)),
         Command::Native { rva, runs, hz, args } => {
             let timeout = Duration::from_secs(5 + (*runs as u64) / (*hz as u64).max(1) * 2);

@@ -66,6 +66,10 @@ pub enum Command {
     Menu(crate::menu::Pedido),
     /// Stop this client and let the loader start the newest `sixm-core.bin`.
     Reload,
+    /// `textoachar <texto>`: procura o texto (UTF-8 e UTF-16) na memória do jogo, em segundo plano.
+    TextoAchar(String),
+    /// `textotroca <addr hex> <texto novo>`: troca um texto ACHADO pelo último `textoachar` (mesmo tamanho ou menor).
+    TextoTroca { addr: u64, novo: String },
 }
 
 pub const MAX_READ: u32 = 16 * 1024 * 1024;
@@ -85,6 +89,18 @@ pub fn parse(line: &str) -> Option<(u64, Command)> {
         if let Some(text) = text {
             let text = crate::chat::clean(text);
             return (!text.is_empty()).then_some((seq, Command::Say { text }));
+        }
+    }
+    if let Ok(seq) = seq_text.parse::<u64>() {
+        let low = rest.to_ascii_lowercase();
+        if let Some(t) = low.strip_prefix("textoachar ").map(|_| rest["textoachar ".len()..].trim()) {
+            return (!t.is_empty() && t.len() <= 200).then(|| (seq, Command::TextoAchar(t.to_string())));
+        }
+        if low.starts_with("textotroca ") {
+            let r = rest["textotroca ".len()..].trim_start();
+            let (a, novo) = r.split_once(char::is_whitespace)?;
+            let novo = novo.trim();
+            return (!novo.is_empty() && novo.len() <= 200).then_some((seq, Command::TextoTroca { addr: hex(a)?, novo: novo.to_string() }));
         }
     }
     let mut it = line.split_whitespace();
@@ -240,6 +256,8 @@ mod tests {
             parse("13 blip 1 -2395.5 -3500 9.2 1234abcd"),
             Some((13, Command::Blip(Pedido::Por(1, Blip { pos: [-2395.5, -3500.0, 9.2], sprite: 0, cor: None, escala: None, estilo: Some(0x1234_abcd), nome: 0 }))))
         );
+        assert_eq!(parse("15 textoachar Pães Torreri - Centro"), Some((15, Command::TextoAchar("Pães Torreri - Centro".into()))));
+        assert_eq!(parse("16 textotroca 1a2b Garagem Central"), Some((16, Command::TextoTroca { addr: 0x1a2b, novo: "Garagem Central".into() })));
         assert_eq!(parse("14 blipoff 1"), Some((14, Command::Blip(Pedido::Tirar(1)))));
         assert_eq!(parse("20 hora 12 0"), Some((20, Command::Clima(crate::clima::Pedido::Hora(crate::clima::Hora::nova(12, 0, 0, 0))))));
         assert_eq!(parse("30 radar 0"), Some((30, Command::Hud(crate::hud::Pedido::Radar(0)))));

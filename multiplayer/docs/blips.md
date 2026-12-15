@@ -151,3 +151,11 @@ c43f3a7c 881d1193 (79), c43f3a7c 48b01986 (72), ff09764c 6a226e4e (57), ff09764c
   0x0375D280. Nada disso foi feito.
 - `N blipcampo <handle> <off> <u32>` (v64i): escreve 4 bytes num blip do 6M, off 0x100..0x11C, para testar
   +0x104/+0x108 (distância? 3D).
+
+### Busca de texto por hash (medido no arquivo) e troca de texto (v65i)
+- 0x037580D0: lista de fontes de texto (contagem 0x0AB4449C, entradas u64 em 0x0AB444A0, objetos por id em
+  0x0AB44480), da mais nova para a mais velha; cada fonte: +4 contagem, +8 tabela; 0x03758400 resolve id
+  (0x04DA2470) e acha o hash no contêiner (0x004FFE10). Registrar uma fonte nossa pede montar esse contêiner:
+  formato NÃO medido, não feito.
+- Atalho testável: `N textoachar <texto>` acha o texto na memória (UTF-8/UTF-16), `N textotroca <addr> <novo>`
+  troca um achado (só se os bytes ainda forem os originais e o novo couber). Renomeia TODOS os usos desse texto.
