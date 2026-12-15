@@ -38,7 +38,7 @@ PlayerState EntityState::toPlayer() const {
     return p;
 }
 
-bool writeEntityDelta(Writer& w, uint16_t id, const EntityState* base, const EntityState& c) {
+bool writeEntityDelta(Writer& w, uint16_t id, const EntityState* base, const EntityState& c, bool withExt) {
     uint8_t m = 0;
     if (!base || base->name != c.name) m |= kName;
     if (!base || base->x != c.x || base->y != c.y || base->z != c.z) m |= kPos;
@@ -46,6 +46,7 @@ bool writeEntityDelta(Writer& w, uint16_t id, const EntityState* base, const Ent
     if (!base || base->vx != c.vx || base->vy != c.vy || base->vz != c.vz) m |= kVel;
     if (!base || base->model != c.model) m |= kModel;
     if (!base || base->anim != c.anim || base->flags != c.flags) m |= kAnim;
+    if (withExt && (base ? base->ext != c.ext : !c.ext.empty())) m |= kExt;
     if (!m) return false;
     w.u16(id);
     w.u8(m);
@@ -55,6 +56,7 @@ bool writeEntityDelta(Writer& w, uint16_t id, const EntityState* base, const Ent
     if (m & kVel) { w.i16(c.vx); w.i16(c.vy); w.i16(c.vz); }
     if (m & kModel) w.u32(c.model);
     if (m & kAnim) { w.u16(c.anim); w.u16(c.flags); }
+    if (m & kExt) w.str8(c.ext.size() > kMaxExt ? c.ext.substr(0, kMaxExt) : c.ext);
     return true;
 }
 
@@ -80,6 +82,7 @@ bool readEntityDelta(Reader& r, View& view) {
     if (m & kVel) { e.vx = r.i16(); e.vy = r.i16(); e.vz = r.i16(); }
     if (m & kModel) e.model = r.u32();
     if (m & kAnim) { e.anim = r.u16(); e.flags = r.u16(); }
+    if (m & kExt) e.ext = r.str8();
     return r.ok() && std::isfinite(e.x) && std::isfinite(e.y) && std::isfinite(e.z);
 }
 

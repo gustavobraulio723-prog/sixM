@@ -34,7 +34,7 @@ enum class Msg : uint8_t {
     Hello = 1,    // C->S  nonce u32, nome str8, versão str8 [, licença str8 (ver license.h; pode ser vazia) [, senha str8]]
     Welcome = 2,  // S->C  nonce u32, id u16, token u32, tickRate u8, cullRadius f32, maxPlayers u16, nome str8, motd str16
     Reject = 3,   // S->C  nonce u32, motivo str8
-    State = 4,    // C->S  clientTime u32, ackTick u32, PlayerState
+    State = 4,    // C->S  clientTime u32, ackTick u32, PlayerState [, ext str8 (opaco, ver kExt)]
     Snapshot = 5, // S->C  tick u32, baseTick u32, echoTime u32, holdMs u16, online u16, n u16, entidades...
     Chat = 6,     // ambos (confiável) rid u16, de u16, texto str16
     RelAck = 7,   // ambos rid u16
@@ -84,6 +84,7 @@ struct EntityState {
     uint32_t model = 0;
     uint16_t anim = 0, flags = 0;
     std::string name;
+    std::string ext; // extensão do jogador (opaca para o servidor; ver kExt). Vazia = nada.
 
     static EntityState from(const PlayerState& p, const std::string& name);
     PlayerState toPlayer() const;
@@ -91,10 +92,16 @@ struct EntityState {
 
 using View = std::map<uint16_t, EntityState>; // id -> estado
 
-enum EntBits : uint8_t { kRemoved = 1, kName = 2, kPos = 4, kHeading = 8, kVel = 16, kModel = 32, kAnim = 64 };
+enum EntBits : uint8_t { kRemoved = 1, kName = 2, kPos = 4, kHeading = 8, kVel = 16, kModel = 32, kAnim = 64, kExt = 128 };
+
+// Extensão do estado do jogador (carro/assento/pose do carro, pulo/queda...): bytes opacos que o cliente
+// manda no fim do State (str8) e o servidor repassa no snapshot com o bit kExt (str8). Formato: cliente
+// Rust `lv::Ext`. Só vai para clientes que já mandaram uma extensão (clientes antigos não conhecem kExt).
+constexpr size_t kMaxExt = 64;
 
 // Escreve a diferença de "cur" em relação a "base" (nullptr = entidade nova). Devolve false se nada mudou.
-bool writeEntityDelta(Writer& w, uint16_t id, const EntityState* base, const EntityState& cur);
+// withExt = false: ignora o campo ext (o cliente que recebe não conhece kExt).
+bool writeEntityDelta(Writer& w, uint16_t id, const EntityState* base, const EntityState& cur, bool withExt = true);
 void writeEntityRemoved(Writer& w, uint16_t id);
 // Lê uma entrada e aplica sobre "view". Devolve false se o pacote estiver malformado.
 bool readEntityDelta(Reader& r, View& view);

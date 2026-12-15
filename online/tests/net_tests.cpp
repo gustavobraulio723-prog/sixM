@@ -201,6 +201,32 @@ int main() {
         CHECK(!readEntityDelta(bad, v2));
     });
 
+    test("delta: extensão (kExt) vai só quando muda e só para quem entende", [] {
+        PlayerState p;
+        p.x = 1;
+        EntityState a = EntityState::from(p, "Ana");
+        a.ext = std::string("\x01\x00\x00\x00", 4);
+        Writer w;
+        CHECK(writeEntityDelta(w, 3, nullptr, a));
+        View v;
+        { Reader r(w.data(), w.size()); CHECK(readEntityDelta(r, v)); }
+        CHECK(v[3].ext == a.ext);
+        Writer w2;
+        CHECK(!writeEntityDelta(w2, 3, &a, a));
+        EntityState b = a;
+        b.ext[1] = 5;
+        CHECK(writeEntityDelta(w2, 3, &a, b));
+        CHECK(w2.size() == 2 + 1 + 1 + 4); // id, bits, str8 da extensão
+        { Reader r(w2.data(), w2.size()); CHECK(readEntityDelta(r, v)); }
+        CHECK(v[3].ext == b.ext && v[3].x == 1);
+        Writer w3; // cliente antigo: a extensão nunca vai, nem como mudança
+        CHECK(!writeEntityDelta(w3, 3, &a, b, false));
+        CHECK(writeEntityDelta(w3, 4, nullptr, b, false));
+        View v3;
+        { Reader r(w3.data(), w3.size()); CHECK(readEntityDelta(r, v3)); }
+        CHECK(v3[4].ext.empty());
+    });
+
     test("conecta, sincroniza quem está perto e corta quem está longe", [] {
         lvserver::Config cfg;
         cfg.cullRadius = 150;

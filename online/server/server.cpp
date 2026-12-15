@@ -486,6 +486,12 @@ void Server::handlePacket(const Address& from, const uint8_t* data, int n) {
             uint16_t rtt = b.u16();
             PlayerState p = readPlayerState(b);
             if (!b.ok() || !std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) break;
+            std::string ext;
+            bool hasExt = false;
+            if (b.left() >= 1) { // extensão opcional (clientes novos); clientes antigos param aqui
+                ext = b.str8();
+                hasExt = b.ok() && ext.size() <= kMaxExt;
+            }
             c->echoTime = ct;
             c->echoAt = now;
             c->rtt = rtt;
@@ -506,6 +512,10 @@ void Server::handlePacket(const Address& from, const uint8_t* data, int n) {
             c->state = p;
             c->hasState = true;
             c->lastStateAt = now;
+            if (hasExt) {
+                c->ext = std::move(ext);
+                c->extCapable = true;
+            }
             break;
         }
         case Msg::Chat: {
@@ -908,6 +918,7 @@ void Server::sendSnapshot(Client& c) {
             const Client& o = clients_.at(cand.id);
             cur = EntityState::from(o.state, o.name);
             cur.flags = withKind(cur.flags, EntityKind::Player);
+            if (c.extCapable) cur.ext = o.ext;
             if (adaptive) {
                 // Fora da vez o cliente continua com o último movimento que mandamos (não com o do baseline, que
                 // pode ser mais velho e faria o jogador voltar para trás); o delta só reenvia se ainda não foi confirmado.
@@ -917,6 +928,7 @@ void Server::sendSnapshot(Client& c) {
                     const EntityState& l = last->second;
                     cur.x = l.x, cur.y = l.y, cur.z = l.z, cur.heading = l.heading;
                     cur.vx = l.vx, cur.vy = l.vy, cur.vz = l.vz;
+                    cur.ext = l.ext;
                 } else {
                     c.rateLast[cand.id] = cur;
                 }
@@ -931,11 +943,11 @@ void Server::sendSnapshot(Client& c) {
         auto bit = bv.find(cand.id);
         const EntityState* b = bit == bv.end() ? nullptr : &bit->second;
         inScope.insert(cand.id);
-        if (w.size() + 48 + (b ? 0 : cur.name.size()) > budget) { // sem espaço: fica como estava no baseline (se existia)
+        if (w.size() + 48 + cur.ext.size() + (b ? 0 : cur.name.size()) > budget) { // sem espaço: fica como estava no baseline (se existia)
             if (b) sent[cand.id] = *b;
             continue;
         }
-        if (writeEntityDelta(w, cand.id, b, cur)) count++;
+        if (writeEntityDelta(w, cand.id, b, cur, c.extCapable)) count++;
         sent[cand.id] = cur;
     }
     for (auto& [id, e] : bv) {

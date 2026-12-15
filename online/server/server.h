@@ -159,6 +159,8 @@ private:
         std::string name;
         lvnet::PlayerState state;
         bool hasState = false;
+        std::string ext;        // extensão do State (carro, assento, pulo...), repassada como está
+        bool extCapable = false; // já mandou extensão: entende kExt nos snapshots
         int64_t lastRecv = 0, joinedAt = 0, lastStateAt = 0;
         uint32_t echoTime = 0;
         int64_t echoAt = 0;
