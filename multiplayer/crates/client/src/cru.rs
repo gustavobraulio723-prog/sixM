@@ -144,9 +144,9 @@ pub const TABELA: &[Nativa] = &[
     Nativa { nome: "VEHICLE::_SET_PARKED_VEHICLE_DENSITY_MULTIPLIER_CAP", hash: 0xE0650B81A99AC517, rva: 0x04A90870, recurso: Recurso::Transito, estado: Estado::Incerto, risco: Risco::Nenhum, celulas: "(float)", nota: "(0.0) a cada 2 s; grava 1 float global; fica até fechar o jogo" },
     Nativa { nome: "POPULATION::_SET_MAX_AMBIENT_PED_DENSITY_MULTIPLIER", hash: 0x370CEFE995818886, rva: 0x04506C90, recurso: Recurso::Transito, estado: Estado::Incerto, risco: Risco::Nenhum, celulas: "(float 0..1)", nota: "(0.0) a cada 2 s; fica até fechar o jogo" },
     Nativa { nome: "POPULATION::DISABLE_AMBIENT_ROAD_POPULATION", hash: 0x577DA37A39233D5C, rva: 0x044FE260, recurso: Recurso::Transito, estado: Estado::Desconhecido, risco: Risco::ThreadAtual, celulas: "(BOOL, BOOL)", nota: "usa o script atual (o pedido fica preso ao script em que o gancho cair); os 2 BOOL sem significado medido" },
-    Nativa { nome: "POPULATION::_ENABLE_AMBIENT_POPULATION_TYPE", hash: 0xBEF170AE2373F20A, rva: 0x044FE620, recurso: Recurso::Transito, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "(BOOL, int tipo 0..3)", nota: "o que é cada tipo não foi medido" },
+    Nativa { nome: "POPULATION::_ENABLE_AMBIENT_POPULATION_TYPE", hash: 0xBEF170AE2373F20A, rva: 0x044FE620, recurso: Recurso::Transito, estado: Estado::Incerto, risco: Risco::Nenhum, celulas: "(BOOL, int tipo 0..3)", nota: "(0, tipo) para os tipos 0..3 a cada 2 s; no arquivo (núcleo 0x05F18500): só grava 1 byte global de 'ligado' por tipo (0x06D31B5C..5F); o que é cada tipo não foi medido; fica até fechar o jogo" },
     Nativa { nome: "VEHICLE::_CLEAR_AMBIENT_VEHICLE_POPULATION", hash: 0xDDC1721536129101, rva: 0x03CCE090, recurso: Recurso::Transito, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "()", nota: "apagaria os carros que já existem; não se sabe se pega carros de jogadores" },
-    Nativa { nome: "VEHICLE::SET_VEHICLE_POPULATION_BUDGET", hash: 0x9A7EE6A1D6661AD0, rva: 0x03CD8BC0, recurso: Recurso::Transito, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "(int)", nota: "escala do valor desconhecida" },
+    Nativa { nome: "VEHICLE::SET_VEHICLE_POPULATION_BUDGET", hash: 0x9A7EE6A1D6661AD0, rva: 0x03CD8BC0, recurso: Recurso::Transito, estado: Estado::Incerto, risco: Risco::Nenhum, celulas: "(int 0..2)", nota: "(0) a cada 2 s; no arquivo (0x03CDC750): valores acima de 2 são ignorados; efeito de 0 não medido; fica até fechar o jogo" },
     Nativa { nome: "VEHICLE::SET_DISABLE_RANDOM_TRAINS_THIS_FRAME", hash: 0x178990082BD779FC, rva: 0x04A8EFB0, recurso: Recurso::Transito, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "() (não lê nenhuma célula)", nota: "no arquivo o handler está vazio: não faz nada neste build" },
     Nativa { nome: "PED::_CLEAR_ALL_PED_POPULATION", hash: 0x61911F28A157AEF7, rva: 0x04BC7700, recurso: Recurso::Transito, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "(BOOL, BOOL, BOOL)", nota: "PROIBIDA: apaga todos os peds do pool, inclusive os bonecos dos outros jogadores" },
     Nativa { nome: "MISC::CLEAR_AREA_OF_PEDS", hash: 0x13EF4B1E67AE2185, rva: 0x04BC77D0, recurso: Recurso::Transito, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "(Vector3: 2 células, float raio, BOOL, BOOL, BOOL)", nota: "PROIBIDA: apaga peds por área, inclusive os bonecos dos outros jogadores" },
@@ -413,6 +413,11 @@ pub const AJUSTES: &[Ajuste] = &[
     Ajuste { nativa: id::SET_VEHICLE_DENSITY_MULTIPLIER_CAP, args: ZERO, cada_ms: LENTO },
     Ajuste { nativa: id::SET_PARKED_VEHICLE_DENSITY_MULTIPLIER_CAP, args: ZERO, cada_ms: LENTO },
     Ajuste { nativa: id::SET_MAX_AMBIENT_PED_DENSITY_MULTIPLIER, args: ZERO, cada_ms: LENTO },
+    Ajuste { nativa: id::ENABLE_AMBIENT_POPULATION_TYPE, args: &[Arg::Int(0), Arg::Int(0)], cada_ms: LENTO },
+    Ajuste { nativa: id::ENABLE_AMBIENT_POPULATION_TYPE, args: &[Arg::Int(0), Arg::Int(1)], cada_ms: LENTO },
+    Ajuste { nativa: id::ENABLE_AMBIENT_POPULATION_TYPE, args: &[Arg::Int(0), Arg::Int(2)], cada_ms: LENTO },
+    Ajuste { nativa: id::ENABLE_AMBIENT_POPULATION_TYPE, args: &[Arg::Int(0), Arg::Int(3)], cada_ms: LENTO },
+    Ajuste { nativa: id::SET_VEHICLE_POPULATION_BUDGET, args: NAO, cada_ms: LENTO },
 ];
 
 /// Natives used by the hand-written steps of `Plano::tick` (not in `AJUSTES`), per feature.
