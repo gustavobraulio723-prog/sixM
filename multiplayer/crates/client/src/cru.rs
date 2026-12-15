@@ -83,7 +83,7 @@ pub struct Nativa {
 // `tabela_confere_com_o_catalogo` compares it again when that file is on the machine.
 pub const TABELA: &[Nativa] = &[
     Nativa { nome: "PLAYER::PLAYER_PED_ID", hash: 0x6471F11FF69D8A77, rva: 0x04504480, recurso: Recurso::Base, estado: Estado::Confirmado, risco: Risco::Nenhum, celulas: "() -> Ped (2 células)", nota: "já chamada no jogo por nós (HANDOFF); dá o ped do jogador para as outras" },
-    Nativa { nome: "MOBILE::_IS_PED_MOBILE_PHONE_ACTIVE", hash: 0x7030AF245D52AA90, rva: 0x04C18200, recurso: Recurso::Celular, estado: Estado::Confirmado, risco: Risco::Nenhum, celulas: "(Ped: 2 células) -> BOOL", nota: "lida a cada 250 ms" },
+    Nativa { nome: "MOBILE::_IS_PED_MOBILE_PHONE_ACTIVE", hash: 0x7030AF245D52AA90, rva: 0x04C18200, recurso: Recurso::Celular, estado: Estado::Confirmado, risco: Risco::Nenhum, celulas: "(Ped: 2 células) -> BOOL", nota: "lida todo tick" },
     Nativa { nome: "MOBILE::_DESTROY_MOBILE_PHONE_FOR_PED", hash: 0x90BBF18029130F9D, rva: 0x04C12E30, recurso: Recurso::Celular, estado: Estado::Confirmado, risco: Risco::Nenhum, celulas: "(Ped: 2 células, BOOL, BOOL)", nota: "(jogador, 0, 0) quando a leitura acima dá 1; no arquivo é o mesmo caminho de _SET_MOBILE_PHONE_STATE_FOR_PED(ped, -1)" },
     Nativa { nome: "MOBILE::_SET_MOBILE_PHONE_STATE_FOR_PED", hash: 0xC0E4642E65478112, rva: 0x04C16E80, recurso: Recurso::Celular, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "(Ped: 2 células, int estado)", nota: "não usada: -1 cai no mesmo código da nativa acima; outros estados (0, 5, 7) sem significado medido" },
     Nativa { nome: "MOBILE::_GET_MOBILE_PHONE_STATE_FOR_PED", hash: 0xA0567FFC02A30D36, rva: 0x04C135F0, recurso: Recurso::Celular, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "(Ped: 2 células) -> int", nota: "valores do estado não medidos" },
@@ -150,6 +150,7 @@ pub const TABELA: &[Nativa] = &[
     Nativa { nome: "VEHICLE::SET_DISABLE_RANDOM_TRAINS_THIS_FRAME", hash: 0x178990082BD779FC, rva: 0x04A8EFB0, recurso: Recurso::Transito, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "() (não lê nenhuma célula)", nota: "no arquivo o handler está vazio: não faz nada neste build" },
     Nativa { nome: "PED::_CLEAR_ALL_PED_POPULATION", hash: 0x61911F28A157AEF7, rva: 0x04BC7700, recurso: Recurso::Transito, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "(BOOL, BOOL, BOOL)", nota: "PROIBIDA: apaga todos os peds do pool, inclusive os bonecos dos outros jogadores" },
     Nativa { nome: "MISC::CLEAR_AREA_OF_PEDS", hash: 0x13EF4B1E67AE2185, rva: 0x04BC77D0, recurso: Recurso::Transito, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "(Vector3: 2 células, float raio, BOOL, BOOL, BOOL)", nota: "PROIBIDA: apaga peds por área, inclusive os bonecos dos outros jogadores" },
+    Nativa { nome: "POPULATION::_CLEAR_ALL_AMBIENT_POPULATION_OF_TYPE", hash: 0x7AF79158288C46A1, rva: 0x044FCF70, recurso: Recurso::Transito, estado: Estado::Incerto, risco: Risco::Nenhum, celulas: "(int tipo 0..3)", nota: "(tipo) para os tipos 0..3 a cada 2 s; no arquivo (núcleo 0x0451BBF0): só marca 1 byte global de limpeza pendente por tipo; apagaria a população AMBIENTE que já existe (medido no jogo em 2026-12-15 que sem isto ainda passa um carro ou outro); não foi visto se poupa peds criados por script (os bonecos com spawn = 1)" },
 ];
 
 /// Índices em `TABELA`.
@@ -222,6 +223,7 @@ pub mod id {
     pub const SET_DISABLE_RANDOM_TRAINS_THIS_FRAME: usize = 65;
     pub const CLEAR_ALL_PED_POPULATION: usize = 66;
     pub const CLEAR_AREA_OF_PEDS: usize = 67;
+    pub const CLEAR_ALL_AMBIENT_POPULATION_OF_TYPE: usize = 68;
 }
 
 /// Script names seen in ragetools/vi-natives' notes (names of the scripts' source files). Used
@@ -229,6 +231,8 @@ pub mod id {
 /// a running thread's name hash is the joaat of one of these is known for `story000` only
 /// (0x5B5EEFFE, quoted by vi-natives). Which of them are missions is not known either.
 pub const NOMES_DE_SCRIPT: &[&str] = &[
+    // vistos rodando no jogo em 2026-12-15 (hash do log = joaat do nome): eventos de rua e apoio da história
+    "nieauthored", "storyhubs", "coppatdown", "drivethrumeltdown",
     "acthub", "activityhub", "addictrecoverycenter", "airportheistarmouredtruck", "airportheistbondbeach",
     "airportheistbondbusintro", "airportheistcateringtruck", "airportheistdrone", "airportheistfinale",
     "airportheistgangintegrationintro", "arcadegamehunter", "arcadegamesurvivor", "bankheistfinale",
@@ -418,6 +422,10 @@ pub const AJUSTES: &[Ajuste] = &[
     Ajuste { nativa: id::ENABLE_AMBIENT_POPULATION_TYPE, args: &[Arg::Int(0), Arg::Int(2)], cada_ms: LENTO },
     Ajuste { nativa: id::ENABLE_AMBIENT_POPULATION_TYPE, args: &[Arg::Int(0), Arg::Int(3)], cada_ms: LENTO },
     Ajuste { nativa: id::SET_VEHICLE_POPULATION_BUDGET, args: NAO, cada_ms: LENTO },
+    Ajuste { nativa: id::CLEAR_ALL_AMBIENT_POPULATION_OF_TYPE, args: &[Arg::Int(0)], cada_ms: LENTO },
+    Ajuste { nativa: id::CLEAR_ALL_AMBIENT_POPULATION_OF_TYPE, args: &[Arg::Int(1)], cada_ms: LENTO },
+    Ajuste { nativa: id::CLEAR_ALL_AMBIENT_POPULATION_OF_TYPE, args: &[Arg::Int(2)], cada_ms: LENTO },
+    Ajuste { nativa: id::CLEAR_ALL_AMBIENT_POPULATION_OF_TYPE, args: &[Arg::Int(3)], cada_ms: LENTO },
 ];
 
 /// Natives used by the hand-written steps of `Plano::tick` (not in `AJUSTES`), per feature.
@@ -455,7 +463,7 @@ pub trait Jogo {
 /// 0x04F61ED8 both read it); TERMINATE_THREAD ignores id 0.
 pub const THREAD_ID_OFF: u64 = 0x348;
 
-const CELULAR_CADA_MS: u64 = 250;
+const CELULAR_CADA_MS: u64 = 0; // todo tick: medido no jogo (2026-12-15) que a cada 250 ms o celular chega a aparecer na mao
 const PROCURADO_CADA_MS: u64 = 1000;
 const SCRIPTS_CADA_MS: u64 = 5000;
 /// The thread iterator must end long before this; if it does not, something is wrong.
@@ -890,7 +898,7 @@ mod tests {
         assert_eq!(nomes(&j), ["PLAYER_PED_ID", "_IS_PED_MOBILE_PHONE_ACTIVE"]);
         assert_eq!(j.chamadas[1].1, [0xAAAA, 0xBBBB]);
         p.tick(100, &mut j);
-        assert_eq!(j.chamadas.len(), 2, "no maximo uma leitura a cada 250 ms");
+        assert_eq!(nomes(&j).iter().filter(|n| **n == "_IS_PED_MOBILE_PHONE_ACTIVE").count(), 2, "lido em todo tick");
         j.celular = 1;
         let log = p.tick(250, &mut j);
         assert_eq!(j.chamadas.last().unwrap(), &("MOBILE::_DESTROY_MOBILE_PHONE_FOR_PED", vec![0xAAAA, 0xBBBB, 0, 0]));

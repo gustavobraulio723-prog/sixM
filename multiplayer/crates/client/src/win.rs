@@ -473,6 +473,14 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             if let Some((to, _heading)) = combat::parse_teleport(name, args) {
                 server_tp = Some((to, 0u8));
             }
+            // Messages scripts send to this player (FiveM-style chat:addMessage) go to the chat history too.
+            if name == "chat:addMessage" {
+                if let Some(line) = crate::chat::from_add_message(args) {
+                    log.line(&format!("chat {line}"));
+                    chat.push(line);
+                    let _ = write_output(dir, "sixm-chat.txt", chat.render().as_bytes());
+                }
+            }
         }
         if let (Some((to, tries)), true) = (server_tp, pos.is_some()) {
             if now >= next_tp {

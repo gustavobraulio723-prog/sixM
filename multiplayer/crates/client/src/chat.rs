@@ -65,6 +65,54 @@ impl History {
     }
 }
 
+/// Text of a `chat:addMessage` server event (the FiveM-style message scripts send to one player):
+/// args JSON is `[{"color":[r,g,b],"args":["author","text"]}]` or `[{"args":["text"]}]`.
+/// Returns "author: text" (or just the text), cleaned. None when there is no string to show.
+pub fn from_add_message(args_json: &str) -> Option<String> {
+    let at = args_json.find("\"args\"")?;
+    let rest = &args_json[at + 6..];
+    let open = rest.find('[')?;
+    if !rest[..open].trim_start().starts_with(':') || !rest[..open].trim_start()[1..].trim().is_empty() {
+        return None;
+    }
+    let mut parts: Vec<String> = Vec::new();
+    let mut chars = rest[open + 1..].chars();
+    loop {
+        match chars.next()? {
+            ']' => break,
+            '"' => {
+                let mut out = String::new();
+                loop {
+                    match chars.next()? {
+                        '"' => break,
+                        '\\' => match chars.next()? {
+                            'n' | 'r' | 't' => out.push(' '),
+                            'u' => {
+                                let hex: String = (0..4).filter_map(|_| chars.next()).collect();
+                                out.push(u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32).unwrap_or('?'));
+                            }
+                            c => out.push(c),
+                        },
+                        c => out.push(c),
+                    }
+                }
+                parts.push(out);
+            }
+            _ => {} // commas, spaces, non-string items
+        }
+        if parts.len() == 2 {
+            break;
+        }
+    }
+    let line = match parts.as_slice() {
+        [author, text] if !author.is_empty() => format!("{author}: {text}"),
+        [_, text] | [text] => text.clone(),
+        _ => return None,
+    };
+    let line = clean(&line);
+    (!line.is_empty()).then_some(line)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -86,5 +134,14 @@ mod tests {
         assert_eq!(h.len(), HISTORY_LINES);
         assert_eq!(h.lines().next().unwrap(), "m5");
         assert!(h.render().ends_with(&format!("m{}\n", HISTORY_LINES + 4)));
+    }
+
+    #[test]
+    fn add_message_event_becomes_a_chat_line() {
+        assert_eq!(from_add_message(r#"[{"args":["Base","Personagem criado!"],"color":[255,95,162]}]"#).as_deref(), Some("Base: Personagem criado!"));
+        assert_eq!(from_add_message(r#"[{"color":[1,2,3],"args":["s\u00f3 texto \"x\""]}]"#).as_deref(), Some("só texto \"x\""));
+        assert_eq!(from_add_message(r#"[{"args":[]}]"#), None);
+        assert_eq!(from_add_message(r#"[{"color":[1,2,3]}]"#), None);
+        assert_eq!(from_add_message(r#"[{"args":["a","b"#), None, "truncated");
     }
 }

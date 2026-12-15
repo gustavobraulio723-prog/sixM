@@ -220,3 +220,21 @@ Tudo abaixo está em `main`. Nada foi testado no jogo.
 - Verificado depois da junção: `./build-linux.sh` saída 0; `net_tests` 34/0, `script_tests` 14/0, `voice_tests` 5/0, `base6m_tests` 8/0 (rodar da raiz do repo); `cargo test --release` saída 0; `build-windows.sh v21` saída 0.
 - Pendências de ligação: launcher não chama `loadOrCreateLicense` nem manda licença/senha/personagem; cliente Rust não manda licença no Hello nem fala `Msg::Account`; base-6m identifica por nome (trocar por `license:`); `loadingScreen` não é enviado pelos servidores; conferir se `sixm-play` acha o VODKA em `{app}\jogo` do instalador; workflow `installer.yml` nunca rodou.
 - Primeiro teste no jogo (uma abertura): `entrada_sessao = 1` + `cru = 1` com save normal, mandar `sixm-client.log`; depois o mesmo sem saves (copiar a pasta antes). Ver `docs/entrada-direta.md` e `docs/jogo-cru.md`.
+
+## 2026-12-15 — primeiro teste no jogo depois da junção (client v21→v24)
+
+Medido NO JOGO (build 1.0.2.1, save normal, servidor `server-data/base-6m` local):
+- `cru = 1` nível 1 roda sem crash. Polícia: sem procurado ao atirar (confirmado pelo dono). Pedestres somem com `cru_transito = 2` + `_ENABLE_AMBIENT_POPULATION_TYPE(0, 0..3)` + `SET_VEHICLE_POPULATION_BUDGET(0)` (v22). Carros: quase todos somem, ainda passa um ou outro. Celular: `_DESTROY_MOBILE_PHONE_FOR_PED` fecha, mas a cada 250 ms o celular chegava a aparecer na mão e reabria (~1 vez a cada 0,6 s).
+- `entrada_sessao = 1`: os offsets do gerenciador de modos batem. Tabela de modos no jogo = `[defaultgamemode 0x31B22B23, story000 0x5B5EEFFE]`; `saves=2`; estado em jogo `[2,3,4,7]`. Não existe modo `basic` nos dados.
+- Scripts rodando (hash do thread = joaat do nome, conferido): `regions`, `story000`, `nieauthored` 0x71BD9CF7, `storyhubs` 0x074C5C69, `coppatdown` 0x354022B2, `drivethrumeltdown` 0x5CC8BB14. Sem nome ainda: 0xA84E304A (sempre rodando), 0x6BF9FB5B, 0x8E304CE4, 0xF0E8FC3E.
+- Servidor move o jogador: evento `__lv:teleport` aplicado com `SET_ENTITY_COORDS_NO_OFFSET_DEFERRED` no ped local (log `server teleport: moved to -2403.3 -3507.6 9.2`, posição lida depois = igual). `/registrar` enviado por `sixm-cmd.txt` foi aceito pelo base-6m.
+- Posição medida usada como `Config.spawn` do base-6m: x=-2403.33 y=-3507.56 z=9.24 heading 246°.
+- Reload a quente (`N reload`) continua funcionando com o cru ligado; trocar `sixm-core.bin` com o jogo aberto funciona.
+
+Medido NO ARQUIVO nesta rodada:
+- Pedido de modo 0x02AFC890: `cmp edx, 0x31B22B23; jne; int3` — pedir `defaultgamemode` cai num `int3`. NÃO chamar `_PROCESS_GAME_MODE_REQUEST` com esse hash. O caminho "modo vazio" por troca de modo está descartado; entrar sem save continua sendo `story000` + NEWGAME e depois calar os scripts da história.
+- `_CLEAR_ALL_AMBIENT_POPULATION_OF_TYPE(tipo 0..3)` (0x044FCF70, núcleo 0x0451BBF0): só marca um byte global de limpeza pendente por tipo.
+
+Mudanças v24 (ainda NÃO vistas no jogo): `_CLEAR_ALL_AMBIENT_POPULATION_OF_TYPE(0..3)` a cada 2 s no nível 2 do trânsito (para os carros que sobram; risco: não se sabe se poupa os bonecos criados por script); celular lido em todo tick; mensagens `chat:addMessage` do servidor entram no histórico do chat (`sixm-chat.txt`).
+
+Cuidado operacional: `device_commit_files` com o mesmo `stagedPath` reescrito logo antes pode mandar a versão ANTIGA do arquivo (aconteceu com o `sixm.ini`: `cru` chegou desligado). Usar nome de arquivo novo a cada envio e reler o arquivo do PC para conferir.
