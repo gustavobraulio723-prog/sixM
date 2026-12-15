@@ -5,6 +5,8 @@
 //! the protocol never assumes which axis is "up". Yaw is degrees mapped to u16.
 //! All multi-byte integers are little-endian.
 
+pub mod appearance;
+
 use std::fmt;
 
 pub mod vehicle;

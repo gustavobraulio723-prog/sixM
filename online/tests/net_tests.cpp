@@ -1,5 +1,6 @@
 // Testes da rede: protocolo, servidor e cliente de verdade conversando por UDP em localhost.
 #include "../net/client.h"
+#include "../net/appearance.h"
 #include "../net/discord.h"
 #include <nlohmann/json.hpp>
 #include "../server/server.h"
@@ -98,6 +99,33 @@ int main() {
 #ifdef _WIN32
     SetConsoleOutputCP(65001);
 #endif
+    test("aparência: bytes iguais ao Rust, ida e volta, limites", [] {
+        Appearance a;
+        a.sex = 2; a.model = 0xDEADBEEF; a.mother = 21; a.father = 4; a.shapeMix = 60; a.skinMix = 35;
+        a.features = {-100, 0, 17, 100};
+        a.hairStyle = 300; a.hairColor = 7; a.hairHighlight = 12;
+        a.clothes = {{3, 1000, 2}, {11, 5, 0}};
+        a.props = {{0, 9, 1}};
+        a.tattoos = {{1, 0xFFFFFFFF}};
+        Writer w;
+        CHECK(a.write(w));
+        // mesmos bytes de known_bytes_match_cpp em multiplayer/crates/proto/src/appearance.rs
+        const std::vector<uint8_t> want = {1, 2, 0xEF, 0xBE, 0xAD, 0xDE, 21, 4, 60, 35, 4, 0x9C, 0, 17, 100, 0x2C, 1, 7, 12, 2, 3, 0xE8, 3, 2, 11,
+                                           5, 0, 0, 1, 0, 9, 0, 1, 1, 1, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF};
+        CHECK(w.bytes() == want);
+        Appearance b;
+        Reader r(w.data(), w.size());
+        CHECK(b.read(r));
+        Writer w2; CHECK(b.write(w2)); CHECK(w2.bytes() == want);
+        for (size_t n = 0; n < want.size(); n++) { Appearance c; Reader t(want.data(), n); CHECK(!c.read(t)); }
+        auto extra = want; extra.push_back(0);
+        { Appearance c; Reader t(extra.data(), extra.size()); CHECK(!c.read(t)); }
+        Appearance bad = a; bad.clothes[1].slot = 3; CHECK(!bad.valid());
+        bad = a; bad.props[0].slot = 8; CHECK(!bad.valid());
+        bad = a; bad.features[0] = -101; CHECK(!bad.valid());
+        bad = a; bad.skinMix = 101; Writer w3; CHECK(!bad.write(w3) && w3.size() == 0);
+        Writer w4; CHECK(Appearance{}.write(w4) && w4.size() == 18);
+    });
     test("nome do jogador: limpa e valida", [] {
         CHECK(lvserver::sanitizeName("Brau") == "Brau");
         CHECK(lvserver::sanitizeName("  João  Silva ") == "João Silva");

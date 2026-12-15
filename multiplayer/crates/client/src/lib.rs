@@ -4,6 +4,7 @@
 //! game: it reads the local ped position and sends it to the server. Showing
 //! remote players in the game is not implemented yet.
 
+pub mod appearance;
 pub mod cmd;
 pub mod game;
 pub mod link;
