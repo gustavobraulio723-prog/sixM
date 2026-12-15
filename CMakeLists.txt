@@ -61,6 +61,8 @@ target_link_libraries(script_tests PRIVATE lvserver lvclientres)
 
 add_executable(voice_tests online/tests/voice_tests.cpp)
 target_link_libraries(voice_tests PRIVATE lvserver lvvoice)
+add_executable(base6m_tests online/tests/base6m_tests.cpp)
+target_link_libraries(base6m_tests PRIVATE lvserver)
 
 if(NOT WIN32)
   return()

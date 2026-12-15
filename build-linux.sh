@@ -29,6 +29,7 @@ $CXX $FLAGS $NET online/sim/bots.cpp -o "$OUT/leonida-bots"
 $CXX $FLAGS $NET $SCRIPT $SERVER online/tests/net_tests.cpp "${LUA_OBJS[@]}" -o "$OUT/net_tests"
 $CXX $FLAGS $NET $SCRIPT $SERVER online/script/client_resources.cpp online/tests/script_tests.cpp "${LUA_OBJS[@]}" -o "$OUT/script_tests"
 $CXX $FLAGS $NET $SCRIPT $SERVER online/voice/voice_settings.cpp online/voice/voice_codec.cpp online/tests/voice_tests.cpp "${LUA_OBJS[@]}" "${OPUS_OBJS[@]}" -o "$OUT/voice_tests"
+$CXX $FLAGS $NET $SCRIPT $SERVER online/tests/base6m_tests.cpp "${LUA_OBJS[@]}" -o "$OUT/base6m_tests"
 # recursos de exemplo ao lado do servidor
 rm -rf "$OUT/resources" && cp -r online/server/resources "$OUT/resources"
 ls -la "$OUT"

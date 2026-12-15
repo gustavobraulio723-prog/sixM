@@ -1,0 +1,17 @@
+-- base-6m: servidor de exemplo no estilo da base vRP (identidade, dinheiro, grupos, inventário, garagem, chat, admin).
+fx_version 'cerulean'
+game 'leonida'
+author '6M'
+description 'Base de exemplo estilo vRP: identidade, personagem, dinheiro, grupos, inventário, garagem, chat RP e admin'
+version '0.1.0'
+
+shared_script 'config.lua'
+server_script 'server/db.lua'
+server_script 'server/core.lua'
+server_script 'server/dinheiro.lua'
+server_script 'server/grupos.lua'
+server_script 'server/inventario.lua'
+server_script 'server/garagem.lua'
+server_script 'server/chat.lua'
+server_script 'server/admin.lua'
+client_script 'client.lua'

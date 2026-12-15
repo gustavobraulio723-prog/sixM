@@ -1,0 +1,20 @@
+{
+  "name": "Base 6M (exemplo estilo vRP)",
+  "description": "Servidor de exemplo: identidade, dinheiro, empregos, inventário, garagem, chat RP.",
+  "motd": "Bem-vindo! Crie seu personagem com /registrar Nome Sobrenome Idade.",
+  "tags": ["roleplay", "pt-br"],
+  "version": "0.1.0",
+  "website": "",
+  "discord": "",
+  "port": 30120,
+  "maxPlayers": 64,
+  "tickRate": 30,
+  "cullRadius": 424.0,
+  "maxEntitiesPerPlayer": 512,
+  "maxSpeed": 150.0,
+  "timeoutSeconds": 15,
+  "resourcesDir": "resources",
+  "resources": ["base-6m"],
+  "admins": [],
+  "convars": {}
+}

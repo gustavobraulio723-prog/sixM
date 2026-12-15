@@ -34,6 +34,8 @@ jobs:
         run: ./build/Release/script_tests.exe
       - name: Testes do chat de voz (3D, Opus, alcance no servidor)
         run: ./build/Release/voice_tests.exe
+      - name: Teste do servidor base-6m
+        run: ./build/Release/base6m_tests.exe
       - name: NUI (WebView2) — página de teste, fetch e SendNUIMessage
         continue-on-error: true
         shell: pwsh
@@ -70,6 +72,8 @@ jobs:
         run: ./build/script_tests
       - name: Testes do chat de voz
         run: ./build/voice_tests
+      - name: Teste do servidor base-6m
+        run: ./build/base6m_tests
       - name: Separar arquivos
         run: |
           mkdir -p dist/servidor-linux
