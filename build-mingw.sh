@@ -74,6 +74,7 @@ $CXX $(obj online/master/main.cpp) $MASTER $NET -o "$OUT/leonida-master.exe" $LD
 (cd res && $WINDRES chat.rc -O coff -o "../$OUT/obj/chat.res.o")
 $CXX $CXXFLAGS online/chat/overlay_win.cpp "$OUT/obj/chat.res.o" -o "$OUT/6M-chat.exe" $LDFLAGS -mwindows -municode -lgdi32 -luser32 -lshell32
 $CXX $CXXFLAGS online/tests/chat_tests.cpp -o "$OUT/chat_tests.exe" $LDFLAGS -mconsole
+$CXX $CXXFLAGS online/tests/onesync_tests.cpp $(obj online/net/protocol.cpp) -o "$OUT/onesync_tests.exe" $LDFLAGS -mconsole
 $CXX $(obj online/tests/net_tests.cpp) $SRV $MASTER $NET -o "$OUT/net_tests.exe" $LDFLAGS -mconsole -lws2_32
 $CXX $(obj online/tests/script_tests.cpp) $SRV $CRES $NET -o "$OUT/script_tests.exe" $LDFLAGS -mconsole -lws2_32
 $CXX $(obj online/tests/voice_tests.cpp) $SRV $NET $VOICE -o "$OUT/voice_tests.exe" $LDFLAGS -mconsole -lws2_32 -lole32

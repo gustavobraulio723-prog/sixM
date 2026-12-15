@@ -7,6 +7,7 @@
 #include "../net/socket.h"
 #include "accounts.h"
 #include "combat.h"
+#include "onesync.h"
 
 #include <array>
 #include <atomic>
@@ -80,6 +81,7 @@ struct Config {
     int maxCharacters = 5;
     int64_t startMoney = 500;
     combat::Settings combat;                     // "combat": {...} no server.json (vida, colete, respawn, armas)
+    onesync::Config onesync;                     // "onesync": true ou {...} no server.json (desligado por padrão; ver onesync.h)
 
     static std::string defaultJson();
     // Lê o arquivo; se não existir, cria com os padrões. error recebe a mensagem se o JSON for inválido.
@@ -199,6 +201,7 @@ private:
     void sendAccount(Client& c, uint8_t op, const nlohmann::json& reply);
     void persistClient(Client& c); // posição atual -> personagem (em memória)
     void sendSnapshot(Client& c);
+    void onesyncTick(int64_t now, const std::map<uint16_t, uint64_t>& snapBytes);
     void sendWelcome(Client& c);
     void queueReliable(Client& c, lvnet::Msg type, const std::function<void(lvnet::Writer&)>& body);
     void broadcastChat(uint16_t from, const std::string& text);
@@ -244,6 +247,9 @@ private:
     std::map<uint32_t, std::pair<int, int64_t>> badPassword_; // ip -> (falhas, início da janela)
     std::string actorName(uint16_t source);
     combat::Combat combat_;
+    onesync::World sync_; // OneSync (só com cfg_.onesync.enabled)
+public:
+    const onesync::World& onesyncWorld() const { return sync_; } // testes e status
 };
 
 std::string sanitizeName(const std::string& in); // vazio se inválido (3 a 20 caracteres)

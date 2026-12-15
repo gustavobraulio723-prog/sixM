@@ -388,6 +388,8 @@ pub enum Incoming {
     Account { rid: u16, op: u8, json: String },
     /// 20 ms of someone's voice (Opus), relayed by the server only to players in range.
     Voice(Voice),
+    /// OneSync entity ops (`onesync.rs`); only sent to clients that turned OneSync on.
+    Sync(Vec<u8>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -436,6 +438,7 @@ pub fn parse_packet(data: &[u8]) -> Option<(u32, Vec<Incoming>)> {
                 b.ok.then_some(Incoming::Reject { nonce, reason })
             }
             MSG_SNAPSHOT => Some(Incoming::Snapshot(body.to_vec())),
+            crate::onesync::MSG_SYNC => Some(Incoming::Sync(body.to_vec())),
             MSG_CHAT => {
                 let (rid, from, text) = (b.u16(), b.u16(), b.str16());
                 b.ok.then_some(Incoming::Chat { rid, from, text })
@@ -555,6 +558,11 @@ pub struct Session {
     teleport_packets: u8,
     /// Extension sent with every State (`estado::Ext` bytes); always at least "on foot".
     ext: Vec<u8>,
+    /// OneSync (`onesync = 1` in sixm.ini); None = off, nothing new is sent.
+    sync: Option<crate::onesync::Sync>,
+    /// Bytes received / sent by this session (datagrams, without UDP/IP headers).
+    pub rx_bytes: u64,
+    pub tx_bytes: u64,
 }
 
 /// The server's `flags` bit for a legitimate jump (spawn, load, teleport): `kTeleportFlag` in `online/server/server.cpp`.
@@ -602,6 +610,9 @@ impl Session {
                             last_sent: None,
                             teleport_packets: 0,
                             ext: crate::estado::Ext::default().encode(),
+                            sync: { let c = crate::onesync::config(); c.ligado.then(|| crate::onesync::Sync::new(c)) },
+                            rx_bytes: 0,
+                            tx_bytes: 0,
                             start: Instant::now(),
                             last_rx: Instant::now(),
                             seen_chat: Vec::new(),
@@ -621,6 +632,11 @@ impl Session {
             }
         }
         Err(io::Error::new(io::ErrorKind::TimedOut, "no answer from server"))
+    }
+
+    /// OneSync state (None when `onesync = 0`). For logs, tests and bots.
+    pub fn onesync(&self) -> Option<&crate::onesync::Sync> {
+        self.sync.as_ref()
     }
 
     fn client_time(&self) -> u32 {
@@ -646,10 +662,32 @@ impl Link for Session {
         self.teleport_packets = self.teleport_packets.saturating_sub(1);
         let packet = encode_state_ext(self.token, self.client_time(), self.snaps.last_tick, 0, pos, heading_deg.unwrap_or(0.0), vel, flags, Some(&self.ext));
         let _ = self.sock.send(&packet);
+        self.tx_bytes += packet.len() as u64;
+        if let Some(sync) = self.sync.as_mut() {
+            let msgs = sync.outgoing(now, self.id);
+            if !msgs.is_empty() {
+                let mut p = Vec::with_capacity(128);
+                header(&mut p, self.token);
+                for (kind, body) in msgs {
+                    if p.len() + 3 + body.len() > MAX_PACKET {
+                        let _ = self.sock.send(&p);
+                        self.tx_bytes += p.len() as u64;
+                        p.clear();
+                        header(&mut p, self.token);
+                    }
+                    message(&mut p, kind, &body);
+                }
+                let _ = self.sock.send(&p);
+                self.tx_bytes += p.len() as u64;
+            }
+        }
     }
 
     fn set_ext(&mut self, ext: &crate::estado::Ext) {
         self.ext = ext.encode();
+        if let Some(sync) = self.sync.as_mut() {
+            sync.set_local(Some(ext));
+        }
     }
 
     fn poll(&mut self) -> Events {
@@ -662,6 +700,7 @@ impl Link for Session {
             if token != 0 && token != self.token {
                 continue;
             }
+            self.rx_bytes += n as u64;
             self.last_rx = Instant::now();
             for m in msgs {
                 match m {
@@ -703,6 +742,12 @@ impl Link for Session {
                         }
                     }
                     Incoming::Vitals(list) => events.vitals.extend(list),
+                    Incoming::Sync(body) => {
+                        if let Some(sync) = self.sync.as_mut() {
+                            sync.on_message(&body, self.id);
+                            events.chat.append(&mut sync.notes);
+                        }
+                    }
                     Incoming::Voice(v) => {
                         if events.voice.len() < 512 {
                             events.voice.push(v);
@@ -749,6 +794,10 @@ impl Link for Session {
                     ext: crate::estado::Ext::decode(&e.ext),
                 })
                 .collect();
+            let mut remotes = remotes;
+            if let Some(sync) = self.sync.as_ref() {
+                remotes.extend(sync.remotes(self.id));
+            }
             events.remotes = Some(remotes);
         }
         events

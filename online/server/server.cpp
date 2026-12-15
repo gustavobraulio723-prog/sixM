@@ -294,6 +294,29 @@ Config Config::load(const std::string& path, std::string* error) {
                 cs.weapons[(uint32_t)h] = w;
             }
     }
+    // OneSync: "onesync": true (padrões) ou {"enabled": true, "radius": 300, "bytesPerSecond": 32000, ...}
+    if (j.contains("onesync") && j["onesync"].is_boolean()) c.onesync.enabled = j["onesync"].get<bool>();
+    if (j.contains("onesync") && j["onesync"].is_object()) {
+        auto& oj = j["onesync"];
+        auto& os = c.onesync;
+        auto onum = [&](const char* k, auto& v, double lo, double hi) {
+            if (oj.contains(k) && oj[k].is_number()) v = (std::remove_reference_t<decltype(v)>)std::clamp(oj[k].get<double>(), lo, hi);
+        };
+        os.enabled = !oj.contains("enabled") || (oj["enabled"].is_boolean() && oj["enabled"].get<bool>());
+        onum("radius", os.radius, 10, 5000);
+        onum("hysteresis", os.hysteresis, 0, 500);
+        onum("nearRadius", os.nearRadius, 1, 5000);
+        onum("ownerKeepRadius", os.ownerKeepRadius, 5, 5000);
+        onum("createRadius", os.createRadius, 1, 1000);
+        onum("claimRadius", os.claimRadius, 1, 100);
+        onum("maxSpeed", os.maxSpeed, 1, 1000);
+        onum("bytesPerSecond", os.bytesPerSecond, 1000, 1000000);
+        onum("maxPerPlayer", os.maxPerPlayer, 0, 1000);
+        onum("maxEntities", os.maxEntities, 0, 30000);
+        onum("maxScope", os.maxScope, 1, 2000);
+        onum("orphanSeconds", os.orphanSeconds, 1, 86400);
+        onum("migrateDwellMs", os.migrateDwellMs, 0, 60000);
+    }
     if (c.name.size() > 80) c.name.resize(80);
     return c;
 }
@@ -371,6 +394,8 @@ void Server::log(const std::string& s) {
 bool Server::start(const Config& cfg, std::string* err) {
     cfg_ = cfg;
     combat_ = combat::Combat(cfg.combat);
+    sync_ = onesync::World(cfg.onesync);
+    if (cfg.onesync.enabled) log("OneSync ligado: raio " + std::to_string((int)cfg.onesync.radius) + " m, orcamento " + std::to_string(cfg.onesync.bytesPerSecond) + " B/s por jogador");
     if (!udp_.open(cfg.port, err)) return false;
     std::string tcpErr;
     if (tcp_.open(udp_.localPort(), &tcpErr)) {
@@ -651,7 +676,9 @@ void Server::handlePacket(const Address& from, const uint8_t* data, int n) {
             removeClient(c->id, why.empty() ? "saiu" : why, true);
             return;
         }
-        default: break;
+        default:
+            if (cfg_.onesync.enabled && lvnet::sync::isSyncMsg((uint8_t)type)) sync_.onMessage(c->id, (uint8_t)type, b, now);
+            break;
         }
     }
 }
@@ -818,6 +845,7 @@ void Server::removeClient(uint16_t id, const std::string& reason, bool notify) {
     if (it == clients_.end()) return;
     clients_.erase(it);
     combat_.leave(id);
+    sync_.playerLeft(id);
     log(name + " saiu (" + reason + ") · " + std::to_string(clients_.size()) + "/" + std::to_string(cfg_.maxPlayers));
     broadcastChat(kServerId, name + " saiu do servidor");
 }
@@ -835,9 +863,37 @@ void Server::tick() {
         if (!saveAll(&serr)) log("erro ao salvar contas: " + serr);
     }
     combatTick(now);
-    for (auto& [id, c] : clients_) sendSnapshot(c);
+    std::map<uint16_t, uint64_t> snapBytes;
+    for (auto& [id, c] : clients_) {
+        uint64_t before = c.bytesOut;
+        sendSnapshot(c);
+        snapBytes[id] = c.bytesOut - before;
+    }
+    if (cfg_.onesync.enabled) onesyncTick(now, snapBytes);
     for (auto& [id, c] : clients_) sendVitals(c, now);
     for (auto& [id, v] : combat_.all()) v.dirty = false;
+}
+
+// OneSync: posições dos jogadores, posse/migração, e um pacote Sync por cliente dentro do orçamento
+// (orçamento do tick = bytesPerSecond / tickRate menos o que o snapshot dos jogadores já usou).
+void Server::onesyncTick(int64_t now, const std::map<uint16_t, uint64_t>& snapBytes) {
+    std::map<uint16_t, onesync::Player> players;
+    for (auto& [id, c] : clients_)
+        if (c.hasState) players[id] = {c.state.x, c.state.y, c.state.z};
+    sync_.setPlayers(std::move(players));
+    sync_.update(now);
+    const int64_t perTick = cfg_.onesync.bytesPerSecond / std::max(1, cfg_.tickRate);
+    for (auto& [id, c] : clients_) {
+        if (!sync_.enabledFor(id)) continue;
+        auto sb = snapBytes.find(id);
+        int64_t left = perTick - (sb == snapBytes.end() ? 0 : (int64_t)sb->second);
+        Writer w(kMaxPacket + 16);
+        writeHeader(w, c.token);
+        if (!sync_.build(id, tick_, (size_t)std::max<int64_t>(left, 0), w)) continue;
+        c.bytesOut += w.size();
+        sync_.stats.bytes += w.size();
+        udp_.send(c.addr, w.data(), (int)w.size());
+    }
 }
 
 void Server::sendSnapshot(Client& c) {
@@ -1260,6 +1316,14 @@ std::string Server::status() {
         char b[256];
         snprintf(b, sizeof b, "  #%-3u %-22s %-21s ping %4d ms  pos (%.0f, %.0f, %.0f)  enviado %.1f KB\n", id, c.name.c_str(),
                  c.addr.str().c_str(), c.rtt, c.state.x, c.state.y, c.state.z, c.bytesOut / 1024.0);
+        s += b;
+    }
+    if (cfg_.onesync.enabled) {
+        auto& st = sync_.stats;
+        char b[320];
+        snprintf(b, sizeof b, "  OneSync: %zu entidades · criadas %llu (recusadas %llu) · migracoes %llu · estados ok %llu recusados %llu · enviado %.1f KB\n",
+                 sync_.ents.size(), (unsigned long long)st.created, (unsigned long long)st.denied, (unsigned long long)st.migrations,
+                 (unsigned long long)st.statesOk, (unsigned long long)st.statesRejected, st.bytes / 1024.0);
         s += b;
     }
     return s;

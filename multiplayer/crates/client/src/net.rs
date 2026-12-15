@@ -65,6 +65,8 @@ pub struct Config {
     pub armas: crate::armas::Config,
     /// `modelo = 0|1` e `modelo_*`: personagem próprio no lugar do protagonista (`modelo.rs`). Desligado por padrão.
     pub modelo: crate::modelo::Config,
+    /// `onesync = 0|1`, `onesync_ocupados`: entidades em rede com dono (`onesync.rs`). Desligado por padrão.
+    pub onesync: crate::onesync::Config,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -87,7 +89,7 @@ impl Default for LookConfig {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, walk: false, protocol: crate::link::Protocol::Lv, entrada: crate::entrada::Mode::Off, entrada_pos: None, entrada_sessao: crate::entrada::SessionMode::Off, cru: crate::cru::Config::default(), combat: false, pvp: crate::pvp::Config::default(), personagem: None, auto_continuar: false, look: LookConfig::default(), blip: crate::blip::Config::default(), icones: crate::icones::Config::padrao(), clima: crate::clima::Config::default(), hud: crate::hud::Config::default(), pausa: crate::pausa::Config::default(), menu_limpo: false, dev: crate::dev::Config::default(), carro: crate::carro::Config::default(), armas: crate::armas::Config::default(), modelo: crate::modelo::Config::default(), zerado: crate::zerado::Config::default() }
+        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, walk: false, protocol: crate::link::Protocol::Lv, entrada: crate::entrada::Mode::Off, entrada_pos: None, entrada_sessao: crate::entrada::SessionMode::Off, cru: crate::cru::Config::default(), combat: false, pvp: crate::pvp::Config::default(), personagem: None, auto_continuar: false, look: LookConfig::default(), blip: crate::blip::Config::default(), icones: crate::icones::Config::padrao(), clima: crate::clima::Config::default(), hud: crate::hud::Config::default(), pausa: crate::pausa::Config::default(), menu_limpo: false, dev: crate::dev::Config::default(), carro: crate::carro::Config::default(), armas: crate::armas::Config::default(), modelo: crate::modelo::Config::default(), zerado: crate::zerado::Config::default(), onesync: crate::onesync::Config::default() }
     }
 }
 
@@ -167,9 +169,14 @@ pub fn parse_ini(text: &str) -> Config {
             k if k == "cru" || k.starts_with("cru_") => {
                 cfg.cru.set(k, v);
             }
+            k if k == "onesync" || k.starts_with("onesync_") => {
+                cfg.onesync.set(k, v);
+            }
             _ => {}
         }
     }
+    // a sessão lv (lv.rs) lê daqui ao conectar
+    crate::onesync::publish(cfg.onesync);
     cfg
 }
 
@@ -289,6 +296,8 @@ mod tests {
         assert_eq!(l, LookConfig { ler: true, modelo: true, vestir: true, calmo: true, nomes: true, nomes_altura: 0.9, suave: false });
         assert!(parse_ini("boneco_suave = 1").look.suave);
         assert_eq!(parse_ini("nomes_altura = 9").look.nomes_altura, 1.0, "out of range is ignored");
+        assert!(!c.onesync.ligado, "onesync is off by default");
+        assert!(parse_ini("onesync = 1").onesync.ligado);
     }
 
     #[test]

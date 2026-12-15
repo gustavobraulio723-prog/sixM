@@ -32,6 +32,7 @@ pub mod pausa;
 pub mod motion;
 pub mod net;
 pub mod nui;
+pub mod onesync;
 pub mod pe;
 pub mod probe;
 pub mod pvp;

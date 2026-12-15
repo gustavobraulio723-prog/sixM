@@ -737,8 +737,8 @@ O mais importante para o FiveM: o script chama as funções do jogo.
 |---|---|---|---|---|---|
 | B-41 | Servidor dono do mundo | servidor sabe onde tudo está | FEITO (C++) | — | — |
 | B-42 | Culling por distância | só recebe quem está perto | FEITO (424 m) | — | — |
-| B-43 | Dono da entidade (owner) | quem simula o carro | FEITO no Rust; NADA no C++ | portar: motorista é dono; sem jogador perto → servidor congela | 2 jogadores batem carros |
-| B-44 | Migração de dono | dono sai → outro assume | NADA | — | dono desconecta e carro segue |
+| B-43 | Dono da entidade (owner) | quem simula o carro | FEITO no Rust; FEITO no C++ com OneSync (`online/server/onesync.h`, `onesync=1`; bots OK, jogo NÃO testado) | portar: motorista é dono; sem jogador perto → servidor congela | 2 jogadores batem carros |
+| B-44 | Migração de dono | dono sai → outro assume | FEITO (OneSync; bots OK, jogo NÃO testado) | — | dono desconecta e carro segue |
 | B-45 | `NetworkGetNetworkIdFromEntity` etc. | id de rede | NADA | mapa id rede ↔ handle local no cliente | — |
 | B-46 | Entidades criadas pelo cliente | carro que o jogador cria | NADA | cliente pede, servidor aprova (anti-cheat) | — |
 | B-47 | Entidades persistentes | não somem sem ninguém | parcial | `CreateVehicle` servidor | — |
