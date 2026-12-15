@@ -29,8 +29,14 @@ pub struct Config {
     pub snapshot_hz: u32,
     /// Players farther than this are not sent at all.
     pub interest_radius_cm: u64,
-    /// Players inside this radius are sent every snapshot; the rest every other snapshot.
+    /// Players inside this radius are sent every snapshot, up to 2x it every 2nd, beyond every 4th.
     pub near_radius_cm: u64,
+    /// Nearest N players always sent every snapshot (see `Interest`).
+    pub always_nearest: usize,
+    /// Adaptive rate: target average entries per snapshot per viewer (see `Interest`).
+    pub entry_budget: f32,
+    /// Send snapshots with positions relative to the viewer (19 B/entry instead of 25).
+    pub compress_positions: bool,
     /// Sustained client state packets per second allowed.
     pub rate_limit_pps: f32,
     pub rate_burst: f32,
@@ -56,6 +62,9 @@ impl Default for Config {
             snapshot_hz: 20,
             interest_radius_cm: 300 * 100,
             near_radius_cm: 100 * 100,
+            always_nearest: 8,
+            entry_budget: 24.0,
+            compress_positions: true,
             rate_limit_pps: 60.0,
             rate_burst: 90.0,
             max_speed_mps: 150.0,
@@ -82,6 +91,10 @@ pub struct Stats {
     pub suspect_moves: u64,
     pub joins: u64,
     pub leaves: u64,
+    /// Snapshot entries sent (all viewers).
+    pub entries_sent: u64,
+    /// Viewer-snapshots where the crowd budget lowered the rate.
+    pub crowd_throttled: u64,
 }
 
 struct Client {
@@ -139,31 +152,78 @@ pub fn info_json(name: &str, description: &str, players: usize, max_players: u8)
     )
 }
 
-/// Picks the entries `viewer` should receive in this snapshot, nearest first.
+/// Interest-management knobs used by `select_entries`.
+#[derive(Clone, Copy, Debug)]
+pub struct Interest {
+    /// Players farther than this are not sent at all.
+    pub radius_cm: u64,
+    /// Distance tiers: <= near every snapshot, <= 2*near every 2nd, beyond every 4th.
+    pub near_cm: u64,
+    /// The N nearest players are always sent every snapshot, whatever the budget.
+    pub always_nearest: usize,
+    /// Average entries per snapshot a viewer should get. When the tiers would exceed it
+    /// (a crowd), every player beyond the `always_nearest` is sent 2x/4x/8x less often.
+    pub entry_budget: f32,
+}
+
+/// No player inside the interest radius is ever sent less often than once per this many
+/// snapshots (0.4 s at 20 Hz), so the client's interpolation buffer never starves.
+pub const MAX_INTERVAL: u32 = 8;
+
+/// Base send interval (in snapshots) for a player at squared distance `d2`.
+pub fn tier_interval(d2: u64, near_cm: u64) -> u32 {
+    let n2 = near_cm * near_cm;
+    if d2 <= n2 {
+        1
+    } else if d2 <= 4 * n2 {
+        2
+    } else {
+        4
+    }
+}
+
+/// Picks the entries `viewer` should receive in this snapshot, nearest first, and
+/// returns the crowd multiplier that was applied (1, 2, 4 or 8).
 /// Pure so it can be tested without sockets. `candidates` are (id, state) of
-/// every other player that has reported a state.
+/// every other player that has reported a state. All intervals are powers of two and
+/// phased by id, so a player with interval k is sent exactly once every k snapshots.
 pub fn select_entries(
     viewer_pos: &[i32; 3],
     candidates: impl Iterator<Item = (u8, PlayerState)>,
     snapshot_index: u32,
-    interest_radius_cm: u64,
-    near_radius_cm: u64,
+    interest: &Interest,
     out: &mut Vec<(u64, u8, PlayerState)>,
-) {
+) -> u32 {
     out.clear();
-    let r2 = interest_radius_cm * interest_radius_cm;
-    let n2 = near_radius_cm * near_radius_cm;
+    let r2 = interest.radius_cm * interest.radius_cm;
     for (id, st) in candidates {
         let d2 = proto::distance_sq_cm(viewer_pos, &st.pos);
-        if d2 > r2 {
-            continue;
+        if d2 <= r2 {
+            out.push((d2, id, st));
         }
-        if d2 > n2 && (snapshot_index.wrapping_add(id as u32)) % 2 != 0 {
-            continue;
-        }
-        out.push((d2, id, st));
     }
     out.sort_unstable_by_key(|e| (e.0, e.1));
+    let interval = |i: usize, d2: u64, m: u32| -> u32 {
+        if i < interest.always_nearest { 1 } else { (tier_interval(d2, interest.near_cm) * m).min(MAX_INTERVAL) }
+    };
+    let mut mult = 1u32;
+    while mult < 8 {
+        let load: f32 = out.iter().enumerate().map(|(i, e)| 1.0 / interval(i, e.0, mult) as f32).sum();
+        if load <= interest.entry_budget {
+            break;
+        }
+        mult *= 2;
+    }
+    let mut keep = 0;
+    for i in 0..out.len() {
+        let e = out[i];
+        if snapshot_index.wrapping_add(e.1 as u32) % interval(i, e.0, mult) == 0 {
+            out[keep] = e;
+            keep += 1;
+        }
+    }
+    out.truncate(keep);
+    mult
 }
 
 impl Server {
@@ -225,6 +285,10 @@ impl Server {
 
     pub fn local_addr(&self) -> io::Result<SocketAddr> {
         self.socket.local_addr()
+    }
+
+    pub fn snapshot_hz(&self) -> u32 {
+        self.cfg.snapshot_hz.max(1)
     }
 
     pub fn player_count(&self) -> usize {
@@ -493,6 +557,12 @@ impl Server {
                 _ => None,
             })
             .collect();
+        let interest = Interest {
+            radius_cm: self.cfg.interest_radius_cm,
+            near_cm: self.cfg.near_radius_cm,
+            always_nearest: self.cfg.always_nearest,
+            entry_budget: self.cfg.entry_budget,
+        };
         let mut entries = std::mem::take(&mut self.entries);
         let mut chunk = std::mem::take(&mut self.chunk);
         for viewer in 0..self.slots.len() {
@@ -500,14 +570,17 @@ impl Server {
                 Some(c) if c.has_state => (c.addr, c.last_seq, c.state),
                 _ => continue,
             };
-            select_entries(
+            let mult = select_entries(
                 &viewer_state.pos,
                 positions.iter().copied().filter(|(id, _)| *id as usize != viewer),
                 tick,
-                self.cfg.interest_radius_cm,
-                self.cfg.near_radius_cm,
+                &interest,
                 &mut entries,
             );
+            self.stats.entries_sent += entries.len() as u64;
+            if mult > 1 {
+                self.stats.crowd_throttled += 1;
+            }
             if let (Some(off), true) = (self.cfg.mirror_offset_cm, viewer < MIRROR_ID_BASE as usize) {
                 let mut ghost = viewer_state;
                 for i in 0..3 {
@@ -517,7 +590,13 @@ impl Server {
             }
 
             // Always send at least one packet so the client gets its ack and a tick heartbeat.
-            let mut parts = entries.chunks(MAX_SNAPSHOT_ENTRIES);
+            // Compressed snapshots carry offsets from the viewer; fall back to the full
+            // format if any entry is beyond +-327 m on an axis (e.g. radius set larger).
+            let origin = viewer_state.pos;
+            let compress = self.cfg.compress_positions
+                && entries.iter().all(|e| proto::fits_compressed(&origin, &[(e.1, e.2)]));
+            let per_packet = if compress { proto::MAX_SNAPSHOT_ENTRIES_Q } else { MAX_SNAPSHOT_ENTRIES };
+            let mut parts = entries.chunks(per_packet);
             let mut first = true;
             loop {
                 chunk.clear();
@@ -528,7 +607,12 @@ impl Server {
                 }
                 first = false;
                 self.out.clear();
-                if proto::encode_snapshot(tick, ack, &chunk, &mut self.out).is_ok() {
+                let ok = if compress {
+                    proto::encode_snapshot_q(tick, ack, &origin, &chunk, &mut self.out).is_ok()
+                } else {
+                    proto::encode_snapshot(tick, ack, &chunk, &mut self.out).is_ok()
+                };
+                if ok {
                     self.send(addr);
                 }
             }
@@ -565,6 +649,70 @@ impl Server {
 mod tests {
     use super::*;
 
+    // always_nearest 0 so the distance tiers alone decide in the older tests
+    const I: Interest = Interest { radius_cm: 300 * 100, near_cm: 100 * 100, always_nearest: 0, entry_budget: 1000.0 };
+
+    #[test]
+    fn crowd_budget_thins_all_but_the_nearest() {
+        // 63 players all within 20 m: tiers alone would send 63 per snapshot.
+        let cands: Vec<(u8, PlayerState)> = (1..=63u8).map(|i| (i, st(i as i32 / 4))).collect();
+        let it = Interest { always_nearest: 8, entry_budget: 16.0, ..I };
+        let mut out = Vec::new();
+        let mut sent = vec![0u32; 64];
+        let mut total = 0;
+        for idx in 0..80u32 {
+            let m = select_entries(&[0; 3], cands.iter().copied(), idx, &it, &mut out);
+            assert_eq!(m, 8); // 8 + 55/4 = 21.75 > 16, 8 + 55/8 = 14.9 <= 16
+            total += out.len();
+            for e in &out {
+                sent[e.1 as usize] += 1;
+            }
+        }
+        // the 8 nearest (ids 1..=8 are at 0-2 m) every snapshot, everyone else exactly every 8th
+        for id in 1..=8 {
+            assert_eq!(sent[id], 80, "id {id}");
+        }
+        for id in 9..=63 {
+            assert_eq!(sent[id], 10, "id {id}");
+        }
+        assert!((total as f32 / 80.0) <= 16.0);
+    }
+
+    #[test]
+    fn crowd_never_starves_far_players() {
+        // 20 near + 43 at 250 m: far tier (4) times crowd multiplier must stay capped at 8.
+        let cands: Vec<(u8, PlayerState)> =
+            (1..=63u8).map(|i| (i, if i <= 20 { st(i as i32) } else { st(250) })).collect();
+        let it = Interest { always_nearest: 8, entry_budget: 16.0, ..I };
+        let mut out = Vec::new();
+        let mut sent = vec![0u32; 64];
+        for idx in 0..80u32 {
+            assert!(select_entries(&[0; 3], cands.iter().copied(), idx, &it, &mut out) > 1);
+            for e in &out {
+                sent[e.1 as usize] += 1;
+            }
+        }
+        for id in 21..=63 {
+            assert_eq!(sent[id], 80 / MAX_INTERVAL, "id {id}");
+        }
+    }
+
+    #[test]
+    fn no_throttle_when_under_budget() {
+        let cands: Vec<(u8, PlayerState)> = (1..=10u8).map(|i| (i, st(i as i32))).collect();
+        let it = Interest { always_nearest: 8, entry_budget: 16.0, ..I };
+        let mut out = Vec::new();
+        assert_eq!(select_entries(&[0; 3], cands.into_iter(), 3, &it, &mut out), 1);
+        assert_eq!(out.len(), 10);
+    }
+
+    #[test]
+    fn tiers() {
+        assert_eq!(tier_interval(100 * 100 * 100 * 100, 100 * 100), 1);
+        assert_eq!(tier_interval(150 * 100 * 150 * 100, 100 * 100), 2);
+        assert_eq!(tier_interval(250 * 100 * 250 * 100, 100 * 100), 4);
+    }
+
     fn st(x_m: i32) -> PlayerState {
         PlayerState { pos: [x_m * 100, 0, 0], ..Default::default() }
     }
@@ -574,12 +722,12 @@ mod tests {
         let mut out = Vec::new();
         let cands = vec![(1u8, st(50)), (2, st(10)), (3, st(250)), (4, st(301)), (5, st(-20))];
         // snapshot_index chosen so far players (beyond near) pass the parity filter
-        select_entries(&[0, 0, 0], cands.into_iter(), 0, 300 * 100, 100 * 100, &mut out);
+        select_entries(&[0, 0, 0], cands.into_iter(), 0, &I, &mut out);
         let ids: Vec<u8> = out.iter().map(|e| e.1).collect();
-        // 4 is outside 300 m. 3 (250 m, id odd, index 0 -> (0+3)%2=1) is far-tier and skipped this round.
+        // 4 is outside 300 m. 3 (250 m, interval 4, (0+3)%4!=0) is skipped this round.
         assert_eq!(ids, vec![2, 5, 1]);
-        select_entries(&[0, 0, 0], vec![(3u8, st(250))].into_iter(), 1, 300 * 100, 100 * 100, &mut out);
-        assert_eq!(out.len(), 1); // (1+3)%2==0, it is sent on the next snapshot
+        select_entries(&[0, 0, 0], vec![(3u8, st(250))].into_iter(), 1, &I, &mut out);
+        assert_eq!(out.len(), 1); // (1+3)%4==0, it is sent on the next snapshot
     }
 
     #[test]
@@ -587,7 +735,7 @@ mod tests {
         let mut out = Vec::new();
         let mut far_hits = 0;
         for idx in 0..10u32 {
-            select_entries(&[0; 3], vec![(7u8, st(200)), (8u8, st(5))].into_iter(), idx, 300 * 100, 100 * 100, &mut out);
+            select_entries(&[0; 3], vec![(7u8, st(200)), (8u8, st(5))].into_iter(), idx, &I, &mut out);
             assert!(out.iter().any(|e| e.1 == 8), "near player must be in every snapshot");
             if out.iter().any(|e| e.1 == 7) {
                 far_hits += 1;
@@ -610,7 +758,7 @@ mod tests {
     #[test]
     fn exactly_on_radius_is_included() {
         let mut out = Vec::new();
-        select_entries(&[0; 3], vec![(2u8, st(100))].into_iter(), 0, 100 * 100, 100 * 100, &mut out);
+        select_entries(&[0; 3], vec![(2u8, st(100))].into_iter(), 0, &Interest { radius_cm: 100 * 100, ..I }, &mut out);
         assert_eq!(out.len(), 1);
     }
 }

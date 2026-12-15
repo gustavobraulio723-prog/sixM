@@ -15,11 +15,22 @@ Para abrir um servidor e entrar para jogar, veja o [tutorial](../docs/TUTORIAL.m
 - **Culling por raio**: cada jogador só recebe quem está dentro de `cullRadius` (padrão 424 m), do mais perto para o mais longe, até `maxEntitiesPerPlayer`.
 - **Delta**: cada snapshot vai em relação ao último que o cliente confirmou. Só vão os campos que mudaram (posição, direção, velocidade, modelo, animação). Quem sai do raio recebe um "removido". Se um pacote se perder, o próximo delta vem do último confirmado, então nada fica dessincronizado.
 - **Pacotes de até 1200 bytes**: se não couber todo mundo, os mais próximos têm prioridade; os outros continuam como estavam e atualizam no próximo tick.
-- **Interpolação**: o cliente mostra os outros jogadores cerca de 100 ms atrás do servidor, interpolando posição e direção; se faltar pacote, extrapola pela velocidade por até 250 ms.
+- **Taxa adaptativa** (só jogadores): quem está até `nearRadius` (100 m) vai em todo snapshot, até o dobro a cada 2, além disso a cada 4. Os `alwaysNearest` (8) mais próximos vão sempre em todo snapshot. Se a soma passar de `rateBudget` (24) jogadores por snapshot (multidão), os outros vão 2x/4x/8x mais devagar, nunca menos que 1 a cada 8 snapshots. `rateBudget: 0` desliga.
+- **Interpolação**: o cliente mostra os outros jogadores pelo menos 100 ms atrás do servidor, interpolando posição e direção; quem o servidor atualiza mais devagar fica um intervalo de envio + 1 tick atrás, para continuar entre duas amostras. Se faltar pacote, extrapola pela velocidade por até 250 ms.
 - **Confiável quando precisa**: chat e avisos do servidor são reenviados até a confirmação; o resto vai sem confirmação (UDP), como em qualquer jogo online.
 - **Proteções básicas**: token por sessão, nomes limpos e únicos, limite de jogadores, recusa de movimento acima de `maxSpeed` (exceto teleporte avisado pela flag `2`), tempo limite e tamanho máximo de mensagens.
 
-Medido nos testes (40 jogadores juntos, localhost): todos se veem, até ~210 kbps de download por jogador, 0% de perda.
+Medido nos testes (40 jogadores juntos, localhost): todos se veem, até ~170 kbps de download por jogador, 0% de perda.
+
+Medido com `leonida-bots --seconds 20` (14/12/2026, localhost, máquina de 2 núcleos dividida com outras tarefas; bots a 5–25 m/s):
+
+| Bots | Download por bot antes | depois | Atraso desenhado p95 antes | depois | Maior erro fora do caminho antes | depois |
+|---|---|---|---|---|---|---|
+| 32 juntos | 163 kbps | 143 kbps | 146 ms | 159 ms | 2 cm | 10 cm |
+| 64 juntos | 256 kbps | 181 kbps | 556 ms | 310 ms | 497 cm | 30 cm |
+| 64 espalhados (300 m) | 223 kbps | 137 kbps | 326 ms | 227 ms | 775 cm | 40 cm |
+
+Antes, com 64 juntos o pacote de 1200 bytes enchia e os mais distantes ficavam para trás. A posição ainda vai como 3 números de 32 bits (sem compressão).
 
 ## Protocolo (UDP)
 

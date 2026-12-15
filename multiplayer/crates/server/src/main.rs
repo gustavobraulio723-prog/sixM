@@ -4,8 +4,8 @@ use std::time::{Duration, Instant};
 
 fn usage() -> ! {
     eprintln!(
-        "usage: sixm-server [--bind ADDR] [--max-players N] [--snapshot-hz N] [--radius-m N] [--near-m N] [--name TEXT] [--mirror-m N]\n\
-         defaults: --bind 0.0.0.0:30120 --max-players 64 --snapshot-hz 20 --radius-m 300 --near-m 100"
+        "usage: sixm-server [--bind ADDR] [--max-players N] [--snapshot-hz N] [--radius-m N] [--near-m N] [--name TEXT] [--mirror-m N] [--always N] [--budget N] [--compress 0|1]\n\
+         defaults: --bind 0.0.0.0:30120 --max-players 64 --snapshot-hz 20 --radius-m 300 --near-m 100 --always 8 --budget 24 --compress 1"
     );
     std::process::exit(2)
 }
@@ -48,6 +48,9 @@ fn parse_args() -> Config {
             "--snapshot-hz" => cfg.snapshot_hz = val.parse().unwrap_or_else(|_| usage()),
             "--radius-m" => cfg.interest_radius_cm = val.parse::<u64>().unwrap_or_else(|_| usage()) * 100,
             "--name" => cfg.name = val,
+            "--always" => cfg.always_nearest = val.parse().unwrap_or_else(|_| usage()),
+            "--budget" => cfg.entry_budget = val.parse().unwrap_or_else(|_| usage()),
+            "--compress" => cfg.compress_positions = val != "0",
             "--near-m" => cfg.near_radius_cm = val.parse::<u64>().unwrap_or_else(|_| usage()) * 100,
             "--mirror-m" => cfg.mirror_offset_cm = Some([(val.parse::<f32>().unwrap_or_else(|_| usage()) * 100.0) as i32, 0, 0]),
             _ => usage(),
@@ -116,13 +119,16 @@ fn main() {
             _ => "n/a".into(),
         };
         println!(
-            "players {:>2} | rx {:>5.0} pkt/s {:>7.1} kbit/s | tx {:>5.0} pkt/s {:>7.1} kbit/s | cpu {} | bad {} spoof {} ratelim {} stale {} implaus {} suspect {}",
+            "players {:>2} | rx {:>5.0} pkt/s {:>7.1} kbit/s | tx {:>5.0} pkt/s {:>7.1} kbit/s | cpu {} | entries/viewer-snap {:.1} crowd-thinned {} | bad {} spoof {} ratelim {} stale {} implaus {} suspect {}",
             s.player_count(),
             (st.rx_packets - last_stats.rx_packets) as f64 / secs,
             (st.rx_bytes - last_stats.rx_bytes) as f64 * 8.0 / 1000.0 / secs,
             (st.tx_packets - last_stats.tx_packets) as f64 / secs,
             (st.tx_bytes - last_stats.tx_bytes) as f64 * 8.0 / 1000.0 / secs,
             cpu_pct,
+            (st.entries_sent - last_stats.entries_sent) as f64
+                / ((s.player_count().max(1) as f64) * secs * s.snapshot_hz() as f64),
+            st.crowd_throttled - last_stats.crowd_throttled,
             st.bad_packets,
             st.spoofed,
             st.rate_limited,

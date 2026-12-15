@@ -10,6 +10,7 @@ pub mod appearance;
 use std::fmt;
 
 pub mod vehicle;
+pub mod interp;
 
 pub const MAGIC: u16 = 0x364D; // "M6" little-endian on the wire
 pub const VERSION: u8 = 1;
@@ -40,6 +41,16 @@ const K_ACCEPT: u8 = 16;
 const K_REJECT: u8 = 17;
 const K_SNAPSHOT: u8 = 18;
 const K_ROSTER: u8 = 19;
+/// Compressed snapshot: positions as i16 cm relative to a per-packet origin.
+const K_SNAPSHOT_Q: u8 = 20;
+
+/// Encoded size of one compressed snapshot entry: id + 3*i16 pos + yaw + 3*i16 vel + flags + anim.
+pub const ENTRY_SIZE_Q: usize = 1 + 6 + 2 + 6 + 2 + 2;
+const SNAPSHOT_Q_FIXED: usize = HEADER_SIZE + 4 + 2 + 12 + 1;
+/// How many compressed entries fit in one datagram.
+pub const MAX_SNAPSHOT_ENTRIES_Q: usize = (MAX_PACKET - SNAPSHOT_Q_FIXED) / ENTRY_SIZE_Q;
+/// Largest offset from the origin a compressed entry can carry (cm), about 327 m.
+pub const Q_RANGE_CM: i32 = i16::MAX as i32;
 
 pub const REJECT_FULL: u8 = 1;
 pub const REJECT_BAD_NAME: u8 = 2;
@@ -231,6 +242,50 @@ pub fn encode_snapshot(
     Ok(())
 }
 
+/// True if every entry is within `Q_RANGE_CM` of `origin` on every axis,
+/// i.e. `encode_snapshot_q` can carry it without loss.
+pub fn fits_compressed(origin: &[i32; 3], entries: &[(u8, PlayerState)]) -> bool {
+    entries.len() <= MAX_SNAPSHOT_ENTRIES_Q
+        && entries.iter().all(|(_, s)| {
+            (0..3).all(|i| ((s.pos[i] as i64) - (origin[i] as i64)).abs() <= Q_RANGE_CM as i64)
+        })
+}
+
+/// Appends a compressed snapshot datagram (positions relative to `origin`, exact to 1 cm).
+/// Decodes to the same `ServerPacket::Snapshot` as `encode_snapshot`.
+/// Fails with `TooLarge` if an entry is out of range or too many entries are given.
+pub fn encode_snapshot_q(
+    tick: u32,
+    ack_seq: u16,
+    origin: &[i32; 3],
+    entries: &[(u8, PlayerState)],
+    out: &mut Vec<u8>,
+) -> Result<(), EncodeError> {
+    if !fits_compressed(origin, entries) {
+        return Err(EncodeError::TooLarge);
+    }
+    header(out, K_SNAPSHOT_Q);
+    out.extend_from_slice(&tick.to_le_bytes());
+    out.extend_from_slice(&ack_seq.to_le_bytes());
+    for c in origin {
+        out.extend_from_slice(&c.to_le_bytes());
+    }
+    out.push(entries.len() as u8);
+    for (id, s) in entries {
+        out.push(*id);
+        for i in 0..3 {
+            out.extend_from_slice(&((s.pos[i] - origin[i]) as i16).to_le_bytes());
+        }
+        out.extend_from_slice(&s.yaw.to_le_bytes());
+        for v in s.vel {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out.extend_from_slice(&s.flags.to_le_bytes());
+        out.extend_from_slice(&s.anim.to_le_bytes());
+    }
+    Ok(())
+}
+
 pub fn encode_server(p: &ServerPacket, out: &mut Vec<u8>) -> Result<(), EncodeError> {
     match p {
         ServerPacket::Accept { nonce, session, snapshot_hz, max_players } => {
@@ -379,6 +434,29 @@ pub fn decode_server(buf: &[u8]) -> Result<ServerPacket, DecodeError> {
             for _ in 0..count {
                 let id = r.u8()?;
                 entries.push((id, r.state()?));
+            }
+            ServerPacket::Snapshot { tick, ack_seq, entries }
+        }
+        K_SNAPSHOT_Q => {
+            let tick = r.u32()?;
+            let ack_seq = r.u16()?;
+            let origin = [r.i32()?, r.i32()?, r.i32()?];
+            let count = r.u8()? as usize;
+            if r.remaining() != count * ENTRY_SIZE_Q {
+                return Err(DecodeError::BadLength);
+            }
+            let mut entries = Vec::with_capacity(count);
+            for _ in 0..count {
+                let id = r.u8()?;
+                let mut pos = [0i32; 3];
+                for (i, p) in pos.iter_mut().enumerate() {
+                    *p = origin[i].saturating_add(r.i16()? as i32);
+                }
+                let yaw = r.u16()?;
+                let vel = [r.i16()?, r.i16()?, r.i16()?];
+                let flags = r.u16()?;
+                let anim = r.u16()?;
+                entries.push((id, PlayerState { pos, yaw, vel, flags, anim }));
             }
             ServerPacket::Snapshot { tick, ack_seq, entries }
         }
@@ -575,5 +653,41 @@ mod tests {
         assert!(seq_newer(0, 65535));
         assert!(!seq_newer(65535, 0));
         assert!(seq_newer(100, 65000));
+    }
+
+    #[test]
+    fn compressed_snapshot_roundtrips_exactly() {
+        let origin = [1_000_000, -2_000_000, 5_000];
+        let mut a = sample_state();
+        a.pos = [origin[0] + Q_RANGE_CM, origin[1] - Q_RANGE_CM, origin[2]];
+        let mut b = sample_state();
+        b.pos = [origin[0] - 1, origin[1] + 12_345, origin[2] - 300];
+        let entries = vec![(3u8, a), (200u8, b)];
+        let mut out = Vec::new();
+        encode_snapshot_q(9, 77, &origin, &entries, &mut out).unwrap();
+        assert_eq!(out.len(), SNAPSHOT_Q_FIXED + 2 * ENTRY_SIZE_Q);
+        assert_eq!(decode_server(&out).unwrap(), ServerPacket::Snapshot { tick: 9, ack_seq: 77, entries });
+        // smaller than the full format
+        let mut full = Vec::new();
+        encode_snapshot(9, 77, &[(3, a), (200, b)], &mut full).unwrap();
+        assert_eq!(out.len() + 2 * (ENTRY_SIZE - ENTRY_SIZE_Q), full.len() + 12); // 6 B saved per entry, 12 B origin
+    }
+
+    #[test]
+    fn compressed_rejects_out_of_range_and_truncation() {
+        let origin = [0, 0, 0];
+        let mut a = sample_state();
+        a.pos = [Q_RANGE_CM + 1, 0, 0];
+        assert!(!fits_compressed(&origin, &[(1, a)]));
+        assert_eq!(encode_snapshot_q(1, 1, &origin, &[(1, a)], &mut Vec::new()), Err(EncodeError::TooLarge));
+        a.pos = [10, 20, 30];
+        let mut out = Vec::new();
+        encode_snapshot_q(1, 1, &origin, &[(1, a)], &mut out).unwrap();
+        for n in 0..out.len() {
+            assert!(decode_server(&out[..n]).is_err());
+        }
+        out.push(0);
+        assert!(decode_server(&out).is_err());
+        assert!(MAX_SNAPSHOT_ENTRIES_Q > MAX_SNAPSHOT_ENTRIES);
     }
 }

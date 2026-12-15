@@ -18,9 +18,12 @@ remote peds) is not written yet and lives in a future `client` crate.
 ```
 cargo build --release
 cargo test --release
-./target/release/sixm-server --bind 0.0.0.0:30120 --max-players 64 --snapshot-hz 20 --radius-m 300 --near-m 100
-./target/release/sixm-loadbot --server 127.0.0.1:30120 --bots 64 --seconds 15 --spacing-m 5
+./target/release/sixm-server --bind 0.0.0.0:30120 --max-players 64 --snapshot-hz 20 --radius-m 300 --near-m 100 --always 8 --budget 24 --compress 1
+./target/release/sixm-loadbot --server 127.0.0.1:30120 --bots 64 --seconds 15 --spacing-m 5 [--loss-pct 5] [--observers 4] [--interp-delay-ms 0]
 ```
+
+The loadbot also runs the client interpolation buffer (`proto::interp`) in its first `--observers` bots and
+prints how far the drawn position is from where each bot really was, per send-rate class.
 
 `--spacing-m 5` puts all bots in view of each other (worst case). `--spacing-m 60` spreads them so culling kicks in.
 
@@ -60,13 +63,34 @@ removes old ones at the next game start. To remove 6M, delete the DLL and the `.
 UDP, little-endian, header `M6 | version | kind`. Position is i32 centimetres in the game's own
 coordinate system (the protocol never assumes which axis is up), yaw is u16 turns, velocity is i16 in 1/16 m/s.
 One player entry in a snapshot is 25 bytes; one datagram carries at most 47 entries (1200-byte cap).
+Compressed snapshot (kind 20, default): a 12-byte origin (the viewer's position) and i16 centimetre offsets,
+19 bytes per entry, still exact to 1 cm; the server falls back to the full form beyond 327 m on an axis.
+
+Scaling (server `select_entries`): nothing beyond `--radius-m`; within `--near-m` every snapshot, up to twice
+that every 2nd, beyond every 4th; the `--always` nearest players every snapshot; when a viewer would get more
+than `--budget` entries per snapshot on average (a crowd) everyone else is sent 2x/4x/8x less often, never
+less than once per 8 snapshots. `proto::interp` is the matching client buffer: it renders each player one
+send gap plus one snapshot behind, so the pose is interpolated between two samples at every rate, and
+extrapolates from velocity for at most 0.25 s after a loss. It is not wired into the in-game puppets yet.
 
 Server sends: Accept / Reject, Snapshot (tick, ack of the client's last state seq, entries), Roster (names, 1 Hz and on join/leave).
 Client sends: Connect (retried until Accept), State (session, seq, state), Disconnect.
 
 ## Status
 
-Measured on loopback, 2 vCPU VM, bots and server on the same machine (see the numbers in the chat report).
+Measured 2026-12-14 on loopback, 2 vCPU VM shared with other jobs, bots and server on the same machine, 20 Hz,
+bots walking 5 m/s on 10 m circles. "Before" = `--always 0 --budget 100000 --compress 0`.
+
+| Bots, layout | Download per bot before | after | Server CPU (one core) | Drawn position vs truth (after) |
+|---|---|---|---|---|
+| 32, all together | 128 kbit/s | 65 kbit/s | 0.5% | mean 10 cm, p95 15 cm, 0-0.1% extrapolated |
+| 32, 60 m apart | 59 kbit/s | 51 kbit/s | 0.5% | mean 6-8 cm, p95 11 cm |
+| 64, all together | 259 kbit/s | 73 kbit/s | 1.2% | mean 9 cm, p95 15 cm, 0-2% extrapolated |
+| 64, 60 m apart | 82 kbit/s | 63 kbit/s | 0.9% | mean 11-13 cm, p95 16 cm |
+
+64 together: compression alone is 92 -> 73 kbit/s; `--budget 16` gives 52 kbit/s; with 5% simulated loss the
+error stays at mean 9.5 cm (max 60 cm). A fixed 100 ms delay instead of the adaptive one extrapolates 50% of the
+frames of players sent every 4th snapshot. No lost snapshots and no wrong positions in any run.
 
 Not built yet:
 - Reliable/ordered channel. Roster is resent every second instead; events like chat or damage need a real one.

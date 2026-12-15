@@ -33,6 +33,7 @@ bool Client::connect(const std::string& host, uint16_t port, const std::string& 
     lastTick_ = 0;
     for (auto& h : history_) h = Snap{};
     samples_.clear();
+    delays_.clear();
     remotes_.clear();
     relOut_.clear();
     relSeen_.clear();
@@ -70,6 +71,7 @@ void Client::fail(const std::string& reason, IGameAdapter* game) {
         }
     remotes_.clear();
     samples_.clear();
+    delays_.clear();
     if (game) game->onDisconnected(reason);
 }
 
@@ -185,9 +187,20 @@ void Client::update(IGameAdapter* game) {
     // interpolação: desenha os outros ~interpDelayMs atrás do tempo estimado do servidor
     int64_t tickMs = 1000 / std::max(tickRate_, 1);
     int64_t serverNow = (int64_t)lastTick_ * tickMs + std::min<int64_t>(now - lastTickAt_, 250);
-    int64_t renderT = serverNow - interpDelayMs;
+    float frameMs = lastFrame_ ? (float)std::clamp<int64_t>(now - lastFrame_, 0, 250) : 0.f;
+    lastFrame_ = now;
     for (auto& [id, buf] : samples_) {
         if (buf.empty()) continue;
+        // atraso por jogador: o intervalo entre as duas últimas amostras + 1 tick, para o tempo desenhado cair
+        // entre duas amostras (interpolação pura) em qualquer taxa de envio. Muda aos poucos (20% do tempo do
+        // quadro) para o jogador não dar um salto quando a taxa muda.
+        float want = (float)interpDelayMs;
+        if (buf.size() >= 2) want = std::max(want, (float)(buf.back().t - buf[buf.size() - 2].t + tickMs));
+        auto dit = delays_.find(id);
+        if (dit == delays_.end()) dit = delays_.emplace(id, want).first;
+        float step = frameMs * 0.2f;
+        dit->second += std::clamp(want - dit->second, -step, step);
+        int64_t renderT = serverNow - (int64_t)dit->second;
         PlayerState out = buf.back().s;
         if (renderT <= buf.front().t) {
             out = buf.front().s;
@@ -380,13 +393,19 @@ void Client::onSnapshot(Reader& r, IGameAdapter* game) {
                 else game->onEntityRemoved(it->first);
             }
             samples_.erase(it->first);
+            delays_.erase(it->first);
             it = remotes_.erase(it);
         } else ++it;
     }
     for (auto& [id, e] : view) {
         PlayerState ps = e.toPlayer();
         auto& buf = samples_[id];
-        if (buf.empty() || buf.back().t < t) buf.push_back({t, ps});
+        // Taxa adaptativa do servidor: jogador em movimento que veio igualzinho ao da última amostra não foi
+        // atualizado neste snapshot; não vira amostra (senão andaria em degraus). Parado de verdade tem velocidade 0.
+        bool held = !buf.empty() && kindOf(e.flags) == EntityKind::Player && (e.vx || e.vy || e.vz) &&
+                    buf.back().s.x == ps.x && buf.back().s.y == ps.y && buf.back().s.z == ps.z &&
+                    t - buf.back().t < 9 * (1000 / std::max(tickRate_, 1));
+        if (!held && (buf.empty() || buf.back().t < t)) buf.push_back({t, ps});
         while (buf.size() > 32) buf.pop_front();
         auto it = remotes_.find(id);
         EntityKind kind = kindOf(e.flags);

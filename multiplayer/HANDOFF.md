@@ -29,6 +29,10 @@ Keep game restarts to a minimum.
 ## Built and tested
 - `cargo test --release`: 37 tests, exit 0. `cargo zigbuild --release -p sixm-client -p sixm-server --target x86_64-pc-windows-gnu`: exit 0.
 - Server load test (Linux loopback): 64 bots, 1-2% CPU, no loss.
+- Scale work (2026-12-14, loopback only, nothing in game): Rust server 64 bots together 259 -> 73 kbit/s per bot
+  (crowd budget + i16 relative positions), interpolation buffer `proto::interp` mean error 9 cm / p95 15 cm at 5 m/s;
+  C++ `leonida-server` 64 bots together 256 -> 181 kbps per bot with the adaptive rate (`rateBudget`), drawn-lag p95
+  556 -> 310 ms. Tables in multiplayer/README.md and online/README.md. The in-game puppets do not use `proto::interp` yet.
 - In game: client loads, reads position/heading, connected to the local server (first run), console works, natives work.
 - Not verified: second run did not log "connected" (server window may have been closed); Windows server under load.
 
