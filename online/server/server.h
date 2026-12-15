@@ -4,6 +4,7 @@
 // valida, e envia a cada tick só o que mudou (delta) e só quem está perto (culling por raio).
 #include "../net/protocol.h"
 #include "../net/socket.h"
+#include "accounts.h"
 
 #include <array>
 #include <atomic>
@@ -58,6 +59,12 @@ struct Config {
     // chat de voz 3D (proximidade)
     bool voiceEnabled = true;
     std::vector<float> voiceRanges{3.f, 8.f, 20.f}; // sussurrar, normal, gritar (metros)
+    // contas/personagens (persistência do servidor, sem save do jogo)
+    std::string accountsFile = "accounts.json"; // "" = só em memória (nada é gravado)
+    int saveIntervalSeconds = 60;  // salva posições e grava o arquivo a cada N s (e sempre ao sair)
+    bool requireLicense = false;   // true = recusa quem não mandar licença no Hello
+    int maxCharacters = 5;
+    int64_t startMoney = 500;
 
     static std::string defaultJson();
     // Lê o arquivo; se não existir, cria com os padrões. error recebe a mensagem se o JSON for inválido.
@@ -97,6 +104,11 @@ public:
     bool setVoiceMuted(uint16_t id, bool muted);
     bool isTalking(uint16_t id);
     uint64_t voiceRelayed() const { return voiceRelayed_; }
+
+    // contas
+    AccountStore& accounts() { return accounts_; }
+    Character* activeCharacter(uint16_t player); // nullptr se não tiver personagem carregado
+    bool saveAll(std::string* err = nullptr);     // posições dos conectados + grava o arquivo
 
     // para testes: executa um passo (recebe pacotes e, se for a hora, um tick)
     void step(int waitMs);
@@ -141,12 +153,17 @@ private:
         double chatTokens = lvnet::kChatBurst; // balde de fichas do limite de chat
         int64_t chatRefillAt = 0;
         bool chatWarned = false;
+        std::string license;  // vazio = sem conta
+        uint32_t charId = 0;  // personagem carregado
     };
 
     void receive();
     void handlePacket(const lvnet::Address& from, const uint8_t* data, int n);
     void handleHello(const lvnet::Address& from, lvnet::Reader& r);
     void tick();
+    void handleAccount(Client& c, uint8_t op, const std::string& body);
+    void sendAccount(Client& c, uint8_t op, const nlohmann::json& reply);
+    void persistClient(Client& c); // posição atual -> personagem (em memória)
     void sendSnapshot(Client& c);
     void sendWelcome(Client& c);
     void queueReliable(Client& c, lvnet::Msg type, const std::function<void(lvnet::Writer&)>& body);
@@ -176,6 +193,8 @@ private:
     std::atomic<int> httpThreads_{0};
     uint64_t voiceRelayed_ = 0;
     void relayVoice(Client& from, uint16_t seq, uint8_t range, const uint8_t* data, int n);
+    AccountStore accounts_;
+    int64_t nextSave_ = 0;
 };
 
 std::string sanitizeName(const std::string& in); // vazio se inválido (3 a 20 caracteres)

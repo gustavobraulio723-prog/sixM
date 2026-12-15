@@ -2,11 +2,14 @@
 #include "../net/client.h"
 #include "../net/appearance.h"
 #include "../net/discord.h"
+#include "../net/license.h"
 #include <nlohmann/json.hpp>
 #include "../server/server.h"
 #include "../sim/bot.h"
 
 #include <atomic>
+#include <filesystem>
+#include <fstream>
 #include <cstdio>
 #include <cstring>
 #include <functional>
@@ -95,6 +98,29 @@ static std::string httpGet(uint16_t port, const std::string& path) {
 #endif
     size_t b = out.find("\r\n\r\n");
     return b == std::string::npos ? "" : out.substr(b + 4);
+}
+
+struct AccBot : lvsim::Bot {
+    std::vector<std::pair<AccountOp, nlohmann::json>> replies;
+    std::vector<std::string> events;
+    void onAccount(AccountOp op, const std::string& j) override { replies.push_back({op, nlohmann::json::parse(j, nullptr, false)}); }
+    void onServerEvent(const std::string& n, const std::string& a) override { events.push_back(n + " " + a); }
+};
+struct AccPlayer {
+    Client net;
+    AccBot bot;
+};
+static void pumpA(std::vector<AccPlayer*> ps, int ms) {
+    int64_t end = nowMs() + ms;
+    while (nowMs() < end) {
+        for (auto* p : ps) p->net.update(&p->bot);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+}
+static std::filesystem::path tempDir(const char* name) {
+    auto d = std::filesystem::temp_directory_path() / ("lv-tests-" + std::to_string(nowMs()) + "-" + name);
+    std::filesystem::create_directories(d);
+    return d;
 }
 
 int main() {
@@ -470,6 +496,175 @@ int main() {
         lvdiscord::Presence::setPipePrefixForTests("\\\\.\\pipe\\discord-ipc-");
     });
 #endif
+
+    test("licença: gera, valida e reaproveita o arquivo", [] {
+        std::string a = generateLicense(), b = generateLicense();
+        CHECK(isValidLicense(a) && isValidLicense(b) && a != b);
+        CHECK(!isValidLicense("lv1-xyz") && !isValidLicense(a.substr(0, 67) + "G") && !isValidLicense(""));
+        auto d = tempDir("lic");
+        std::string l1 = loadOrCreateLicense(d / "sub" / "license.key");
+        CHECK(isValidLicense(l1));
+        CHECK(loadOrCreateLicense(d / "sub" / "license.key") == l1); // mesma licença na próxima vez
+        { std::ofstream o(d / "bad.key"); o << "lixo"; }
+        CHECK(isValidLicense(loadOrCreateLicense(d / "bad.key")));
+        std::filesystem::remove_all(d);
+    });
+
+    test("banco de contas: personagens, dinheiro, itens, grava e relê (com .bak)", [] {
+        auto d = tempDir("db");
+        std::string file = (d / "accounts.json").string();
+        std::string lic = generateLicense(), err;
+        uint32_t cid = 0;
+        {
+            lvserver::AccountStore st;
+            st.maxCharacters = 2;
+            CHECK(st.open(file, &err));
+            auto& a = st.login(lic, "Ana");
+            auto* c = st.createCharacter(a, "Ana Souza", 77, &err);
+            CHECK(c && c->money == 500 && c->id > 0);
+            cid = c->id;
+            CHECK(!st.createCharacter(a, "Ana Souza", 0, &err)); // nome repetido
+            CHECK(!st.createCharacter(a, "x", 0, &err));          // nome inválido
+            CHECK(st.createCharacter(a, "Outra", 0, &err));
+            CHECK(!st.createCharacter(a, "Terceira", 0, &err));  // limite
+            c = st.character(a, cid);
+            CHECK(st.addMoney(*c, 250, &err) && !st.addMoney(*c, -10000, &err) && c->money == 750);
+            CHECK(st.addItem(*c, "agua", 3, &err) && st.addItem(*c, "agua", -1, &err) && !st.addItem(*c, "agua", -5, &err));
+            st.savePosition(*c, 1.5f, -2.f, 30.f, 90.f);
+            CHECK(st.flush(&err));
+            CHECK(!st.dirty());
+        }
+        std::string raw;
+        { std::ifstream in(file); std::stringstream ss; ss << in.rdbuf(); raw = ss.str(); }
+        CHECK(raw.find(lic) == std::string::npos); // a licença em si não vai para o arquivo
+        {
+            lvserver::AccountStore st;
+            CHECK(st.open(file, &err));
+            auto* a = st.find(lic);
+            CHECK(a && a->characters.size() == 2 && a->lastName == "Ana");
+            auto* c = st.character(*a, cid);
+            CHECK(c && c->money == 750 && c->inventory["agua"] == 2 && c->hasPosition && c->x == 1.5f && c->heading == 90.f && c->model == 77);
+            CHECK(st.deleteCharacter(*a, cid) && st.flush(&err)); // grava de novo: agora existe .bak
+        }
+        { std::ofstream o(file, std::ios::trunc); o << "{quebrado"; } // arquivo principal corrompido
+        {
+            lvserver::AccountStore st;
+            err.clear();
+            CHECK(st.open(file, &err) && !err.empty()); // abriu pelo .bak e avisou
+            CHECK(st.find(lic) && st.find(lic)->characters.size() == 2);
+        }
+        std::filesystem::remove(file + ".bak");
+        { lvserver::AccountStore st; CHECK(!st.open(file, &err)); } // sem .bak: recusa (não apaga o banco)
+        std::filesystem::remove_all(d);
+    });
+
+    test("contas pela rede: cria, carrega, salva ao sair e volta na mesma posição", [] {
+        auto d = tempDir("net");
+        lvserver::Config cfg;
+        cfg.accountsFile = (d / "accounts.json").string();
+        Harness h(cfg);
+        std::string lic = generateLicense(), err;
+        uint32_t cid = 0;
+        {
+            AccPlayer a;
+            a.net.license = lic;
+            a.bot.cx = 100; a.bot.cy = 200; a.bot.still = true; a.bot.radius = 0;
+            CHECK(a.net.connect("127.0.0.1", h.port, "Ana", &err));
+            pumpA({&a}, 500);
+            CHECK(a.net.status() == Client::Status::Connected);
+            CHECK(a.net.sendAccount(AccountOp::List));
+            pumpA({&a}, 200);
+            CHECK(a.bot.replies.size() == 1 && a.bot.replies[0].second["ok"] == true && a.bot.replies[0].second["characters"].empty());
+            a.net.sendAccount(AccountOp::Create, R"({"name":"Ana Lima","model":5})");
+            pumpA({&a}, 200);
+            CHECK(a.bot.replies.size() == 2 && a.bot.replies[1].first == AccountOp::Create && a.bot.replies[1].second["ok"] == true);
+            cid = a.bot.replies[1].second["character"]["id"].get<uint32_t>();
+            a.net.sendAccount(AccountOp::Load, nlohmann::json{{"id", cid}}.dump());
+            a.net.sendAccount(AccountOp::Delete, nlohmann::json{{"id", cid}}.dump()); // em uso: recusa
+            pumpA({&a}, 300);
+            CHECK(a.bot.replies.size() == 4 && a.bot.replies[2].second["ok"] == true && a.bot.replies[2].second["character"]["money"] == 500);
+            CHECK(a.bot.replies[3].second["ok"] == false);
+            CHECK(h.server->activeCharacter(a.net.myId()) != nullptr);
+            CHECK(h.server->console("money " + std::to_string(a.net.myId()) + " 1000").find("1500") != std::string::npos);
+            CHECK(h.server->console("give " + std::to_string(a.net.myId()) + " pao 2").find("pao x2") != std::string::npos);
+            // segunda conexão com a mesma licença é recusada
+            AccPlayer dup;
+            dup.net.license = lic;
+            dup.net.connect("127.0.0.1", h.port, "Ana2", &err);
+            pumpA({&a, &dup}, 400);
+            CHECK(dup.net.status() == Client::Status::Disconnected && dup.bot.disconnectReason.find("licença") != std::string::npos);
+            a.net.disconnect();
+            pumpA({&a}, 200);
+        }
+        CHECK(h.server->playerCount() == 0);
+        {
+            std::ifstream in(cfg.accountsFile);
+            auto j = nlohmann::json::parse(in, nullptr, false);
+            CHECK(!j.is_discarded());
+            auto& ch = j["accounts"][lvserver::AccountStore::keyOf(lic)]["characters"][0];
+            CHECK(ch["hasPosition"] == true && std::fabs(ch["pos"][0].get<float>() - 100) < 0.01f && std::fabs(ch["pos"][1].get<float>() - 200) < 0.01f);
+            CHECK(ch["money"] == 1500 && ch["inventory"]["pao"] == 2);
+        }
+        {
+            AccPlayer a; // volta (mesma licença): personagem está lá, e o Load teleporta para a posição salva
+            a.net.license = lic;
+            a.bot.cx = 0; a.bot.still = true; a.bot.radius = 0;
+            a.net.connect("127.0.0.1", h.port, "Ana", &err);
+            pumpA({&a}, 400);
+            a.net.sendAccount(AccountOp::List);
+            pumpA({&a}, 200);
+            CHECK(a.bot.replies.size() == 1 && a.bot.replies[0].second["characters"].size() == 1);
+            a.bot.events.clear();
+            a.net.sendAccount(AccountOp::Load, nlohmann::json{{"id", cid}}.dump());
+            pumpA({&a}, 300);
+            bool tp = false;
+            for (auto& e : a.bot.events)
+                if (e.rfind("__lv:teleport [100", 0) == 0) tp = true;
+            CHECK(tp);
+            a.net.disconnect();
+            pumpA({&a}, 100);
+        }
+        {
+            AccPlayer g; // sem licença: entra, mas sem conta
+            g.net.connect("127.0.0.1", h.port, "Guest", &err);
+            pumpA({&g}, 400);
+            CHECK(g.net.status() == Client::Status::Connected);
+            g.net.sendAccount(AccountOp::List);
+            pumpA({&g}, 200);
+            CHECK(g.bot.replies.size() == 1 && g.bot.replies[0].second["ok"] == false);
+        }
+        std::filesystem::remove_all(d);
+    });
+
+    test("contas: salvamento periódico e licença obrigatória", [] {
+        auto d = tempDir("per");
+        lvserver::Config cfg;
+        cfg.accountsFile = (d / "accounts.json").string();
+        cfg.saveIntervalSeconds = 1;
+        cfg.requireLicense = true;
+        Harness h(cfg);
+        std::string err;
+        AccPlayer g;
+        g.net.connect("127.0.0.1", h.port, "Guest", &err);
+        pumpA({&g}, 400);
+        CHECK(g.net.status() == Client::Status::Disconnected);
+        AccPlayer a;
+        a.net.license = generateLicense();
+        a.bot.cx = 42; a.bot.still = true; a.bot.radius = 0;
+        a.net.connect("127.0.0.1", h.port, "Ana", &err);
+        pumpA({&a}, 400);
+        a.net.sendAccount(AccountOp::Create, R"({"name":"Ana"})");
+        pumpA({&a}, 200);
+        a.net.sendAccount(AccountOp::Load, nlohmann::json{{"id", a.bot.replies.at(0).second["character"]["id"]}}.dump());
+        pumpA({&a}, 1800); // passa pelo menos um salvamento periódico, ainda conectada
+        CHECK(a.net.status() == Client::Status::Connected);
+        std::ifstream in(cfg.accountsFile);
+        auto j = nlohmann::json::parse(in, nullptr, false);
+        CHECK(!j.is_discarded());
+        auto& ch = j["accounts"][lvserver::AccountStore::keyOf(a.net.license)]["characters"][0];
+        CHECK(ch["hasPosition"] == true && std::fabs(ch["pos"][0].get<float>() - 42) < 0.01f);
+        std::filesystem::remove_all(d);
+    });
 
     printf("\n%d passaram, %d falharam\n", passed, failed);
     return failed ? 1 : 0;

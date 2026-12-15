@@ -31,7 +31,7 @@ inline void truncateUtf8(std::string& s, size_t max) {
 constexpr const char* kVersion = "1.0.0";
 
 enum class Msg : uint8_t {
-    Hello = 1,    // C->S  nonce u32, nome str8, versão str8
+    Hello = 1,    // C->S  nonce u32, nome str8, versão str8 [, licença str8 — opcional, ver license.h]
     Welcome = 2,  // S->C  nonce u32, id u16, token u32, tickRate u8, cullRadius f32, maxPlayers u16, nome str8, motd str16
     Reject = 3,   // S->C  nonce u32, motivo str8
     State = 4,    // C->S  clientTime u32, ackTick u32, PlayerState
@@ -41,7 +41,14 @@ enum class Msg : uint8_t {
     Bye = 8,      // ambos motivo str8
     Event = 9,    // ambos (confiável) rid u16, nome str8, argumentos JSON str16 — TriggerServerEvent / TriggerClientEvent
     Voice = 10,   // C->S seq u16, alcance u8 (m), Opus... ; S->C quem fala u16, seq u16, alcance u8, Opus... (não confiável)
+    Account = 11, // ambos (confiável) rid u16, op u8 (AccountOp), dados JSON str16 — personagens (ver accounts.h)
 };
+
+// Operações de conta/personagem. O cliente pede; o servidor responde com a MESMA op e
+// {"ok":bool, "error":str?, ...}. List → "characters":[resumo]; Create {name, model?} → "character";
+// Load {id} → "character" completo (e teleporta se tiver posição salva); Save {} → grava a posição atual;
+// Delete {id}. Sem licença no Hello, tudo responde ok=false.
+enum class AccountOp : uint8_t { List = 1, Create = 2, Load = 3, Save = 4, Delete = 5 };
 
 // Tipo da entidade, guardado nos 4 bits altos de "flags" (os 12 de baixo ficam para o jogo/adaptador).
 enum class EntityKind : uint8_t { Player = 0, Vehicle = 1, Object = 2, Ped = 3 };

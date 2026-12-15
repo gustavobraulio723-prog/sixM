@@ -34,6 +34,8 @@ public:
     virtual void onServerEvent(const std::string& name, const std::string& argsJson) {}
     // voz de outro jogador (pacote Opus de 20 ms); o servidor só manda de quem está no alcance
     virtual void onVoice(uint16_t speaker, uint16_t seq, uint8_t range, const uint8_t* opus, int size) {}
+    // resposta do servidor a Client::sendAccount (mesma op; JSON {"ok":…, …} — ver AccountOp em protocol.h)
+    virtual void onAccount(AccountOp op, const std::string& replyJson) {}
 };
 
 class Client {
@@ -58,6 +60,7 @@ public:
     void sendChat(const std::string& text); // texto começando com "/" vira comando no servidor
     bool sendEvent(const std::string& name, const std::string& argsJson); // TriggerServerEvent
     bool sendVoice(uint16_t seq, uint8_t rangeMeters, const uint8_t* opus, int size); // 20 ms de voz
+    bool sendAccount(AccountOp op, const std::string& json = "{}");      // listar/criar/carregar/salvar personagem
     void disconnect(const std::string& reason = "saiu");
 
     Status status() const { return status_; }
@@ -76,6 +79,7 @@ public:
 
     int interpDelayMs = 100; // atraso mínimo de interpolação (absorve jitter e perda); jogadores que o servidor
                              // atualiza mais devagar (longe ou em multidão) ficam um intervalo de envio + 1 tick atrás
+    std::string license;     // licença do launcher (license.h); definir antes de connect(). Vazio = sem conta
     int stateHz = 20;        // envios do estado local por segundo
 
 private:

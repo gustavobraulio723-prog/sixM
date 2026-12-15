@@ -7,3 +7,6 @@ out/
 multiplayer/target/
 __pycache__/
 build-linux/
+accounts.json
+accounts.json.bak
+accounts.json.tmp

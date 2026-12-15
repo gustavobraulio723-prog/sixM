@@ -1,5 +1,6 @@
 #include "server.h"
 #include "resources.h"
+#include "../net/license.h"
 
 #include <nlohmann/json.hpp>
 #include <filesystem>
@@ -50,7 +51,12 @@ std::string Config::defaultJson() {
                {"resourcesDir", c.resourcesDir},
                {"resources", {"comandos", "praia-props", "meu-hud", "carro-custom", "garagem-nui"}},
                {"admins", ojson::array()},
-               {"convars", {{"sv_hostname_curto", "Leonida"}}}};
+               {"convars", {{"sv_hostname_curto", "Leonida"}}},
+               {"accountsFile", c.accountsFile},
+               {"saveIntervalSeconds", c.saveIntervalSeconds},
+               {"requireLicense", c.requireLicense},
+               {"maxCharacters", c.maxCharacters},
+               {"startMoney", c.startMoney}};
     return j.dump(2) + "\n";
 }
 
@@ -126,6 +132,11 @@ Config Config::load(const std::string& path, std::string* error) {
     strList("admins", c.admins);
     if (j.contains("convars") && j["convars"].is_object())
         for (auto& [k, v] : j["convars"].items()) c.convars[k] = v.is_string() ? v.get<std::string>() : v.dump();
+    str("accountsFile", c.accountsFile);
+    num("saveIntervalSeconds", c.saveIntervalSeconds, 5, 3600);
+    if (j.contains("requireLicense") && j["requireLicense"].is_boolean()) c.requireLicense = j["requireLicense"].get<bool>();
+    num("maxCharacters", c.maxCharacters, 1, 50);
+    num("startMoney", c.startMoney, 0, 1e12);
     if (c.name.size() > 80) c.name.resize(80);
     return c;
 }
@@ -210,6 +221,18 @@ bool Server::start(const Config& cfg, std::string* err) {
     }
     startedAt_ = nowMs();
     nextTick_ = startedAt_;
+    nextSave_ = startedAt_ + cfg.saveIntervalSeconds * 1000LL;
+    {
+        std::string aerr;
+        accounts_.maxCharacters = cfg.maxCharacters;
+        accounts_.startMoney = cfg.startMoney;
+        if (!accounts_.open(cfg.accountsFile, &aerr)) {
+            if (err) *err = "contas: " + aerr;
+            return false; // não sobrescreve um banco estragado
+        }
+        if (!aerr.empty()) log("aviso: " + aerr);
+        log("contas: " + std::to_string(accounts_.accountCount()) + " em " + (cfg.accountsFile.empty() ? "(memória)" : cfg.accountsFile));
+    }
     {
         std::lock_guard lk(m_);
         res_ = std::make_unique<ResourceManager>(*this, cfg.resourcesDir, [this](const std::string& s) { log(s); });
@@ -248,6 +271,8 @@ void Server::run(const std::atomic<bool>& stop) {
 void Server::shutdown(const std::string& reason) {
     std::lock_guard lk(m_);
     if (res_) res_->stopAll();
+    std::string serr;
+    if (!saveAll(&serr)) log("erro ao salvar contas: " + serr);
     for (auto& [id, c] : clients_) sendBye(c.addr, c.token, reason);
     clients_.clear();
     stopping_ = true;
@@ -392,6 +417,25 @@ void Server::handlePacket(const Address& from, const uint8_t* data, int n) {
             relayVoice(*c, seq, range, b.cursor(), (int)b.left());
             break;
         }
+        case Msg::Account: {
+            uint16_t rid = b.u16();
+            uint8_t op = b.u8();
+            std::string body = b.str16();
+            if (!b.ok()) break;
+            Writer w(32);
+            writeHeader(w, c->token);
+            size_t at = beginMsg(w, Msg::RelAck);
+            w.u16(rid);
+            endMsg(w, at);
+            udp_.send(c->addr, w.data(), (int)w.size());
+            if (std::find(c->relSeen.begin(), c->relSeen.end(), rid) != c->relSeen.end()) break;
+            c->relSeen.push_back(rid);
+            if (c->relSeen.size() > 64) c->relSeen.pop_front();
+            if (now - c->eventWindow >= 1000) c->eventWindow = now, c->eventsThisSecond = 0;
+            if (++c->eventsThisSecond > 60) break; // flood
+            handleAccount(*c, op, body);
+            break;
+        }
         case Msg::RelAck: {
             uint16_t rid = b.u16();
             auto& q = c->relOut;
@@ -412,6 +456,8 @@ void Server::handleHello(const Address& from, Reader& r) {
     uint32_t nonce = r.u32();
     std::string name = r.str8(), version = r.str8();
     if (!r.ok()) return;
+    std::string license = r.left() > 0 ? r.str8() : std::string(); // clientes antigos não mandam
+    if (!r.ok()) return;
     for (auto& [id, c] : clients_)
         if (c.addr == from) {
             if (c.nonce == nonce) sendWelcome(c); // o Welcome anterior se perdeu
@@ -429,6 +475,11 @@ void Server::handleHello(const Address& from, Reader& r) {
     };
     std::string clean = sanitizeName(name);
     if (clean.empty()) return reject("Nome inválido (use 3 a 20 letras, números, espaço, - ou _)");
+    if (!license.empty() && !isValidLicense(license)) return reject("Licença inválida (apague o arquivo de licença do launcher)");
+    if (license.empty() && cfg_.requireLicense) return reject("Este servidor exige a licença do launcher (atualize o launcher)");
+    if (!license.empty())
+        for (auto& [id, c] : clients_)
+            if (c.license == license) return reject("Esta licença já está conectada no servidor");
     if ((int)clients_.size() >= cfg_.maxPlayers) return reject("Servidor cheio (" + std::to_string(cfg_.maxPlayers) + " jogadores)");
     uint16_t id = 1;
     while (clients_.count(id)) id++;
@@ -441,6 +492,8 @@ void Server::handleHello(const Address& from, Reader& r) {
         c.token = (uint32_t)rng_;
     } while (c.token == 0);
     c.name = uniqueName(clean);
+    c.license = license;
+    if (!license.empty()) accounts_.login(license, c.name);
     c.lastRecv = c.joinedAt = nowMs();
     auto& ref = clients_[id] = std::move(c);
     sendWelcome(ref);
@@ -528,6 +581,11 @@ void Server::removeClient(uint16_t id, const std::string& reason, bool notify) {
     auto it = clients_.find(id);
     if (it == clients_.end()) return;
     std::string name = it->second.name;
+    persistClient(it->second);
+    if (it->second.charId && !cfg_.accountsFile.empty()) {
+        std::string serr;
+        if (!accounts_.flush(&serr)) log("erro ao salvar contas: " + serr);
+    }
     if (notify) sendBye(it->second.addr, it->second.token, reason);
     if (res_) res_->trigger("playerDropped", json::array({reason}), id); // GetPlayerName ainda funciona aqui
     it = clients_.find(id);
@@ -544,6 +602,11 @@ void Server::tick() {
     for (auto& [id, c] : clients_)
         if (now - c.lastRecv > cfg_.timeoutSeconds * 1000LL) dead.push_back(id);
     for (auto id : dead) removeClient(id, "tempo esgotado (conexão perdida)", false);
+    if (now >= nextSave_) {
+        nextSave_ = now + cfg_.saveIntervalSeconds * 1000LL;
+        std::string serr;
+        if (!saveAll(&serr)) log("erro ao salvar contas: " + serr);
+    }
     for (auto& [id, c] : clients_) sendSnapshot(c);
 }
 
@@ -786,6 +849,24 @@ std::string Server::console(const std::string& line) {
         return ok ? cmd + " " + arg + ": ok" : "erro: " + err;
     }
     if (cmd == "refresh") return res_->refresh();
+    if (cmd == "save") return saveAll(&err) ? "contas salvas em " + cfg_.accountsFile : "erro: " + err;
+    if (cmd == "accounts") return std::to_string(accounts_.accountCount()) + " contas em " + cfg_.accountsFile;
+    if (cmd == "money" || cmd == "give") { // money <id> <+/-valor> | give <id> <item> <+/-qtd>
+        std::istringstream in(arg);
+        int pid = 0;
+        std::string item;
+        long long delta = 0;
+        in >> pid;
+        if (cmd == "give") in >> item;
+        in >> delta;
+        if (!in) return cmd == "money" ? "uso: money <id> <+/-valor>" : "uso: give <id> <item> <+/-qtd>";
+        Character* ch = activeCharacter((uint16_t)pid);
+        if (!ch) return "jogador sem personagem carregado";
+        bool ok = cmd == "money" ? accounts_.addMoney(*ch, delta, &err) : accounts_.addItem(*ch, item, delta, &err);
+        if (!ok) return "erro: " + err;
+        return ch->name + ": dinheiro " + std::to_string(ch->money) +
+               (cmd == "give" ? ", " + item + " x" + std::to_string(ch->inventory.count(item) ? ch->inventory[item] : 0) : "");
+    }
     if (cmd == "resources") return "recursos em " + cfg_.resourcesDir + ":\n" + res_->list();
     if (cmd == "entities") {
         int n[4] = {0, 0, 0, 0};
@@ -912,6 +993,93 @@ void Server::serveHttp(intptr_t c) {
         tcpSendAll(c, "HTTP/1.0 " + status + "\r\nContent-Type: " + type + "\r\nAccess-Control-Allow-Origin: *\r\n"
                       "Cache-Control: no-cache\r\nContent-Length: " + std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
     tcpClose(c);
+}
+
+// ------------------------------------------------------------------ contas
+
+Character* Server::activeCharacter(uint16_t player) {
+    std::lock_guard lk(m_);
+    auto it = clients_.find(player);
+    if (it == clients_.end() || !it->second.charId) return nullptr;
+    Account* a = accounts_.find(it->second.license);
+    return a ? accounts_.character(*a, it->second.charId) : nullptr;
+}
+
+void Server::persistClient(Client& c) {
+    if (!c.charId || !c.hasState) return;
+    Account* a = accounts_.find(c.license);
+    Character* ch = a ? accounts_.character(*a, c.charId) : nullptr;
+    if (ch) accounts_.savePosition(*ch, c.state.x, c.state.y, c.state.z, c.state.heading);
+}
+
+bool Server::saveAll(std::string* err) {
+    std::lock_guard lk(m_);
+    for (auto& [id, c] : clients_) persistClient(c);
+    if (cfg_.accountsFile.empty()) return true;
+    return accounts_.flush(err);
+}
+
+void Server::sendAccount(Client& c, uint8_t op, const json& reply) {
+    std::string body = reply.dump();
+    if (body.size() > 4000) body = json{{"ok", false}, {"error", "resposta grande demais"}}.dump();
+    queueReliable(c, Msg::Account, [&](Writer& w) {
+        w.u8(op);
+        w.str16(body);
+    });
+}
+
+void Server::handleAccount(Client& c, uint8_t op, const std::string& body) {
+    auto fail = [&](const std::string& e) { sendAccount(c, op, json{{"ok", false}, {"error", e}}); };
+    if (c.license.empty()) return fail("Sem licença: entre pelo launcher para ter conta e personagens");
+    json in = json::parse(body.empty() ? "{}" : body, nullptr, false);
+    if (in.is_discarded() || !in.is_object()) return fail("Pedido inválido");
+    Account& a = accounts_.login(c.license, c.name);
+    std::string err;
+    switch ((AccountOp)op) {
+    case AccountOp::List: {
+        json list = json::array();
+        for (auto& ch : a.characters) list.push_back(AccountStore::summary(ch));
+        return sendAccount(c, op, json{{"ok", true}, {"characters", list}, {"max", accounts_.maxCharacters}, {"active", c.charId}});
+    }
+    case AccountOp::Create: {
+        uint32_t model = in.contains("model") && in["model"].is_number_unsigned() ? in["model"].get<uint32_t>() : 0;
+        Character* ch = accounts_.createCharacter(a, in.value("name", ""), model, &err);
+        if (!ch) return fail(err);
+        log(c.name + " criou o personagem \"" + ch->name + "\" (#" + std::to_string(ch->id) + ")");
+        return sendAccount(c, op, json{{"ok", true}, {"character", AccountStore::toJson(*ch)}});
+    }
+    case AccountOp::Load: {
+        uint32_t id = in.contains("id") && in["id"].is_number_unsigned() ? in["id"].get<uint32_t>() : 0;
+        Character* ch = accounts_.character(a, id);
+        if (!ch) return fail("Personagem não encontrado");
+        persistClient(c); // salva o anterior antes de trocar
+        c.charId = id;
+        ch = accounts_.character(a, id);
+        ch->lastPlayed = (int64_t)time(nullptr);
+        accounts_.touch();
+        log(c.name + " carregou o personagem \"" + ch->name + "\" (#" + std::to_string(id) + ")");
+        sendAccount(c, op, json{{"ok", true}, {"character", AccountStore::toJson(*ch)}});
+        if (ch->hasPosition) teleportPlayer(c.id, ch->x, ch->y, ch->z, ch->heading);
+        else if (SpawnPoint sp; res_ && res_->randomSpawn(sp)) teleportPlayer(c.id, sp.x, sp.y, sp.z, sp.heading);
+        if (res_) res_->trigger("characterLoaded", json::array({c.id, id, ch->name}), c.id);
+        return;
+    }
+    case AccountOp::Save: {
+        if (!c.charId) return fail("Nenhum personagem carregado");
+        persistClient(c);
+        if (!cfg_.accountsFile.empty() && !accounts_.flush(&err)) return fail("Erro ao gravar: " + err);
+        Character* ch = accounts_.character(a, c.charId);
+        return sendAccount(c, op, json{{"ok", true}, {"character", ch ? AccountStore::toJson(*ch) : json()}});
+    }
+    case AccountOp::Delete: {
+        uint32_t id = in.contains("id") && in["id"].is_number_unsigned() ? in["id"].get<uint32_t>() : 0;
+        if (id == c.charId) return fail("Não dá para apagar o personagem em uso");
+        if (!accounts_.deleteCharacter(a, id)) return fail("Personagem não encontrado");
+        log(c.name + " apagou o personagem #" + std::to_string(id));
+        return sendAccount(c, op, json{{"ok", true}, {"id", id}});
+    }
+    default: return fail("Operação desconhecida");
+    }
 }
 
 } // namespace lvserver

@@ -121,6 +121,15 @@ bool Client::sendVoice(uint16_t seq, uint8_t rangeMeters, const uint8_t* opus, i
     return true;
 }
 
+bool Client::sendAccount(AccountOp op, const std::string& json) {
+    if (status_ != Status::Connected || json.size() > 4000) return false;
+    queueReliable(Msg::Account, [&](Writer& w) {
+        w.u8((uint8_t)op);
+        w.str16(json);
+    });
+    return true;
+}
+
 bool Client::sendEvent(const std::string& name, const std::string& argsJson) {
     if (status_ != Status::Connected || name.empty() || name.size() > 255 || argsJson.size() > 4000) return false;
     queueReliable(Msg::Event, [&](Writer& w) {
@@ -145,6 +154,7 @@ void Client::update(IGameAdapter* game) {
             w.u32(nonce_);
             w.str8(wantedName_);
             w.str8(kVersion);
+            if (!license.empty()) w.str8(license);
             endMsg(w, at);
             sendPacket(w);
             lastHello_ = now;
@@ -347,6 +357,23 @@ void Client::handle(const uint8_t* data, int n, IGameAdapter* game) {
             relSeen_.push_back(rid);
             if (relSeen_.size() > 64) relSeen_.pop_front();
             if (game) game->onServerEvent(name, args);
+            break;
+        }
+        case Msg::Account: {
+            uint16_t rid = b.u16();
+            uint8_t op = b.u8();
+            std::string body = b.str16();
+            if (!b.ok()) break;
+            Writer w(32);
+            writeHeader(w, token_);
+            size_t at = beginMsg(w, Msg::RelAck);
+            w.u16(rid);
+            endMsg(w, at);
+            sendPacket(w);
+            if (std::find(relSeen_.begin(), relSeen_.end(), rid) != relSeen_.end()) break;
+            relSeen_.push_back(rid);
+            if (relSeen_.size() > 64) relSeen_.pop_front();
+            if (game) game->onAccount((AccountOp)op, body);
             break;
         }
         case Msg::RelAck: {
