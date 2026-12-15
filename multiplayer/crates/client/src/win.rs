@@ -425,9 +425,10 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 let fonts = tela_fonts.get_or_insert_with(crate::tela::Fonts::load);
                 tela_chat.draw(cv, fonts, now);
                 if tela_chat.visible(now) {
-                    layer.publish(Some(cv), tela_chat.open);
+                    let part = (!resized).then(|| crate::tela::Chat::region(w, h));
+                    layer.publish(Some(cv), tela_chat.open, part);
                 } else {
-                    layer.publish(None, false);
+                    layer.publish(None, false, None);
                 }
             }
         }

@@ -15,7 +15,8 @@ use std::time::{Duration, Instant};
 pub const MAGIC: u32 = 0x4F4D_3653;
 pub const VERSION: u32 = 1;
 pub const HEADER: usize = 64;
-pub const MAX_PIXELS: usize = 3840 * 2160;
+/// Até 7680 x 2160 (igual a `modlayer.rs`).
+pub const MAX_PIXELS: usize = 7680 * 2160;
 pub const SIZE: usize = HEADER + MAX_PIXELS * 4;
 
 // ---------------------------------------------------------------- desenho
@@ -315,6 +316,16 @@ impl Chat {
         self.dirty || self.shown != self.visible(now)
     }
 
+    /// A parte da imagem onde o chat pode desenhar (x, y, largura, altura),
+    /// para mandar ao VODKA só ela. Cobre o painel, a caixa e as sombras.
+    pub fn region(w: u32, h: u32) -> (u32, u32, u32, u32) {
+        let s = h as f32 / 1080.0;
+        let rw = ((32.0 + 560.0 + 12.0) * s).ceil() as u32;
+        let top = ((150.0 - 8.0) * s).floor() as u32;
+        let rh = ((12.0 * 2.0 + 10.0 * 26.0 + 8.0 + 40.0 + 16.0) * s).ceil() as u32;
+        (0, top.min(h), rw.min(w), rh.min(h - top.min(h)))
+    }
+
     /// Desenha o chat em `cv` (que já está limpo). Escala pela altura (1080 = 1).
     pub fn draw(&mut self, cv: &mut Canvas, fonts: &mut Fonts, now: Instant) {
         self.dirty = false;
@@ -483,16 +494,31 @@ pub mod win {
         }
 
         /// Entrega a imagem (ou some com ela, `visible = false`).
-        pub fn publish(&mut self, cv: Option<&Canvas>, input: bool) {
+        /// `part` = (x, y, w, h) que mudou desde a entrega anterior (None = tudo).
+        pub fn publish(&mut self, cv: Option<&Canvas>, input: bool, part: Option<(u32, u32, u32, u32)>) {
             match cv {
                 Some(cv) if (cv.w as usize) * (cv.h as usize) <= MAX_PIXELS => {
+                    // tamanho novo: tudo
+                    let same = self.u32_at(16) == cv.w && self.u32_at(20) == cv.h;
+                    let (x, y, w, h) = part.filter(|_| same).unwrap_or((0, 0, cv.w, cv.h));
+                    let (x, y) = (x.min(cv.w), y.min(cv.h));
+                    let (w, h) = (w.min(cv.w - x), h.min(cv.h - y));
                     self.seq += 1; // ímpar: escrevendo
                     // SAFETY: dentro da vista; o tamanho foi conferido acima.
                     unsafe {
                         std::ptr::write_volatile((self.base + 8) as *mut u64, self.seq);
                         self.put_u32(16, cv.w);
                         self.put_u32(20, cv.h);
-                        std::ptr::copy_nonoverlapping(cv.px.as_ptr(), (self.base + HEADER) as *mut u8, cv.px.len());
+                        let row = cv.w as usize * 4;
+                        for j in y as usize..(y + h) as usize {
+                            let at = j * row + x as usize * 4;
+                            let n = w as usize * 4;
+                            std::ptr::copy_nonoverlapping(cv.px.as_ptr().add(at), (self.base + HEADER + at) as *mut u8, n);
+                        }
+                        self.put_u32(48, x);
+                        self.put_u32(52, y);
+                        self.put_u32(56, w);
+                        self.put_u32(60, h);
                         self.seq += 1;
                         std::ptr::write_volatile((self.base + 8) as *mut u64, self.seq);
                     }
@@ -713,6 +739,15 @@ mod tests {
         // nada fora da coluna do chat
         let right = (0..1080).all(|y| cv.px[(y * 1920 + 1900) * 4 + 3] == 0);
         assert!(right);
+        // tudo o que foi desenhado cabe na região mandada ao VODKA
+        let (rx, ry, rw, rh) = Chat::region(1920, 1080);
+        for y in 0..1080u32 {
+            for x in 0..1920u32 {
+                if cv.px[((y * 1920 + x) * 4 + 3) as usize] > 0 {
+                    assert!(x >= rx && x < rx + rw && y >= ry && y < ry + rh, "pixel fora da região em {x},{y}");
+                }
+            }
+        }
     }
 
     #[test]

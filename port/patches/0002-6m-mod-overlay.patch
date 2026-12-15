@@ -52,10 +52,10 @@ index fe576dc..389f23c 100644
  #[cfg(feature = "diagnostics")]
 diff --git a/crates/larp-gpu/src/modlayer.rs b/crates/larp-gpu/src/modlayer.rs
 new file mode 100644
-index 0000000..355e379
+index 0000000..ae08db3
 --- /dev/null
 +++ b/crates/larp-gpu/src/modlayer.rs
-@@ -0,0 +1,251 @@
+@@ -0,0 +1,265 @@
 +//! 6M: a picture a mod draws over the frame, through shared memory.
 +//!
 +//! A mod loaded from `mods\` (the 6M client) creates the file mapping
@@ -76,6 +76,9 @@ index 0000000..355e379
 +//!  24 visible u32 28 input u32          (written by the mod)
 +//!  32 out_width u32 36 out_height u32   (the output's, written here)
 +//!  40 heartbeat u64                     (presents seen, written here)
++//!  48 dirty x, y, w, h u32 (written by the mod): the part that changed since
++//!     the write before (seq - 2); w = 0 means all of it. Only that part is
++//!     uploaded when this side saw the write before; otherwise all of it.
 +
 +use std::sync::Mutex;
 +use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -86,8 +89,8 @@ index 0000000..355e379
 +pub const MAGIC: u32 = 0x4F4D_3653;
 +pub const VERSION: u32 = 1;
 +pub const HEADER: usize = 64;
-+/// Up to 3840 x 2160.
-+pub const MAX_PIXELS: usize = 3840 * 2160;
++/// Up to 7680 x 2160 (two 4K screens side by side, 32:9 at 2160 lines).
++pub const MAX_PIXELS: usize = 7680 * 2160;
 +pub const SIZE: usize = HEADER + MAX_PIXELS * 4;
 +
 +struct Mapping {
@@ -215,13 +218,24 @@ index 0000000..355e379
 +            *up = Some(Uploaded { texture: texture(host, width, height)?, width, height, seq: u64::MAX });
 +        }
 +        let u = up.as_mut()?;
-+        let pitch = (u64::from(width) * 4).next_multiple_of(u64::from(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT));
-+        let (buffer, data) = host.upload_buffer(crate::hostmem::Pool::Upload, pitch * u64::from(height))?;
++        // The part to upload: the mod's dirty rectangle when the write before
++        // this one is the one uploaded last, else all of the picture.
++        let (dx, dy, dw, dh) = (u32_at(base, 48), u32_at(base, 52), u32_at(base, 56), u32_at(base, 60));
++        let follows = u.seq != u64::MAX && seq == u.seq.wrapping_add(2);
++        let (rx, ry, rw, rh) = if follows && dw > 0 && dh > 0 && dx < width && dy < height {
++            (dx, dy, dw.min(width - dx), dh.min(height - dy))
++        } else {
++            (0, 0, width, height)
++        };
++        let pitch = (u64::from(rw) * 4).next_multiple_of(u64::from(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT));
++        let (buffer, data) = host.upload_buffer(crate::hostmem::Pool::Upload, pitch * u64::from(rh))?;
 +        let row = width as usize * 4;
-+        // SAFETY: `data` holds pitch bytes per row; the view holds the picture.
++        let part = rw as usize * 4;
++        // SAFETY: `data` holds pitch bytes per row of the part; the view holds the picture.
 +        unsafe {
-+            for y in 0..height as usize {
-+                std::ptr::copy_nonoverlapping((base + HEADER + y * row) as *const u8, data.add(y * pitch as usize), row);
++            for y in 0..rh as usize {
++                let from = base + HEADER + (ry as usize + y) * row + rx as usize * 4;
++                std::ptr::copy_nonoverlapping(from as *const u8, data.add(y * pitch as usize), part);
 +            }
 +        }
 +        // A picture torn by a write that started meanwhile is drawn once and replaced.
@@ -233,8 +247,8 @@ index 0000000..355e379
 +            Offset: 0,
 +            Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
 +                Format: DXGI_FORMAT_R8G8B8A8_UNORM,
-+                Width: width,
-+                Height: height,
++                Width: rw,
++                Height: rh,
 +                Depth: 1,
 +                RowPitch: pitch as u32,
 +            },
@@ -258,7 +272,7 @@ index 0000000..355e379
 +                D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
 +                D3D12_RESOURCE_STATE_COPY_DEST,
 +            )]);
-+            list.CopyTextureRegion(&to, 0, 0, 0, &from, None);
++            list.CopyTextureRegion(&to, rx, ry, 0, &from, None);
 +            list.ResourceBarrier(&[crate::host::transition(
 +                &u.texture,
 +                D3D12_RESOURCE_STATE_COPY_DEST,
