@@ -143,3 +143,11 @@ c43f3a7c 881d1193 (79), c43f3a7c 48b01986 (72), ff09764c 6a226e4e (57), ff09764c
 - Outras diferenças (NÃO medidas): +0x104/+0x108 (nosso 933.5, jogo 3.38e9 — parece distância), +0x118/+0x11B,
   listas +0x10..+0x38 (jogo 3 itens em +0x30, nosso 2), +0x14C/+0x14E/+0x14F.
 - `N blips` agora mostra `nome`. `N blip aqui <estilo> [id] [sprite] [nome]`.
+
+### Texto do jogo (caminho para nome próprio) — medido no arquivo, nada escrito ainda
+- DOES_TEXT_LABEL_EXIST 0x044BDC40 -> 0x044F7020 -> 0x01CD5270: trava 0x0AB444B8, chama 0x0375D280(ctx, hash, 1)
+  -> 0x037580D0 (acha a fonte de texto que tem o hash) e a vtable +0x8 dela; devolve ponteiro (não-nulo = existe).
+- Plano: medir 0x037580D0 e a fonte (lista de blocos de texto) para registrar hash -> string nossa; ou desviar
+  0x0375D280. Nada disso foi feito.
+- `N blipcampo <handle> <off> <u32>` (v64i): escreve 4 bytes num blip do 6M, off 0x100..0x11C, para testar
+  +0x104/+0x108 (distância? 3D).

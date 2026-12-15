@@ -36,6 +36,8 @@ pub enum Command {
     BlipAqui { id: u32, estilo: u32, sprite: u32, nome: u32 },
     /// `estilos`: tabela de estilos de blip do jogo (`icones.rs`).
     Estilos,
+    /// `blipcampo <handle hex> <off hex> <u32 hex>`: escreve 4 bytes num blip NOSSO, off 0x100..=0x11C (`icones.rs`).
+    BlipCampo { handle: i32, off: u32, valor: u32 },
     /// `blipdump <handle hex> [handle2 hex]`: bytes crus do blip e dos objetos apontados (`icones.rs`).
     BlipDump(Vec<i32>),
     /// `estilo <hash>`: um estilo, os pais e as listas (`icones.rs`).
@@ -134,6 +136,11 @@ pub fn parse(line: &str) -> Option<(u64, Command)> {
         }
         ("blips", []) => Command::Blips,
         ("estilos", []) => Command::Estilos,
+        ("blipcampo", [h, o, v]) => Command::BlipCampo {
+            handle: i32::try_from(hex(h)?).ok()?,
+            off: u32::try_from(hex(o)?).ok().filter(|o| (0x100..=0x11C).contains(o) && o % 4 == 0)?,
+            valor: u32::try_from(hex(v)?).ok()?,
+        },
         ("blipdump", hs) if (1..=2).contains(&hs.len()) => Command::BlipDump(hs.iter().map(|h| hex(h).and_then(|v| i32::try_from(v).ok())).collect::<Option<Vec<i32>>>()?),
         ("estilo", [h]) => Command::Estilo(u32::try_from(hex(h)?).ok()?),
         ("blipoff", [id]) => Command::Blip(crate::blip::Pedido::Tirar(id.parse().ok()?)),

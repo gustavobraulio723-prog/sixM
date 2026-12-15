@@ -1643,6 +1643,23 @@ fn execute(mem: &SelfMem, base: u64, seq: u64, command: &Command, dir: &std::pat
             let _ = write_output(dir, &format!("sixm-out-{seq}.txt"), text.as_bytes());
             text.lines().next().unwrap_or("").to_string()
         }
+        Command::BlipCampo { handle, off, valor } => {
+            if !blip::vivo::handles().contains(handle) {
+                "blipcampo: so blips criados pelo 6M (ver N blips, marca (6M))".to_string()
+            } else {
+                match crate::icones::ler(mem, base).ok().and_then(|v| v.into_iter().find(|i| i.handle == *handle)) {
+                    None => "blipcampo: handle nao esta no pool".to_string(),
+                    Some(it) => {
+                        let a = it.addr + *off as u64;
+                        let antes = mem.u32(a).unwrap_or(0);
+                        // SAFETY: blip vivo do pool, nosso, offset dentro do item (0x150) e alinhado.
+                        let w = unsafe { &*(a as *const std::sync::atomic::AtomicU32) };
+                        w.store(*valor, Ordering::SeqCst);
+                        format!("blipcampo {handle:#x} +{off:#x}: {antes:#010x} -> {valor:#010x}")
+                    }
+                }
+            }
+        }
         Command::Estilos => {
             let itens = crate::icones::ler(mem, base).unwrap_or_default();
             let text = crate::icones::estilos(mem, base, &itens);
