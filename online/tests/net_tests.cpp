@@ -3,6 +3,7 @@
 #include "../net/appearance.h"
 #include "../net/discord.h"
 #include "../net/license.h"
+#include "../net/sha256.h"
 #include <nlohmann/json.hpp>
 #include "../server/server.h"
 #include "../sim/bot.h"
@@ -11,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <cstdio>
+#include <mutex>
 #include <cstring>
 #include <functional>
 #include <map>
@@ -52,6 +54,8 @@ struct Harness {
     uint16_t port = 0;
     explicit Harness(lvserver::Config cfg) {
         cfg.port = 0;
+        if (cfg.admin.bansFile == "bans.json") cfg.admin.bansFile.clear(); // testes não gravam no disco
+        if (cfg.admin.auditFile == "audit.log") cfg.admin.auditFile.clear();
         server = std::make_unique<lvserver::Server>([this](const std::string& s) { std::lock_guard l(lm); logs.push_back(s); });
         std::string err;
         if (!server->start(cfg, &err)) throw std::runtime_error(err);
@@ -664,6 +668,223 @@ int main() {
         auto& ch = j["accounts"][lvserver::AccountStore::keyOf(a.net.license)]["characters"][0];
         CHECK(ch["hasPosition"] == true && std::fabs(ch["pos"][0].get<float>() - 42) < 0.01f);
         std::filesystem::remove_all(d);
+    // ------------------------------------------------------------------ administração
+    test("admin: duração, curingas de permissão e herança de grupos", [] {
+        using namespace lvserver;
+        CHECK(parseDuration("30m") == 1800 && parseDuration("2h") == 7200 && parseDuration("7d") == 604800);
+        CHECK(parseDuration("1w") == 604800 && parseDuration("1h30m") == 5400 && parseDuration("45") == 2700);
+        CHECK(parseDuration("perm") == 0 && parseDuration("0") == 0);
+        CHECK(parseDuration("") < 0 && parseDuration("abc") < 0 && parseDuration("5x") < 0 && parseDuration("-5m") < 0);
+        CHECK(formatDuration(0) == "permanente" && formatDuration(7200) == "2h" && formatDuration(86400 * 3) == "3d");
+        CHECK(permissionMatches("*", "command.kick") && permissionMatches("command.*", "command.kick"));
+        CHECK(!permissionMatches("command.*", "commandx") && !permissionMatches("command.kick", "command.ban"));
+        Admin ad;
+        AdminConfig c = AdminConfig::defaults();
+        c.groups["vip"] = {{"user"}, {"vip.*"}};
+        c.groups["semban"] = {{"admin"}, {"-command.ban"}};
+        c.groups["loop"] = {{"loop"}, {"x"}}; // herança em ciclo não trava
+        c.principals["name:Ana"] = "moderator";
+        c.principals["ip:10.0.0.9"] = "admin";
+        c.logins.push_back({"admin", lvnet::Sha256::of("segredo-forte")});
+        ad.configure(c);
+        auto user = ad.groupsOf({"name:Zé"}, {});
+        CHECK(user.size() == 1 && user.count("user") && !ad.allowed(user, "command.kick"));
+        auto mod = ad.groupsOf({"name:Ana", "ip:1.1.1.1"}, {});
+        CHECK(mod.count("moderator") && ad.allowed(mod, "command.kick") && !ad.allowed(mod, "command.password"));
+        auto adm = ad.groupsOf({"ip:10.0.0.9"}, {});
+        CHECK(adm.count("admin") && adm.count("moderator") && ad.allowed(adm, "command.password") && ad.allowed(adm, "admin.immune"));
+        CHECK(!ad.allowed(ad.groupsOf({}, {"semban"}), "command.ban") && ad.allowed(ad.groupsOf({}, {"semban"}), "command.kick"));
+        CHECK(ad.allowed(ad.groupsOf({}, {"loop"}), "x"));
+        CHECK(ad.loginGroup("segredo-forte") == "admin" && ad.loginGroup("errado").empty() && ad.loginGroup("").empty());
+        CHECK(ad.passwordOk("qualquer"));
+        ad.setPassword("abc");
+        CHECK(ad.passwordOk("abc") && !ad.passwordOk("abd") && !ad.passwordOk(""));
+    });
+
+    test("admin: bans expiram, gravam no disco e voltam ao reiniciar", [] {
+        using namespace lvserver;
+        std::string file = "net_tests_bans.json";
+        std::remove(file.c_str());
+        AdminConfig c = AdminConfig::defaults();
+        c.bansFile = file;
+        c.auditFile = "";
+        {
+            Admin ad;
+            ad.configure(c);
+            CHECK(ad.loadBans().empty());
+            Ban perm;
+            perm.identifiers = {"ip:1.2.3.4"};
+            perm.reason = "hack";
+            perm.created = 1000;
+            int id1 = ad.addBan(perm);
+            Ban temp;
+            temp.identifiers = {"name:Temp"};
+            temp.created = 1000;
+            temp.expires = 2000;
+            ad.addBan(temp);
+            CHECK(id1 == 1 && ad.findBan({"ip:1.2.3.4"}, 1500) && ad.findBan({"name:Temp"}, 1500));
+            CHECK(!ad.findBan({"ip:9.9.9.9"}, 1500));
+            CHECK(!ad.findBan({"name:Temp"}, 2000)); // venceu
+            CHECK(ad.activeBans(2500).size() == 1);
+        }
+        {
+            Admin ad;
+            ad.configure(c);
+            CHECK(ad.loadBans().empty());
+            const Ban* b = ad.findBan({"ip:1.2.3.4"}, 99999);
+            CHECK(b && b->reason == "hack" && b->expires == 0);
+            Ban other;
+            other.identifiers = {"ip:5.5.5.5"};
+            CHECK(ad.addBan(other) == 3); // não reaproveita ids
+            CHECK(ad.removeBan("#1") && !ad.findBan({"ip:1.2.3.4"}, 99999));
+            CHECK(ad.removeBan("ip:5.5.5.5") && !ad.removeBan("ip:5.5.5.5"));
+        }
+        std::remove(file.c_str());
+    });
+
+    test("admin: senha do servidor (sem senha, errada, certa)", [] {
+        lvserver::Config cfg;
+        cfg.admin.password = "leonida123";
+        Harness h(cfg);
+        Player a, b, c;
+        std::string err;
+        a.net.connect("127.0.0.1", h.port, "Ana", &err);
+        b.net.password = "errada";
+        b.net.connect("127.0.0.1", h.port, "Bruno", &err);
+        c.net.password = "leonida123";
+        c.net.connect("127.0.0.1", h.port, "Caio", &err);
+        pump({&a, &b, &c}, 800);
+        CHECK(a.net.status() == Client::Status::Disconnected && a.net.statusText().find("pede senha") != std::string::npos);
+        CHECK(b.net.status() == Client::Status::Disconnected && b.net.statusText().find("Senha errada") != std::string::npos);
+        CHECK(c.net.status() == Client::Status::Connected);
+        h.server->console("password off");
+        Player d;
+        d.net.connect("127.0.0.1", h.port, "Duda", &err);
+        pump({&c, &d}, 500);
+        CHECK(d.net.status() == Client::Status::Connected);
+    });
+
+    test("admin: ban pelo console derruba, impede a volta e unban libera", [] {
+        Harness h(lvserver::Config{});
+        Player a;
+        std::string err;
+        a.net.connect("127.0.0.1", h.port, "Ana", &err);
+        pump({&a}, 400);
+        CHECK(a.net.status() == Client::Status::Connected);
+        std::string out = h.server->console("ban " + std::to_string(a.net.myId()) + " 2h xingou todo mundo");
+        CHECK(out.find("ban #1") != std::string::npos && out.find("2h") != std::string::npos);
+        pump({&a}, 400);
+        CHECK(a.net.status() == Client::Status::Disconnected && a.bot.disconnectReason.find("xingou") != std::string::npos);
+        Player again; // mesmo IP, outro nome: o ban por ip: pega
+        again.net.connect("127.0.0.1", h.port, "OutroNome", &err);
+        pump({&again}, 500);
+        CHECK(again.net.status() == Client::Status::Disconnected && again.net.statusText().find("banido") != std::string::npos);
+        CHECK(again.net.statusText().find("xingou") != std::string::npos);
+        CHECK(h.server->console("bans").find("Ana") != std::string::npos);
+        CHECK(h.server->console("ban 77 1h").find("não encontrado") != std::string::npos);
+        CHECK(h.server->console("ban ip:1.2.3.4 abc").find("duração inválida") != std::string::npos);
+        CHECK(h.server->console("unban #1").find("removido") != std::string::npos);
+        Player back;
+        back.net.connect("127.0.0.1", h.port, "Ana", &err);
+        pump({&back}, 500);
+        CHECK(back.net.status() == Client::Status::Connected);
+        // ban por identificador de quem está offline
+        CHECK(h.server->console("ban name:Fantasma perm").find("permanente") != std::string::npos);
+        Player f;
+        f.net.connect("127.0.0.1", h.port, "Fantasma", &err);
+        pump({&back, &f}, 500);
+        CHECK(f.net.status() == Client::Status::Disconnected && f.net.statusText().find("permanente") != std::string::npos);
+        auto audit = h.server->console("audit");
+        CHECK(audit.find("console | ban") != std::string::npos && audit.find("console | unban") != std::string::npos);
+    });
+
+    test("admin: whitelist liga, recusa quem não está e aceita quem foi adicionado", [] {
+        lvserver::Config cfg;
+        cfg.admin.whitelistEnabled = true;
+        cfg.admin.whitelist = {"name:Ana"};
+        Harness h(cfg);
+        Player a, b;
+        std::string err;
+        a.net.connect("127.0.0.1", h.port, "Ana", &err);
+        b.net.connect("127.0.0.1", h.port, "Bruno", &err);
+        pump({&a, &b}, 600);
+        CHECK(a.net.status() == Client::Status::Connected);
+        CHECK(b.net.status() == Client::Status::Disconnected && b.net.statusText().find("whitelist") != std::string::npos);
+        CHECK(h.server->console("whitelist add name:Bruno").find("ok") != std::string::npos);
+        CHECK(h.server->console("whitelist add Bruno").find("inválido") != std::string::npos);
+        Player b2;
+        b2.net.connect("127.0.0.1", h.port, "Bruno", &err);
+        pump({&a, &b2}, 500);
+        CHECK(b2.net.status() == Client::Status::Connected);
+        h.server->console("whitelist off");
+        Player c;
+        c.net.connect("127.0.0.1", h.port, "Caio", &err);
+        pump({&a, &b2, &c}, 500);
+        CHECK(c.net.status() == Client::Status::Connected);
+    });
+
+    test("admin: comandos pelo chat respeitam grupos, imunidade e /login", [] {
+        lvserver::Config cfg;
+        cfg.admin.principals["name:Mod"] = "moderator";
+        cfg.admin.principals["name:Chefe"] = "admin";
+        cfg.admin.logins.push_back({"admin", lvnet::Sha256::of("senha-do-chefe")});
+        Harness h(cfg);
+        Player mod, chefe, ze, alvo;
+        std::string err;
+        mod.net.connect("127.0.0.1", h.port, "Mod", &err);
+        chefe.net.connect("127.0.0.1", h.port, "Chefe", &err);
+        ze.net.connect("127.0.0.1", h.port, "Zeca", &err);
+        alvo.net.connect("127.0.0.1", h.port, "Alvo", &err);
+        std::vector<Player*> all{&mod, &chefe, &ze, &alvo};
+        pump(all, 600);
+        for (auto* p : all) CHECK(p->net.status() == Client::Status::Connected);
+        auto saw = [](Player& p, const std::string& what) {
+            for (auto& m : p.bot.chat) if (m.find(what) != std::string::npos) return true;
+            return false;
+        };
+        ze.net.sendChat("/kick " + std::to_string(alvo.net.myId()));
+        pump(all, 400);
+        CHECK(saw(ze, "não tem permissão") && alvo.net.status() == Client::Status::Connected);
+        mod.net.sendChat("/kick " + std::to_string(chefe.net.myId()) + " teste");
+        pump(all, 400);
+        CHECK(saw(mod, "não pode ser expulso") && chefe.net.status() == Client::Status::Connected);
+        mod.net.sendChat("/password nova");
+        pump(all, 300);
+        CHECK(saw(mod, "não tem permissão /password") || saw(mod, "permissão para usar /password"));
+        mod.net.sendChat("/kick " + std::to_string(alvo.net.myId()) + " flood no chat");
+        pump(all, 500);
+        CHECK(alvo.net.status() == Client::Status::Disconnected && alvo.bot.disconnectReason.find("flood no chat") != std::string::npos);
+        // /login dá o grupo admin só para esta sessão; o segredo não aparece no log
+        ze.net.sendChat("/login senha-errada");
+        pump(all, 300);
+        CHECK(saw(ze, "Segredo inválido"));
+        mod.net.sendChat("/say reinicio em 5 minutos");
+        pump(all, 300);
+        CHECK(saw(ze, "reinicio em 5 minutos"));
+        ze.net.sendChat("/say oi");
+        pump(all, 300);
+        CHECK(saw(ze, "permissão para usar /say"));
+        ze.net.sendChat("/login senha-do-chefe");
+        pump(all, 300);
+        CHECK(saw(ze, "Login feito: grupo admin"));
+        ze.net.sendChat("/perms");
+        pump(all, 300);
+        CHECK(saw(ze, "admin"));
+        {
+            std::lock_guard l(h.lm);
+            for (auto& line : h.logs) CHECK(line.find("senha-do-chefe") == std::string::npos && line.find("senha-errada") == std::string::npos);
+        }
+        auto audit = h.server->console("audit 50");
+        CHECK(audit.find("Mod (#") != std::string::npos && audit.find("| kick | Alvo") != std::string::npos);
+        CHECK(audit.find("| negado |") != std::string::npos && audit.find("| login | grupo admin") != std::string::npos);
+        CHECK(audit.find("login-falhou") != std::string::npos);
+        // 5 segredos errados seguidos derrubam quem está chutando
+        for (int i = 0; i < 5; i++) {
+            mod.net.sendChat("/login chute" + std::to_string(i));
+            pump(all, 150);
+        }
+        pump(all, 300);
+        CHECK(mod.net.status() == Client::Status::Disconnected && mod.bot.disconnectReason.find("/login") != std::string::npos);
     });
 
     printf("\n%d passaram, %d falharam\n", passed, failed);

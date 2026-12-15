@@ -154,7 +154,9 @@ void Client::update(IGameAdapter* game) {
             w.u32(nonce_);
             w.str8(wantedName_);
             w.str8(kVersion);
-            if (!license.empty()) w.str8(license);
+            // campos opcionais em ordem: licença, senha (servidores antigos ignoram). Senha sem licença manda licença vazia.
+            if (!license.empty() || !password.empty()) w.str8(license);
+            if (!password.empty()) w.str8(password.substr(0, 255));
             endMsg(w, at);
             sendPacket(w);
             lastHello_ = now;

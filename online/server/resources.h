@@ -80,7 +80,7 @@ public:
     // usados pelos natives
     Server& server() { return srv_; }
     void defer(std::function<void()> fn) { pending_.push_back(std::move(fn)); }
-    bool isAdmin(int source);
+    bool isAdmin(int source, const std::string& perm);
     void addCommand(const std::string& name, lvscript::Runtime* rt, int ref, bool restricted);
 
 private:

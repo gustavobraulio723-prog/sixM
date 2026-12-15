@@ -58,7 +58,7 @@ MA="$OUT/obj/miniaudio.o"
 if [[ ! -f $MA || online/voice/miniaudio_impl.c -nt $MA ]]; then $CC -O2 -DNDEBUG -Ithird_party/miniaudio -c online/voice/miniaudio_impl.c -o "$MA"; fi
 VOICEBASE="$(obj online/voice/voice_settings.cpp) $(obj online/voice/voice_audio.cpp) $MA"
 VOICE="$VOICEBASE $(obj online/voice/voice_codec.cpp) $OPUS"
-SRV="$(obj online/server/server.cpp) $(obj online/server/resources.cpp) $(obj online/server/accounts.cpp) $SCRIPT"
+SRV="$(obj online/server/server.cpp) $(obj online/server/resources.cpp) $(obj online/server/accounts.cpp) $(obj online/server/admin.cpp) $SCRIPT"
 CRES="$(obj online/script/client_resources.cpp)"
 $CXX $(obj online/server/main.cpp) $SRV $NET -o "$OUT/leonida-server.exe" $LDFLAGS -mconsole -lws2_32
 $CXX $(obj online/sim/bots.cpp) $NET -o "$OUT/leonida-bots.exe" $LDFLAGS -mconsole -lws2_32

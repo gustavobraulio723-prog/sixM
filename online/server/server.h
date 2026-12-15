@@ -2,6 +2,7 @@
 // Servidor de sincronização do Leonida VI Online.
 // Autoritativo sobre quem está conectado e o que cada um vê: recebe o estado dos jogadores,
 // valida, e envia a cada tick só o que mudou (delta) e só quem está perto (culling por raio).
+#include "admin.h"
 #include "../net/protocol.h"
 #include "../net/socket.h"
 #include "accounts.h"
@@ -13,6 +14,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -54,7 +56,8 @@ struct Config {
     // recursos (estilo FiveM): pasta com os recursos, quais iniciar, quem pode usar comandos restritos
     std::string resourcesDir = "resources";
     std::vector<std::string> resources;          // "ensure" na ordem, ao iniciar
-    std::vector<std::string> admins;             // nomes de jogador que podem usar comandos restritos
+    std::vector<std::string> admins;             // (antigo) nomes que viram grupo "admin" — prefira admin.principals
+    AdminConfig admin = AdminConfig::defaults(); // senha, whitelist, grupos, logins, bans, auditoria
     std::map<std::string, std::string> convars;  // GetConvar("nome", "padrão")
     // chat de voz 3D (proximidade)
     bool voiceEnabled = true;
@@ -109,6 +112,13 @@ public:
     AccountStore& accounts() { return accounts_; }
     Character* activeCharacter(uint16_t player); // nullptr se não tiver personagem carregado
     bool saveAll(std::string* err = nullptr);     // posições dos conectados + grava o arquivo
+    // administração (ver admin.h). source 0 = console (pode tudo).
+    Admin& admin() { return admin_; }
+    bool can(uint16_t source, const std::string& perm);
+    std::vector<std::string> identifiersOf(uint16_t id);
+    // comandos de admin (kick, ban, unban, bans, whitelist, password, setgroup, perms, audit, players, login…).
+    // handled=false se a linha não é um deles. Usado pelo console e pelo chat ("/kick 3").
+    std::string adminCommand(uint16_t source, const std::string& line, bool* handled);
 
     // para testes: executa um passo (recebe pacotes e, se for a hora, um tick)
     void step(int waitMs);
@@ -155,6 +165,8 @@ private:
         bool chatWarned = false;
         std::string license;  // vazio = sem conta
         uint32_t charId = 0;  // personagem carregado
+        std::set<std::string> loginGroups; // grupos ganhos com /login nesta sessão
+        int loginFails = 0;                // /login errados seguidos (5 = expulso)
     };
 
     void receive();
@@ -195,6 +207,9 @@ private:
     void relayVoice(Client& from, uint16_t seq, uint8_t range, const uint8_t* data, int n);
     AccountStore accounts_;
     int64_t nextSave_ = 0;
+    Admin admin_;
+    std::map<uint32_t, std::pair<int, int64_t>> badPassword_; // ip -> (falhas, início da janela)
+    std::string actorName(uint16_t source);
 };
 
 std::string sanitizeName(const std::string& in); // vazio se inválido (3 a 20 caracteres)

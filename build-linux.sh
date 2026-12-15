@@ -23,7 +23,7 @@ for f in third_party/opus/celt/*.c third_party/opus/silk/*.c third_party/opus/si
 done
 NET="online/net/protocol.cpp online/net/socket.cpp online/net/client.cpp online/net/discord.cpp"
 SCRIPT="online/script/runtime.cpp"
-SERVER="online/server/server.cpp online/server/resources.cpp online/server/accounts.cpp"
+SERVER="online/server/server.cpp online/server/resources.cpp online/server/accounts.cpp online/server/admin.cpp"
 $CXX $FLAGS $NET $SCRIPT $SERVER online/server/main.cpp "${LUA_OBJS[@]}" -o "$OUT/leonida-server"
 $CXX $FLAGS $NET online/sim/bots.cpp -o "$OUT/leonida-bots"
 $CXX $FLAGS $NET $SCRIPT $SERVER online/tests/net_tests.cpp "${LUA_OBJS[@]}" -o "$OUT/net_tests"

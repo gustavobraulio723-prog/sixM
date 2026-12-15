@@ -66,7 +66,9 @@ int main(int argc, char** argv) {
         say("erro: " + err);
         return 1;
     }
-    const char* help = "comandos: status | say <mensagem> | kick <id> [motivo] | resources | ensure/start/stop/restart <recurso> | refresh | entities | quit\n"
+    const char* help = "comandos: status | say <mensagem> | resources | ensure/start/stop/restart <recurso> | refresh | entities | quit\n"
+                       "   admin: players | kick <id> [motivo] | ban <id|ip:x|name:x> <30m|2h|7d|perm> [motivo] | unban <#n|ident> | bans\n"
+                       "          whitelist on|off|add|remove|list | password <nova>|off | setgroup <ident> <grupo|none> | perms [id] | audit [n]\n"
                        "          (comandos criados com RegisterCommand também funcionam aqui, sem a barra)";
     say(help);
 
@@ -79,11 +81,7 @@ int main(int argc, char** argv) {
             std::string arg = line.find(' ') == std::string::npos ? "" : line.substr(line.find(' ') + 1);
             if (cmd == "status") say(server.status());
             else if (cmd == "say") server.say(arg);
-            else if (cmd == "kick") {
-                std::string id = arg.substr(0, arg.find(' '));
-                std::string why = arg.find(' ') == std::string::npos ? "" : arg.substr(arg.find(' ') + 1);
-                say(server.kick((uint16_t)std::atoi(id.c_str()), why) ? "expulso" : "id não encontrado");
-            } else if (cmd == "quit" || cmd == "exit") g_stop = true;
+            else if (cmd == "quit" || cmd == "exit") g_stop = true;
             else if (cmd == "help" || cmd == "ajuda") say(help);
             else if (std::string out = server.console(line); !out.empty()) say(out);
         }

@@ -473,13 +473,10 @@ std::vector<std::string> ResourceManager::commandNames() {
     return out;
 }
 
-bool ResourceManager::isAdmin(int source) {
+bool ResourceManager::isAdmin(int source, const std::string& perm) {
     if (source == 0) return true;
-    auto it = srv_.clients_.find((uint16_t)source);
-    if (it == srv_.clients_.end()) return false;
-    for (auto& a : srv_.cfg_.admins)
-        if (a == it->second.name) return true;
-    return false;
+    if (source < 0 || source > 0xFFFF) return false;
+    return srv_.can((uint16_t)source, perm); // grupos/permissões do server.json (admin.groups / admin.principals)
 }
 
 bool ResourceManager::runCommand(int source, const std::string& line, bool* found, std::string* denied) {
@@ -493,7 +490,7 @@ bool ResourceManager::runCommand(int source, const std::string& line, bool* foun
     auto it = commands_.find(lower(parts[0]));
     if (it == commands_.end()) return false;
     *found = true;
-    if (it->second.restricted && !isAdmin(source)) {
+    if (it->second.restricted && !isAdmin(source, "command." + lower(parts[0]))) {
         if (denied) *denied = "Você não tem permissão para usar /" + parts[0];
         return false;
     }
@@ -677,8 +674,8 @@ void ResourceManager::registerNatives(Runtime& rt) {
         else lua_pushstring(L, it->second.addr.str().c_str());
         return 1;
     });
-    rt.reg("IsPlayerAceAllowed", [](lua_State* L) -> int { // permissão simples: lista "admins" do server.json
-        lua_pushboolean(L, RM(L).isAdmin(idArg(L, 1)));
+    rt.reg("IsPlayerAceAllowed", [](lua_State* L) -> int { // permissão (ACE) dos grupos do server.json
+        lua_pushboolean(L, RM(L).isAdmin(idArg(L, 1), luaL_optstring(L, 2, "command")));
         return 1;
     });
     auto muteFn = [](lua_State* L) -> int { // SetPlayerVoiceMuted(id, true): ninguém ouve esse jogador

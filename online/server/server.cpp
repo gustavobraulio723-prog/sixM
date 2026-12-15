@@ -51,7 +51,16 @@ std::string Config::defaultJson() {
                {"resourcesDir", c.resourcesDir},
                {"resources", {"comandos", "praia-props", "meu-hud", "carro-custom", "garagem-nui"}},
                {"admins", ojson::array()},
-               {"convars", {{"sv_hostname_curto", "Leonida"}}},
+               {"password", ""},
+               {"whitelist", {{"enabled", false}, {"identifiers", ojson::array()}}},
+               {"admin", {{"groups", {{"user", {{"inherits", ojson::array()}, {"permissions", ojson::array()}}},
+                                      {"moderator", {{"inherits", {"user"}}, {"permissions", c.admin.groups["moderator"].permissions}}},
+                                      {"admin", {{"inherits", {"moderator"}}, {"permissions", {"*"}}}}}},
+                          {"principals", ojson::object()},
+                          {"logins", ojson::array()},
+                          {"bansFile", c.admin.bansFile},
+                          {"auditFile", c.admin.auditFile}}},
+                              {"convars", {{"sv_hostname_curto", "Leonida"}}},
                {"accountsFile", c.accountsFile},
                {"saveIntervalSeconds", c.saveIntervalSeconds},
                {"requireLicense", c.requireLicense},
@@ -130,6 +139,50 @@ Config Config::load(const std::string& path, std::string* error) {
     if (!j.contains("resources")) c.resources = {};
     strList("resources", c.resources);
     strList("admins", c.admins);
+    // ---- administração
+    AdminConfig& a = c.admin;
+    str("password", a.password);
+    if (j.contains("whitelist") && j["whitelist"].is_object()) {
+        auto& w = j["whitelist"];
+        if (w.contains("enabled") && w["enabled"].is_boolean()) a.whitelistEnabled = w["enabled"].get<bool>();
+        if (w.contains("identifiers") && w["identifiers"].is_array())
+            for (auto& t : w["identifiers"])
+                if (t.is_string()) a.whitelist.push_back(t.get<std::string>());
+    }
+    if (j.contains("admin") && j["admin"].is_object()) {
+        auto& ad = j["admin"];
+        if (ad.contains("groups") && ad["groups"].is_object()) {
+            a.groups.clear();
+            for (auto& [name, g] : ad["groups"].items()) {
+                if (!g.is_object()) continue;
+                AdminGroup grp;
+                if (g.contains("inherits") && g["inherits"].is_array())
+                    for (auto& t : g["inherits"]) if (t.is_string()) grp.inherits.push_back(t.get<std::string>());
+                if (g.contains("permissions") && g["permissions"].is_array())
+                    for (auto& t : g["permissions"]) if (t.is_string()) grp.permissions.push_back(t.get<std::string>());
+                a.groups[name] = grp;
+            }
+        }
+        if (ad.contains("principals") && ad["principals"].is_object())
+            for (auto& [id, g] : ad["principals"].items())
+                if (g.is_string()) a.principals[id] = g.get<std::string>();
+        if (ad.contains("logins") && ad["logins"].is_array())
+            for (auto& l : ad["logins"])
+                if (l.is_object() && l.contains("group") && l["group"].is_string() && l.contains("secretSha256") && l["secretSha256"].is_string()) {
+                    std::string h = l["secretSha256"].get<std::string>();
+                    if (h.size() != 64) {
+                        if (error) *error = "admin.logins: secretSha256 precisa ser o SHA-256 em hexadecimal (64 caracteres)";
+                        continue;
+                    }
+                    a.logins.push_back({l["group"].get<std::string>(), h});
+                }
+        if (ad.contains("bansFile") && ad["bansFile"].is_string()) a.bansFile = ad["bansFile"].get<std::string>();
+        if (ad.contains("auditFile") && ad["auditFile"].is_string()) a.auditFile = ad["auditFile"].get<std::string>();
+    }
+    for (auto& n : c.admins) // compatibilidade com a lista antiga
+        if (!a.principals.count("name:" + n)) a.principals["name:" + n] = "admin";
+    for (auto& [id, g] : a.principals)
+        if (!a.groups.count(g) && error) *error = "admin.principals: grupo \"" + g + "\" não existe";
     if (j.contains("convars") && j["convars"].is_object())
         for (auto& [k, v] : j["convars"].items()) c.convars[k] = v.is_string() ? v.get<std::string>() : v.dump();
     str("accountsFile", c.accountsFile);
@@ -233,6 +286,15 @@ bool Server::start(const Config& cfg, std::string* err) {
         if (!aerr.empty()) log("aviso: " + aerr);
         log("contas: " + std::to_string(accounts_.accountCount()) + " em " + (cfg.accountsFile.empty() ? "(memória)" : cfg.accountsFile));
     }
+    {
+        AdminConfig ac = cfg.admin;
+        for (auto& n : cfg.admins) // lista antiga "admins": nome -> grupo admin (também para Config montada em código)
+            if (!ac.principals.count("name:" + n)) ac.principals["name:" + n] = "admin";
+        admin_.configure(ac);
+    }
+    if (std::string e = admin_.loadBans(); !e.empty()) log("aviso: " + e);
+    if (!cfg.admin.password.empty()) log("senha do servidor ativa");
+    if (cfg.admin.whitelistEnabled) log("whitelist ativa (" + std::to_string(cfg.admin.whitelist.size()) + " identificadores)");
     {
         std::lock_guard lk(m_);
         res_ = std::make_unique<ResourceManager>(*this, cfg.resourcesDir, [this](const std::string& s) { log(s); });
@@ -364,8 +426,18 @@ void Server::handlePacket(const Address& from, const uint8_t* data, int n) {
             c->chatWarned = false;
             uint16_t src = c->id;
             std::string author = c->name;
-            if (text[0] == '/') { // comando de script (RegisterCommand)
-                log(author + " usou " + text);
+            if (text[0] == '/') { // comando de admin ou de script (RegisterCommand)
+                std::string verb = text.substr(1, text.find(' ') == std::string::npos ? std::string::npos : text.find(' ') - 1);
+                for (auto& ch : verb) ch = (char)std::tolower((unsigned char)ch);
+                bool secret = verb == "login" || verb == "password" || verb == "senha";
+                log(author + " usou " + (secret ? "/" + verb + " ***" : text));
+                bool handled = false;
+                std::string out = adminCommand(src, text.substr(1), &handled);
+                if (handled) {
+                    if (!out.empty() && clients_.count(src)) sendChatTo(src, out);
+                    if (!clients_.count(src)) return;
+                    break;
+                }
                 bool found = false;
                 std::string denied;
                 res_->runCommand(src, text, &found, &denied);
@@ -458,6 +530,8 @@ void Server::handleHello(const Address& from, Reader& r) {
     if (!r.ok()) return;
     std::string license = r.left() > 0 ? r.str8() : std::string(); // clientes antigos não mandam
     if (!r.ok()) return;
+    std::string password = r.left() > 0 ? r.str8() : std::string(); // campo opcional (clientes antigos não mandam)
+    if (!r.ok()) password.clear();
     for (auto& [id, c] : clients_)
         if (c.addr == from) {
             if (c.nonce == nonce) sendWelcome(c); // o Welcome anterior se perdeu
@@ -480,6 +554,25 @@ void Server::handleHello(const Address& from, Reader& r) {
     if (!license.empty())
         for (auto& [id, c] : clients_)
             if (c.license == license) return reject("Esta licença já está conectada no servidor");
+    std::string ipOnly = from.str().substr(0, from.str().rfind(':'));
+    std::vector<std::string> ids{"ip:" + ipOnly, "name:" + clean};
+    if (!license.empty()) ids.push_back("license:" + AccountStore::keyOf(license));
+    int64_t unixNow = (int64_t)time(nullptr);
+    if (const Ban* b = admin_.findBan(ids, unixNow))
+        return reject("Você está banido: " + (b->reason.empty() ? std::string("sem motivo") : b->reason) +
+                      (b->expires ? " (falta " + formatDuration(b->expires - unixNow) + ")" : " (permanente)"));
+    if (!admin_.whitelisted(ids)) return reject("Este servidor usa whitelist e você não está nela");
+    if (!admin_.config().password.empty()) {
+        auto& bad = badPassword_[from.ip];
+        int64_t now = nowMs();
+        if (now - bad.second > 60000) bad = {0, now};
+        if (bad.first >= 5) return reject("Muitas senhas erradas; espere 1 minuto");
+        if (!admin_.passwordOk(password)) {
+            if (++bad.first == 5) admin_.audit("servidor", "senha-bloqueio", ipOnly + " errou a senha 5 vezes");
+            return reject(password.empty() ? "Este servidor pede senha" : "Senha errada");
+        }
+        if (badPassword_.size() > 4096) badPassword_.clear();
+    }
     if ((int)clients_.size() >= cfg_.maxPlayers) return reject("Servidor cheio (" + std::to_string(cfg_.maxPlayers) + " jogadores)");
     uint16_t id = 1;
     while (clients_.count(id)) id++;
@@ -848,6 +941,10 @@ std::string Server::console(const std::string& line) {
         bool ok = cmd == "ensure" ? res_->ensure(arg, &err) : cmd == "start" ? res_->start(arg, &err) : cmd == "stop" ? res_->stop(arg, &err) : res_->restart(arg, &err);
         return ok ? cmd + " " + arg + ": ok" : "erro: " + err;
     }
+    if (bool handled = false; true) {
+        std::string out = adminCommand(0, line, &handled);
+        if (handled) return out;
+    }
     if (cmd == "refresh") return res_->refresh();
     if (cmd == "save") return saveAll(&err) ? "contas salvas em " + cfg_.accountsFile : "erro: " + err;
     if (cmd == "accounts") return std::to_string(accounts_.accountCount()) + " contas em " + cfg_.accountsFile;
@@ -898,13 +995,16 @@ std::string Server::status() {
 bool Server::kick(uint16_t id, const std::string& reason) {
     std::lock_guard lk(m_);
     if (!clients_.count(id)) return false;
+    std::string name = clients_[id].name;
     removeClient(id, reason.empty() ? "Expulso pelo administrador" : reason, true);
+    admin_.audit("console", "kick", name + " (#" + std::to_string(id) + ")" + (reason.empty() ? "" : ": " + reason));
     return true;
 }
 
 void Server::say(const std::string& text) {
     std::lock_guard lk(m_);
     log("[servidor] " + text);
+    admin_.audit("console", "say", text);
     broadcastChat(kServerId, text);
 }
 
@@ -1080,6 +1180,230 @@ void Server::handleAccount(Client& c, uint8_t op, const std::string& body) {
     }
     default: return fail("Operação desconhecida");
     }
+}
+
+// ------------------------------------------------------------------ administração
+
+std::vector<std::string> Server::identifiersOf(uint16_t id) {
+    auto it = clients_.find(id);
+    if (it == clients_.end()) return {};
+    std::string a = it->second.addr.str();
+    std::vector<std::string> ids{"ip:" + a.substr(0, a.rfind(':')), "name:" + it->second.name};
+    if (!it->second.license.empty()) ids.push_back("license:" + AccountStore::keyOf(it->second.license));
+    return ids;
+}
+
+bool Server::can(uint16_t source, const std::string& perm) {
+    if (source == 0) return true;
+    auto it = clients_.find(source);
+    if (it == clients_.end()) return false;
+    return admin_.allowed(admin_.groupsOf(identifiersOf(source), it->second.loginGroups), perm);
+}
+
+std::string Server::actorName(uint16_t source) {
+    if (source == 0) return "console";
+    auto it = clients_.find(source);
+    return it == clients_.end() ? "#" + std::to_string(source) : it->second.name + " (#" + std::to_string(source) + ")";
+}
+
+static bool isIdentifier(const std::string& s) {
+    return (s.rfind("ip:", 0) == 0 || s.rfind("name:", 0) == 0 || s.rfind("license:", 0) == 0) && s.find(':') + 1 < s.size();
+}
+
+std::string Server::adminCommand(uint16_t source, const std::string& line, bool* handled) {
+    std::lock_guard lk(m_);
+    *handled = false;
+    std::vector<std::string> a;
+    {
+        std::stringstream ss(line);
+        for (std::string p; ss >> p;) a.push_back(p);
+    }
+    if (a.empty()) return "";
+    std::string cmd = a[0];
+    for (auto& ch : cmd) ch = (char)std::tolower((unsigned char)ch);
+    if (cmd == "senha") cmd = "password";
+    static const std::set<std::string> known{"kick", "ban", "unban", "bans", "whitelist", "password", "setgroup", "perms",
+                                             "audit", "players", "login", "logout", "adminhelp", "say"};
+    if (!known.count(cmd)) return "";
+    *handled = true;
+    auto rest = [&](size_t from) { // texto livre a partir do argumento "from" (motivo)
+        size_t pos = 0;
+        for (size_t i = 0; i < from && pos != std::string::npos; i++) {
+            pos = line.find_first_not_of(' ', pos);
+            pos = line.find(' ', pos);
+        }
+        if (pos == std::string::npos) return std::string();
+        pos = line.find_first_not_of(' ', pos);
+        return pos == std::string::npos ? std::string() : line.substr(pos);
+    };
+    std::string actor = actorName(source);
+
+    if (cmd == "login") { // não precisa de permissão
+        if (source == 0) return "o console já tem todas as permissões";
+        if (a.size() < 2) return "uso: /login <segredo>";
+        std::string g = admin_.loginGroup(a[1]);
+        if (g.empty()) {
+            admin_.audit(actor, "login-falhou", "");
+            if (++clients_[source].loginFails >= 5) { // chute de segredo: derruba
+                admin_.audit("servidor", "kick", actor + ": 5 tentativas erradas de /login");
+                removeClient(source, "Muitas tentativas erradas de /login", true);
+                return "";
+            }
+            return "Segredo inválido";
+        }
+        clients_[source].loginFails = 0;
+        clients_[source].loginGroups.insert(g);
+        admin_.audit(actor, "login", "grupo " + g);
+        return "Login feito: grupo " + g;
+    }
+    if (cmd == "logout") {
+        if (source) clients_[source].loginGroups.clear();
+        return "Grupos do /login removidos";
+    }
+    if (!can(source, "command." + cmd)) {
+        admin_.audit(actor, "negado", line.substr(0, 80));
+        return "Você não tem permissão para usar /" + cmd;
+    }
+    if (cmd == "adminhelp")
+        return "admin: say <mensagem> | players | kick <id> [motivo] | ban <id|ip:x|name:x> <30m|2h|7d|perm> [motivo] | unban <#n|identificador> | bans |\n"
+               "       whitelist on|off|add <ident>|remove <ident>|list | password <nova>|off | setgroup <ident> <grupo|none> |\n"
+               "       perms [id] | audit [n] | login <segredo> | logout";
+    if (cmd == "say") { // aviso do servidor para todos
+        std::string text = rest(1);
+        if (text.empty()) return "uso: say <mensagem>";
+        log("[servidor] " + text);
+        admin_.audit(actor, "say", text);
+        broadcastChat(kServerId, text);
+        return "";
+    }
+    if (cmd == "players") {
+        std::string s = std::to_string(clients_.size()) + " jogadores:";
+        for (auto& [id, c] : clients_) {
+            s += "\n  #" + std::to_string(id) + " " + c.name;
+            for (auto& i : identifiersOf(id)) s += "  " + i;
+        }
+        return s;
+    }
+    auto immune = [&](uint16_t target) { return source != 0 && target != source && can(target, "admin.immune"); };
+    if (cmd == "kick") {
+        if (a.size() < 2) return "uso: kick <id> [motivo]";
+        uint16_t id = (uint16_t)std::atoi(a[1].c_str());
+        if (!clients_.count(id)) return "id não encontrado: " + a[1];
+        if (immune(id)) return "Esse jogador não pode ser expulso por você";
+        std::string why = rest(2), name = clients_[id].name;
+        removeClient(id, why.empty() ? "Expulso pelo administrador" : "Expulso: " + why, true);
+        admin_.audit(actor, "kick", name + " (#" + std::to_string(id) + ")" + (why.empty() ? "" : ": " + why));
+        return name + " expulso";
+    }
+    if (cmd == "ban") {
+        if (a.size() < 3) return "uso: ban <id|ip:x.x.x.x|name:Nome> <30m|2h|7d|perm> [motivo]";
+        int64_t dur = parseDuration(a[2]);
+        if (dur < 0) return "duração inválida: " + a[2] + " (ex.: 30m, 2h, 7d, 1w, perm)";
+        Ban b;
+        uint16_t target = 0;
+        if (isIdentifier(a[1])) {
+            b.identifiers = {a[1]};
+            for (auto& [id, c] : clients_) {
+                auto ids = identifiersOf(id);
+                if (std::find(ids.begin(), ids.end(), a[1]) != ids.end()) { target = id; break; }
+            }
+        } else {
+            target = (uint16_t)std::atoi(a[1].c_str());
+            if (!target || !clients_.count(target)) return "id não encontrado: " + a[1] + " (para quem está offline use ip:… ou name:…)";
+            b.identifiers = identifiersOf(target);
+        }
+        if (target && immune(target)) return "Esse jogador não pode ser banido por você";
+        b.name = target ? clients_[target].name : "";
+        b.reason = rest(3);
+        b.by = actor;
+        b.created = (int64_t)time(nullptr);
+        b.expires = dur ? b.created + dur : 0;
+        int bid = admin_.addBan(b);
+        std::string what = (b.name.empty() ? a[1] : b.name) + " por " + formatDuration(dur) + (b.reason.empty() ? "" : ": " + b.reason);
+        admin_.audit(actor, "ban", "#" + std::to_string(bid) + " " + what);
+        if (target)
+            removeClient(target, "Banido (" + formatDuration(dur) + ")" + (b.reason.empty() ? "" : ": " + b.reason), true);
+        return "ban #" + std::to_string(bid) + ": " + what;
+    }
+    if (cmd == "unban") {
+        if (a.size() < 2) return "uso: unban <#n|identificador>";
+        if (!admin_.removeBan(a[1])) return "nenhum ban encontrado para " + a[1];
+        admin_.audit(actor, "unban", a[1]);
+        return "ban removido: " + a[1];
+    }
+    if (cmd == "bans") {
+        int64_t now = (int64_t)time(nullptr);
+        auto list = admin_.activeBans(now);
+        if (list.empty()) return "nenhum ban ativo";
+        std::string s = std::to_string(list.size()) + " bans:";
+        for (auto& b : list) {
+            s += "\n  #" + std::to_string(b.id) + " " + (b.name.empty() ? "" : b.name + " ");
+            for (auto& i : b.identifiers) s += i + " ";
+            s += "· " + (b.expires ? "falta " + formatDuration(b.expires - now) : std::string("permanente"));
+            if (!b.reason.empty()) s += " · " + b.reason;
+            s += " · por " + b.by;
+        }
+        return s;
+    }
+    if (cmd == "whitelist") {
+        std::string sub = a.size() > 1 ? a[1] : "list";
+        if (sub == "on" || sub == "off") {
+            admin_.setWhitelistEnabled(sub == "on");
+            admin_.audit(actor, "whitelist", sub);
+            return std::string("whitelist ") + (sub == "on" ? "ligada (quem já está dentro continua)" : "desligada");
+        }
+        if ((sub == "add" || sub == "remove") && a.size() > 2) {
+            if (!isIdentifier(a[2])) return "identificador inválido: use ip:x.x.x.x ou name:Nome";
+            bool ok = sub == "add" ? admin_.whitelistAdd(a[2]) : admin_.whitelistRemove(a[2]);
+            if (ok) admin_.audit(actor, "whitelist-" + sub, a[2]);
+            return ok ? sub + " " + a[2] + ": ok" : a[2] + (sub == "add" ? " já estava na whitelist" : " não estava na whitelist");
+        }
+        if (sub == "list") {
+            std::string s = std::string("whitelist ") + (admin_.config().whitelistEnabled ? "ligada" : "desligada") + ":";
+            for (auto& i : admin_.config().whitelist) s += "\n  " + i;
+            return s;
+        }
+        return "uso: whitelist on|off|add <ident>|remove <ident>|list";
+    }
+    if (cmd == "password") {
+        if (a.size() < 2) return std::string("senha ") + (admin_.config().password.empty() ? "desligada" : "ligada") + " · uso: password <nova>|off";
+        std::string p = a[1] == "off" ? "" : rest(1);
+        admin_.setPassword(p);
+        admin_.audit(actor, "password", p.empty() ? "desligada" : "trocada"); // nunca grava a senha
+        return p.empty() ? "senha desligada" : "senha trocada (vale para as próximas conexões)";
+    }
+    if (cmd == "setgroup") {
+        if (a.size() < 3) return "uso: setgroup <ip:…|name:…> <grupo|none>";
+        if (!isIdentifier(a[1])) return "identificador inválido: use ip:x.x.x.x ou name:Nome";
+        std::string g = a[2] == "none" ? "" : a[2];
+        if (!g.empty() && !admin_.hasGroup(g)) return "grupo não existe: " + g;
+        if (source != 0 && !g.empty()) { // ninguém dá um grupo com mais poder do que o seu
+            auto mine = admin_.groupsOf(identifiersOf(source), clients_[source].loginGroups);
+            auto theirs = admin_.groupsOf({}, {g});
+            for (auto& tg : theirs)
+                if (!mine.count(tg)) return "Você não pode dar o grupo " + g;
+        }
+        admin_.setPrincipal(a[1], g);
+        admin_.audit(actor, "setgroup", a[1] + " -> " + (g.empty() ? "nenhum" : g));
+        return a[1] + " -> " + (g.empty() ? "sem grupo" : g) + " (só nesta execução; para ficar, coloque em admin.principals)";
+    }
+    if (cmd == "perms") {
+        uint16_t id = a.size() > 1 ? (uint16_t)std::atoi(a[1].c_str()) : source;
+        if (id == 0) return "console: todas as permissões";
+        if (!clients_.count(id)) return "id não encontrado";
+        auto gs = admin_.groupsOf(identifiersOf(id), clients_[id].loginGroups);
+        std::string s = clients_[id].name + ": grupos";
+        for (auto& g : gs) s += " " + g;
+        return s;
+    }
+    if (cmd == "audit") {
+        size_t n = a.size() > 1 ? (size_t)std::clamp(std::atoi(a[1].c_str()), 1, 100) : 15;
+        auto lines = admin_.recentAudit(n);
+        std::string s = lines.empty() ? "auditoria vazia" : "últimas ações:";
+        for (auto& l : lines) s += "\n  " + l;
+        return s;
+    }
+    return "";
 }
 
 } // namespace lvserver
