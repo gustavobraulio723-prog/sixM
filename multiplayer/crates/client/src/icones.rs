@@ -326,6 +326,56 @@ pub fn estilo(mem: &dyn crate::mem::Mem, base: u64, hash: u32) -> String {
     s
 }
 
+/// Texto do `N blipdump <handle> [handle2]`: 0x150 bytes do blip e, para cada ponteiro de 8 bytes alinhado
+/// que caia em memória legível, vtable RVA + 0x60 bytes do alvo. Com dois handles, marca as diferenças.
+pub fn blipdump(mem: &dyn crate::mem::Mem, base: u64, itens: &[Item], hs: &[i32]) -> String {
+    let mut s = String::new();
+    let mut crus: Vec<Vec<u8>> = Vec::new();
+    for h in hs {
+        let Some(it) = itens.iter().find(|i| i.handle == *h) else {
+            s.push_str(&format!("blip {h:#x}: nao esta no pool\n"));
+            continue;
+        };
+        let Some(b) = mem.bytes(it.addr, 0x150) else {
+            s.push_str(&format!("blip {h:#x}: ilegivel\n"));
+            continue;
+        };
+        s.push_str(&format!("blip {h:#x} addr {:#x} estilo {:#010x} sprite {:#010x}\n", it.addr, it.estilo, it.sprite));
+        for (k, c) in b.chunks(16).enumerate() {
+            s.push_str(&format!("  +{:03x}:", k * 16));
+            for x in c {
+                s.push_str(&format!(" {x:02x}"));
+            }
+            s.push('\n');
+        }
+        for o in (0..0x150).step_by(8) {
+            let q = u64::from_le_bytes(b[o..o + 8].try_into().unwrap());
+            if q < 0x10000 || q >> 48 != 0 {
+                continue;
+            }
+            if let Some(d) = mem.bytes(q, 0x60) {
+                let vt = u64::from_le_bytes(d[0..8].try_into().unwrap());
+                s.push_str(&format!("  ptr +{o:03x} -> {q:#x} [0] rva {:#x}:", vt.wrapping_sub(base)));
+                for w in d.chunks(4) {
+                    s.push_str(&format!(" {:08x}", u32::from_le_bytes(w.try_into().unwrap())));
+                }
+                s.push('\n');
+            }
+        }
+        crus.push(b);
+    }
+    if crus.len() == 2 {
+        s.push_str("diferencas (+off: a b):");
+        for o in 0..0x150 {
+            if crus[0][o] != crus[1][o] {
+                s.push_str(&format!(" +{o:03x}:{:02x}/{:02x}", crus[0][o], crus[1][o]));
+            }
+        }
+        s.push('\n');
+    }
+    s
+}
+
 /// Texto do `N blips`.
 pub fn listar(itens: &[Item], nossos: &[i32]) -> String {
     let mut s = format!("{} blips\n", itens.len());

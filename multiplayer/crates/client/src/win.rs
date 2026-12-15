@@ -1637,6 +1637,12 @@ fn execute(mem: &SelfMem, base: u64, seq: u64, command: &Command, dir: &std::pat
             let _ = write_output(dir, &format!("sixm-out-{seq}.txt"), text.as_bytes());
             text.lines().next().unwrap_or("").to_string()
         }
+        Command::BlipDump(hs) => {
+            let itens = crate::icones::ler(mem, base).unwrap_or_default();
+            let text = crate::icones::blipdump(mem, base, &itens, hs);
+            let _ = write_output(dir, &format!("sixm-out-{seq}.txt"), text.as_bytes());
+            text.lines().next().unwrap_or("").to_string()
+        }
         Command::Estilos => {
             let itens = crate::icones::ler(mem, base).unwrap_or_default();
             let text = crate::icones::estilos(mem, base, &itens);

@@ -36,6 +36,8 @@ pub enum Command {
     BlipAqui { id: u32, estilo: u32, sprite: u32 },
     /// `estilos`: tabela de estilos de blip do jogo (`icones.rs`).
     Estilos,
+    /// `blipdump <handle hex> [handle2 hex]`: bytes crus do blip e dos objetos apontados (`icones.rs`).
+    BlipDump(Vec<i32>),
     /// `estilo <hash>`: um estilo, os pais e as listas (`icones.rs`).
     Estilo(u32),
     /// Hora / clima pelo console, igual aos eventos `__lv:clock` / `__lv:weather` (`clima.rs`):
@@ -128,6 +130,7 @@ pub fn parse(line: &str) -> Option<(u64, Command)> {
         }
         ("blips", []) => Command::Blips,
         ("estilos", []) => Command::Estilos,
+        ("blipdump", hs) if (1..=2).contains(&hs.len()) => Command::BlipDump(hs.iter().map(|h| hex(h).and_then(|v| i32::try_from(v).ok())).collect::<Option<Vec<i32>>>()?),
         ("estilo", [h]) => Command::Estilo(u32::try_from(hex(h)?).ok()?),
         ("blipoff", [id]) => Command::Blip(crate::blip::Pedido::Tirar(id.parse().ok()?)),
         ("gps", [off]) if off.eq_ignore_ascii_case("off") => Command::Blip(crate::blip::Pedido::Gps(None)),
