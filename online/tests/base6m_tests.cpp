@@ -277,12 +277,15 @@ int main(int argc, char** argv) {
         Player chefe, novo;
         test("depois de reiniciar: personagem, dinheiro, emprego, itens e garagem voltam", &h, [&] {
             join(h, chefe, "Chefe");
+            CHECK(until({&chefe}, [&] { return chefe.g.got("base6m:personagens") && chefe.g.got("Ana"); }));
+            chefe.c.sendEvent("base6m:escolherPersonagem", "[1]");
             CHECK(until({&chefe}, [&] { return chefe.g.got("Bem-vindo de volta, Ana Silva (#1)"); }));
             CHECK(!chefe.g.got("base6m:abrirCriacao"));
             CHECK(cmd(chefe, "/saldo", "Carteira: $350 | Banco: $4000"));
             CHECK(cmd(chefe, "/garagem", "1) carroteste ["));
             CHECK(cmd(chefe, "/inv", "1x Algema"));
             join(h, novo, "Zeca");
+            CHECK(cmd(novo, "/personagem 2", "Bem-vindo de volta", {&chefe}));
             CHECK(until({&novo, &chefe}, [&] { return novo.g.got("Bem-vindo de volta, Jose Souza (#2)"); }));
             CHECK(cmd(novo, "/emprego", "Seu emprego: Polícia", {&chefe}));
             CHECK(cmd(novo, "/saldo", "Carteira: $750 | Banco: $6000", {&chefe}));
@@ -304,6 +307,7 @@ int main(int argc, char** argv) {
         test("licença: migra o personagem do nome para a licença e segue a licença", &h, [&] {
             Player a;
             join(h, a, "Chefe", lic);
+            CHECK(cmd(a, "/personagem 1", "Bem-vindo de volta"));
             CHECK(until({&a}, [&] { return a.g.got("Bem-vindo de volta, Ana Silva (#1)"); }));
             CHECK(h.logs.has("passou da chave nome:Chefe para a licença"));
             a.c.disconnect();
@@ -311,6 +315,7 @@ int main(int argc, char** argv) {
             // mesmo dono (mesma licença) com outro nome: continua sendo a Ana
             Player b;
             join(h, b, "OutroNome", lic);
+            CHECK(cmd(b, "/personagem 1", "Bem-vindo de volta"));
             CHECK(until({&b}, [&] { return b.g.got("Bem-vindo de volta, Ana Silva (#1)"); }));
             // alguém sem licença usando o nome "Chefe" não pega mais a Ana
             Player intruso;
@@ -319,6 +324,69 @@ int main(int argc, char** argv) {
             CHECK(!intruso.g.got("Ana Silva"));
             intruso.c.disconnect();
             b.c.disconnect();
+            CHECK(!h.logs.has("erro") && !h.logs.has("ERRO"));
+        });
+    }
+    {
+        // escolha de personagem dentro do jogo: lista, criar (nome, sobrenome, idade, sexo), escolher, apagar com confirmação
+        Harness h(cfg);
+        test("tela de personagens: criar, listar, escolher, apagar e limite", &h, [&] {
+            std::string lic = lvnet::generateLicense();
+            Player a;
+            join(h, a, "Multi", lic);
+            CHECK(until({&a}, [&] { return a.g.got("base6m:personagens [{\"lista\":") && a.g.got("base6m:abrirCriacao"); }));
+            a.c.sendEvent("base6m:criarPersonagem", R"([{"nome":"Lu","sobrenome":"Reis","idade":25,"sexo":"X"}])");
+            CHECK(until({&a}, [&] { return a.g.got("Sexo: M ou F."); }));
+            a.c.sendEvent("base6m:criarPersonagem", R"([{"nome":"Lu","sobrenome":"Reis","idade":25,"sexo":"F"}])");
+            CHECK(until({&a}, [&] { return a.g.got("base6m:identidade") && a.g.got("\"sexo\":\"F\""); }));
+            a.c.sendEvent("base6m:apagarPersonagem", "[4,true]");
+            CHECK(until({&a}, [&] { return a.g.got("Não dá para apagar jogando"); }));
+            a.c.disconnect();
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+            Player b;
+            join(h, b, "Multi2", lic);
+            CHECK(until({&b}, [&] { return b.g.got("\"nome\":\"Lu\"") && b.g.got("Escolha seu personagem"); }));
+            CHECK(!b.g.got("base6m:identidade"));
+            CHECK(cmd(b, "/saldo", "Sem personagem"));
+            // cria mais dois pela tela sem carregar? criar carrega na hora: reconecta entre eles
+            b.c.sendEvent("base6m:criarPersonagem", R"([{"nome":"Rui","sobrenome":"Reis","idade":30,"sexo":"M"}])");
+            CHECK(until({&b}, [&] { return b.g.got("base6m:identidade"); }));
+            b.c.disconnect();
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+            Player c;
+            join(h, c, "Multi3", lic);
+            CHECK(until({&c}, [&] { return c.g.got("\"nome\":\"Rui\"") && c.g.got("\"nome\":\"Lu\""); }));
+            c.c.sendEvent("base6m:apagarPersonagem", "[4]");
+            CHECK(until({&c}, [&] { return c.g.got("Confirme para apagar"); }));
+            c.c.sendEvent("base6m:apagarPersonagem", "[999,true]");
+            CHECK(until({&c}, [&] { return c.g.got("Personagem não encontrado"); }));
+            c.g.ev.clear();
+            c.c.sendEvent("base6m:apagarPersonagem", "[4,true]");
+            CHECK(until({&c}, [&] { return c.g.got("base6m:personagens") && c.g.got("\"nome\":\"Rui\"") && !c.g.got("\"nome\":\"Lu\""); }));
+            CHECK(h.logs.has("personagem #4 Lu Reis apagado"));
+            c.c.sendEvent("base6m:escolherPersonagem", "[5]");
+            CHECK(until({&c}, [&] { return c.g.got("Bem-vindo de volta, Rui Reis (#5)"); }));
+            CHECK(cmd(c, "/registrar Mais Um 30", "Você já tem personagem"));
+            c.c.disconnect();
+            // outra conta não escolhe personagem alheio
+            Player x;
+            join(h, x, "Estranho");
+            CHECK(until({&x}, [&] { return x.g.got("base6m:abrirCriacao"); }));
+            x.c.sendEvent("base6m:escolherPersonagem", "[5]");
+            CHECK(until({&x}, [&] { return x.g.got("Personagem não encontrado"); }));
+            // limite (Config.personagensMax = 3)
+            for (const char* n : {"Aa", "Bb", "Cc"}) {
+                x.c.sendEvent("base6m:criarPersonagem", std::string("[{\"nome\":\"") + n + "\",\"sobrenome\":\"Xx\",\"idade\":30}]");
+                CHECK(until({&x}, [&] { return x.g.got("base6m:identidade") && x.g.got(n); }));
+                x.c.disconnect();
+                std::this_thread::sleep_for(std::chrono::milliseconds(300));
+                x.g = Game{};
+                join(h, x, "Estranho");
+                CHECK(until({&x}, [&] { return x.g.got("Escolha seu personagem"); }));
+            }
+            x.c.sendEvent("base6m:criarPersonagem", R"([{"nome":"Dd","sobrenome":"Xx","idade":30}])");
+            CHECK(until({&x}, [&] { return x.g.got("Limite de 3 personagens"); }));
+            x.c.disconnect();
             CHECK(!h.logs.has("erro") && !h.logs.has("ERRO"));
         });
     }
@@ -336,9 +404,10 @@ int main(int argc, char** argv) {
             test(volta == 0 ? "loja de roupas: abrir, comprar, cobrar e mandar para todos" : "loja de roupas: roupa volta depois de reiniciar", &h, [&] {
                 join(h, a, "Cliente");
                 if (volta == 0) CHECK(cmd(a, "/registrar Rita Rocha 25", "Personagem criado!"));
-                else CHECK(until({&a}, [&] { return a.g.got("Bem-vindo de volta, Rita Rocha"); }));
+                else CHECK(cmd(a, "/personagem 9", "Bem-vindo de volta, Rita Rocha"));
                 join(h, b, "Vizinho");
                 if (volta == 0) CHECK(cmd(b, "/registrar Davi Dias 33", "Personagem criado!", {&a}));
+                if (volta == 1) CHECK(cmd(b, "/personagem 10", "Bem-vindo de volta", {&a}));
                 if (volta == 1) {
                     // quem chega recebe a roupa salva de quem já está online
                     std::string ida = "base6m:roupas:aplicar [" + std::to_string(a.c.myId()) + ",{";
