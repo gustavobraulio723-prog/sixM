@@ -3027,7 +3027,7 @@ void init() {
     A->cfg = lv::LauncherConfig::load(A->cfgPath, &A->cfgError);
     A->set = lv::UserSettings::load();
     if (A->cfg.launchArgs.empty())
-        A->cfg.launchArgs = {"-online", "-connect", "{host}:{port}", "-name", "{player}", "-gamepath", "{gamepath}"};
+        A->cfg.launchArgs = {"-online", "-connect", "{host}:{port}", "-name", "{player}", "-gamepath", "{gamepath}", "-password", "{password}", "-charname", "{charactername}"};
     for (auto& s : A->cfg.servers) A->rows.push_back({s});
     A->selKey = A->set.lastServer;
     snprintf(A->player, sizeof A->player, "%s", A->set.player.c_str());

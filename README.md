@@ -48,7 +48,7 @@ Launcher no estilo FiveM, com cores de Vice City, para **ver servidores e entrar
   "manifestUrl": "https://SEU-DOMINIO.com/leonida/manifest.json",
   "serverListUrl": "",
   "servers": [{ "name": "Leonida Online #1", "host": "127.0.0.1", "port": 30120 }],
-  "launchArgs": ["-online", "-connect", "{host}:{port}", "-name", "{player}", "-gamepath", "{gamepath}"],
+  "launchArgs": ["-online", "-connect", "{host}:{port}", "-name", "{player}", "-gamepath", "{gamepath}", "-password", "{password}", "-charname", "{charactername}"],
   "game": {
     "name": "Grand Theft Auto VI",
     "path": "",
@@ -70,9 +70,9 @@ Launcher no estilo FiveM, com cores de Vice City, para **ver servidores e entrar
   `{password}` (senha do servidor, perguntada quando o `info.json` diz `"password": true`; não é gravada),
   `{character}` e `{charactername}` (personagem escolhido na aba Personagens). Se um desses ficar vazio, o
   argumento some junto com a opção antes dele. Exemplo: `"-license", "{license}", "-password", "{password}"`.
-  **O padrão não usa esses quatro**: o `sixm-play.exe` atual recusa argumentos que não conhece; acrescente quando o
-  cliente do jogo aceitar. O cliente de teste (`LeonidaClient.exe`) já lê a mesma licença sozinho e aceita
-  `-password` e `connect ip:porta senha` no F8.
+  O padrão já manda `-password {password}` e `-charname {charactername}` (o `sixm-play.exe` v27 aceita os quatro;
+  versões antigas recusam argumentos que não conhecem). A licença não precisa ir no argumento: o cliente do jogo e o
+  `LeonidaClient.exe` leem o `license.key` sozinhos. No F8 do cliente de teste: `connect ip:porta senha`.
 - `game.path`: pasta do GTA VI. Vazio = detecta sozinho ou pergunta na primeira abertura.
 - `steamFolderName`, `epicDisplayName`, `registryKeys` e `searchPaths`: onde procurar o jogo. **Preencha com os valores reais**; não inventei nomes de pasta nem de arquivos do GTA VI.
 - Só HTTPS (HTTP apenas em `localhost`, para testes).

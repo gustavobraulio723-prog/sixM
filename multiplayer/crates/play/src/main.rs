@@ -1,7 +1,12 @@
-//! `sixm-play.exe [-connect host:port] [-name player] [-vodka <folder>] [-gamepath <folder>] [-online]`
+//! `sixm-play.exe [-connect host:port] [-name player] [-vodka <folder>] [-gamepath <folder>] [-online]
+//!                [-password <senha>] [-charname <personagem>] [-character <id>] [-license <licença>]`
 //!
 //! 1. Finds the VODKA folder (the one with `vodka-launcher.exe` and `mods\sixm_client.dll`).
-//! 2. Writes the server and player name into `mods\sixm.ini`, keeping every other line.
+//! 2. Writes the server, player name and chosen character (`personagem`) into `mods\sixm.ini`,
+//!    keeping every other line. The server password goes to `mods\sixm-senha.txt`, which the
+//!    client reads once and deletes (no password: a leftover file is deleted here).
+//!    `-license` and `-character` are accepted and not used: the client reads the launcher's
+//!    licence file itself (`conta.rs`), and the character is found on the server by name.
 //! 3. Starts `vodka-launcher.exe --play`: VODKA's quick play (0.7.2 and newer) starts the game
 //!    with the settings saved in VODKA and opens no launcher window unless the start fails.
 //!
@@ -17,6 +22,8 @@ struct Args {
     server: Option<String>,
     name: Option<String>,
     vodka: Option<PathBuf>,
+    password: Option<String>,
+    charname: Option<String>,
 }
 
 fn parse_args(args: &[String]) -> Result<Args, String> {
@@ -30,6 +37,11 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
             "vodka" => out.vodka = Some(PathBuf::from(value("-vodka")?)),
             "gamepath" => {
                 value("-gamepath")?;
+            }
+            "password" => out.password = Some(value("-password")?),
+            "charname" => out.charname = Some(value("-charname")?),
+            "license" | "character" => {
+                value(a)?;
             }
             "online" => {}
             other => return Err(format!("unknown argument: {other}")),
@@ -46,13 +58,29 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
             return Err(format!("-name is not usable: {n:?}"));
         }
     }
+    if let Some(n) = &out.charname {
+        if n.trim().is_empty() || n.chars().count() > 40 || n.contains(['\r', '\n', '#', '=']) {
+            return Err(format!("-charname is not usable: {n:?}"));
+        }
+    }
+    if let Some(p) = &out.password {
+        if p.len() > 255 || p.contains(['\r', '\n']) {
+            return Err("-password is not usable (line break or longer than 255)".into());
+        }
+    }
     Ok(out)
 }
 
 /// Sets `server` and `name` in the ini text. An existing key keeps its place; a missing one is
 /// appended. Comments and every other key are kept as they are.
+#[cfg(test)]
 fn update_ini(text: &str, server: Option<&str>, name: Option<&str>) -> String {
-    let mut wanted = [("server", server, false), ("name", name, false)];
+    update_ini_keys(text, &[("server", server), ("name", name)])
+}
+
+/// Same, for any keys: each `Some` value replaces (or appends) its key.
+fn update_ini_keys(text: &str, keys: &[(&str, Option<&str>)]) -> String {
+    let mut wanted: Vec<(&str, Option<&str>, bool)> = keys.iter().map(|(k, v)| (*k, *v, false)).collect();
     let mut lines: Vec<String> = Vec::new();
     for line in text.lines() {
         let key = line.split('#').next().unwrap_or("").split_once('=').map(|(k, _)| k.trim().to_ascii_lowercase());
@@ -106,17 +134,34 @@ fn run(args: &[String]) -> Result<String, String> {
         }
     }
     let ini = mods.join("sixm.ini");
-    if args.server.is_some() || args.name.is_some() {
+    if args.server.is_some() || args.name.is_some() || args.charname.is_some() {
         let before = std::fs::read_to_string(&ini).unwrap_or_default();
-        let after = update_ini(&before, args.server.as_deref(), args.name.as_deref());
+        let after = update_ini_keys(
+            &before,
+            &[("server", args.server.as_deref()), ("name", args.name.as_deref()), ("personagem", args.charname.as_deref().map(str::trim))],
+        );
         std::fs::write(&ini, after).map_err(|e| format!("cannot write {}: {e}", ini.display()))?;
     }
+    write_password(&mods, args.password.as_deref())?;
     std::process::Command::new(vodka.join("vodka-launcher.exe"))
         .arg("--play")
         .current_dir(&vodka)
         .spawn()
         .map_err(|e| format!("cannot start VODKA: {e}"))?;
     Ok(format!("started VODKA quick play from {}; server {}", vodka.display(), args.server.as_deref().unwrap_or("(as in sixm.ini)")))
+}
+
+/// The password goes in a separate file that the client deletes after reading it; with no
+/// password a leftover file (another server's) is removed.
+fn write_password(mods: &Path, password: Option<&str>) -> Result<(), String> {
+    let file = mods.join("sixm-senha.txt");
+    match password {
+        Some(p) if !p.is_empty() => std::fs::write(&file, format!("{p}\r\n")).map_err(|e| format!("cannot write {}: {e}", file.display())),
+        _ => {
+            let _ = std::fs::remove_file(&file);
+            Ok(())
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -164,7 +209,12 @@ mod tests {
     #[test]
     fn launcher_arguments_are_understood() {
         let a = parse_args(&s(&["-online", "-connect", "play.example.com:30120", "-name", "Ian", "-gamepath", "D:\\Games\\GTA VI"])).unwrap();
-        assert_eq!(a, Args { server: Some("play.example.com:30120".into()), name: Some("Ian".into()), vodka: None });
+        assert_eq!(a, Args { server: Some("play.example.com:30120".into()), name: Some("Ian".into()), ..Args::default() });
+        let b = parse_args(&s(&["-connect", "a:1", "-license", "lv1-x", "-password", "p w", "-character", "c7", "-charname", "Ana Silva"])).unwrap();
+        assert_eq!((b.password.as_deref(), b.charname.as_deref()), (Some("p w"), Some("Ana Silva")));
+        assert!(parse_args(&s(&["-charname", "a = b"])).is_err());
+        assert!(parse_args(&s(&["-password", "a\nb"])).is_err());
+        assert!(parse_args(&s(&["-license"])).is_err());
         assert_eq!(parse_args(&[]).unwrap(), Args::default());
         assert!(parse_args(&s(&["-connect"])).is_err());
         assert!(parse_args(&s(&["-connect", "no-port"])).is_err());
@@ -183,6 +233,18 @@ mod tests {
         assert_eq!(update_ini("protocol = lv\n", Some("a:1"), None), "protocol = lv\r\nserver = a:1\r\n");
         assert_eq!(update_ini("", Some("a:1"), Some("B")), "server = a:1\r\nname = B\r\n");
         assert_eq!(update_ini("server = x:1\nSERVER = y:2\n", Some("a:1"), None), "server = a:1\r\n", "duplicates collapse");
+    }
+
+    #[test]
+    fn character_and_password() {
+        assert_eq!(update_ini_keys("name = Ian\r\n", &[("personagem", Some("Ana Silva"))]), "name = Ian\r\npersonagem = Ana Silva\r\n");
+        let d = std::env::temp_dir().join(format!("sixm-play-pw-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        write_password(&d, Some("segredo")).unwrap();
+        assert_eq!(std::fs::read_to_string(d.join("sixm-senha.txt")).unwrap(), "segredo\r\n");
+        write_password(&d, None).unwrap();
+        assert!(!d.join("sixm-senha.txt").exists(), "a password left for another server is removed");
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

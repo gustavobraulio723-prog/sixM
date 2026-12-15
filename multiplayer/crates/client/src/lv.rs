@@ -27,6 +27,7 @@ const MSG_REL_ACK: u8 = 7;
 const MSG_BYE: u8 = 8;
 const MSG_EVENT: u8 = 9;
 /// 10 is `Voice` (not spoken by this client; unknown types are skipped).
+const MSG_ACCOUNT: u8 = 11;
 const MSG_VITALS: u8 = 12;
 const MSG_LOADOUT: u8 = 13;
 const MSG_SHOT: u8 = 14;
@@ -146,13 +147,63 @@ pub fn encode_shot(token: u32, seq: u16, shot: &Shot) -> Vec<u8> {
     out
 }
 
-pub fn encode_hello(nonce: u32, name: &str) -> Vec<u8> {
+/// What identifies the player beyond the name: the launcher's licence (`online/net/license.h`)
+/// and the server password. Both optional; both secret (never logged).
+#[derive(Clone, Default, PartialEq)]
+pub struct Credentials {
+    pub license: String,
+    pub password: String,
+}
+
+impl std::fmt::Debug for Credentials {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Credentials {{ license: {}, password: {} }}", if self.license.is_empty() { "none" } else { "set" }, if self.password.is_empty() { "none" } else { "set" })
+    }
+}
+
+/// Same rule as `isValidLicense` in `online/net/license.h`: "lv1-" + 64 lower-case hex digits.
+pub fn is_valid_license(s: &str) -> bool {
+    s.len() == 68 && s.starts_with("lv1-") && s[4..].bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+}
+
+/// Hello: nonce, name, version, then the optional fields in order (as `online/net/client.cpp`):
+/// licence str8 (sent, possibly empty, when there is a licence or a password), password str8.
+pub fn encode_hello(nonce: u32, name: &str, creds: &Credentials) -> Vec<u8> {
     let mut body = nonce.to_le_bytes().to_vec();
     put_str8(&mut body, name);
     put_str8(&mut body, VERSION);
+    let license = if is_valid_license(&creds.license) { creds.license.as_str() } else { "" };
+    if !license.is_empty() || !creds.password.is_empty() {
+        put_str8(&mut body, license);
+    }
+    if !creds.password.is_empty() {
+        put_str8(&mut body, &creds.password);
+    }
     let mut out = Vec::new();
     header(&mut out, 0);
     message(&mut out, MSG_HELLO, &body);
+    out
+}
+
+/// Account operations (`AccountOp` in `online/net/protocol.h`).
+pub mod account_op {
+    pub const LIST: u8 = 1;
+    pub const CREATE: u8 = 2;
+    pub const LOAD: u8 = 3;
+    pub const SAVE: u8 = 4;
+    pub const DELETE: u8 = 5;
+}
+
+/// `Msg::Account` (reliable): rid u16, op u8, JSON str16. The server answers with the same op.
+pub fn encode_account(token: u32, rid: u16, op: u8, json: &str) -> Vec<u8> {
+    let j = &json.as_bytes()[..json.len().min(4000)];
+    let mut body = rid.to_le_bytes().to_vec();
+    body.push(op);
+    body.extend_from_slice(&(j.len() as u16).to_le_bytes());
+    body.extend_from_slice(j);
+    let mut out = Vec::new();
+    header(&mut out, token);
+    message(&mut out, MSG_ACCOUNT, &body);
     out
 }
 
@@ -273,6 +324,8 @@ pub enum Incoming {
     Event { rid: u16, name: String, args: String },
     /// What the server holds for each player in view (always includes ourselves).
     Vitals(Vec<(u16, Vitals)>),
+    /// Reply to `encode_account` (reliable): op and JSON `{"ok":…, …}`.
+    Account { rid: u16, op: u8, json: String },
 }
 
 /// Splits a datagram into messages. `None` when the header is not ours.
@@ -328,6 +381,10 @@ pub fn parse_packet(data: &[u8]) -> Option<(u32, Vec<Incoming>)> {
             MSG_EVENT => {
                 let (rid, name, args) = (b.u16(), b.str8(), b.str16());
                 b.ok.then_some(Incoming::Event { rid, name, args })
+            }
+            MSG_ACCOUNT => {
+                let (rid, op, json) = (b.u16(), b.u8(), b.str16());
+                b.ok.then_some(Incoming::Account { rid, op, json })
             }
             MSG_VITALS => {
                 let n = b.u8();
@@ -415,6 +472,7 @@ pub struct Session {
     /// Reliable messages waiting for RelAck: (rid, packet, last send, tries).
     rel_out: Vec<(u16, Vec<u8>, Instant, u8)>,
     seen_events: Vec<u16>,
+    seen_account: Vec<u16>,
     shot_seq: u16,
     closed: Option<String>,
     /// Last position sent and when, to tell the server about legitimate jumps.
@@ -435,14 +493,14 @@ pub fn is_jump(from: [f32; 3], to: [f32; 3], dt: f32) -> bool {
 
 impl Session {
     /// Sends Hello every 500 ms until Welcome, Reject or `timeout`.
-    pub fn connect(server: SocketAddr, name: &str, timeout: Duration) -> io::Result<Session> {
+    pub fn connect(server: SocketAddr, name: &str, creds: &Credentials, timeout: Duration) -> io::Result<Session> {
         let bind: SocketAddr = if server.is_ipv4() { "0.0.0.0:0".parse().unwrap() } else { "[::]:0".parse().unwrap() };
         let sock = UdpSocket::bind(bind)?;
         sock.connect(server)?;
         sock.set_read_timeout(Some(Duration::from_millis(100)))?;
         let clock = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
         let nonce = (clock ^ std::process::id().rotate_left(13) ^ 0x4C56_0001) | 1;
-        let hello = encode_hello(nonce, name);
+        let hello = encode_hello(nonce, name, creds);
         let start = Instant::now();
         let mut last_hello: Option<Instant> = None;
         let mut buf = [0u8; 2048];
@@ -473,6 +531,7 @@ impl Session {
                             next_rid: 1,
                             rel_out: Vec::new(),
                             seen_events: Vec::new(),
+                            seen_account: Vec::new(),
                             shot_seq: 0,
                             closed: None,
                         });
@@ -563,6 +622,19 @@ impl Link for Session {
                         }
                     }
                     Incoming::Vitals(list) => events.vitals.extend(list),
+                    Incoming::Account { rid, op, json } => {
+                        let mut ack = Vec::new();
+                        header(&mut ack, self.token);
+                        message(&mut ack, MSG_REL_ACK, &rid.to_le_bytes());
+                        let _ = self.sock.send(&ack);
+                        if !self.seen_account.contains(&rid) {
+                            self.seen_account.push(rid);
+                            if self.seen_account.len() > 64 {
+                                self.seen_account.remove(0);
+                            }
+                            events.account.push((op, json));
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -600,6 +672,15 @@ impl Link for Session {
         let rid = self.next_rid;
         self.next_rid = self.next_rid.wrapping_add(1).max(1);
         let packet = encode_chat(self.token, rid, self.id, text);
+        let _ = self.sock.send(&packet);
+        self.rel_out.push((rid, packet, Instant::now(), 1));
+        true
+    }
+
+    fn send_account(&mut self, op: u8, json: &str) -> bool {
+        let rid = self.next_rid;
+        self.next_rid = self.next_rid.wrapping_add(1).max(1);
+        let packet = encode_account(self.token, rid, op, json);
         let _ = self.sock.send(&packet);
         self.rel_out.push((rid, packet, Instant::now(), 1));
         true
@@ -696,7 +777,7 @@ mod tests {
 
     #[test]
     fn hello_and_state_layout() {
-        let h = encode_hello(0x11223344, "Ian");
+        let h = encode_hello(0x11223344, "Ian", &Credentials::default());
         assert_eq!(&h[..8], &[0x4C, 0x56, 1, 0, 0, 0, 0, 0]);
         assert_eq!(h[8], MSG_HELLO);
         let len = u16::from_le_bytes([h[9], h[10]]) as usize;
@@ -714,6 +795,46 @@ mod tests {
         assert_eq!(&body[22..24], &16384u16.to_le_bytes());
         assert_eq!(&body[24..26], &100i16.to_le_bytes());
         assert_eq!(&body[28..30], &(-50i16).to_le_bytes());
+    }
+
+    #[test]
+    fn hello_optional_fields_like_the_cpp_client() {
+        let lic = format!("lv1-{}", "ab".repeat(32));
+        let base = encode_hello(1, "Ian", &Credentials::default()).len();
+        // licence only
+        let h = encode_hello(1, "Ian", &Credentials { license: lic.clone(), password: String::new() });
+        assert_eq!(h.len(), base + 1 + 68);
+        assert_eq!(h[base], 68);
+        assert_eq!(&h[base + 1..], lic.as_bytes());
+        // password without licence: empty licence string first
+        let h = encode_hello(1, "Ian", &Credentials { license: String::new(), password: "abc".into() });
+        assert_eq!(&h[base..], &[0, 3, b'a', b'b', b'c']);
+        // invalid licence is not sent
+        let h = encode_hello(1, "Ian", &Credentials { license: "lv1-XYZ".into(), password: String::new() });
+        assert_eq!(h.len(), base);
+        assert!(is_valid_license(&lic) && !is_valid_license("lv1-") && !is_valid_license(&lic.to_uppercase()));
+        assert_eq!(format!("{:?}", Credentials { license: lic, password: "x".into() }), "Credentials { license: set, password: set }");
+    }
+
+    #[test]
+    fn account_layout_and_reply() {
+        let p = encode_account(0x01020304, 9, account_op::LOAD, r#"{"id":3}"#);
+        assert_eq!(p[8], MSG_ACCOUNT);
+        let body = &p[11..];
+        assert_eq!(&body[..3], &[9, 0, 3]);
+        assert_eq!(u16::from_le_bytes([body[3], body[4]]) as usize, 8);
+        assert_eq!(&body[5..], br#"{"id":3}"#);
+        // server reply: same layout
+        let mut reply = Vec::new();
+        header(&mut reply, 0x01020304);
+        let mut b = 7u16.to_le_bytes().to_vec();
+        b.push(account_op::LIST);
+        let j = r#"{"ok":true,"characters":[]}"#;
+        b.extend_from_slice(&(j.len() as u16).to_le_bytes());
+        b.extend_from_slice(j.as_bytes());
+        message(&mut reply, MSG_ACCOUNT, &b);
+        let (_, msgs) = parse_packet(&reply).unwrap();
+        assert!(matches!(&msgs[0], Incoming::Account { rid: 7, op: 1, json } if json == j));
     }
 
     #[test]

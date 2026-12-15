@@ -8,6 +8,7 @@ pub mod appearance;
 pub mod chat;
 pub mod cmd;
 pub mod combat;
+pub mod conta;
 pub mod cru;
 pub mod entrada;
 pub mod game;

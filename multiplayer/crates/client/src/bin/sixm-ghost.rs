@@ -82,7 +82,7 @@ fn main() {
             session = None;
         }
         if session.is_none() {
-            match link::connect(protocol, addr, &name, Duration::from_secs(2)) {
+            match link::connect(protocol, addr, &name, &Default::default(), Duration::from_secs(2)) {
                 Ok(s) => {
                     println!("connected: {}", s.label());
                     session = Some(s);

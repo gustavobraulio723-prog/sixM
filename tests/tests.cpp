@@ -302,7 +302,7 @@ int main(int argc, char** argv) {
         auto f = tmpDir() / L"launcher.config.json";
         std::string err;
         auto c = LauncherConfig::load(f, &err);
-        CHECK(err.empty() && fileSize(f) > 0 && c.servers.size() == 1 && c.launchArgs.size() == 7);
+        CHECK(err.empty() && fileSize(f) > 0 && c.servers.size() == 1 && c.launchArgs.size() == 11);
         auto txt = get(f);
         txt.insert(1, "\n  \"extra\": 123,");
         put(f, txt);

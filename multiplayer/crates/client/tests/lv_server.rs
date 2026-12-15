@@ -44,8 +44,8 @@ fn two_game_clients_see_each_other_through_the_online_server() {
     );
     let addr: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
 
-    let mut a = link::connect(Protocol::Lv, addr, "ian", Duration::from_secs(5)).expect("client A connects");
-    let mut b = link::connect(Protocol::Lv, addr, "amigo", Duration::from_secs(5)).expect("client B connects");
+    let mut a = link::connect(Protocol::Lv, addr, "ian", &Default::default(), Duration::from_secs(5)).expect("client A connects");
+    let mut b = link::connect(Protocol::Lv, addr, "amigo", &Default::default(), Duration::from_secs(5)).expect("client B connects");
     assert!(a.label().contains("protocol lv"), "{}", a.label());
 
     // B walks along +x at 2 m/s near A; A must receive B's name, position and velocity.
@@ -109,7 +109,7 @@ fn ghost_follows_the_real_player_through_the_online_server() {
             .spawn()
             .unwrap(),
     );
-    let mut player = link::connect(Protocol::Lv, addr, "ian", Duration::from_secs(5)).unwrap();
+    let mut player = link::connect(Protocol::Lv, addr, "ian", &Default::default(), Duration::from_secs(5)).unwrap();
     // The player walks along +y at 1.5 m/s; the ghost must stay 4 m away in x, at the same y.
     let start = Instant::now();
     let mut best: Option<(f64, f64)> = None;
@@ -145,8 +145,8 @@ fn chat_goes_through_the_online_server() {
         Command::new(bin).current_dir(&dir).args(["--port", &port.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap(),
     );
     let addr: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
-    let mut a = link::connect(Protocol::Lv, addr, "ian", Duration::from_secs(5)).expect("client A connects");
-    let mut b = link::connect(Protocol::Lv, addr, "amigo", Duration::from_secs(5)).expect("client B connects");
+    let mut a = link::connect(Protocol::Lv, addr, "ian", &Default::default(), Duration::from_secs(5)).expect("client A connects");
+    let mut b = link::connect(Protocol::Lv, addr, "amigo", &Default::default(), Duration::from_secs(5)).expect("client B connects");
 
     let mut got_a: Vec<String> = Vec::new();
     let mut got_b: Vec<String> = Vec::new();
@@ -203,8 +203,8 @@ fn shots_death_and_respawn_through_the_online_server() {
     let _server =
         Server(Command::new(bin).current_dir(&dir).args(["--port", &port.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
     let addr: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
-    let mut a = link::connect(Protocol::Lv, addr, "atirador", Duration::from_secs(5)).expect("client A connects");
-    let mut b = link::connect(Protocol::Lv, addr, "alvo", Duration::from_secs(5)).expect("client B connects");
+    let mut a = link::connect(Protocol::Lv, addr, "atirador", &Default::default(), Duration::from_secs(5)).expect("client A connects");
+    let mut b = link::connect(Protocol::Lv, addr, "alvo", &Default::default(), Duration::from_secs(5)).expect("client B connects");
     let (a_id, b_id) = (a.my_id().unwrap(), b.my_id().unwrap());
     let (a_pos, b_pos) = ([100.0, 50.0, 5.0], [110.0, 50.0, 5.0]);
 
@@ -276,4 +276,83 @@ fn shots_death_and_respawn_through_the_online_server() {
     assert_eq!(local_b.take_spawn(&b_reading).map(|(p, _)| p), respawn);
     a.close();
     b.close();
+}
+
+#[test]
+fn licence_and_account_go_through_the_online_server() {
+    use sixm_client::conta::{Conta, Estado};
+    use sixm_client::lv::Credentials;
+    let Some(bin) = server_binary() else {
+        eprintln!("SKIPPED: online server not built (run ./build-linux.sh at the repository root)");
+        return;
+    };
+    let port = UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let dir = std::env::temp_dir().join(format!("sixm-conta-test-{port}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let _server = Server(
+        Command::new(bin).current_dir(&dir).args(["--port", &port.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap(),
+    );
+    let addr: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
+    let creds = Credentials { license: format!("lv1-{}", "5a".repeat(32)), password: String::new() };
+    // two sessions with the same licence: the second finds the character the first created
+    for (round, expect_create) in [(0, true), (1, false)] {
+        let mut s = link::connect(Protocol::Lv, addr, "ian", &creds, Duration::from_secs(5)).expect("connects with a licence");
+        let mut conta = Conta::new(Some("Ana Silva".into()));
+        let (op, json) = conta.conectou(true).unwrap();
+        assert!(s.send_account(op, &json));
+        let mut logs = Vec::new();
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(5) && !matches!(conta.estado, Estado::Pronto(_) | Estado::Falhou(_)) {
+            s.send_position([0.0, 0.0, 10.0], [0.0; 3], Some(0.0));
+            std::thread::sleep(Duration::from_millis(30));
+            for (op, json) in s.poll().account {
+                let (next, line) = conta.resposta(op, &json);
+                logs.push(line);
+                if let Some((op, json)) = next {
+                    s.send_account(op, &json);
+                }
+            }
+        }
+        assert!(matches!(conta.estado, Estado::Pronto(_)), "round {round}: {:?} {logs:?}", conta.estado);
+        assert_eq!(logs.iter().any(|l| l.contains("criando")), expect_create, "round {round}: {logs:?}");
+        s.close();
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    // without a licence the server answers with an error, and the account logic stops there
+    let mut s = link::connect(Protocol::Lv, addr, "semlicenca", &Default::default(), Duration::from_secs(5)).unwrap();
+    assert!(s.send_account(sixm_client::lv::account_op::LIST, "{}"));
+    let start = Instant::now();
+    let mut reply = None;
+    while start.elapsed() < Duration::from_secs(3) && reply.is_none() {
+        std::thread::sleep(Duration::from_millis(30));
+        reply = s.poll().account.into_iter().next();
+    }
+    let (_, json) = reply.expect("server answers");
+    assert!(json.contains("\"ok\":false") && json.contains("licen"), "{json}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn server_password_goes_in_the_hello() {
+    let Some(bin) = server_binary() else {
+        eprintln!("SKIPPED: online server not built (run ./build-linux.sh at the repository root)");
+        return;
+    };
+    let port = UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let dir = std::env::temp_dir().join(format!("sixm-senha-test-{port}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("server.json"), r#"{"password":"abc"}"#).unwrap();
+    let _server = Server(
+        Command::new(bin).current_dir(&dir).args(["--port", &port.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap(),
+    );
+    let addr: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    let pw = |p: &str| sixm_client::lv::Credentials { license: String::new(), password: p.into() };
+    let e = link::connect(Protocol::Lv, addr, "ian", &pw(""), Duration::from_secs(4)).err().expect("no password: refused");
+    assert!(e.to_string().contains("senha"), "{e}");
+    let e = link::connect(Protocol::Lv, addr, "ian", &pw("errada"), Duration::from_secs(4)).err().expect("wrong password: refused");
+    assert!(e.to_string().contains("Senha errada"), "{e}");
+    let mut ok = link::connect(Protocol::Lv, addr, "ian", &pw("abc"), Duration::from_secs(4)).expect("right password: in");
+    ok.close();
+    let _ = std::fs::remove_dir_all(&dir);
 }

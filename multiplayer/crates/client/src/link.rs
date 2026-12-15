@@ -29,6 +29,8 @@ pub struct Events {
     pub server_events: Vec<(String, String)>,
     /// Health/armour/weapon the server holds, per player id (ours included). `lv` only.
     pub vitals: Vec<(u16, crate::combat::Vitals)>,
+    /// Account replies (op, JSON). `lv` only.
+    pub account: Vec<(u8, String)>,
 }
 
 pub trait Link {
@@ -38,6 +40,10 @@ pub trait Link {
     fn send_chat(&mut self, text: &str) -> bool;
     /// Combat exists only in the `lv` protocol; the others ignore these.
     fn send_loadout(&mut self, _loadout: &crate::combat::Loadout) {}
+    /// Account request (`lv::account_op`). False when this protocol has no accounts.
+    fn send_account(&mut self, _op: u8, _json: &str) -> bool {
+        false
+    }
     /// Returns the shot's sequence number when it was sent.
     fn send_shot(&mut self, _shot: &crate::combat::Shot) -> Option<u16> {
         None
@@ -53,9 +59,9 @@ pub trait Link {
     fn close(&mut self);
 }
 
-pub fn connect(protocol: Protocol, server: SocketAddr, name: &str, timeout: Duration) -> io::Result<Box<dyn Link>> {
+pub fn connect(protocol: Protocol, server: SocketAddr, name: &str, creds: &lv::Credentials, timeout: Duration) -> io::Result<Box<dyn Link>> {
     Ok(match protocol {
-        Protocol::Lv => Box::new(lv::Session::connect(server, name, timeout)?),
+        Protocol::Lv => Box::new(lv::Session::connect(server, name, creds, timeout)?),
         Protocol::Sixm => Box::new(SixmLink { session: net::Session::connect(server, name, timeout)?, names: Vec::new() }),
     })
 }

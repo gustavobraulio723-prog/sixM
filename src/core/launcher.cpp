@@ -541,7 +541,7 @@ std::string LauncherConfig::defaultJson() {
         {"manifestUrl", "https://SEU-DOMINIO.com/leonida/manifest.json"},
         {"serverListUrl", ""},
         {"servers", ojson::array({ojson{{"name", "Leonida Online #1"}, {"host", "127.0.0.1"}, {"port", 30120}}})},
-        {"launchArgs", {"-online", "-connect", "{host}:{port}", "-name", "{player}", "-gamepath", "{gamepath}"}},
+        {"launchArgs", {"-online", "-connect", "{host}:{port}", "-name", "{player}", "-gamepath", "{gamepath}", "-password", "{password}", "-charname", "{charactername}"}},
         {"game", ojson{{"name", "Grand Theft Auto VI"},
                        {"path", ""},
                        {"checkUrl", "https://SEU-DOMINIO.com/leonida/gamecheck.json"},

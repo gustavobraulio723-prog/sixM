@@ -30,11 +30,14 @@ pub struct Config {
     /// Report the local player's death to the server and obey the server's respawn position
     /// (experimental; uses only natives that were called live, see `game::combat`).
     pub combat: bool,
+    /// `personagem = Nome`: personagem escolhido no launcher (o `sixm-play` escreve). Com licença,
+    /// o cliente carrega (ou cria) esse personagem no servidor `lv` depois de conectar (`conta.rs`).
+    pub personagem: Option<String>,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, walk: false, protocol: crate::link::Protocol::Lv, entrada: crate::entrada::Mode::Off, entrada_pos: None, entrada_sessao: crate::entrada::SessionMode::Off, cru: crate::cru::Config::default(), combat: false }
+        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, walk: false, protocol: crate::link::Protocol::Lv, entrada: crate::entrada::Mode::Off, entrada_pos: None, entrada_sessao: crate::entrada::SessionMode::Off, cru: crate::cru::Config::default(), combat: false, personagem: None }
     }
 }
 
@@ -56,6 +59,7 @@ pub fn parse_ini(text: &str) -> Config {
             "entrada_pos" => cfg.entrada_pos = crate::entrada::parse_pos(v),
             "entrada_sessao" => cfg.entrada_sessao = crate::entrada::SessionMode::parse(v).unwrap_or(cfg.entrada_sessao),
             "combat" => cfg.combat = v == "1",
+            "personagem" if !v.is_empty() && v.chars().count() <= 40 => cfg.personagem = Some(v.to_string()),
             "protocol" => match v.to_ascii_lowercase().as_str() {
                 "lv" => cfg.protocol = crate::link::Protocol::Lv,
                 "sixm" => cfg.protocol = crate::link::Protocol::Sixm,

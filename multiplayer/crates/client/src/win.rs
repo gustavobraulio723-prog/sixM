@@ -303,6 +303,16 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
         .and_then(|t| t.split_whitespace().next().and_then(|s| s.parse::<u64>().ok()))
         .unwrap_or(0);
     log.line(&format!("console ready; commands must have a number above {last_seq}"));
+    // conta: licença do launcher (%APPDATA%), senha de uma vez só do sixm-play, personagem do ini
+    let appdata = std::env::var_os("APPDATA").map(std::path::PathBuf::from);
+    let creds = crate::conta::credentials(appdata.as_deref(), &dir.join("sixm-senha.txt"));
+    let mut conta = crate::conta::Conta::new(cfg.personagem.clone());
+    log.line(&format!(
+        "conta: licença {}, senha {}, personagem {}",
+        if creds.license.is_empty() { "não encontrada (entre pelo launcher 6M para ter conta)" } else { "lida" },
+        if creds.password.is_empty() { "não" } else { "sim" },
+        cfg.personagem.as_deref().map(|p| format!("\"{p}\"")).unwrap_or_else(|| "nenhum".into())
+    ));
     let mut next_cmd_check = Instant::now();
     let mut hook_failed = false;
     let mut next_puppet_log = Instant::now();
@@ -435,9 +445,12 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
         }
         if session.is_none() && pos.is_some() && now >= next_connect {
             next_connect = now + RECONNECT_EVERY;
-            match link::connect(cfg.protocol, server, &cfg.name, Duration::from_millis(1200)) {
-                Ok(s) => {
+            match link::connect(cfg.protocol, server, &cfg.name, &creds, Duration::from_millis(1200)) {
+                Ok(mut s) => {
                     log.line(&format!("connected to {server}: {}", s.label()));
+                    if let Some((op, json)) = conta.conectou(!creds.license.is_empty()) {
+                        s.send_account(op, &json);
+                    }
                     session = Some(s);
                     local_combat = combat::Local::default();
                     remote_names.clear();
@@ -460,6 +473,13 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             prev = Some((p, now));
         }
         let events = s.poll();
+        for (op, json) in &events.account {
+            let (next, line) = conta.resposta(*op, json);
+            log.line(&line);
+            if let Some((op, json)) = next {
+                s.send_account(op, &json);
+            }
+        }
         if !events.chat.is_empty() {
             for line in events.chat {
                 log.line(&format!("chat {line}"));

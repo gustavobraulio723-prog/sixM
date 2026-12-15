@@ -23,7 +23,11 @@
     "-name",
     "{player}",
     "-gamepath",
-    "{gamepath}"
+    "{gamepath}",
+    "-password",
+    "{password}",
+    "-charname",
+    "{charactername}"
   ],
   "game": {
     "name": "Grand Theft Auto VI",
