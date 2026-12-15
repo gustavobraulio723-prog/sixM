@@ -127,4 +127,13 @@ mod tests {
             assert_eq!(parse(bad), None, "{bad:?}");
         }
     }
+
+    #[test]
+    fn lines_written_by_6m_chat() {
+        // online/chat/chat_core.h commandLine(): "N say texto\r\n" / "N /comando\r\n"; win.rs reads lines().next()
+        let t = "1797307635060 say oi galera, chegando\r\n";
+        assert_eq!(parse(t.lines().next().unwrap()), Some((1797307635060, Command::Say { text: "oi galera, chegando".into() })));
+        let t = "1797307635061 /car infernus\r\n";
+        assert_eq!(parse(t.lines().next().unwrap()), Some((1797307635061, Command::Say { text: "/car infernus".into() })));
+    }
 }

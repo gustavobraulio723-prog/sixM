@@ -273,3 +273,23 @@ Não feito nesta rodada: 2 (`lv.rs`), 5 (instalador/VODKA), 6 (chat na tela) e o
   `%LOCALAPPDATA%\Programs\6M\jogo` antes de `%LOCALAPPDATA%\VODKA`. `-vodka` apontando para pasta sem VODKA
   cai para os outros candidatos (teste `find_vodka`).
 - Testado: testes unitários (sixm-play e launcher). NÃO testado num Windows com o instalador rodado.
+
+## Item 6 — chat na tela do jogo (15/12, cliente v29)
+
+- Não desenha dentro do jogo. `6M-chat.exe` (online/chat/overlay_win.cpp + chat_core.h) é uma janela
+  à parte, transparente e sempre por cima, alinhada com a janela do jogo (em cima à esquerda).
+  Lê `mods\sixm-chat.txt` (que o cliente já grava) e manda pelo `mods\sixm-cmd.txt`
+  ("N say texto" / "N /comando", que o cliente já lê a cada 500 ms). Nada mudou no cliente.
+- T abre (só com o jogo em primeiro plano; `-tecla F6` troca), Enter manda, Esc fecha, ↑/↓ repete,
+  PageUp/PageDown e roda do mouse rolam, Ctrl+V cola. Mensagem nova aparece 10 s e some.
+- O jogo é a janela em primeiro plano cujo programa está na pasta do VODKA ou na do jogo
+  (`-gamepath`). Fecha sozinho 60 s depois que o jogo some. Log: `mods\6M-chat.log` (diz qual
+  programa estava em primeiro plano e se o Windows deixou o chat pegar o teclado).
+- Quem abre: o sixm-play, depois do VODKA, se achar o 6M-chat.exe ao lado dele, na pasta do VODKA
+  ou uma acima (o instalador põe em `{app}`). O sixm-play.log diz "chat ..." com o resultado.
+- Limites: em tela cheia exclusiva o Windows não mostra janela por cima — usar janela ou tela cheia
+  sem borda. Enquanto digita, o jogo perde o foco (o personagem não anda).
+- Testado: chat_tests (8), teste de cmd.rs com as linhas do chat, e no wine: mostra o histórico com
+  as cores, abre com T, digita e grava "N say ..." no sixm-cmd.txt. No wine o foco do teclado não
+  passou sozinho para a janela (limitação do wine sem gerenciador de foco do Windows); no Windows
+  real ainda NÃO foi visto.

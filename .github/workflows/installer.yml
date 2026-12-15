@@ -25,7 +25,7 @@ jobs:
       - name: Compilar launcher, cliente e servidor (Release x64)
         run: |
           cmake -B build -A x64
-          cmake --build build --config Release --parallel --target LeonidaVI-Online LeonidaClient leonida-server
+          cmake --build build --config Release --parallel --target LeonidaVI-Online LeonidaClient 6M-chat leonida-server
 
       - uses: actions/download-artifact@v4
         with:
@@ -36,7 +36,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force stage/launcher, stage/servidor | Out-Null
-          Copy-Item build/Release/6M.exe, launcher.config.json, build/Release/LeonidaClient.exe stage/launcher/
+          Copy-Item build/Release/6M.exe, launcher.config.json, build/Release/LeonidaClient.exe, build/Release/6M-chat.exe stage/launcher/
           Copy-Item third_party/webview2/x64/WebView2Loader.dll stage/launcher/
           # garante os arquivos do multiplayer (o 6m-port já os põe em mods/, aqui só confere)
           New-Item -ItemType Directory -Force stage/jogo/mods | Out-Null

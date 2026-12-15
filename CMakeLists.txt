@@ -68,6 +68,7 @@ add_executable(voice_tests online/tests/voice_tests.cpp)
 target_link_libraries(voice_tests PRIVATE lvserver lvvoice)
 add_executable(base6m_tests online/tests/base6m_tests.cpp)
 target_link_libraries(base6m_tests PRIVATE lvserver)
+add_executable(chat_tests online/tests/chat_tests.cpp)
 
 if(NOT WIN32)
   return()
@@ -97,7 +98,12 @@ target_link_libraries(LeonidaClient PRIVATE lvnet lvclientres lvvoice imgui d3d1
 add_custom_command(TARGET LeonidaClient POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
                    ${CMAKE_SOURCE_DIR}/third_party/webview2/x64/WebView2Loader.dll $<TARGET_FILE_DIR:LeonidaClient>)
 
-foreach(t LeonidaVI-Online LeonidaClient)
+# chat por cima do jogo (janela à parte; online/chat/overlay_win.cpp)
+add_executable(6M-chat WIN32 online/chat/overlay_win.cpp res/chat.rc)
+target_compile_definitions(6M-chat PRIVATE UNICODE _UNICODE _WIN32_WINNT=0x0A00)
+target_link_libraries(6M-chat PRIVATE gdi32 user32 shell32)
+
+foreach(t LeonidaVI-Online LeonidaClient 6M-chat)
   if(MSVC)
     target_link_options(${t} PRIVATE /MANIFEST:NO) # o manifest (DPI, controles) vem do app.rc
   endif()

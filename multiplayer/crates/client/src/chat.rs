@@ -1,7 +1,9 @@
 //! Client chat: history kept for display and the text rules shared with the `online/` server.
 //! There is no in-game overlay in this client (no measured way to draw in the game yet), so the
 //! history is shown through the console log and the `sixm-chat.txt` file next to the DLL, and
-//! input arrives as `N say <text>` / `N /command` lines in `sixm-cmd.txt`.
+//! input arrives as `N say <text>` / `N /command` lines in `sixm-cmd.txt`. `6M-chat.exe`
+//! (`online/chat/overlay_win.cpp`, started by sixm-play) is a separate window over the game that
+//! shows that file and writes those lines; it does not touch the game process.
 
 use std::collections::VecDeque;
 

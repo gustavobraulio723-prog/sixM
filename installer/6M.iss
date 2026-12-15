@@ -1,6 +1,6 @@
 ; Instalador do 6M (Inno Setup 6). Gerado no GitHub Actions por .github/workflows/installer.yml.
 ; Espera a pasta "stage" (passada com /DStage=...) assim:
-;   stage\launcher\  6M.exe, launcher.config.json, LeonidaClient.exe, WebView2Loader.dll
+;   stage\launcher\  6M.exe, launcher.config.json, LeonidaClient.exe, WebView2Loader.dll, 6M-chat.exe
 ;   stage\jogo\      VODKA modificado (6m-port.yml) + mods\sixm_client.dll, sixm-core.bin, sixm.ini + sixm-play.exe
 ;   stage\servidor\  leonida-server.exe, sixm-server.exe, sixm-server.ini, server.json, resources\
 ; Instala na pasta do usuário (sem admin) para o launcher conseguir se auto-atualizar.

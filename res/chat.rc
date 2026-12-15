@@ -1,0 +1,4 @@
+// Recursos do 6M-chat.exe: só o ícone e o manifest (DPI), sem as fontes e imagens do launcher.
+#include <winres.h>
+1 ICON "app.ico"
+1 24 "app.manifest"

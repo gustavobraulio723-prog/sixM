@@ -64,6 +64,10 @@ $CXX $(obj online/server/main.cpp) $SRV $NET -o "$OUT/leonida-server.exe" $LDFLA
 $CXX $(obj online/sim/bots.cpp) $NET -o "$OUT/leonida-bots.exe" $LDFLAGS -mconsole -lws2_32
 MASTER="$(obj online/master/master.cpp)"
 $CXX $(obj online/master/main.cpp) $MASTER $NET -o "$OUT/leonida-master.exe" $LDFLAGS -mconsole -lws2_32
+# chat por cima do jogo
+(cd res && $WINDRES chat.rc -O coff -o "../$OUT/obj/chat.res.o")
+$CXX $CXXFLAGS online/chat/overlay_win.cpp "$OUT/obj/chat.res.o" -o "$OUT/6M-chat.exe" $LDFLAGS -mwindows -municode -lgdi32 -luser32 -lshell32
+$CXX $CXXFLAGS online/tests/chat_tests.cpp -o "$OUT/chat_tests.exe" $LDFLAGS -mconsole
 $CXX $(obj online/tests/net_tests.cpp) $SRV $MASTER $NET -o "$OUT/net_tests.exe" $LDFLAGS -mconsole -lws2_32
 $CXX $(obj online/tests/script_tests.cpp) $SRV $CRES $NET -o "$OUT/script_tests.exe" $LDFLAGS -mconsole -lws2_32
 $CXX $(obj online/tests/voice_tests.cpp) $SRV $NET $VOICE -o "$OUT/voice_tests.exe" $LDFLAGS -mconsole -lws2_32 -lole32

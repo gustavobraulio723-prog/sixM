@@ -36,6 +36,8 @@ jobs:
         run: ./build/Release/voice_tests.exe
       - name: Teste do servidor base-6m
         run: ./build/Release/base6m_tests.exe
+      - name: Testes do chat por cima do jogo (6M-chat)
+        run: ./build/Release/chat_tests.exe
       - name: NUI (WebView2) — página de teste, fetch e SendNUIMessage
         continue-on-error: true
         shell: pwsh
@@ -49,6 +51,7 @@ jobs:
           New-Item -ItemType Directory -Force dist/jogador, dist/servidor-windows | Out-Null
           Copy-Item build/Release/6M.exe, launcher.config.json dist/jogador/
           Copy-Item build/Release/LeonidaClient.exe, third_party/webview2/x64/WebView2Loader.dll dist/jogador/
+          Copy-Item build/Release/6M-chat.exe dist/jogador/
           Copy-Item build/Release/leonida-server.exe, build/Release/leonida-bots.exe dist/servidor-windows/
           # página "Meu servidor" do launcher: o servidor e os recursos de exemplo vão ao lado do 6M.exe
           Copy-Item build/Release/leonida-server.exe dist/jogador/
@@ -77,6 +80,8 @@ jobs:
         run: ./build/voice_tests
       - name: Teste do servidor base-6m
         run: ./build/base6m_tests
+      - name: Testes do chat por cima do jogo
+        run: ./build/chat_tests
       - name: Separar arquivos
         run: |
           mkdir -p dist/servidor-linux

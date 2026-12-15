@@ -9,6 +9,10 @@
 //!    licence file itself (`conta.rs`), and the character is found on the server by name.
 //! 3. Starts `vodka-launcher.exe --play`: VODKA's quick play (0.7.2 and newer) starts the game
 //!    with the settings saved in VODKA and opens no launcher window unless the start fails.
+//! 4. Starts `6M-chat.exe` (the chat window over the game, `online/chat/overlay_win.cpp`) when it
+//!    is beside this program, in the VODKA folder or one level above it (the installer's `{app}`),
+//!    with `-mods`, `-vodka` and `-gamepath`. It is a separate window that reads `mods\sixm-chat.txt`
+//!    and writes `mods\sixm-cmd.txt`; it does not touch the game process.
 //!
 //! The argument names are the ones the repository's launcher passes (`launchArgs` in
 //! `launcher.config.json`). `-gamepath` and `-online` are accepted and not used: the game
@@ -24,6 +28,7 @@ struct Args {
     vodka: Option<PathBuf>,
     password: Option<String>,
     charname: Option<String>,
+    gamepath: Option<PathBuf>,
 }
 
 fn parse_args(args: &[String]) -> Result<Args, String> {
@@ -36,7 +41,8 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
             "name" => out.name = Some(value("-name")?),
             "vodka" => out.vodka = Some(PathBuf::from(value("-vodka")?)),
             "gamepath" => {
-                value("-gamepath")?;
+                let g = value("-gamepath")?;
+                out.gamepath = (!g.is_empty()).then(|| PathBuf::from(g));
             }
             "password" => out.password = Some(value("-password")?),
             "charname" => out.charname = Some(value("-charname")?),
@@ -122,6 +128,22 @@ fn find_vodka(given: Option<&Path>, exe_dir: &Path, local_app_data: Option<&Path
     candidates.into_iter().find(|c| is_vodka_dir(c))
 }
 
+/// `6M-chat.exe` beside this program, in the VODKA folder or in the folder above it.
+fn find_chat(exe_dir: &Path, vodka: &Path) -> Option<PathBuf> {
+    let mut dirs = vec![exe_dir.to_path_buf(), vodka.to_path_buf()];
+    dirs.extend(vodka.parent().map(Path::to_path_buf));
+    dirs.into_iter().map(|d| d.join("6M-chat.exe")).find(|p| p.is_file())
+}
+
+fn chat_args(vodka: &Path, gamepath: Option<&Path>) -> Vec<std::ffi::OsString> {
+    let mut a: Vec<std::ffi::OsString> = vec!["-mods".into(), vodka.join("mods").into_os_string(), "-vodka".into(), vodka.as_os_str().to_owned()];
+    if let Some(g) = gamepath {
+        a.push("-gamepath".into());
+        a.push(g.as_os_str().to_owned());
+    }
+    a
+}
+
 fn run(args: &[String]) -> Result<String, String> {
     let args = parse_args(args)?;
     let exe = std::env::current_exe().map_err(|e| format!("cannot find my own path: {e}"))?;
@@ -150,7 +172,14 @@ fn run(args: &[String]) -> Result<String, String> {
         .current_dir(&vodka)
         .spawn()
         .map_err(|e| format!("cannot start VODKA: {e}"))?;
-    Ok(format!("started VODKA quick play from {}; server {}", vodka.display(), args.server.as_deref().unwrap_or("(as in sixm.ini)")))
+    let chat = match find_chat(&exe_dir, &vodka) {
+        Some(c) => match std::process::Command::new(&c).args(chat_args(&vodka, args.gamepath.as_deref())).spawn() {
+            Ok(_) => format!("chat {}", c.display()),
+            Err(e) => format!("chat not started: {e}"),
+        },
+        None => "chat: 6M-chat.exe not found".to_string(),
+    };
+    Ok(format!("started VODKA quick play from {}; server {}; {chat}", vodka.display(), args.server.as_deref().unwrap_or("(as in sixm.ini)")))
 }
 
 /// The password goes in a separate file that the client deletes after reading it; with no
@@ -211,7 +240,7 @@ mod tests {
     #[test]
     fn launcher_arguments_are_understood() {
         let a = parse_args(&s(&["-online", "-connect", "play.example.com:30120", "-name", "Ian", "-gamepath", "D:\\Games\\GTA VI"])).unwrap();
-        assert_eq!(a, Args { server: Some("play.example.com:30120".into()), name: Some("Ian".into()), ..Args::default() });
+        assert_eq!(a, Args { server: Some("play.example.com:30120".into()), name: Some("Ian".into()), gamepath: Some("D:\\Games\\GTA VI".into()), ..Args::default() });
         let b = parse_args(&s(&["-connect", "a:1", "-license", "lv1-x", "-password", "p w", "-character", "c7", "-charname", "Ana Silva"])).unwrap();
         assert_eq!((b.password.as_deref(), b.charname.as_deref()), (Some("p w"), Some("Ana Silva")));
         assert!(parse_args(&s(&["-charname", "a = b"])).is_err());
@@ -263,6 +292,14 @@ mod tests {
         assert_eq!(find_vodka(None, &a.join("mods"), None), Some(a.clone()), "program placed in mods");
         assert_eq!(find_vodka(None, &nowhere, Some(&root.join("b"))), Some(b.clone()), "default install folder");
         assert_eq!(find_vodka(Some(&nowhere), &nowhere, None), None);
+        // 6M-chat.exe: in the installer's {app} (VODKA's parent)
+        assert_eq!(find_chat(&nowhere, &a), None);
+        std::fs::write(root.join("6M-chat.exe"), b"x").unwrap();
+        assert_eq!(find_chat(&nowhere, &a), Some(root.join("6M-chat.exe")));
+        let ca = chat_args(&a, Some(Path::new("G")));
+        assert_eq!(ca.len(), 6);
+        assert_eq!(ca[1], a.join("mods").into_os_string());
+        assert_eq!(chat_args(&a, None).len(), 4);
         // 6M installer layout: {localappdata}\Programs\6M\jogo wins over VODKA's own folder
         let inst = root.join("b").join("Programs").join("6M").join("jogo");
         std::fs::create_dir_all(inst.join("mods")).unwrap();
