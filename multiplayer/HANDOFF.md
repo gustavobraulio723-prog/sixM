@@ -502,3 +502,30 @@ O caso novo do `base6m_tests` (aparência) foi escrito mas NÃO rodou: `./build-
 5. `N invis`: o personagem sumiu? `N invis` de novo: voltou?
 6. `N freeze`: não anda mais? `N freeze` de novo: anda? Tomar dano e `N heal`: vida encheu?
 Se o jogo cair em qualquer passo: mandar o `crashes.log` e dizer o passo.
+## 2026-12-15 — carros no jogo (`carro.rs`, `carros = 0` por padrão) — medido NO ARQUIVO, NADA rodou no jogo
+Retoma o "veículos estilo FiveM" pausado acima. Detalhes e receita: `docs/carros.md`.
+- Medido (objdump, exe e95020b2...8993; tabela em `game.rs` `mod carro`): células de REQUEST_MODEL, HAS_MODEL_LOADED,
+  IS_MODEL_A_VEHICLE, `_CREATE_VEHICLE_FROM_SETUP_ASYNC` (14 células: bloco 0x60 + célula por ponteiro + token u32 que vai ao
+  resolvedor 0x0192D3C0, o mesmo dos bonecos), SET_PED_INTO_VEHICLE (ped, carro, assento), `_GET_DRIVER_SEAT_INDEX`,
+  SET_VEHICLE_DOORS_LOCKED / GET_VEHICLE_DOOR_LOCK_STATUS, GET_VEHICLE_PED_IS_USING (ped, BOOL; 0 = só o carro atual),
+  GET_SEAT_PED_IS_USING, DELETE_VEHICLE (célula 0 = ponteiro; o caminho do "handler do script" só compara, não lê nulo),
+  `_WARP_PED_OUT_OF_VEHICLE`, GET_CLOSEST_VEHICLE (pos, raio, modelo u64, flags). Busca de 4 níveis até 0x00A54D90/0x04F61E80/
+  0x04F61F00: só a criação (0x04F61E80, igual à criação de boneco que funciona) e o DELETE (comparação, ver acima).
+- Hash de modelo = MurmurHash3_x64_128 (0x04F66DE0, tabela de minúsculas 0x065B23B0), conferido no arquivo; `carro::model_hash`
+  bate com 8 hashes que a VISE viu no jogo. 77 nomes de veículo achados no exe (`carro::MODELOS`).
+- Da VISE, não medido por nós: valores do bloco de criação, hash do tipo da tarefa `0xB160382E3F59FF92` (não está no exe),
+  layout da tarefa (+0x12 status, +0x20 erro, +0x28 entidade).
+- Console: `N carro <modelo|0xHASH>`, `N apagarcarro`, `N trancarcarro <n>`. ini: `carros`, `carros_remotos`, `carro_trancar`.
+- Veículos do servidor (lv `EntityKind::Vehicle`, modelo no campo nome) viram carros no jogo com `carros_remotos = 1`.
+  `link::split_world`: objetos/peds do servidor não ganham mais boneco. Jogador remoto dentro de carro: o protocolo lv não
+  diz qual carro/assento — não feito.
+- Não feito: soltar os seguradores de tarefa (cada carro gasta 1 dos 96 compartilhados com os bonecos); carros criados ficam
+  no mundo depois de um `N reload`.
+
+### Teste de UMA sessão (dono) — copiar `sixm-core.bin`, `carros = 1`, `N reload`
+1. `N carro stanierg2`. Ver no log: `carregado`, `o jogo aceitou`, `novo veiculo`, `jogador DENTRO do carro`. Dizer se viu o carro.
+   Se não carregar: `N carro akane` / `N carro sanchez` / `N carro banshee`. Se cair: `crashes.log`, `carros = 0`.
+2. Sair e entrar no carro: linhas `carro: jogador num veiculo ... assento N` / `a pe`.
+3. `N trancarcarro 2`, tentar entrar; `N trancarcarro 1`. Mandar as linhas `SET_VEHICLE_DOORS_LOCKED`.
+4. Dentro do carro: `N apagarcarro` → `sumiu (apagado)` esperado.
+5. Com base-6m: `carros_remotos = 1`, `N reload`, `/car akane` no chat. Deve aparecer o carro do servidor.
