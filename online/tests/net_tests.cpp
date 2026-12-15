@@ -898,7 +898,7 @@ AddEventHandler('lv:playerRespawned', function(id) print('RENASCEU', GetEntityHe
         CHECK(loadOrCreateLicense(d / "sub" / "license.key") == l1); // mesma licença na próxima vez
         { std::ofstream o(d / "bad.key"); o << "lixo"; }
         CHECK(isValidLicense(loadOrCreateLicense(d / "bad.key")));
-        std::filesystem::remove_all(d);
+        { std::error_code ec; std::filesystem::remove_all(d, ec); } // limpeza: não derruba o teste se o Windows ainda segura algo
     });
 
     test("banco de contas: personagens, dinheiro, itens, grava e relê (com .bak)", [] {
@@ -946,7 +946,7 @@ AddEventHandler('lv:playerRespawned', function(id) print('RENASCEU', GetEntityHe
         }
         std::filesystem::remove(file + ".bak");
         { lvserver::AccountStore st; CHECK(!st.open(file, &err)); } // sem .bak: recusa (não apaga o banco)
-        std::filesystem::remove_all(d);
+        { std::error_code ec; std::filesystem::remove_all(d, ec); } // limpeza: não derruba o teste se o Windows ainda segura algo
     });
 
     test("contas pela rede: cria, carrega, salva ao sair e volta na mesma posição", [] {
@@ -1024,7 +1024,7 @@ AddEventHandler('lv:playerRespawned', function(id) print('RENASCEU', GetEntityHe
             pumpA({&g}, 200);
             CHECK(g.bot.replies.size() == 1 && g.bot.replies[0].second["ok"] == false);
         }
-        std::filesystem::remove_all(d);
+        { std::error_code ec; std::filesystem::remove_all(d, ec); } // limpeza: não derruba o teste se o Windows ainda segura algo
     });
 
     test("contas: salvamento periódico e licença obrigatória", [] {
@@ -1051,10 +1051,11 @@ AddEventHandler('lv:playerRespawned', function(id) print('RENASCEU', GetEntityHe
         CHECK(a.net.status() == Client::Status::Connected);
         std::ifstream in(cfg.accountsFile);
         auto j = nlohmann::json::parse(in, nullptr, false);
+        in.close(); // no Windows o arquivo aberto impede apagar a pasta
         CHECK(!j.is_discarded());
         auto& ch = j["accounts"][lvserver::AccountStore::keyOf(a.net.license)]["characters"][0];
         CHECK(ch["hasPosition"] == true && std::fabs(ch["pos"][0].get<float>() - 42) < 0.01f);
-        std::filesystem::remove_all(d);
+        { std::error_code ec; std::filesystem::remove_all(d, ec); } // limpeza: não derruba o teste se o Windows ainda segura algo
     });
     // ------------------------------------------------------------------ administração
     test("admin: duração, curingas de permissão e herança de grupos", [] {
