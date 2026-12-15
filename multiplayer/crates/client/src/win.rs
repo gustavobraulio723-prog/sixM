@@ -1462,6 +1462,47 @@ fn regioes_legiveis() -> Vec<(u64, usize)> {
     v
 }
 
+/// [file] Corpo de 0x01CD5270 (DOES_TEXT_LABEL_EXIST): trava 0x0AB444B8 (0x00004B40), ctx = 0xFFFFFFFF00000000,
+/// 0x0375D280(&ctx, hash, 1) -> ponteiro (não nulo = existe), destrava (0x04D9DAB0). Conferido byte a byte.
+const TEXTO_EXISTE_RVA: u64 = 0x01CD_5270;
+const TEXTO_EXISTE_BYTES: [u8; 0x4C] = [
+    0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x8D, 0x3D, 0x3A, 0xF2, 0xE6, 0x08, 0x89, 0xCE, 0x48, 0x89, 0xF9, 0xE8,
+    0xB8, 0xF8, 0x32, 0xFE, 0x48, 0xB8, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0x48, 0x8D, 0x4C, 0x24, 0x28, 0x89,
+    0xF2, 0x41, 0xB0, 0x01, 0x48, 0x89, 0x01, 0xE8, 0xDC, 0x7F, 0xA8, 0x01, 0x48, 0x85, 0xC0, 0x48, 0x89, 0xF9, 0x0F, 0x95,
+    0xC3, 0xE8, 0xFE, 0x87, 0x0C, 0x03, 0x89, 0xD8, 0x48, 0x83, 0xC4, 0x30, 0x5B, 0x5F, 0x5E, 0xC3,
+];
+
+fn texto_hash(mem: &SelfMem, base: u64, hash: u32) -> String {
+    if mem.bytes(base + TEXTO_EXISTE_RVA, TEXTO_EXISTE_BYTES.len()).as_deref() != Some(&TEXTO_EXISTE_BYTES[..]) {
+        return "textohash: PARADO, bytes de 0x01CD5270 nao sao os do arquivo".into();
+    }
+    let trava = base + 0x0AB4_44B8;
+    // SAFETY: as três funções e a trava são as que 0x01CD5270 usa (bytes conferidos acima), na mesma ordem.
+    let p = unsafe {
+        let entrar: unsafe extern "system" fn(u64) = std::mem::transmute((base + 0x4B40) as usize);
+        let achar: unsafe extern "system" fn(*mut u64, u32, u8) -> u64 = std::mem::transmute((base + 0x0375_D280) as usize);
+        let sair: unsafe extern "system" fn(u64) = std::mem::transmute((base + 0x04D9_DAB0) as usize);
+        let mut ctx: u64 = 0xFFFF_FFFF_0000_0000;
+        entrar(trava);
+        let p = achar(&mut ctx, hash, 1);
+        sair(trava);
+        p
+    };
+    let mut s = format!("textohash {hash:#010x}: ponteiro {p:#x}");
+    if p != 0 {
+        if let Some(b) = mem.bytes(p, 0x80) {
+            let fim = b.iter().position(|c| *c == 0).unwrap_or(b.len());
+            s.push_str(&format!(" utf8 {:?}", String::from_utf8_lossy(&b[..fim])));
+            let w: Vec<u16> = b.chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|c| *c != 0).collect();
+            s.push_str(&format!(" utf16 {:?} bytes", String::from_utf16_lossy(&w)));
+            for x in &b[..0x40] {
+                s.push_str(&format!(" {x:02x}"));
+            }
+        }
+    }
+    s
+}
+
 /// Achados do último `textoachar`: (endereço, bytes originais com o terminador, é UTF-16).
 static TEXTOS_ACHADOS: std::sync::Mutex<Vec<(u64, Vec<u8>, bool)>> = std::sync::Mutex::new(Vec::new());
 
@@ -1696,6 +1737,7 @@ fn execute(mem: &SelfMem, base: u64, seq: u64, command: &Command, dir: &std::pat
             format!("dumpscripts: {res}")
         }
         Command::Despejo(tipo) => despejar(*tipo, dir),
+        Command::TextoHash(h) => texto_hash(mem, base, *h),
         Command::TextoAchar(t) => texto_achar(t.clone(), seq, dir),
         Command::TextoTroca { addr, novo } => texto_troca(*addr, novo),
         Command::Ticks => format!("{} script ticks seen", hook::TICKS.load(std::sync::atomic::Ordering::Relaxed)),

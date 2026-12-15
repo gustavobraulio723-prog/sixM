@@ -68,6 +68,8 @@ pub enum Command {
     Reload,
     /// `textoachar <texto>`: procura o texto (UTF-8 e UTF-16) na memória do jogo, em segundo plano.
     TextoAchar(String),
+    /// `textohash <hash hex>`: pergunta ao jogo o texto de um hash (como DOES_TEXT_LABEL_EXIST, mas devolve o ponteiro).
+    TextoHash(u32),
     /// `textotroca <addr hex> <texto novo>`: troca um texto ACHADO pelo último `textoachar` (mesmo tamanho ou menor).
     TextoTroca { addr: u64, novo: String },
 }
@@ -152,6 +154,7 @@ pub fn parse(line: &str) -> Option<(u64, Command)> {
         }
         ("blips", []) => Command::Blips,
         ("estilos", []) => Command::Estilos,
+        ("textohash", [h]) => Command::TextoHash(u32::try_from(hex(h)?).ok()?),
         ("blipcampo", [h, o, v]) => Command::BlipCampo {
             handle: i32::try_from(hex(h)?).ok()?,
             off: u32::try_from(hex(o)?).ok().filter(|o| (0xF0..=0x11C).contains(o) && o % 4 == 0)?,
