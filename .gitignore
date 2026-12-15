@@ -10,3 +10,6 @@ build-linux/
 accounts.json
 accounts.json.bak
 accounts.json.tmp
+# gerados pelo servidor/testes na pasta onde rodam
+audit.log
+bans.json
