@@ -48,6 +48,8 @@ pub enum Command {
     /// `zerar`: zera o personagem agora (`zerado.rs`, só com `zerado = 1`).
     Zerar,
     Permitir(String),
+    /// v49d: despejos da memória (só leitura, `despejo.rs`): `dumpscripts`, `dumpui`, `dumparquivos`.
+    Despejo(crate::despejo::Tipo),
     /// Stop this client and let the loader start the newest `sixm-core.bin`.
     Reload,
 }
@@ -139,6 +141,9 @@ pub fn parse(line: &str) -> Option<(u64, Command)> {
         ("vestir", itens) => Command::Modelo(crate::modelo::Pedido::Vestir(crate::modelo::parse_itens(itens)?)),
         ("zerar", []) => Command::Zerar,
         ("ticks", []) => Command::Ticks,
+        ("dumpscripts", []) => Command::Despejo(crate::despejo::Tipo::Scripts),
+        ("dumpui", []) => Command::Despejo(crate::despejo::Tipo::Ui),
+        ("dumparquivos", []) => Command::Despejo(crate::despejo::Tipo::Arquivos),
         ("scripts", []) => Command::Scripts,
         ("permitir", [v]) => Command::Permitir(v.to_string()),
         ("spawn", []) => Command::Spawn,
@@ -181,6 +186,7 @@ mod tests {
             Some((8, Command::Native { rva: 0x3cd7220, runs: 100, hz: 20, args: vec![1, 2, u64::MAX] }))
         );
         assert_eq!(parse("9 ticks"), Some((9, Command::Ticks)));
+        assert_eq!(parse("10 dumpui"), Some((10, Command::Despejo(crate::despejo::Tipo::Ui))));
         use crate::modelo::Pedido as P;
         assert_eq!(parse("20 modelo 0xfbf1dae41545b75d"), Some((20, Command::Modelo(P::Trocar { modelo: 0xfbf1_dae4_1545_b75d, roupa: vec![] }))));
         assert_eq!(parse("21 modelo VOLTA"), Some((21, Command::Modelo(P::Voltar))));

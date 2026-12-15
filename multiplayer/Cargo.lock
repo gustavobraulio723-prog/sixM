@@ -464,6 +464,7 @@ version = "0.1.0"
 dependencies = [
  "fontdue",
  "jpeg-decoder",
+ "memchr",
  "mlua",
  "png",
  "serde_json",

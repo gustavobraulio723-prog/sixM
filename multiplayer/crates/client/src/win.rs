@@ -1407,6 +1407,91 @@ fn press_shift() -> bool {
     a == 1 && b == 1
 }
 
+static DESPEJANDO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Regiões que dá para ler: COMMIT, sem GUARD/NOACCESS/só-execução, fora das imagens (exe/dll).
+fn regioes_legiveis() -> Vec<(u64, usize)> {
+    let mut v = Vec::new();
+    let mut addr = 0x1_0000usize;
+    // SAFETY: Mbi bate com MEMORY_BASIC_INFORMATION em x64; zerado é válido.
+    let mut m: Mbi = unsafe { std::mem::zeroed() };
+    while addr < 0x7FFF_FFFF_0000 && unsafe { VirtualQuery(addr as *const c_void, &mut m, size_of::<Mbi>()) } != 0 {
+        let p = m.protect & 0xFF;
+        let legivel = matches!(p, 0x02 | 0x04 | 0x08 | 0x20 | 0x40 | 0x80) && m.protect & 0x100 == 0;
+        if m.state == MEM_COMMIT && m.ty != MEM_IMAGE && legivel {
+            v.push((m.base as u64, m.size));
+        }
+        let next = m.base.saturating_add(m.size.max(0x1000));
+        if next <= addr {
+            break;
+        }
+        addr = next;
+    }
+    v
+}
+
+/// v49d: varre a memória numa linha própria (só leitura, por ReadProcessMemory) e grava os arquivos em mods\.
+fn despejar(tipo: crate::despejo::Tipo, dir: &std::path::Path) -> String {
+    use crate::despejo::{Despejo, Tipo};
+    if DESPEJANDO.swap(true, Ordering::AcqRel) {
+        return "despejo: ja tem um rodando, espere".to_string();
+    }
+    let dir = dir.to_path_buf();
+    let nome = match tipo {
+        Tipo::Scripts => "multisix-scripts.txt",
+        Tipo::Ui => "multisix-ui.txt",
+        Tipo::Arquivos => "multisix-data-files.txt",
+    };
+    std::thread::spawn(move || {
+        let t0 = Instant::now();
+        let mem = SelfMem;
+        let mut d = Despejo::novo(tipo);
+        const PEDACO: usize = 64 * 1024 * 1024;
+        const SOBRA: usize = 512 * 1024;
+        let mut buf = Vec::new();
+        for (base, tam) in regioes_legiveis() {
+            d.regioes += 1;
+            let mut o = 0usize;
+            while o < tam {
+                let n = (tam - o).min(PEDACO);
+                buf.resize(n, 0);
+                // Página que sumiu no meio: leitura falha e o pedaço é pulado (sem crash).
+                if mem.read(base + o as u64, &mut buf) {
+                    d.pedaco(base + o as u64, &buf);
+                }
+                if o + n >= tam {
+                    break;
+                }
+                o += n - SOBRA;
+            }
+        }
+        let texto = match tipo {
+            Tipo::Scripts => d.texto_scripts(),
+            Tipo::Ui => d.texto_ui(),
+            Tipo::Arquivos => d.texto_arquivos(),
+        };
+        let seg = t0.elapsed().as_secs_f64();
+        let fim = match texto {
+            Ok(t) => {
+                if tipo == Tipo::Ui {
+                    for (i, (_, b)) in d.bins.iter().enumerate() {
+                        let _ = write_output(&dir, &format!("multisix-ui-{i}.bin"), b);
+                    }
+                }
+                let t = format!("{t}# fim em {seg:.1}s\n");
+                match write_output(&dir, nome, t.as_bytes()) {
+                    Ok(()) => format!("ok: {nome} {} bytes, {} MB lidos, {seg:.1}s\n", t.len(), d.bytes_lidos >> 20),
+                    Err(e) => format!("erro ao gravar {nome}: {e}\n"),
+                }
+            }
+            Err(e) => format!("RECUSADO: {e} ({seg:.1}s)\n"),
+        };
+        let _ = write_output(&dir, "multisix-dump-status.txt", fim.as_bytes());
+        DESPEJANDO.store(false, Ordering::Release);
+    });
+    format!("despejo comecou em segundo plano -> mods\\{nome}; resultado em mods\\multisix-dump-status.txt")
+}
+
 fn write_output(dir: &std::path::Path, name: &str, data: &[u8]) -> std::io::Result<()> {
     let tmp = dir.join(format!("{name}.tmp"));
     std::fs::write(&tmp, data)?;
@@ -1477,6 +1562,7 @@ fn execute(mem: &SelfMem, base: u64, seq: u64, command: &Command, dir: &std::pat
         Command::Reload | Command::Say { .. } => "handled by the main loop".to_string(),
         Command::Scripts => cru::vivo::listar(base),
         Command::Permitir(v) => cru::vivo::permitir(v),
+        Command::Despejo(tipo) => despejar(*tipo, dir),
         Command::Ticks => format!("{} script ticks seen", hook::TICKS.load(std::sync::atomic::Ordering::Relaxed)),
         Command::Native { rva, runs, hz, args } => {
             let timeout = Duration::from_secs(5 + (*runs as u64) / (*hz as u64).max(1) * 2);

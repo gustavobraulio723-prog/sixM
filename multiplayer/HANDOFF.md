@@ -622,3 +622,13 @@ Receita (uma sessão): `cru_sonda = 30`, `cru_celular_fechar = 0`, `cru_controle
 - ini: `zerado`, `zerado_armas 0|1|2`, `zerado_armas_tipos`, `zerado_controles 0|1|lista`, `zerado_habilidade`, `zerado_troca 0|1|2`, `zerado_vida`. Console: `N zerar`.
 - Também: a linha `cru: threads do jogo` agora só sai quando a lista muda (estado 2/3 do thread rodando não conta) ou a cada 30 s (o log v47 tinha 14 MB disto).
 - v47 no jogo (log): lista branca recusou 0x9513bb24 (rodava sempre, saiu 254 ms após o pedido) e 0x5a4d41dc (largado 12,6 s após entrar, junto do "Bem-vindo"); nomes desconhecidos; dono: nenhuma missão, nada quebrou.
+
+## 2026-12-15 — v49d: despejos da memória (`despejo.rs`), só leitura, NADA rodou no jogo ainda
+- Console: `N dumpscripts` -> `mods\multisix-scripts.txt` (joaat(raiz) raiz nome); `N dumparquivos` -> `mods\multisix-data-files.txt`;
+  `N dumpui` -> `mods\multisix-ui.txt` + `mods\multisix-ui-<n>.bin` (±64 KB em volta de até 24 ocorrências). Status/tamanhos em `mods\multisix-dump-status.txt`.
+- Método (NÃO segue structs; 0x01FB2600/0x00FC2240 não foram seguidos): varre por ReadProcessMemory todas as regiões COMMIT legíveis fora de
+  imagens, pedaços de 64 MB, numa linha própria (um despejo por vez). Acha âncoras (`story000`, `worldevents`... / `uiConditionStore`,
+  `helpDataset_core`, `uiFeedConditions`, `fwuiAreaBlipStyle`, `main_colortable`) e expande para a tabela de nomes (textos terminados em 0 em sequência).
+  Validação: scripts = tabela com 10+ nomes e 3+ de `NOMES_DE_SCRIPT`; arquivos = 20+ nomes. Senão grava `RECUSADO: ...` no status.
+  dumpui também lista cabeçalhos `GFX`/`CFX` (Scaleform) e nomes `*.gfx`/`*.swf` vistos na memória.
+- Se recusar: o TOC decifrado não fica como tabela de texto (ou já foi liberado); próximo passo seria seguir 0x00FC2240 no exe.

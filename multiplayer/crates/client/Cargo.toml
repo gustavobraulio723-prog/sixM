@@ -17,6 +17,7 @@ png = "0.17"
 jpeg-decoder = { version = "0.3", default-features = false }
 mlua = { version = "0.12.3", features = ["lua54", "vendored"] }
 sha2 = "0.10"
+memchr = "2"
 
 [dev-dependencies]
 sixm-server = { path = "../server" }
