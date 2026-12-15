@@ -1724,6 +1724,12 @@ void hostJoinThreads() {
 bool hostStart(std::string* err) {
     if (H->running) return true;
     hostJoinThreads();
+    { // servidor que fechou sozinho: solta os handles antigos antes de abrir outro
+        std::lock_guard lk(H->m);
+        if (H->in) CloseHandle(H->in);
+        if (H->proc) CloseHandle(H->proc);
+        H->in = H->proc = nullptr;
+    }
     if (!fs::exists(hostExe())) { if (err) *err = "leonida-server.exe não está na pasta do 6M (" + lv::pathStr(lv::exeDir()) + ")."; return false; }
     if (!hostWriteCfg(err)) return false;
     SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
