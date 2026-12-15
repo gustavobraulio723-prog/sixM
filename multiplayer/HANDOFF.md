@@ -601,3 +601,8 @@ Retoma o "veículos estilo FiveM" pausado acima. Detalhes e receita: `docs/carro
 3. `menu_sem_pausa = 2`, `N reload`. Ficar perto de um carro andando (ou do boneco `N spawn`), abrir o ESC: o mundo continua mexendo atrás do menu? O menu ainda funciona? Fechar e dizer.
 4. Se no 3 o mundo ainda parou: `menu_sem_pausa = 3`, `N reload`, repetir. Se o jogo cair: `crashes.log` e voltar para 1.
 5. Opcional: `menu_sem_pausa_foco = 1`, clicar fora da janela do jogo: continua rodando?
+
+## 2026-12-15 — pedido: menu ESC só com Mapa + Configurações (`menu_limpo`) — NADA feito no código (não medido)
+- [file] Procurado no exe (e95020b2...8993) o padrão `48 B9 <hash>` de 18 nativas de menu de pausa/frontend do GTA V (ACTIVATE_FRONTEND_MENU, SET_PAUSE_MENU_ACTIVE, PAUSE_MENU_ACTIVATE_CONTEXT, RESTART_FRONTEND_MENU, GET_PAUSE_MENU_STATE...): nenhuma existe (nem o hash cru). Controle: `_GET_PAUSE_STATE_FLAGS` achado (0x03E86C1E).
+- [file] Os itens (Mapa, Jogo, Loja, Ajuda, Estúdio de fotos, Configurações; abas Jason e Lucia/Mapa/Registro/Progresso, painel esquerdo, dinheiro) NÃO estão como texto/tabela no exe. A interface é Scaleform (`scaleform.gfx`, `rockstar.fwui.*`) e as regras de "mostrar/esconder" vêm de dados fora do exe: `platform:/data/ui/loose/uiConditionStore`, `.../feeds/uiFeedConditions`, `.../helpDataset_core`. Esses arquivos não estão aqui.
+- Receita: pegar no PC do dono (pelo VODKA, que lê os RPF do jogo) `data/ui/loose/uiConditionStore` e os `.gfx` do menu de pausa/mapa; achar as condições de cada item; depois ou (a) substituir o arquivo de dados pelo VODKA (como os shader-replace), ou (b) achar no exe quem lê o uiConditionStore e forçar a condição. Sem esses arquivos, qualquer `menu_limpo` seria chute.
