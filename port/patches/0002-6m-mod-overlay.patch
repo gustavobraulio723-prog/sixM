@@ -1,5 +1,18 @@
+diff --git a/crates/larp-gpu/src/dlssfg.rs b/crates/larp-gpu/src/dlssfg.rs
+index 864d5c1..6ffe949 100644
+--- a/crates/larp-gpu/src/dlssfg.rs
++++ b/crates/larp-gpu/src/dlssfg.rs
+@@ -1336,6 +1336,8 @@ impl Presenting {
+                         crate::planes::record(host, list, &back, size, format, plane, *viewed, true);
+                     }
+                 }
++                // 6M: the mod's picture (`crate::modlayer`), drawn as last uploaded.
++                let _ = crate::modlayer::record(host, list, &back, size, format, &mut || to(&mut state, D3D12_RESOURCE_STATE_RENDER_TARGET), false);
+                 if crate::overlay::shown() {
+                     to(&mut state, D3D12_RESOURCE_STATE_COPY_DEST);
+                     panel = crate::overlay::record(host, list, &back, format, size[0], size[1]);
 diff --git a/crates/larp-gpu/src/host.rs b/crates/larp-gpu/src/host.rs
-index 36b9dc3..5c4e90a 100644
+index 36b9dc3..5550408 100644
 --- a/crates/larp-gpu/src/host.rs
 +++ b/crates/larp-gpu/src/host.rs
 @@ -16299,6 +16299,12 @@ impl Host {
@@ -11,7 +24,7 @@ index 36b9dc3..5c4e90a 100644
 +                if state != D3D12_RESOURCE_STATE_RENDER_TARGET {
 +                    to(&mut state, D3D12_RESOURCE_STATE_RENDER_TARGET);
 +                }
-+            });
++            }, true);
              let capture = crate::capture::wanted(frame)
                  .then(|| {
                      if drawn && !crate::capture::scene_only() {
@@ -39,10 +52,10 @@ index fe576dc..389f23c 100644
  #[cfg(feature = "diagnostics")]
 diff --git a/crates/larp-gpu/src/modlayer.rs b/crates/larp-gpu/src/modlayer.rs
 new file mode 100644
-index 0000000..5000ab3
+index 0000000..355e379
 --- /dev/null
 +++ b/crates/larp-gpu/src/modlayer.rs
-@@ -0,0 +1,240 @@
+@@ -0,0 +1,251 @@
 +//! 6M: a picture a mod draws over the frame, through shared memory.
 +//!
 +//! A mod loaded from `mods\` (the 6M client) creates the file mapping
@@ -159,8 +172,17 @@ index 0000000..5000ab3
 +    size: [u32; 2],
 +    format: DXGI_FORMAT,
 +    to_target: &mut dyn FnMut(),
++    upload_allowed: bool,
 +) -> Option<ID3D12Resource> {
 +    let base = base()?;
++    if !upload_allowed {
++        let visible = u32_at(base, 24) != 0;
++        let up = UPLOADED.lock().unwrap_or_else(|e| e.into_inner());
++        let u = up.as_ref().filter(|u| visible && u.seq != u64::MAX)?;
++        to_target();
++        crate::planes::record(host, list, back, size, format, &u.texture, DXGI_FORMAT_R8G8B8A8_UNORM, true);
++        return None;
++    }
 +    let presents = PRESENTS.fetch_add(1, Ordering::Relaxed) + 1;
 +    // SAFETY: inside the mapped view; the mod only reads these.
 +    unsafe {
@@ -181,7 +203,9 @@ index 0000000..5000ab3
 +    let mut up = UPLOADED.lock().unwrap_or_else(|e| e.into_inner());
 +    let mut upload = None;
 +    let stale = up.as_ref().is_none_or(|u| u.seq != seq || u.width != width || u.height != height);
-+    if stale && seq % 2 == 0 {
++    // Only the host's present uploads (one queue); frame generation's own
++    // presents draw the picture last uploaded.
++    if stale && seq % 2 == 0 && upload_allowed {
 +        if up.as_ref().is_some_and(|u| u.width != width || u.height != height) {
 +            if let Some(old) = up.take() {
 +                crate::host::retire(old.texture);
@@ -283,6 +307,32 @@ index 0000000..5000ab3
 +    }
 +    texture.filter(|_| made.is_ok())
 +}
+diff --git a/crates/larp-gpu/src/pipeline/manifest.rs b/crates/larp-gpu/src/pipeline/manifest.rs
+index aba9ec3..02da5e8 100644
+--- a/crates/larp-gpu/src/pipeline/manifest.rs
++++ b/crates/larp-gpu/src/pipeline/manifest.rs
+@@ -654,13 +654,14 @@ impl Parts {
+ 
+ /// This run's identity, `None` (no manifest) if the executable cannot be read.
+ fn identity_now(dir: &Path) -> Option<[u8; IDENTITY]> {
+-    let exe = match exe_hash() {
+-        Ok(exe) => exe,
+-        Err(e) => {
+-            tracing::warn!(error = %e, "pipeline warm manifest: off, the executable cannot be read");
+-            return None;
+-        }
+-    };
++    // 6M: the 6M patches change no shader translation or pipeline making, so
++    // the warm manifest is keyed by the VODKA release and the 6M patch level
++    // instead of the executable's bytes: a new 6M build of the same release
++    // keeps the pipelines already made. Bump `SIXM_PIPELINES` when a 6M patch
++    // touches translation, pipelines or anything else the manifest depends on.
++    const SIXM_PIPELINES: &str = "VODKA v0.7.2 + 6M pipelines 1";
++    let _ = exe_hash;
++    let exe = *blake3::hash(SIXM_PIPELINES.as_bytes()).as_bytes();
+     // Key the same active shadow variant as the pipeline workers. Without a
+     // selected adapter there is no reliable replacement identity to reuse.
+     crate::host::host()?;
 diff --git a/crates/larp-hle/src/modules/gameinput.rs b/crates/larp-hle/src/modules/gameinput.rs
 index cc3769c..4b96018 100644
 --- a/crates/larp-hle/src/modules/gameinput.rs
