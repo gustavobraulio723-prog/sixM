@@ -311,3 +311,8 @@ Não feito nesta rodada: 2 (`lv.rs`), 5 (instalador/VODKA), 6 (chat na tela) e o
 - Testado: lv_server `voice_goes_only_to_players_in_range` (servidor real: chega a quem está a 4 m com
   id/seq/alcance certos, não chega a quem está a 60 m), testes de voz.rs e lv.rs, o DLL no wine (abre,
   recebe pacotes, fecha; sem placa de som avisa "não consegui abrir a saída de som"). NÃO testado no jogo.
+
+### 2026-12-15 tarde — teste no jogo da v30 (dono sozinho, servidor base-6m local)
+Visto no jogo / no log: conta pela licença (base-6m migrou "Ian Oliveira" do nome para a licença); servidor levou à última posição salva; rua vazia (cru); 6M-chat.exe mostra o chat por cima e manda mensagens e comandos (`/money 1 1999` ok); voz carregou (`sixm_voice.dll`, microfone padrão), não testada sem segundo jogador; morte detectada (`IS_ENTITY_DEAD`) e respawn pelo servidor perto de onde morreu; fantasma (sixm-ghost v30, porta 30120) aparece como boneco. Não dá para atirar no boneco: o jogo o trata como alvo proibido (tiro/dano entre jogadores ainda não existe no cliente).
+Pedido do dono: TODA tela do servidor deve ser dentro do jogo, como script (FiveM): chat, tela de carregamento, criação/escolha de personagem. O launcher fica só para escolher servidor e conectar. Peça que falta: desenhar UI dentro do jogo (hook do present do VODKA/D3D12).
+Combate no começo: "no script tick took the job" por ~2 s até o jogo carregar; depois ok.
