@@ -145,6 +145,7 @@ unsafe extern "system" fn detour(a: usize, b: usize, c: usize, d: usize) -> u64 
     crate::blip::vivo::script_tick(BASE.load(Ordering::Relaxed));
     crate::icones::vivo::script_tick(BASE.load(Ordering::Relaxed));
     crate::dev::vivo::script_tick(BASE.load(Ordering::Relaxed));
+    crate::zerado::vivo::script_tick(BASE.load(Ordering::Relaxed));
     crate::clima::vivo::script_tick(BASE.load(Ordering::Relaxed));
     crate::hud::vivo::script_tick(BASE.load(Ordering::Relaxed));
     crate::pausa::vivo::script_tick(BASE.load(Ordering::Relaxed));

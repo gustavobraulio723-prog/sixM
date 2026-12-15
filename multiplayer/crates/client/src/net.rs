@@ -55,6 +55,8 @@ pub struct Config {
     pub pausa: crate::pausa::Config,
     /// `dev = 0|1` and `dev_tecla`, `noclip_*`: developer tools of the local player (see `dev.rs`). Off by default.
     pub dev: crate::dev::Config,
+    /// `zerado = 0|1` and `zerado_*`: blank FiveM-like player each spawn (see `zerado.rs`). Off by default.
+    pub zerado: crate::zerado::Config,
     /// `carros`, `carros_remotos`, `carro_trancar`: vehicles in the game (see `carro.rs`). Off by default.
     pub carro: crate::carro::Config,
     /// `modelo = 0|1` e `modelo_*`: personagem próprio no lugar do protagonista (`modelo.rs`). Desligado por padrão.
@@ -79,7 +81,7 @@ impl Default for LookConfig {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, walk: false, protocol: crate::link::Protocol::Lv, entrada: crate::entrada::Mode::Off, entrada_pos: None, entrada_sessao: crate::entrada::SessionMode::Off, cru: crate::cru::Config::default(), combat: false, pvp: crate::pvp::Config::default(), personagem: None, auto_continuar: false, look: LookConfig::default(), blip: crate::blip::Config::default(), icones: crate::icones::Config::padrao(), clima: crate::clima::Config::default(), hud: crate::hud::Config::default(), pausa: crate::pausa::Config::default(), dev: crate::dev::Config::default(), carro: crate::carro::Config::default(), modelo: crate::modelo::Config::default() }
+        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, walk: false, protocol: crate::link::Protocol::Lv, entrada: crate::entrada::Mode::Off, entrada_pos: None, entrada_sessao: crate::entrada::SessionMode::Off, cru: crate::cru::Config::default(), combat: false, pvp: crate::pvp::Config::default(), personagem: None, auto_continuar: false, look: LookConfig::default(), blip: crate::blip::Config::default(), icones: crate::icones::Config::padrao(), clima: crate::clima::Config::default(), hud: crate::hud::Config::default(), pausa: crate::pausa::Config::default(), dev: crate::dev::Config::default(), carro: crate::carro::Config::default(), modelo: crate::modelo::Config::default(), zerado: crate::zerado::Config::default() }
     }
 }
 
@@ -144,6 +146,9 @@ pub fn parse_ini(text: &str) -> Config {
             }
             k @ ("clima" | "hora_fixa" | "clima_fixo") => {
                 cfg.clima.set(k, v);
+            }
+            k if k == "zerado" || k.starts_with("zerado_") => {
+                cfg.zerado.set(k, v);
             }
             k if k == "dev" || k.starts_with("dev_") || k.starts_with("noclip_") => {
                 cfg.dev.set(k, v);

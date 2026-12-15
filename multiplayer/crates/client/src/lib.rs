@@ -39,6 +39,7 @@ pub mod carregando;
 pub mod carro;
 pub mod vehicle;
 pub mod voz;
+pub mod zerado;
 
 #[cfg(windows)]
 mod hook;

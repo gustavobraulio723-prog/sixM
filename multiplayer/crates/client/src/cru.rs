@@ -843,6 +843,8 @@ const SONDA_MAX_LINHAS: u32 = 400;
 const CELULAR_CADA_MS: u64 = 0; // todo tick: medido no jogo (2026-12-15) que a cada 250 ms o celular chega a aparecer na mao
 const PROCURADO_CADA_MS: u64 = 1000;
 const SCRIPTS_CADA_MS: u64 = 5000;
+/// v48: a tabela `threads do jogo` sai no máximo a cada 30 s se nada mudou.
+const FOTO_CADA_MS: u64 = 30_000;
 /// The thread iterator must end long before this; if it does not, something is wrong.
 const MAX_THREADS: usize = 4096;
 const MAX_MORTES_POR_VEZ: usize = 16;
@@ -883,6 +885,7 @@ pub struct Plano {
     tempo_lentos: Vec<usize>,
     tempo_forcado: u32,
     foto_threads: Vec<(u64, u32, u8, u32)>,
+    prox_foto: u64,
     aviso_matar: bool,
     /// Ids asked to leave (`cru_matar_jeito` 1/2): (id, name, when, terminated already).
     pedidos: Vec<(u32, u32, u64, bool)>,
@@ -916,6 +919,7 @@ impl Plano {
             tempo_lentos: Vec::new(),
             tempo_forcado: 0,
             foto_threads: Vec::new(),
+            prox_foto: 0,
             aviso_matar: false,
             pedidos: Vec::new(),
             flag_lida: None,
@@ -1006,8 +1010,12 @@ impl Plano {
             return;
         };
         let atual = jogo.atual_ptrs();
-        let foto: Vec<(u64, u32, u8, u32)> = ts.iter().map(|t| (t.ptr, t.id, t.estado, t.nome)).collect();
-        if foto != self.foto_threads {
+        // v48: o estado 2/3 troca a cada tick (3 = o thread que está rodando agora), então não conta como
+        // mudança; a linha sai só quando a lista muda de verdade ou a cada 30 s (o log v47 tinha 14 MB disto).
+        let foto: Vec<(u64, u32, u8, u32)> =
+            ts.iter().map(|t| (t.ptr, t.id, if t.estado == 3 { 2 } else { t.estado }, t.nome)).collect();
+        if foto != self.foto_threads || agora_ms >= self.prox_foto {
+            self.prox_foto = agora_ms + FOTO_CADA_MS;
             let linhas: Vec<String> = ts
                 .iter()
                 .map(|t| {
@@ -1701,6 +1709,34 @@ mod tests {
         assert!(log.iter().any(|l| l.contains("nao esta na lista")));
         assert!(!nomes(&j).contains(&"TERMINATE_THREAD"));
         assert!(!p.tick(5000, &mut j).iter().any(|l| l.contains("nao esta na lista")), "aviso uma vez so");
+    }
+
+    #[test]
+    fn tabela_de_threads_so_quando_muda_ou_30s() {
+        let story = joaat("story000");
+        let mut c = so("missoes", "1");
+        assert!(c.set("cru_bloquear", "4") && c.set("cru_matar_modo", "1"));
+        let mut p = Plano::novo(c);
+        let mut linhas = 0;
+        let mut t = 0;
+        while t < 20_000 {
+            let mut j = jogo();
+            // o thread rodando alterna 2 <-> 3 a cada tick (visto no log v47)
+            let e = if (t / 15) % 2 == 0 { 3 } else { 2 };
+            j.tabela = Some(vec![th(0x100, 7, e, story), th(0x200, 8, 2, joaat("regions"))]);
+            j.ptrs = [0x100, 0];
+            linhas += p.tick(t, &mut j).iter().filter(|l| l.contains("threads do jogo")).count();
+            t += 15;
+        }
+        assert_eq!(linhas, 1, "so a primeira em 20 s");
+        let mut j = jogo();
+        j.tabela = Some(vec![th(0x100, 7, 2, story)]);
+        j.ptrs = [0x100, 0];
+        assert_eq!(p.tick(t, &mut j).iter().filter(|l| l.contains("threads do jogo")).count(), 1, "mudou a lista");
+        let mut j = jogo();
+        j.tabela = Some(vec![th(0x100, 7, 2, story)]);
+        j.ptrs = [0x100, 0];
+        assert_eq!(p.tick(t + 31_000, &mut j).iter().filter(|l| l.contains("threads do jogo")).count(), 1, "30 s");
     }
 
     #[test]

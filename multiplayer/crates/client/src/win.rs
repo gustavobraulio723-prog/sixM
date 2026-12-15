@@ -235,6 +235,7 @@ fn run(generation: u32) -> bool {
     blip::vivo::ligar(false);
     crate::icones::vivo::ligar(false);
     dev::vivo::ligar(false);
+    crate::zerado::vivo::ligar(false);
     crate::clima::vivo::ligar(false);
     crate::hud::vivo::ligar(false);
     crate::pausa::vivo::desligar();
@@ -424,6 +425,15 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     if cfg.dev.ligado {
         let (ok, linhas) = dev::vivo::iniciar(&cfg.dev, mem, base);
         dev_pronto = ok;
+        for l in linhas {
+            log.line(&l);
+        }
+    }
+    // Personagem zerado (zerado.rs): só com `zerado = 1`; conferido na imagem aqui, roda do gancho de scripts.
+    let mut zerado_pronto = false;
+    if cfg.zerado.ligado {
+        let (ok, linhas) = crate::zerado::vivo::iniciar(&cfg.zerado, mem, base);
+        zerado_pronto = ok;
         for l in linhas {
             log.line(&l);
         }
@@ -835,6 +845,19 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 crate::tela::win::install();
             }
             for l in dev::vivo::drenar() {
+                log.line(&l);
+            }
+        }
+
+        if zerado_pronto {
+            if pos.is_some() && !hook::installed() {
+                if let Err(e) = hook::install(base) {
+                    zerado_pronto = false;
+                    log.line(&format!("zerado: PARADO (script hook failed: {e})"));
+                }
+            }
+            crate::zerado::vivo::ligar(zerado_pronto && pos.is_some() && hook::installed());
+            for l in crate::zerado::vivo::drenar() {
                 log.line(&l);
             }
         }
@@ -1494,6 +1517,14 @@ fn execute(mem: &SelfMem, base: u64, seq: u64, command: &Command, dir: &std::pat
                 "pedido na fila (ver linhas blip:)".to_string()
             } else {
                 "blips = 0 ou parado: nada feito".to_string()
+            }
+        }
+        Command::Zerar => {
+            if crate::zerado::vivo::pronto() {
+                crate::zerado::vivo::forcar();
+                "pedido (ver linhas zerado:)".to_string()
+            } else {
+                "zerado = 0 no sixm.ini (ou parado): nada feito".to_string()
             }
         }
         Command::Dev(p) => {

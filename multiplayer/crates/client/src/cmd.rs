@@ -45,6 +45,8 @@ pub enum Command {
     Modelo(crate::modelo::Pedido),
     /// v47: `scripts` lists the game's script threads; `permitir <nome|0xhash>` widens the allowlist.
     Scripts,
+    /// `zerar`: zera o personagem agora (`zerado.rs`, só com `zerado = 1`).
+    Zerar,
     Permitir(String),
     /// Stop this client and let the loader start the newest `sixm-core.bin`.
     Reload,
@@ -135,6 +137,7 @@ pub fn parse(line: &str) -> Option<(u64, Command)> {
         ("modelo", [m]) => Command::Modelo(crate::modelo::Pedido::Trocar { modelo: crate::modelo::parse_modelo(m)?, roupa: Vec::new() }),
         ("modelos", []) => Command::Modelo(crate::modelo::Pedido::Listar),
         ("vestir", itens) => Command::Modelo(crate::modelo::Pedido::Vestir(crate::modelo::parse_itens(itens)?)),
+        ("zerar", []) => Command::Zerar,
         ("ticks", []) => Command::Ticks,
         ("scripts", []) => Command::Scripts,
         ("permitir", [v]) => Command::Permitir(v.to_string()),
