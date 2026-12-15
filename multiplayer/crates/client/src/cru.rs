@@ -97,7 +97,7 @@ pub const TABELA: &[Nativa] = &[
     Nativa { nome: "SCRIPT::_REQUEST_THREAD_EXIT", hash: 0xA8529B93821B9BCE, rva: 0x04461290, recurso: Recurso::Missoes, estado: Estado::Desconhecido, risco: Risco::HandlerScript, celulas: "(int id)", nota: "PERIGO: chega em 0x00A54D90 (handler do script chamador), o mesmo padrão do crash de SET_ENTITY_AS_MISSION_ENTITY" },
     Nativa { nome: "MISC::SET_MISSION_FLAG", hash: 0x37A6A63FE57FA549, rva: 0x03E90DF0, recurso: Recurso::Missoes, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "(BOOL)", nota: "grava 1 byte global; não se sabe qual valor ajuda (no GTA V, 1 é que segura eventos aleatórios)" },
     Nativa { nome: "MISC::_MARK_GAME_MODE_FOR_EXIT", hash: 0x669E392E14195EE9, rva: 0x03C0F620, recurso: Recurso::Missoes, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "()", nota: "efeito no modo história não medido; pode derrubar a sessão" },
-    Nativa { nome: "SCRIPT::GET_ID_OF_THIS_THREAD", hash: 0x9410969FAAADA3CB, rva: 0x04468FF0, recurso: Recurso::Missoes, estado: Estado::Desconhecido, risco: Risco::ThreadAtual, celulas: "() -> int", nota: "não usada: o id do script atual é lido direto de thread+0x348" },
+    Nativa { nome: "SCRIPT::GET_ID_OF_THIS_THREAD", hash: 0x9410969FAAADA3CB, rva: 0x04468FF0, recurso: Recurso::Missoes, estado: Estado::Confirmado, risco: Risco::Nenhum, celulas: "() -> int", nota: "usada só para saber em qual script o nosso gancho está (para nunca encerrá-lo), quando a leitura em thread+0x348 falha (medido no jogo em 2026-12-15: falha). No arquivo (0x04F61E80): acha o thread atual e devolve o u32 em +0x348, 0 se não houver; não passa pelo handler de script (0x00A54D90)" },
     Nativa { nome: "MAP::_SET_BLIP_TYPE_ENABLED", hash: 0xF2E464A4CC623307, rva: 0x044C2B70, recurso: Recurso::Blips, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "(Hash tipo, BOOL)", nota: "faltam os hashes dos tipos de blip (tabela montada em tempo de execução)" },
     Nativa { nome: "MAP::_SET_SHOW_MINIMAP_OVERRIDE", hash: 0xA1EA197B49682366, rva: 0x044C3CF0, recurso: Recurso::Blips, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "(BOOL)", nota: "grava 1 byte do minimapa (+0x488); não se sabe se 1 mostra ou esconde" },
     Nativa { nome: "MAP::_SET_RADAR_CONFIG_TYPE", hash: 0x6E0415B22141DB98, rva: 0x044C3B40, recurso: Recurso::Blips, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "(Hash config)", nota: "só se conhece city (0xEEC15169, o normal); falta uma config sem ícones" },
@@ -438,6 +438,7 @@ const PASSOS: &[(Recurso, &[usize])] = &[
             id::SCRIPT_THREAD_ITERATOR_GET_NEXT_THREAD_ID,
             id::GET_NAME_OF_SCRIPT_WITH_THIS_ID,
             id::TERMINATE_THREAD,
+            id::GET_ID_OF_THIS_THREAD,
         ],
     ),
     (Recurso::Policia, &[id::GET_MAX_WANTED_LEVEL, id::GET_PLAYER_WANTED_LEVEL, id::CLEAR_PLAYER_WANTED_LEVEL]),
@@ -707,7 +708,11 @@ impl Plano {
                 self.scripts = nomes;
             }
             if !self.cfg.matar.is_empty() {
-                match jogo.id_thread_atual() {
+                let atual = jogo.id_thread_atual().or_else(|| {
+                    let v = self.chamar(jogo, id::GET_ID_OF_THIS_THREAD, &[])[0] as u32;
+                    (v != 0).then_some(v)
+                });
+                match atual {
                     Some(atual) => {
                         for tid in decidir_matar(&lista, &self.cfg.matar, atual) {
                             let hash = lista.iter().find(|(i, _)| *i == tid).map_or(0, |(_, h)| *h);
