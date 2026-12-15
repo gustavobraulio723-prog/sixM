@@ -32,8 +32,12 @@ pub enum Command {
     Blip(crate::blip::Pedido),
     /// `blips`: lista todos os blips do pool (`icones.rs`) no sixm-out e no log.
     Blips,
+    /// `blip aqui <estilo hex> [id]`: blip na posição do jogador (id padrão 900).
+    BlipAqui { id: u32, estilo: u32 },
     /// `estilos`: tabela de estilos de blip do jogo (`icones.rs`).
     Estilos,
+    /// `estilo <hash>`: um estilo, os pais e as listas (`icones.rs`).
+    Estilo(u32),
     /// Hora / clima pelo console, igual aos eventos `__lv:clock` / `__lv:weather` (`clima.rs`):
     /// `hora <h> <m> [s]` (hora parada), `hora off`, `clima <NOME|0xHASH> [segundos]`, `clima off`.
     Clima(crate::clima::Pedido),
@@ -102,6 +106,13 @@ pub fn parse(line: &str) -> Option<(u64, Command)> {
             let bytes = (0..b.len()).step_by(2).map(|i| u8::from_str_radix(&b[i..i + 2], 16).ok()).collect::<Option<Vec<u8>>>()?;
             Command::Write { addr: hex(a)?, bytes }
         }
+        ("blip", [aqui, e, rest @ ..]) if aqui.eq_ignore_ascii_case("aqui") && rest.len() <= 1 => Command::BlipAqui {
+            estilo: u32::try_from(hex(e)?).ok().filter(|h| *h != 0)?,
+            id: match rest.first() {
+                Some(i) => i.parse().ok()?,
+                None => 900,
+            },
+        },
         ("blip", [id, x, y, z, rest @ ..]) if rest.len() <= 1 => {
             let n = |v: &str| v.parse::<f32>().ok().filter(|v| v.is_finite() && v.abs() < 100_000.0);
             let estilo = match rest.first() {
@@ -113,6 +124,7 @@ pub fn parse(line: &str) -> Option<(u64, Command)> {
         }
         ("blips", []) => Command::Blips,
         ("estilos", []) => Command::Estilos,
+        ("estilo", [h]) => Command::Estilo(u32::try_from(hex(h)?).ok()?),
         ("blipoff", [id]) => Command::Blip(crate::blip::Pedido::Tirar(id.parse().ok()?)),
         ("gps", [off]) if off.eq_ignore_ascii_case("off") => Command::Blip(crate::blip::Pedido::Gps(None)),
         ("gps", [x, y, z]) => {
@@ -204,6 +216,7 @@ mod tests {
         assert_eq!(parse("24 vestir"), None);
         assert_eq!(parse("24 modelo"), None);
         use crate::blip::{Blip, Pedido};
+        assert_eq!(parse("13 blip aqui c43f3a7c"), Some((13, Command::BlipAqui { id: 900, estilo: 0xc43f3a7c })));
         assert_eq!(
             parse("13 blip 1 -2395.5 -3500 9.2 1234abcd"),
             Some((13, Command::Blip(Pedido::Por(1, Blip { pos: [-2395.5, -3500.0, 9.2], sprite: 0, cor: None, escala: None, estilo: Some(0x1234_abcd) }))))

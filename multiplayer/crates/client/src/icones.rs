@@ -287,6 +287,45 @@ pub fn estilos(mem: &dyn crate::mem::Mem, base: u64, itens: &[Item]) -> String {
     s
 }
 
+/// Texto do `N estilo <hash>`: o estilo e os pais (entrada+8 = hash do pai, visto nos dados vivos: 0xc43f3a7c
+/// -> 0xff09764c -> 0xe4df46d5), e para cada um a lista em entrada+0x18 (n = entrada+0x10). NÃO medido: se a
+/// lista é de ponteiros; despeja 8 bytes por item e, se parecer ponteiro, 0x40 bytes dele + vtable RVA.
+pub fn estilo(mem: &dyn crate::mem::Mem, base: u64, hash: u32) -> String {
+    let (Some(p), Some(n)) = (mem.u64(base + ESTILOS_PTR as u64), mem.u16(base + ESTILOS_N as u64)) else {
+        return "estilo: tabela ilegivel\n".into();
+    };
+    let Some(b) = mem.bytes(p, n as usize * 0x28) else { return "estilo: entradas ilegiveis\n".into() };
+    let achar = |h: u32| b.chunks(0x28).find(|e| u32::from_le_bytes(e[0..4].try_into().unwrap()) == h).map(|e| e.to_vec());
+    let mut s = String::new();
+    let mut h = hash;
+    for _ in 0..8 {
+        let Some(e) = achar(h) else {
+            s.push_str(&format!("estilo {h:#010x}: nao esta na tabela\n"));
+            break;
+        };
+        let pai = u32::from_le_bytes(e[8..12].try_into().unwrap());
+        let k = u32::from_le_bytes(e[0x10..0x14].try_into().unwrap()).min(64);
+        let lista = u64::from_le_bytes(e[0x18..0x20].try_into().unwrap());
+        s.push_str(&format!("estilo {h:#010x} pai {pai:#010x} itens {k} lista {lista:#x}\n"));
+        for i in 0..k as u64 {
+            let Some(q) = mem.u64(lista + i * 8) else { break };
+            s.push_str(&format!("  [{i}] {q:#018x}"));
+            if let (Some(vt), Some(d)) = (mem.u64(q), mem.bytes(q, 0x40)) {
+                s.push_str(&format!(" vtable rva {:#x}:", vt.wrapping_sub(base)));
+                for w in d.chunks(4) {
+                    s.push_str(&format!(" {:08x}", u32::from_le_bytes(w.try_into().unwrap())));
+                }
+            }
+            s.push('\n');
+        }
+        if pai == 0 || pai == h {
+            break;
+        }
+        h = pai;
+    }
+    s
+}
+
 /// Texto do `N blips`.
 pub fn listar(itens: &[Item], nossos: &[i32]) -> String {
     let mut s = format!("{} blips\n", itens.len());

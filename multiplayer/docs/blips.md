@@ -123,3 +123,8 @@ posição deles ignora a troca.
 - NÃO achado ainda: a barra de legenda (categorias) e a lista HISTÓRIA; onde o mapa lê "visível".
 
 **Criar um ícone nosso:** `blips = 1` e `N blip <id> <x> <y> <z> <estilo hex>` com um estilo real do `N blips`/`N estilos`.
+
+### Estilos (dados vivos, `N estilos`, 1101 estilos)
+Entrada de 0x28 bytes: +0 hash, +8 hash do **pai** (herança: 0xc43f3a7c -> 0xff09764c -> 0xe4df46d5 raiz),
++0x10/+0x14 n itens, +0x18 ponteiro da lista, +0x20 = 1 quando tem lista. `N estilo <hash>` mostra a cadeia e as listas.
+`N blip aqui <estilo> [id]` cria um blip na posição do jogador (id padrão 900).
