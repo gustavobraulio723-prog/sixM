@@ -105,7 +105,11 @@ struct ServerInfo {
     void applyLive(const std::string& json);
 };
 
-std::vector<ServerInfo> parseServerList(const std::string& json);
+// allowEmpty: "[]" vale (lista pública sem ninguém online) em vez de dar erro.
+std::vector<ServerInfo> parseServerList(const std::string& json, bool allowEmpty = false);
+// Junta a lista fixa do launcher.config.json com a lista pública (master): a fixa vem primeiro e,
+// se o mesmo host:porta estiver nas duas, vale a entrada fixa. No máximo maxPublic entradas públicas.
+std::vector<ServerInfo> mergeServerLists(const std::vector<ServerInfo>& fixed, const std::vector<ServerInfo>& pub, size_t maxPublic = 500);
 // Nomes do /players.json do servidor ([{"id","name","ping"}]).
 std::vector<std::string> parsePlayerNames(const std::string& json);
 bool parseHostPort(const std::string& text, std::string& host, int& port);

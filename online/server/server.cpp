@@ -37,6 +37,7 @@ std::string Config::defaultJson() {
                {"website", c.website},
                {"discord", c.discord},
                {"port", c.port},
+               {"master", c.master},
                {"maxPlayers", c.maxPlayers},
                {"tickRate", c.tickRate},
                {"cullRadius", c.cullRadius},
@@ -108,6 +109,7 @@ Config Config::load(const std::string& path, std::string* error) {
     str("version", c.version);
     str("website", c.website);
     str("discord", c.discord);
+    str("master", c.master);
     auto httpsOnly = [&](std::string& u, const char* field) {
         if (!u.empty() && u.rfind("https://", 0) != 0) {
             if (error) *error = std::string(field) + " precisa começar com https://";
@@ -299,6 +301,7 @@ Server::Server(LogFn log) : log_(std::move(log)) {
 Server::~Server() {
     stopping_ = true;
     if (http_.joinable()) http_.join();
+    if (master_.joinable()) master_.join();
     while (httpThreads_ > 0) std::this_thread::sleep_for(std::chrono::milliseconds(10));
     if (res_) {
         std::lock_guard lk(m_);
@@ -343,6 +346,7 @@ bool Server::start(const Config& cfg, std::string* err) {
     if (std::string e = admin_.loadBans(); !e.empty()) log("aviso: " + e);
     if (!cfg.admin.password.empty()) log("senha do servidor ativa");
     if (cfg.admin.whitelistEnabled) log("whitelist ativa (" + std::to_string(cfg.admin.whitelist.size()) + " identificadores)");
+    if (!cfg.master.empty()) master_ = std::thread([this] { masterLoop(); });
     {
         std::lock_guard lk(m_);
         res_ = std::make_unique<ResourceManager>(*this, cfg.resourcesDir, [this](const std::string& s) { log(s); });
@@ -1250,6 +1254,66 @@ void Server::httpLoop() {
             serveHttp(c);
             httpThreads_--;
         }).detach();
+    }
+}
+
+// ------------------------------------------------------------------ lista pública (leonida-master)
+
+static std::string urlEnc(const std::string& s) {
+    static const char* hex = "0123456789ABCDEF";
+    std::string o;
+    for (unsigned char c : s) {
+        if (isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') o += (char)c;
+        else { o += '%'; o += hex[c >> 4]; o += hex[c & 15]; }
+    }
+    return o;
+}
+
+std::string Server::heartbeatPath() {
+    std::lock_guard lk(m_);
+    std::string tags;
+    for (auto& t : cfg_.tags) tags += (tags.empty() ? "" : ",") + t;
+    int ping = 0, n = 0;
+    for (auto& [id, c] : clients_) { ping += c.rtt; n++; }
+    return "/heartbeat?port=" + std::to_string(udp_.localPort()) + "&name=" + urlEnc(cfg_.name) +
+           "&players=" + std::to_string(clients_.size()) + "&max=" + std::to_string(cfg_.maxPlayers) + "&tags=" + urlEnc(tags) +
+           "&version=" + urlEnc(cfg_.version) + "&description=" + urlEnc(cfg_.description.substr(0, 200)) +
+           "&ping=" + std::to_string(n ? ping / n : 0);
+}
+
+bool Server::sendHeartbeat() {
+    std::string hp = cfg_.master;
+    if (hp.rfind("http://", 0) == 0) hp = hp.substr(7);
+    if (auto sl = hp.find('/'); sl != std::string::npos) hp.resize(sl);
+    std::string host = hp;
+    int port = 30110;
+    if (auto c = hp.rfind(':'); c != std::string::npos) {
+        host = hp.substr(0, c);
+        port = std::atoi(hp.c_str() + c + 1);
+    }
+    Address a;
+    if (host.empty() || port < 1 || port > 65535 || !Address::resolve(host, (uint16_t)port, a)) {
+        if (lastHeartbeatCode_ != -1) log("lista pública: endereço do master inválido: " + cfg_.master);
+        lastHeartbeatCode_ = -1;
+        return false;
+    }
+    std::string body = httpGetPlain(a, heartbeatPath(), 8000, 4096);
+    int code = body.find("\"ok\":true") != std::string::npos ? 200 : 0;
+    if (code != lastHeartbeatCode_)
+        log(code == 200 ? "lista pública: anunciado em " + cfg_.master
+                        : "lista pública: o master " + cfg_.master + " recusou ou não respondeu (abra a porta TCP " +
+                              std::to_string(udp_.localPort()) + " para ele conferir o info.json)");
+    lastHeartbeatCode_ = code;
+    return code == 200;
+}
+
+void Server::masterLoop() {
+    int64_t next = 0;
+    while (!stopping_) {
+        if (nowMs() >= next) {
+            next = nowMs() + (sendHeartbeat() ? 30000 : 60000);
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(250));
     }
 }
 

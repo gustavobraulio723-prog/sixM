@@ -322,12 +322,25 @@ static ServerInfo serverFrom(const J& s) {
     return si;
 }
 
-std::vector<ServerInfo> parseServerList(const std::string& text) {
+std::vector<ServerInfo> parseServerList(const std::string& text, bool allowEmpty) {
     json j = json::parse(text, nullptr, false);
     if (j.is_discarded() || !j.is_array()) throw Error("Lista de servidores não é um JSON válido");
     std::vector<ServerInfo> out;
     for (auto& s : j) out.push_back(serverFrom(s));
-    if (out.empty()) throw Error("Lista de servidores vazia");
+    if (out.empty() && !allowEmpty) throw Error("Lista de servidores vazia");
+    return out;
+}
+
+std::vector<ServerInfo> mergeServerLists(const std::vector<ServerInfo>& fixed, const std::vector<ServerInfo>& pub, size_t maxPublic) {
+    std::vector<ServerInfo> out;
+    std::set<std::string> seen;
+    for (auto& s : fixed)
+        if (seen.insert(toLower(s.key())).second) out.push_back(s);
+    size_t n = 0;
+    for (auto& s : pub) {
+        if (n >= maxPublic) break;
+        if (seen.insert(toLower(s.key())).second) { out.push_back(s); n++; }
+    }
     return out;
 }
 

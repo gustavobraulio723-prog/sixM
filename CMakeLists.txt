@@ -50,11 +50,16 @@ target_link_libraries(lvvoice PUBLIC lvvoicebase opus)
 add_executable(leonida-server online/server/main.cpp)
 target_link_libraries(leonida-server PRIVATE lvserver)
 
+add_library(lvmaster STATIC online/master/master.cpp)
+target_link_libraries(lvmaster PUBLIC lvnet)
+add_executable(leonida-master online/master/main.cpp)
+target_link_libraries(leonida-master PRIVATE lvmaster)
+
 add_executable(leonida-bots online/sim/bots.cpp)
 target_link_libraries(leonida-bots PRIVATE lvnet)
 
 add_executable(net_tests online/tests/net_tests.cpp)
-target_link_libraries(net_tests PRIVATE lvserver)
+target_link_libraries(net_tests PRIVATE lvserver lvmaster)
 
 add_executable(script_tests online/tests/script_tests.cpp)
 target_link_libraries(script_tests PRIVATE lvserver lvclientres)

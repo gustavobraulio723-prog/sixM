@@ -42,6 +42,8 @@ struct Config {
     std::string website;  // https://… (opcional) — vira botão na presença do Discord
     std::string discord;  // convite https://discord.gg/… (opcional) — idem
     uint16_t port = 30120;
+    // lista pública: "host:porta" do leonida-master (vazio = servidor não aparece na lista pública)
+    std::string master;
     int maxPlayers = 64;
     int tickRate = 30;          // snapshots por segundo
     float cullRadius = 424.f;   // metros: só sincroniza quem está dentro desse raio
@@ -191,6 +193,12 @@ private:
     void removeClient(uint16_t id, const std::string& reason, bool notify);
     std::string uniqueName(const std::string& wanted);
     void httpLoop();
+    void masterLoop();
+public:
+    // monta a URL do heartbeat (caminho + query) com o estado atual; exposto para testes
+    std::string heartbeatPath();
+    bool sendHeartbeat(); // true se o master aceitou
+private:
     void serveHttp(intptr_t c);
     void log(const std::string& s);
     void handleShot(Client& c, lvnet::Reader& b, int64_t now);
@@ -202,7 +210,8 @@ private:
     LogFn log_;
     lvnet::UdpSocket udp_;
     lvnet::TcpListener tcp_;
-    std::thread http_;
+    std::thread http_, master_;
+    int lastHeartbeatCode_ = 0;
     std::atomic<bool> stopping_{false};
     std::recursive_mutex m_;
     std::map<uint16_t, Client> clients_; // por id

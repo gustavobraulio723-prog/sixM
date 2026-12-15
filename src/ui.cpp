@@ -410,19 +410,32 @@ bool startJob(std::function<void()> fn) {
 
 void pollerLoop() {
     std::string listUrl;
+    std::vector<lv::ServerInfo> fixed;
     {
         std::lock_guard lk(A->m);
         listUrl = A->cfg.serverListUrl;
+        fixed = A->cfg.servers;
     }
-    if (!listUrl.empty()) {
-        try {
-            auto list = lv::parseServerList(lv::httpGetText(listUrl, 10000));
-            std::lock_guard lk(A->m);
-            A->rows.clear();
-            for (auto& s : list) A->rows.push_back({s});
-        } catch (...) { /* mantém a lista da configuração */ }
-    }
+    int64_t nextList = 0;
+    // Lista pública (leonida-master /servers.json): soma com a lista fixa do launcher.config.json,
+    // sem repetir host:porta. Se o master cair, fica a lista fixa + o que já veio antes.
+    auto refreshList = [&] {
+        if (listUrl.empty() || GetTickCount64() < (uint64_t)nextList) return;
+        nextList = (int64_t)GetTickCount64() + 60000;
+        std::vector<lv::ServerInfo> pub;
+        try { pub = lv::parseServerList(lv::httpGetText(listUrl, 8000, 4u << 20), true); } catch (...) { return; }
+        std::lock_guard lk(A->m);
+        std::vector<Row> next;
+        for (auto& si : lv::mergeServerLists(fixed, pub)) {
+            Row row{si};
+            for (auto& old : A->rows) // mantém o status já medido até a próxima rodada
+                if (old.info.key() == si.key()) { row = old; break; }
+            next.push_back(row);
+        }
+        A->rows = std::move(next);
+    };
     while (!A->stopping) {
+        refreshList();
         std::vector<lv::ServerInfo> infos;
         {
             std::lock_guard lk(A->m);
