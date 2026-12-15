@@ -435,6 +435,7 @@ void doPlay(lv::ServerInfo target) {
                             " arquivo(s)). Clique em Verificar em Configurações.");
         if (lv::checkStatus(man, dir) != lv::InstallStatus::Ready)
             throw lv::Error("O cliente online precisa ser instalado/atualizado primeiro.");
+        if (lv::findVodkaDir(lv::exeDir(), lv::localAppDataDir()).empty()) throw lv::Error(lv::kVodkaMissingMsg);
         proc = lv::launchGame(dir, man, target, args, player, gamePath, extras);
     } catch (const std::exception& e) {
         err = e.what();

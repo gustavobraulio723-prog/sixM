@@ -217,4 +217,11 @@ std::shared_ptr<void> launchGame(const fs::path& installDir, const Manifest& m, 
                                  const std::vector<std::string>& tmpl, const std::string& player, const fs::path& gamePath,
                                  const LaunchExtras& extras = {});
 
+// Onde está o VODKA do 6M (pasta com vodka.exe e vodka-launcher.exe), na mesma ordem do find_vodka do
+// sixm-play: {launcherDir}\jogo, %LOCALAPPDATA%\Programs\6M\jogo, %LOCALAPPDATA%\VODKA. Vazio = não achou.
+bool isVodkaDir(const fs::path& d);
+fs::path findVodkaDir(const fs::path& launcherDir, const fs::path& localAppData);
+fs::path localAppDataDir();
+extern const char* const kVodkaMissingMsg;
+
 } // namespace lv

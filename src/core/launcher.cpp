@@ -841,4 +841,25 @@ std::shared_ptr<void> launchGame(const fs::path& dir, const Manifest& m, const S
     return std::shared_ptr<void>(pi.hProcess, [](void* h) { CloseHandle((HANDLE)h); });
 }
 
+bool isVodkaDir(const fs::path& d) { return fileSize(d / L"vodka.exe") > 0 && fileSize(d / L"vodka-launcher.exe") > 0; }
+
+fs::path findVodkaDir(const fs::path& launcherDir, const fs::path& local) {
+    std::vector<fs::path> c;
+    if (!launcherDir.empty()) c.push_back(launcherDir / L"jogo"), c.push_back(launcherDir), c.push_back(launcherDir.parent_path());
+    if (!local.empty()) c.push_back(local / L"Programs" / L"6M" / L"jogo"), c.push_back(local / L"VODKA");
+    for (auto& d : c)
+        if (isVodkaDir(d)) return d;
+    return {};
+}
+
+fs::path localAppDataDir() {
+    wchar_t buf[MAX_PATH];
+    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", buf, MAX_PATH);
+    return n && n < MAX_PATH ? fs::path(buf) : fs::path();
+}
+
+const char* const kVodkaMissingMsg =
+    "O VODKA do 6M não está instalado neste PC (falta a pasta %LOCALAPPDATA%\\VODKA com o vodka.exe). "
+    "Feche o launcher e rode o 6M-Setup.exe: ele baixa e instala tudo sozinho.";
+
 } // namespace lv

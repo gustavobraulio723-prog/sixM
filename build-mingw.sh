@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Compila o launcher (e os testes) para Windows a partir do Linux, com MinGW-w64.
-# Uso: ./build-mingw.sh [release|tests]
+# Uso: ./build-mingw.sh [release|tests|setup]
 set -euo pipefail
 cd "$(dirname "$0")"
 CXX=x86_64-w64-mingw32-g++-posix
@@ -24,6 +24,12 @@ if [[ "${1:-release}" == tests ]]; then
   $CXX $CXXFLAGS tests/fakegame.cpp -o "$OUT/fakegame.exe" $LDFLAGS -mconsole -lshell32
   exit 0
 fi
+
+build_setup() { # instalador pequeno que baixa tudo (hosting/setup-manifest.json)
+  (cd res && $WINDRES setup.rc -O coff -o "../$OUT/obj/setup.res.o")
+  $CXX $CXXFLAGS src/setup/setup.cpp $CORE "$OUT/obj/setup.res.o" -o "$OUT/6M-Setup.exe" $LDFLAGS -mwindows -municode $LIBS -lcomctl32 -luser32
+}
+if [[ "${1:-release}" == setup ]]; then build_setup; ls -la "$OUT/6M-Setup.exe"; exit 0; fi
 
 IMGUI=""
 for f in third_party/imgui/imgui.cpp third_party/imgui/imgui_draw.cpp third_party/imgui/imgui_tables.cpp \
@@ -79,4 +85,5 @@ $CXX $(obj online/sim/viewer.cpp) $(obj online/sim/nui_win.cpp) $(obj src/art.cp
 $CXX $APP $IMGUI $CORE $(obj online/net/discord.cpp) $VOICEBASE "$OUT/obj/app.res.o" -o "$OUT/6M.exe" $LDFLAGS -mwindows -municode \
   $LIBS -ld3d11 -ldxgi -ld3dcompiler_47 -ldwmapi -lgdi32 -limm32 -luser32 -lshcore -lwindowscodecs -lwinmm
 cp third_party/webview2/x64/WebView2Loader.dll "$OUT/"
+build_setup
 ls -la "$OUT"/*.exe

@@ -12,6 +12,7 @@
 #include <random>
 #include <thread>
 
+#include "setup/setup_plan.h"
 using namespace lv;
 
 static int passed = 0, failed = 0;
@@ -345,6 +346,42 @@ int main(int argc, char** argv) {
         std::string got = get(out);
         CHECK(got == "-online|-connect|10.0.0.5:30120|-name|Brau Teste|-gamepath|C:\\Jogos\\GTA VI\\");
         CHECK(narrow(quoteArg(L"a\"b")) == "\"a\\\"b\"");
+    });
+
+    test("acha o VODKA do 6M ou diz para rodar o instalador", [&] {
+        auto root = tmpDir();
+        auto local = root / L"local", launcher = root / L"l";
+        createDirs(launcher);
+        CHECK(findVodkaDir(launcher, local).empty());
+        CHECK(std::string(kVodkaMissingMsg).find("6M-Setup.exe") != std::string::npos);
+        createDirs(local / L"VODKA");
+        writeFileText(local / L"VODKA" / L"vodka.exe", "x");
+        CHECK(findVodkaDir(launcher, local).empty()); // falta o vodka-launcher.exe
+        writeFileText(local / L"VODKA" / L"vodka-launcher.exe", "x");
+        CHECK(findVodkaDir(launcher, local) == local / L"VODKA");
+        createDirs(launcher / L"jogo");
+        writeFileText(launcher / L"jogo" / L"vodka.exe", "x");
+        writeFileText(launcher / L"jogo" / L"vodka-launcher.exe", "x");
+        CHECK(findVodkaDir(launcher, local) == launcher / L"jogo");
+    });
+
+    test("instalador: lista de arquivos e nunca sobrescreve sixm.ini", [&] {
+        std::string ok = R"({"version":"1","baseUrl":"https://x.test/s/","launcher":"6M-launcher/6M.exe","files":[
+            {"path":"vodka.exe","size":3,"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"},
+            {"path":"mods/sixm.ini","size":3,"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","keep":true}]})";
+        auto m = setup::parseManifest(ok);
+        CHECK(m.files.size() == 2 && m.totalBytes() == 6 && m.gameExecutable == "game_scarlett_master.exe");
+        auto sha = [] { return std::string("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"); };
+        auto bad = [] { return std::string("00"); };
+        CHECK(setup::decide(m.files[0], -1, sha) == setup::Action::Download);
+        CHECK(setup::decide(m.files[0], 3, sha) == setup::Action::SkipSame);
+        CHECK(setup::decide(m.files[0], 3, bad) == setup::Action::Download);
+        CHECK(setup::decide(m.files[1], 99, bad) == setup::Action::KeepPlayer);
+        CHECK(setup::decide(m.files[1], -1, bad) == setup::Action::Download);
+        auto with = [&](const char* from, const char* to) { std::string t = ok; t.replace(t.find(from), strlen(from), to); return t; };
+        CHECK(throwsWith([&] { setup::parseManifest(with("vodka.exe", "../vodka.exe")); }, "fora"));
+        CHECK(throwsWith([&] { setup::parseManifest(with("vodka.exe", "mods/accounts.json")); }, "contas"));
+        CHECK(throwsWith([&] { setup::parseManifest(with("https://x.test", "http://x.test")); }, "HTTPS"));
     });
 
     printf("\n%d passaram, %d falharam\n", passed, failed);

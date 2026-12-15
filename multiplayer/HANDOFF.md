@@ -545,3 +545,20 @@ Retoma o "veículos estilo FiveM" pausado acima. Detalhes e receita: `docs/carro
 4. `N modelo volta` deve voltar ao protagonista. Se o jogo cair: mandar `crashes.log`.
 5. Com outro jogador ou sozinho: `N vestir 0x<item>` (itens do `aparencia_ler`). Log "vestido" ou "passou do tempo".
 6. Só se 3 deu certo: `modelo_por_sexo = 1`, `modelo_m`/`modelo_f` com os modelos achados, entrar com um personagem no base-6m.
+
+## 6M-Setup.exe — instalador pequeno que baixa tudo (15/12)
+
+- Problema: amigo recebeu só um zip com a pasta VODKA e extraiu no lugar errado; faltava `%LOCALAPPDATA%\VODKA`.
+- `src/setup/setup.cpp` (+ `setup_plan.h`, testado em `tests/tests.cpp`): `6M-Setup.exe` (~1,6 MB, `./build-mingw.sh setup`)
+  baixa `hosting/setup-manifest.json` (raw.githubusercontent.com, WinHTTP do `src/core`) e cada arquivo de `hosting/setup/`
+  para `%LOCALAPPDATA%\VODKA` (vodka.exe, vodka-launcher.exe, sixm-play.exe, mods\..., `6M-launcher\6M.exe` + config + WebView2Loader.dll),
+  confere tamanho + SHA-256 (`.part` e troca no fim), pula o que já está igual, **nunca sobrescreve** arquivos `"keep": true`
+  (`mods/sixm.ini`, `6M-launcher/launcher.config.json`) e recusa caminhos com conta/licença. Depois pede a pasta do GTA VI
+  (tem que ter `game_scarlett_master.exe`; grava em `game.path` do launcher.config.json com `saveConfigGamePath`, igual ao launcher)
+  e cria o atalho "6M" na área de trabalho. O VODKA guarda a pasta do jogo dele mesmo (README do VODKA: escolhe em Play na 1ª vez) —
+  o instalador não mexe nisso. Opções: `-manifest URL`, `-dest PASTA`.
+- `scripts/pack-installer.sh <6M-windows> <sixm-core.bin> [pasta do launcher]` regenera `hosting/setup/` + manifest (recusa >100 MB).
+  Hoje: VODKA v32 (6m-port), core v40, 6M.exe compilado aqui; maior arquivo vodka.exe 30 MB, total 81 MB — cabe no git, sem Releases.
+- Launcher: antes de abrir o jogo, `findVodkaDir` (launcher\jogo, launcher, pasta acima, Programs\6M\jogo, %LOCALAPPDATA%\VODKA);
+  se não achar, mostra "rode o 6M-Setup.exe" (`kVodkaMissingMsg`).
+- Link para o amigo: `hosting/6M-Setup.exe` no GitHub. NÃO testado num Windows (sem wine aqui; testes só compilados).
