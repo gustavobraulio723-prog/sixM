@@ -713,6 +713,9 @@ impl Plano {
                     (v != 0).then_some(v)
                 });
                 match atual {
+                    Some(atual) if !lista.iter().any(|(i, _)| *i == atual) => {
+                        log.push(format!("cru: o id lido para o script atual ({atual}) nao esta na lista de threads; nenhum script foi encerrado desta vez"));
+                    }
                     Some(atual) => {
                         for tid in decidir_matar(&lista, &self.cfg.matar, atual) {
                             let hash = lista.iter().find(|(i, _)| *i == tid).map_or(0, |(_, h)| *h);
@@ -1095,7 +1098,14 @@ pub mod vivo {
             unsafe { hook::call_native(self.base, n.rva, celulas) }
         }
         fn id_thread_atual(&self) -> Option<u32> {
-            crate::win::SelfMem.u32(self.thread + THREAD_ID_OFF).filter(|id| *id != 0)
+            // [file 0x04F61F00] current thread = TLS+0x1478 (the interpreter argument we get); its id is
+            // the u32 at +0x348 of the object pointed by +8. [game 2026-12-15] +0x348 of the argument itself reads 0.
+            let m = crate::win::SelfMem;
+            m.u64(self.thread + 8)
+                .filter(|p| *p > 0x10000 && *p % 8 == 0)
+                .and_then(|p| m.u32(p + THREAD_ID_OFF))
+                .filter(|id| *id != 0)
+                .or_else(|| m.u32(self.thread + THREAD_ID_OFF).filter(|id| *id != 0))
         }
     }
 
