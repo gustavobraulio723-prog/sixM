@@ -302,6 +302,24 @@ pub struct Config {
     /// `cru_missao_flag = 0|1|2`: 1 = log the mission flag byte (`game::scripts::MISSION_FLAG`)
     /// when it changes. 2 = also SET_MISSION_FLAG(TRUE) once a second while it reads 0.
     pub missao_flag: u8,
+    /// `cru_permitir = nome, 0xHASH, ...` (v47): with `cru_bloquear = 4` ONLY these scripts may
+    /// start or keep running; every other start is refused and every other thread is asked to
+    /// leave. Empty = `PERMITIR_PADRAO`. `story000` (our tick runs in it) is always allowed.
+    pub permitir: Vec<u32>,
+}
+
+/// v47 default allowlist for `cru_bloquear = 4`: scripts seen running at boot, before the player
+/// touched anything, in the v46 logs (2026-12-15). The 0x... ones have
+/// unknown names but are there at every boot. Kept minimal on purpose; widen with cru_permitir. NOT in it (measured to be events/missions):
+/// vehicleracing, nieauthored, drivethrumeltdown, billionaireprecinctassault. Also left out on
+/// purpose: 0xe236abc5, 0xab797626, 0x12aa79d2, 0xca62933d (appear later, not at boot; candidates
+/// for the mission "launcher" that draws the map/world markers; blocking them may clear those).
+pub const PERMITIR_PADRAO: &[&str] = &[
+    "story000", "regions", "0x9866af61", "0x9055121a", "0x8e304ce4", "0xa84e304a",
+];
+
+pub fn permitir_padrao() -> Vec<u32> {
+    parse_matar(&PERMITIR_PADRAO.join(",")).unwrap_or_default()
 }
 
 impl Config {
@@ -332,7 +350,7 @@ impl Config {
                 _ => false,
             };
         }
-        for (k, max, campo) in [("bloquear", 3u8, 0usize), ("matar_jeito", 2, 1), ("missao_flag", 2, 2)] {
+        for (k, max, campo) in [("bloquear", 4u8, 0usize), ("matar_jeito", 2, 1), ("missao_flag", 2, 2)] {
             if resto == k {
                 return match valor.parse::<u8>() {
                     Ok(v) if v <= max => {
@@ -356,6 +374,15 @@ impl Config {
             return match parse_controles(valor) {
                 Some(l) => {
                     self.controles = l;
+                    true
+                }
+                None => false,
+            };
+        }
+        if resto == "permitir" {
+            return match parse_matar(valor) {
+                Some(l) => {
+                    self.permitir = l;
                     true
                 }
                 None => false,
@@ -388,10 +415,38 @@ impl Config {
         RECURSOS.iter().position(|(x, _)| *x == r).map_or(0, |i| self.niveis[i].unwrap_or(1))
     }
 
+    /// v47: `cru_bloquear = 4` = allowlist mode.
+    pub fn lista_branca(&self) -> bool {
+        self.bloquear >= 4
+    }
+
+    /// The allowlist in use (`cru_permitir` or the default), always with story000.
+    pub fn permitidos(&self) -> Vec<u32> {
+        let mut v = if self.permitir.is_empty() { permitir_padrao() } else { self.permitir.clone() };
+        let s = joaat("story000");
+        if !v.contains(&s) {
+            v.push(s);
+        }
+        v
+    }
+
+    /// True when a running script with this name hash must be ended.
+    pub fn alvo(&self, nome: u32) -> bool {
+        if self.lista_branca() {
+            nome != 0 && nome != joaat("story000") && !self.permitidos().contains(&nome)
+        } else {
+            self.matar.contains(&nome)
+        }
+    }
+
+    fn mata_algo(&self) -> bool {
+        !self.matar.is_empty() || self.lista_branca()
+    }
+
     pub fn descrever(&self) -> String {
         let partes: Vec<String> = RECURSOS.iter().map(|(r, n)| format!("{n}={}", self.nivel(*r))).collect();
         format!(
-            "cru={} {} matar={:x?} matar_modo={} matar_jeito={} bloquear={} missao_flag={} controles={:x?} tempo={}",
+            "cru={} {} matar={:x?} matar_modo={} matar_jeito={} bloquear={} missao_flag={} controles={:x?} tempo={} permitir={:x?}",
             self.cru as u8,
             partes.join(" "),
             self.matar,
@@ -400,7 +455,8 @@ impl Config {
             self.bloquear,
             self.missao_flag,
             self.controles,
-            self.tempo
+            self.tempo,
+            if self.lista_branca() { self.permitidos() } else { self.permitir.clone() }
         )
     }
 }
@@ -502,14 +558,14 @@ pub fn ler_threads(mem: &dyn Mem, base: u64) -> Option<Vec<Thread>> {
 /// skips (4, 5, 6) or 7, never a thread whose pointer is one of `atual` (the interpreter argument
 /// and the object at its +8). Mode 1 also needs one of `atual` to be in the array (we found
 /// ourselves); otherwise `Err` with the reason.
-pub fn decidir_matar_ptr(ts: &[Thread], matar: &[u32], atual: [u64; 2], forcar: bool) -> Result<Vec<u32>, String> {
+pub fn decidir_matar_ptr(ts: &[Thread], alvo: &dyn Fn(u32) -> bool, atual: [u64; 2], forcar: bool) -> Result<Vec<u32>, String> {
     let achou = ts.iter().any(|t| atual.contains(&t.ptr));
     if !achou && !forcar {
         return Err(format!("o thread atual ({:#x} / {:#x}) nao esta na lista do jogo", atual[0], atual[1]));
     }
     Ok(ts
         .iter()
-        .filter(|t| t.id != 0 && !(4..=7).contains(&t.estado) && !atual.contains(&t.ptr) && matar.contains(&t.nome))
+        .filter(|t| t.id != 0 && !(4..=7).contains(&t.estado) && !atual.contains(&t.ptr) && t.nome != joaat("story000") && alvo(t.nome))
         .map(|t| t.id)
         .take(MAX_MORTES_POR_VEZ)
         .collect())
@@ -837,6 +893,16 @@ impl Plano {
         }
     }
 
+    /// `N permitir`: adds a name hash to the allowlist at runtime.
+    pub fn permitir(&mut self, h: u32) {
+        if self.cfg.permitir.is_empty() {
+            self.cfg.permitir = permitir_padrao();
+        }
+        if !self.cfg.permitir.contains(&h) {
+            self.cfg.permitir.push(h);
+        }
+    }
+
     pub fn parado(&self) -> Option<&str> {
         self.parado.as_deref()
     }
@@ -855,8 +921,8 @@ impl Plano {
         let mut out: Vec<usize> = AJUSTES.iter().map(|a| a.nativa).filter(|i| self.ativa(*i)).collect();
         for (r, ids) in PASSOS {
             if self.passo(*r) {
-                out.extend(ids.iter().copied().filter(|i| *i != id::TERMINATE_THREAD || (!self.cfg.matar.is_empty() && self.cfg.matar_jeito != 1)));
-                if *r == Recurso::Missoes && !self.cfg.matar.is_empty() && self.cfg.matar_jeito >= 1 {
+                out.extend(ids.iter().copied().filter(|i| *i != id::TERMINATE_THREAD || (self.cfg.mata_algo() && self.cfg.matar_jeito != 1)));
+                if *r == Recurso::Missoes && self.cfg.mata_algo() && self.cfg.matar_jeito >= 1 {
                     out.push(id::REQUEST_THREAD_EXIT);
                 }
                 if *r == Recurso::Missoes && self.cfg.missao_flag >= 2 {
@@ -916,7 +982,8 @@ impl Plano {
             log.push(format!("cru: threads do jogo ({}), arg {:#x}, [arg+8] {:#x}: {}", ts.len(), atual[0], atual[1], linhas.join(" | ")));
             self.foto_threads = foto;
         }
-        match decidir_matar_ptr(&ts, &self.cfg.matar, atual, self.cfg.matar_modo >= 2) {
+        let cfg = self.cfg.clone();
+        match decidir_matar_ptr(&ts, &|h| cfg.alvo(h), atual, self.cfg.matar_modo >= 2) {
             Err(e) => {
                 if !self.aviso_matar {
                     self.aviso_matar = true;
@@ -970,7 +1037,7 @@ impl Plano {
 
     /// `cru_bloquear >= 1`: the thread list is checked on every tick instead of every 5 s.
     fn bloqueio_por_tick(&self) -> bool {
-        self.passo(Recurso::Missoes) && self.cfg.bloquear >= 1 && self.cfg.matar_modo >= 1 && !self.cfg.matar.is_empty()
+        self.passo(Recurso::Missoes) && ((self.cfg.bloquear >= 1 && self.cfg.matar_modo >= 1 && !self.cfg.matar.is_empty()) || self.cfg.lista_branca())
     }
 
     fn parar(&mut self, por_que: String, log: &mut Vec<String>) {
@@ -1400,7 +1467,7 @@ mod tests {
         for (k, v) in [("cru_matar", "vehicleracing"), ("cru_matar_modo", "1"), ("cru_bloquear", "1"), ("cru_matar_jeito", "2")] {
             assert!(c.set(k, v), "{k}");
         }
-        assert!(!c.set("cru_bloquear", "4") && !c.set("cru_matar_jeito", "3") && !c.set("cru_missao_flag", "x"));
+        assert!(!c.set("cru_bloquear", "5") && !c.set("cru_matar_jeito", "3") && !c.set("cru_missao_flag", "x"));
         let mut j = jogo();
         j.tabela = Some(vec![th(0x100, 3, 2, 0x1), th(0x200, 7, 2, corrida)]);
         j.ptrs = [0x100, 0];
@@ -1482,14 +1549,14 @@ mod tests {
 
     #[test]
     fn matar_por_ponteiro() {
-        let story = joaat("story000");
+        let story = joaat("vehicleracing");
         let ts = vec![th(0x100, 0, 2, story), th(0x200, 5, 2, story), th(0x300, 6, 4, story), th(0x400, 7, 2, 0x1), th(0x500, 8, 2, story)];
-        assert_eq!(decidir_matar_ptr(&ts, &[story], [0x500, 0], false), Ok(vec![5]), "nunca id 0, estado 4..7, o nosso");
-        assert!(decidir_matar_ptr(&ts, &[story], [0x999, 0x998], false).is_err(), "sem nos achar: modo 1 nao mata");
-        assert_eq!(decidir_matar_ptr(&ts, &[story], [0x999, 0x998], true), Ok(vec![5, 8]));
+        assert_eq!(decidir_matar_ptr(&ts, &|h| h == story, [0x500, 0], false), Ok(vec![5]), "nunca id 0, estado 4..7, o nosso");
+        assert!(decidir_matar_ptr(&ts, &|h| h == story, [0x999, 0x998], false).is_err(), "sem nos achar: modo 1 nao mata");
+        assert_eq!(decidir_matar_ptr(&ts, &|h| h == story, [0x999, 0x998], true), Ok(vec![5, 8]));
 
         let mut c = so("missoes", "1");
-        assert!(c.set("cru_matar", "story000") && c.set("cru_matar_modo", "1"));
+        assert!(c.set("cru_matar", "vehicleracing") && c.set("cru_matar_modo", "1"));
         assert!(!c.set("cru_matar_modo", "3"));
         let mut j = jogo();
         j.tabela = Some(ts.clone());
@@ -1509,6 +1576,29 @@ mod tests {
         assert!(log.iter().any(|l| l.contains("nao esta na lista")));
         assert!(!nomes(&j).contains(&"TERMINATE_THREAD"));
         assert!(!p.tick(5000, &mut j).iter().any(|l| l.contains("nao esta na lista")), "aviso uma vez so");
+    }
+
+    #[test]
+    fn lista_branca_v47() {
+        let mut c = so("missoes", "1");
+        assert!(c.set("cru_bloquear", "4") && c.set("cru_matar_modo", "1") && c.set("cru_matar_jeito", "1"));
+        let story = joaat("story000");
+        let reg = joaat("regions");
+        let bil = joaat("billionaireprecinctassault");
+        assert!(!c.alvo(story) && !c.alvo(reg) && c.alvo(bil) && !c.alvo(0));
+        assert!(c.set("cru_permitir", "billionaireprecinctassault") && !c.alvo(bil) && c.alvo(reg) && !c.alvo(story));
+        let mut c = so("missoes", "1");
+        assert!(c.set("cru_bloquear", "4") && c.set("cru_matar_modo", "1") && c.set("cru_matar_jeito", "1"));
+        let ts = vec![th(0x100, 1, 2, story), th(0x200, 2, 2, reg), th(0x300, 3, 2, bil), th(0x400, 4, 2, 0x1234)];
+        let mut j = jogo();
+        j.tabela = Some(ts);
+        j.ptrs = [0x100, 0];
+        let mut p = Plano::novo(c);
+        p.tick(0, &mut j);
+        let pedidos: Vec<&Vec<u64>> = j.chamadas.iter().filter(|c| c.0 == "SCRIPT::_REQUEST_THREAD_EXIT").map(|c| &c.1).collect();
+        assert_eq!(pedidos, [&vec![3u64], &vec![4u64]]);
+        p.permitir(0x1234);
+        assert!(!p.cfg.alvo(0x1234) && p.cfg.alvo(bil));
     }
 
     fn cfg(linhas: &[(&str, &str)]) -> Config {
@@ -1803,11 +1893,13 @@ pub mod vivo {
     use std::time::Instant;
 
     // ---- start slot (cru_bloquear >= 2). Read by `largada` on game threads: atomics only. ----
-    const LISTA_MAX: usize = 64;
+    const LISTA_MAX: usize = 128;
     static LISTA: [AtomicU32; LISTA_MAX] = [const { AtomicU32::new(0) }; LISTA_MAX];
     static LISTA_N: AtomicUsize = AtomicUsize::new(0);
     /// 3 = refuse `cru_matar` names; 2 = only log.
     static RECUSAR: AtomicBool = AtomicBool::new(false);
+    /// v47 `cru_bloquear = 4`: LISTA is the allowlist; refuse every start NOT in it.
+    static BRANCA: AtomicBool = AtomicBool::new(false);
     /// The game's function that was in the slot (0 = ours is not in it).
     static ORIG: AtomicU64 = AtomicU64::new(0);
     static SLOT: AtomicU64 = AtomicU64::new(0);
@@ -1823,7 +1915,8 @@ pub mod vivo {
         let n = LISTA_N.load(Ordering::Acquire).min(LISTA_MAX);
         let na_lista = LISTA[..n].iter().any(|h| h.load(Ordering::Relaxed) == hash);
         let orig = ORIG.load(Ordering::Acquire);
-        let (id, recusada) = if (na_lista && RECUSAR.load(Ordering::Acquire)) || orig == 0 {
+        let recusar = if BRANCA.load(Ordering::Acquire) { !na_lista && hash != STORY000 } else { na_lista && RECUSAR.load(Ordering::Acquire) };
+        let (id, recusada) = if recusar || orig == 0 {
             (0, true)
         } else {
             // SAFETY: `orig` is the game's own function that was in the slot (checked by
@@ -1834,6 +1927,57 @@ pub mod vivo {
         let i = ANEL_ESCRITO.fetch_add(1, Ordering::AcqRel);
         ANEL_V[i % ANEL].store(largada_empacotar(hash, tipo, id, recusada), Ordering::Release);
         id
+    }
+
+    const STORY000: u32 = 0x5B5E_EFFE;
+
+    fn lista_por(h: u32) -> bool {
+        let n = LISTA_N.load(Ordering::Acquire);
+        if LISTA[..n.min(LISTA_MAX)].iter().any(|x| x.load(Ordering::Relaxed) == h) {
+            return true;
+        }
+        if n >= LISTA_MAX {
+            return false;
+        }
+        LISTA[n].store(h, Ordering::Relaxed);
+        LISTA_N.store(n + 1, Ordering::Release);
+        true
+    }
+
+    /// `N permitir <nome|0xhash>` (v47).
+    pub fn permitir(v: &str) -> String {
+        let Some(l) = parse_matar(v).filter(|l| l.len() == 1) else { return "permitir: nome ou 0xHASH invalido".into() };
+        let h = l[0];
+        let Ok(mut g) = ESTADO.lock() else { return "permitir: ocupado".into() };
+        let Some(vivo) = g.as_mut() else { return "permitir: cru desligado".into() };
+        vivo.plano.permitir(h);
+        vivo.recusados.retain(|(x, _)| *x != h);
+        let ok = lista_por(h);
+        format!("permitir: {h:#010x}({}) {}", nome_de_script(h).unwrap_or("?"), if ok { "liberado" } else { "lista cheia" })
+    }
+
+    /// `N scripts` (v47): current threads (memory read only) + refused summary.
+    pub fn listar(base: u64) -> String {
+        let mut out = match ler_threads(&crate::win::SelfMem, base) {
+            None => "scripts: lista ilegivel\n".to_string(),
+            Some(ts) => {
+                let mut t = format!("scripts: {} threads\n", ts.len());
+                for x in ts {
+                    t += &format!("id {} estado {} {:#010x}({}){}\n", x.id, x.estado, x.nome, nome_de_script(x.nome).unwrap_or("?"), if x.saida != 0 { format!(" saida {}", x.saida) } else { String::new() });
+                }
+                t
+            }
+        };
+        if let Ok(g) = ESTADO.lock() {
+            if let Some(v) = g.as_ref() {
+                out += &v.resumo_recusados();
+                out.push('\n');
+            }
+        }
+        let n = LISTA_N.load(Ordering::Acquire).min(LISTA_MAX);
+        let l: Vec<String> = LISTA[..n].iter().map(|h| h.load(Ordering::Relaxed)).map(|h| format!("{h:#010x}({})", nome_de_script(h).unwrap_or("?"))).collect();
+        out += &format!("lista ({}): {}", if BRANCA.load(Ordering::Acquire) { "permitidos" } else { "cru_matar" }, l.join(" "));
+        out
     }
 
     fn slot_atomico(base: u64) -> &'static AtomicU64 {
@@ -1879,9 +2023,16 @@ pub mod vivo {
         log: Vec<String>,
         largada: Largada,
         anel_lido: usize,
+        /// v47: refused starts (hash, count); each hash logged in full once.
+        recusados: Vec<(u32, u32)>,
     }
 
     impl Vivo {
+        fn resumo_recusados(&self) -> String {
+            let t: Vec<String> = self.recusados.iter().map(|(h, n)| format!("{h:#010x}({}) x{n}", nome_de_script(*h).unwrap_or("?"))).collect();
+            format!("cru: recusados ate agora ({}): {}", t.len(), t.join(" "))
+        }
+
         fn largada_tick(&mut self, base: u64) {
             let nosso = largada as *const () as u64;
             match self.largada {
@@ -1894,7 +2045,7 @@ pub mod vivo {
                         if a.compare_exchange(real, nosso, Ordering::AcqRel, Ordering::Acquire).is_ok() {
                             SLOT.store(a as *const AtomicU64 as u64, Ordering::Release);
                             self.largada = Largada::Instalada;
-                            let modo = if RECUSAR.load(Ordering::Acquire) { "recusa os nomes de cru_matar" } else { "so escreve no log" };
+                            let modo = if BRANCA.load(Ordering::Acquire) { "LISTA BRANCA: recusa tudo fora de cru_permitir" } else if RECUSAR.load(Ordering::Acquire) { "recusa os nomes de cru_matar" } else { "so escreve no log" };
                             self.log.push(format!("cru: largada: nossa funcao no slot {:#x} ({modo})", a as *const AtomicU64 as u64));
                         }
                     }
@@ -1923,8 +2074,22 @@ pub mod vivo {
                 self.anel_lido = escrito - ANEL;
             }
             while self.anel_lido < escrito && self.log.len() < MAX_LINHAS {
-                self.log.push(largada_linha(ANEL_V[self.anel_lido % ANEL].load(Ordering::Acquire)));
+                let v = ANEL_V[self.anel_lido % ANEL].load(Ordering::Acquire);
                 self.anel_lido += 1;
+                if v & 1 == 1 {
+                    let h = (v >> 32) as u32;
+                    match self.recusados.iter_mut().find(|(x, _)| *x == h) {
+                        Some(r) => r.1 += 1,
+                        None => {
+                            self.recusados.push((h, 1));
+                            self.log.push(largada_linha(v));
+                            let r = self.resumo_recusados();
+                            self.log.push(r);
+                        }
+                    }
+                } else {
+                    self.log.push(largada_linha(v));
+                }
             }
         }
     }
@@ -2001,6 +2166,9 @@ pub mod vivo {
     pub fn iniciar(cfg: &Config, mem: &dyn Mem, base: u64) -> (bool, Vec<String>) {
         LIGADO.store(false, Ordering::Release);
         let mut cfg = cfg.clone();
+        if cfg.lista_branca() && cfg.matar_modo == 0 {
+            cfg.matar_modo = 1; // v47: allowlist always uses the thread array (never touches our thread)
+        }
         let mut aviso_tempo = None;
         if cfg.cru && cfg.tempo >= 1 && !conferir_tempo(mem, base) {
             cfg.tempo = 0;
@@ -2014,7 +2182,9 @@ pub mod vivo {
             linhas.push("cru: _GET_PAUSE_STATE_FLAGS nao bate na imagem; sem protecao do menu de pausa".into());
         }
         linhas.extend(aviso_tempo);
-        if cfg.bloquear >= 1 && (cfg.matar.is_empty() || cfg.matar_modo == 0) {
+        if cfg.lista_branca() {
+            linhas.push("cru: cru_bloquear 4 = LISTA BRANCA: so scripts de cru_permitir rodam (story000 sempre); N scripts / N permitir <nome>".into());
+        } else if cfg.bloquear >= 1 && (cfg.matar.is_empty() || cfg.matar_modo == 0) {
             linhas.push("cru: cru_bloquear 1 so age com cru_matar preenchido e cru_matar_modo >= 1 (o 2/3 so registra/recusa)".into());
         }
         linhas.extend(plano.resumo());
@@ -2032,8 +2202,10 @@ pub mod vivo {
         let nomes: Vec<&str> = usadas.iter().map(|i| TABELA[*i].nome.split("::").nth(1).unwrap_or(TABELA[*i].nome)).collect();
         linhas.push(format!("cru: vai chamar: {}", nomes.join(", ")));
         let largada = if cfg.cru && cfg.bloquear >= 2 && cfg.nivel(Recurso::Missoes) >= 1 {
-            let n = cfg.matar.len().min(LISTA_MAX);
-            for (i, h) in cfg.matar.iter().take(n).enumerate() {
+            let lista = if cfg.lista_branca() { cfg.permitidos() } else { cfg.matar.clone() };
+            let n = lista.len().min(LISTA_MAX);
+            BRANCA.store(cfg.lista_branca(), Ordering::Release);
+            for (i, h) in lista.iter().take(n).enumerate() {
                 LISTA[i].store(*h, Ordering::Relaxed);
             }
             LISTA_N.store(n, Ordering::Release);
@@ -2052,7 +2224,7 @@ pub mod vivo {
             Largada::Desligada
         };
         match ESTADO.lock() {
-            Ok(mut e) => *e = Some(Vivo { plano, inicio: Instant::now(), log: Vec::new(), largada, anel_lido: ANEL_ESCRITO.load(Ordering::Acquire) }),
+            Ok(mut e) => *e = Some(Vivo { plano, inicio: Instant::now(), log: Vec::new(), largada, anel_lido: ANEL_ESCRITO.load(Ordering::Acquire), recusados: Vec::new() }),
             Err(_) => return (false, linhas),
         }
         ULTIMO_MS.store(0, Ordering::Release);

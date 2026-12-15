@@ -41,6 +41,9 @@ pub enum Command {
     Carro(crate::carro::Pedido),
     /// Personagem próprio (`modelo.rs`): `modelo <nome|0xhash>`, `modelo volta`, `modelos`, `vestir 0xITEM ...`.
     Modelo(crate::modelo::Pedido),
+    /// v47: `scripts` lists the game's script threads; `permitir <nome|0xhash>` widens the allowlist.
+    Scripts,
+    Permitir(String),
     /// Stop this client and let the loader start the newest `sixm-core.bin`.
     Reload,
 }
@@ -130,6 +133,8 @@ pub fn parse(line: &str) -> Option<(u64, Command)> {
         ("modelos", []) => Command::Modelo(crate::modelo::Pedido::Listar),
         ("vestir", itens) => Command::Modelo(crate::modelo::Pedido::Vestir(crate::modelo::parse_itens(itens)?)),
         ("ticks", []) => Command::Ticks,
+        ("scripts", []) => Command::Scripts,
+        ("permitir", [v]) => Command::Permitir(v.to_string()),
         ("spawn", []) => Command::Spawn,
         ("reload", []) => Command::Reload,
         ("native", [rva, rest @ ..]) => {

@@ -1429,6 +1429,8 @@ fn execute(mem: &SelfMem, base: u64, seq: u64, command: &Command, dir: &std::pat
             Err(e) => format!("script hook failed: {e}"),
         },
         Command::Reload | Command::Say { .. } => "handled by the main loop".to_string(),
+        Command::Scripts => cru::vivo::listar(base),
+        Command::Permitir(v) => cru::vivo::permitir(v),
         Command::Ticks => format!("{} script ticks seen", hook::TICKS.load(std::sync::atomic::Ordering::Relaxed)),
         Command::Native { rva, runs, hz, args } => {
             let timeout = Duration::from_secs(5 + (*runs as u64) / (*hz as u64).max(1) * 2);
