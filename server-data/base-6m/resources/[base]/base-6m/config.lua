@@ -65,12 +65,12 @@ Config.roupaPartes = {
 -- correspondente fica desligada e o resto (menu, compra, salvar, sincronizar) funciona.
 -- NUNCA preencher com hash de GTA V nem chute. Receita para medir: multiplayer/docs/loja-roupas.md.
 Config.roupaNatives = {
-    criarBlip = nil,         -- cria o ícone no mapa numa coordenada (GTA V: ADD_BLIP_FOR_COORD) — sem candidato no catálogo
-    iconeBlip = nil,         -- muda o ícone do blip
-    nomeBlip = nil,          -- texto do blip
     aplicarRoupa = nil,      -- (ped, slot, drawable, texture) — GTA V: SET_PED_COMPONENT_VARIATION, NÃO existe no catálogo do VI
     aplicarAcessorio = nil,  -- (ped, slot, drawable, texture) — GTA V: SET_PED_PROP_INDEX, idem
     contarDrawables = nil,   -- (ped, slot) -> n — GTA V: GET_NUMBER_OF_PED_DRAWABLE_VARIATIONS, idem
     contarTexturas = nil,    -- (ped, slot, drawable) -> n
 }
-Config.roupaBlip = { icone = nil, cor = nil } -- ids do ícone/cor: DESCONHECIDOS
+-- Blip das lojas: o cliente usa AddBlipForCoord (cliente Lua) e o servidor manda __lv:blip (cliente do jogo,
+-- multiplayer/docs/blips.md). icone = hash do SET_BLIP_SPRITE, cor = int do _BLIP_OVERRIDE_COLOUR: DESCONHECIDOS
+-- no GTA VI (nil = não mexe). O blip só aparece no jogo com blips = 1 e blip_estilo medido no sixm.ini.
+Config.roupaBlip = { icone = nil, cor = nil, idBase = 1000 }

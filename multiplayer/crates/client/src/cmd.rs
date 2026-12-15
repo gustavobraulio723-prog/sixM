@@ -3,7 +3,7 @@
 //! A command runs once, when its sequence number is higher than the last one run.
 //! Numbers are hexadecimal with or without `0x`, except `seq`, seconds and hz (decimal).
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Command {
     /// Dump `len` bytes at an absolute address.
     Read { addr: u64, len: u32 },
@@ -26,6 +26,10 @@ pub enum Command {
     Spawn,
     /// Send a chat line to the server (`N say texto` or `N /comando args`).
     Say { text: String },
+    /// Blip / GPS pedido pelo console, igual aos eventos do servidor (`blip.rs`):
+    /// `blip <id> <x> <y> <z> [estilo hex]`, `blipoff <id>`, `gps <x> <y> <z>`, `gps off`. Números decimais
+    /// (o estilo em hex).
+    Blip(crate::blip::Pedido),
     /// Stop this client and let the loader start the newest `sixm-core.bin`.
     Reload,
 }
@@ -72,6 +76,21 @@ pub fn parse(line: &str) -> Option<(u64, Command)> {
             let bytes = (0..b.len()).step_by(2).map(|i| u8::from_str_radix(&b[i..i + 2], 16).ok()).collect::<Option<Vec<u8>>>()?;
             Command::Write { addr: hex(a)?, bytes }
         }
+        ("blip", [id, x, y, z, rest @ ..]) if rest.len() <= 1 => {
+            let n = |v: &str| v.parse::<f32>().ok().filter(|v| v.is_finite() && v.abs() < 100_000.0);
+            let estilo = match rest.first() {
+                Some(h) => Some(u32::try_from(hex(h)?).ok().filter(|h| *h != 0)?),
+                None => None,
+            };
+            let b = crate::blip::Blip { pos: [n(x)?, n(y)?, n(z)?], sprite: 0, cor: None, escala: None, estilo };
+            Command::Blip(crate::blip::Pedido::Por(id.parse().ok()?, b))
+        }
+        ("blipoff", [id]) => Command::Blip(crate::blip::Pedido::Tirar(id.parse().ok()?)),
+        ("gps", [off]) if off.eq_ignore_ascii_case("off") => Command::Blip(crate::blip::Pedido::Gps(None)),
+        ("gps", [x, y, z]) => {
+            let n = |v: &str| v.parse::<f32>().ok().filter(|v| v.is_finite() && v.abs() < 100_000.0);
+            Command::Blip(crate::blip::Pedido::Gps(Some([n(x)?, n(y)?, n(z)?])))
+        }
         ("ticks", []) => Command::Ticks,
         ("spawn", []) => Command::Spawn,
         ("reload", []) => Command::Reload,
@@ -113,6 +132,16 @@ mod tests {
             Some((8, Command::Native { rva: 0x3cd7220, runs: 100, hz: 20, args: vec![1, 2, u64::MAX] }))
         );
         assert_eq!(parse("9 ticks"), Some((9, Command::Ticks)));
+        use crate::blip::{Blip, Pedido};
+        assert_eq!(
+            parse("13 blip 1 -2395.5 -3500 9.2 1234abcd"),
+            Some((13, Command::Blip(Pedido::Por(1, Blip { pos: [-2395.5, -3500.0, 9.2], sprite: 0, cor: None, escala: None, estilo: Some(0x1234_abcd) }))))
+        );
+        assert_eq!(parse("14 blipoff 1"), Some((14, Command::Blip(Pedido::Tirar(1)))));
+        assert_eq!(parse("15 gps off"), Some((15, Command::Blip(Pedido::Gps(None)))));
+        assert_eq!(parse("16 gps 1 2 3"), Some((16, Command::Blip(Pedido::Gps(Some([1.0, 2.0, 3.0]))))));
+        assert_eq!(parse("17 blip 1 1 2"), None);
+        assert_eq!(parse("17 blip 1 1 2 3 0"), None);
         assert_eq!(parse("10 say  bora  na orla "), Some((10, Command::Say { text: "bora  na orla".into() })));
         assert_eq!(parse("11 /car adder"), Some((11, Command::Say { text: "/car adder".into() })));
         assert_eq!(parse("12 SAY oi"), Some((12, Command::Say { text: "oi".into() })));

@@ -14,6 +14,15 @@
 
 namespace lvscript {
 
+// Um blip (ícone no mapa) pedido por um client_script (AddBlipForCoord...). sprite 0 / colour -1 / scale 0 = não mexe.
+struct BlipInfo {
+    float x = 0, y = 0, z = 0;
+    uint32_t sprite = 0;
+    int colour = -1;
+    float scale = 0;
+    std::string name;
+};
+
 // O que o cliente (jogo, adaptador ou cliente de teste) oferece aos scripts.
 struct ClientHost {
     virtual ~ClientHost() = default;
@@ -31,6 +40,12 @@ struct ClientHost {
     virtual void drawText(float x, float y, const std::string& text, float scale, uint32_t rgba) = 0; // DrawText2D (por frame)
 
     virtual bool isTalking(int id) { return false; } // NetworkIsPlayerTalking (chat de voz)
+
+    // Blips e GPS (AddBlipForCoord, SetBlip*, RemoveBlip, SetNewWaypoint). Padrão: nada. No jogo o cliente 6M
+    // leva isto ao multiplayer/crates/client/src/blip.rs (mesmo formato dos eventos __lv:blip / __lv:waypoint).
+    virtual void blipSet(int id, const BlipInfo& b) {}   // criado ou mudou
+    virtual void blipRemove(int id) {}
+    virtual void waypoint(bool on, float x, float y, float z) {}
 
     // NUI (ui_page do recurso: página HTML/CSS/JS por cima do jogo). Padrão: sem NUI.
     virtual void nuiCreate(const std::string& resource, const std::string& folder, const std::string& page) {}
@@ -87,6 +102,14 @@ public:
     void finishNuiReply(int id, bool ok, const std::string& json);
     void addCommand(const std::string& name, Runtime* rt, int ref);
 
+    // blips dos client_scripts (ids começam em 1; saem todos no stopAll)
+    int blipAdd(const std::string& resource, const BlipInfo& b);
+    BlipInfo* blip(int id);
+    void blipChanged(int id);
+    bool blipRemove(int id);
+    size_t blipCount() const { return blips_.size(); }
+    std::string blipText; // BeginTextCommandSetBlipName / AddTextComponentString / EndTextCommandSetBlipName
+
 private:
     void syncThread(lvnet::Address server);
     void startScripts();
@@ -105,6 +128,8 @@ private:
     bool nuiFocus_ = false;
     std::map<int, NuiReply> replies_;
     int nextReply_ = 1;
+    std::map<int, std::pair<std::string, BlipInfo>> blips_;
+    int nextBlip_ = 1;
 
     std::thread worker_;
     std::mutex m_;

@@ -13,7 +13,7 @@ Resumo honesto do que já dá para ligar:
 |---|---|---|---|
 | celular | fecha o celular até 250 ms depois de abrir | igual | impedir que ele abra (hoje ele abre e fecha) |
 | missões | só lista no log os scripts rodando; encerra os que estiverem em `cru_matar` | igual | saber quais scripts são missão (lista vem vazia) |
-| blips | **nada** | **nada** | tudo: ver "Receitas" |
+| blips | **nada** | **nada** | ícones da história: `blip_esconder`/`blip_minimapa` em `blips.md` (tipos não medidos) |
 | hud | apaga o texto de objetivo | fecha o HUD de missão | ajuda flutuante, mensagens |
 | eventos | **nada** | 2 chaves globais de nome incerto | o sorteio de eventos é script (entra em `cru_matar`); cutscene não tem nativa de parar |
 | polícia | procurado máximo 0, limpa procurado, polícia ignora o jogador, sem policiais aleatórios | mais 4 chaves de supressão | despacho por tipo de crime |

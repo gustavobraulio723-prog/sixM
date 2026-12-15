@@ -152,7 +152,32 @@ void ClientResources::stopAll() {
     for (auto& [id, r] : replies_) r(false, "null"); // a página não fica esperando para sempre
     replies_.clear();
     commands_.clear();
+    for (auto& [id, b] : blips_) host_.blipRemove(id);
+    blips_.clear();
     res_.clear();
+}
+
+int ClientResources::blipAdd(const std::string& resource, const BlipInfo& b) {
+    if (blips_.size() >= 64) return 0; // o mesmo limite do cliente no jogo (blip.rs MAX_BLIPS)
+    int id = nextBlip_++;
+    blips_[id] = {resource, b};
+    host_.blipSet(id, b);
+    return id;
+}
+
+BlipInfo* ClientResources::blip(int id) {
+    auto it = blips_.find(id);
+    return it == blips_.end() ? nullptr : &it->second.second;
+}
+
+void ClientResources::blipChanged(int id) {
+    if (auto* b = blip(id)) host_.blipSet(id, *b);
+}
+
+bool ClientResources::blipRemove(int id) {
+    if (!blips_.erase(id)) return false;
+    host_.blipRemove(id);
+    return true;
 }
 
 ClientResource* ClientResources::find(const std::string& name) {
@@ -331,6 +356,16 @@ bool ClientResources::runLocalCommand(const std::string& line) {
 
 static ClientResources& CR(lua_State* L) { return *(ClientResources*)Runtime::from(L)->host; }
 static int idArg(lua_State* L, int i) { return lua_type(L, i) == LUA_TSTRING ? atoi(lua_tostring(L, i)) : (int)luaL_optinteger(L, i, 0); }
+// (x, y, z) ou vector3/tabela a partir do argumento i
+static void sVec(lua_State* L, int i, float& x, float& y, float& z) {
+    if (lua_istable(L, i)) {
+        lua_getfield(L, i, "x"), lua_getfield(L, i, "y"), lua_getfield(L, i, "z");
+        x = (float)lua_tonumber(L, -3), y = (float)lua_tonumber(L, -2), z = (float)lua_tonumber(L, -1);
+        lua_pop(L, 3);
+        return;
+    }
+    x = (float)luaL_checknumber(L, i), y = (float)luaL_checknumber(L, i + 1), z = (float)luaL_optnumber(L, i + 2, 0);
+}
 
 void ClientResources::registerNatives(Runtime& rt) {
     rt.reg("TriggerServerEvent", [](lua_State* L) -> int {
@@ -471,6 +506,77 @@ void ClientResources::registerNatives(Runtime& rt) {
     rt.reg("GetParentResourceName", [](lua_State* L) -> int {
         lua_pushstring(L, Runtime::from(L)->resource().c_str());
         return 1;
+    });
+    // ---- blips e GPS (FiveM: AddBlipForCoord, SetBlipSprite, SetBlipColour, SetBlipScale, nome, RemoveBlip, SetNewWaypoint)
+    rt.reg("AddBlipForCoord", [](lua_State* L) -> int {
+        BlipInfo b;
+        sVec(L, 1, b.x, b.y, b.z);
+        lua_pushinteger(L, CR(L).blipAdd(Runtime::from(L)->resource(), b));
+        return 1;
+    });
+    rt.reg("DoesBlipExist", [](lua_State* L) -> int {
+        lua_pushboolean(L, CR(L).blip(idArg(L, 1)) != nullptr);
+        return 1;
+    });
+    rt.reg("GetBlipCoords", [](lua_State* L) -> int {
+        BlipInfo* b = CR(L).blip(idArg(L, 1));
+        Runtime::from(L)->pushVector3(L, b ? b->x : 0, b ? b->y : 0, b ? b->z : 0);
+        return 1;
+    });
+    rt.reg("SetBlipCoords", [](lua_State* L) -> int {
+        int id = idArg(L, 1);
+        if (BlipInfo* b = CR(L).blip(id)) sVec(L, 2, b->x, b->y, b->z), CR(L).blipChanged(id);
+        return 0;
+    });
+    rt.reg("SetBlipSprite", [](lua_State* L) -> int { // número do FiveM ou hash do VI; o cliente do jogo só usa hash (ver docs)
+        int id = idArg(L, 1);
+        if (BlipInfo* b = CR(L).blip(id)) b->sprite = (uint32_t)luaL_checkinteger(L, 2), CR(L).blipChanged(id);
+        return 0;
+    });
+    rt.reg("SetBlipColour", [](lua_State* L) -> int {
+        int id = idArg(L, 1);
+        if (BlipInfo* b = CR(L).blip(id)) b->colour = (int)luaL_checkinteger(L, 2), CR(L).blipChanged(id);
+        return 0;
+    });
+    rt.reg("SetBlipScale", [](lua_State* L) -> int {
+        int id = idArg(L, 1);
+        float s = (float)luaL_checknumber(L, 2);
+        if (BlipInfo* b = CR(L).blip(id); b && s > 0 && s <= 10) b->scale = s, CR(L).blipChanged(id);
+        return 0;
+    });
+    rt.reg("SetBlipName", [](lua_State* L) -> int { // atalho do 6M: SetBlipName(blip, 'Loja de roupas')
+        int id = idArg(L, 1);
+        if (BlipInfo* b = CR(L).blip(id)) b->name = std::string(luaL_checkstring(L, 2)).substr(0, 64), CR(L).blipChanged(id);
+        return 0;
+    });
+    rt.reg("BeginTextCommandSetBlipName", [](lua_State* L) -> int { CR(L).blipText.clear(); return 0; });
+    auto addText = [](lua_State* L) -> int {
+        if (CR(L).blipText.size() < 64) CR(L).blipText += luaL_checkstring(L, 1);
+        return 0;
+    };
+    rt.reg("AddTextComponentString", addText);
+    rt.reg("AddTextComponentSubstringPlayerName", addText);
+    rt.reg("EndTextCommandSetBlipName", [](lua_State* L) -> int {
+        int id = idArg(L, 1);
+        if (BlipInfo* b = CR(L).blip(id)) b->name = CR(L).blipText.substr(0, 64), CR(L).blipChanged(id);
+        CR(L).blipText.clear();
+        return 0;
+    });
+    auto noop = [](lua_State*) -> int { return 0; }; // existem no FiveM; sem efeito aqui
+    rt.reg("SetBlipAsShortRange", noop);
+    rt.reg("SetBlipDisplay", noop);
+    rt.reg("RemoveBlip", [](lua_State* L) -> int { // RemoveBlip(blip) — aceita o número (no FiveM é por referência)
+        CR(L).blipRemove(idArg(L, 1));
+        return 0;
+    });
+    rt.reg("SetNewWaypoint", [](lua_State* L) -> int { // SetNewWaypoint(x, y [, z])
+        float x = (float)luaL_checknumber(L, 1), y = (float)luaL_checknumber(L, 2), z = (float)luaL_optnumber(L, 3, 0);
+        CR(L).host().waypoint(true, x, y, z);
+        return 0;
+    });
+    rt.reg("SetWaypointOff", [](lua_State* L) -> int {
+        CR(L).host().waypoint(false, 0, 0, 0);
+        return 0;
     });
     rt.reg("DrawText2D", [](lua_State* L) -> int { // DrawText2D(x 0..1, y 0..1, texto, escala, r, g, b, a) — chame a cada frame
         float x = (float)luaL_checknumber(L, 1), y = (float)luaL_checknumber(L, 2);

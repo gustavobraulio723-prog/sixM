@@ -1,7 +1,7 @@
 -- Loja de roupas (cliente). Dentro do jogo usa a API de docs/scripts-nui.md (SetUi, SetNuiFocus,
 -- RegisterNuiCallback, RegisterKeyMapping 'E'); no cliente de teste (sem SetUi) cai para DrawText2D + comandos
 -- roupas_*. Citizen.InvokeNative ainda é nil no jogo: as natives ficam desligadas de qualquer jeito.
--- Natives do jogo (blip, aplicar roupa): só com valor em Config.roupaNatives; nil = parte desligada.
+-- Natives do jogo (aplicar roupa): só com valor em Config.roupaNatives; nil = parte desligada. Blip: API AddBlipForCoord.
 local menu, lojaMenu = nil, nil
 local roupaDe = {} -- [serverId] = roupa (para os bonecos dos outros jogadores)
 
@@ -28,12 +28,21 @@ local function pedDoServerId(sid)
     end
 end
 
--- blips (só com a native medida)
+-- blips: API de blips do cliente (AddBlipForCoord..., docs/scripts-nui.md). No jogo, enquanto o Lua de
+-- cliente não roda lá, o servidor manda o mesmo blip pelo evento __lv:blip (server/roupas.lua).
 CreateThread(function()
+    if not AddBlipForCoord then
+        print('loja-roupas: sem AddBlipForCoord neste cliente, sem blip')
+        return
+    end
     for _, l in ipairs(Config.lojasRoupa) do
-        local b = nativa('criarBlip', l.x, l.y, l.z)
-        if b and Config.roupaBlip.icone then nativa('iconeBlip', b, Config.roupaBlip.icone) end
-        if b then nativa('nomeBlip', b, l.nome) end
+        local b = AddBlipForCoord(l.x, l.y, l.z)
+        if Config.roupaBlip.icone then SetBlipSprite(b, Config.roupaBlip.icone) end
+        if Config.roupaBlip.cor then SetBlipColour(b, Config.roupaBlip.cor) end
+        SetBlipAsShortRange(b, true)
+        BeginTextCommandSetBlipName('STRING')
+        AddTextComponentString(l.nome)
+        EndTextCommandSetBlipName(b)
     end
 end)
 

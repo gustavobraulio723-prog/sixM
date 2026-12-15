@@ -49,6 +49,10 @@ end)
 
 -- ao nascer: a própria roupa para todos, e a roupa de quem já está online para quem chegou
 AddEventHandler('base6m:nasceu', function(src, p)
+    -- blip de cada loja no cliente do jogo (blip.rs): [id, x, y, z, sprite, cor, escala]
+    for i, l in ipairs(Config.lojasRoupa) do
+        TriggerClientEvent('__lv:blip', src, Config.roupaBlip.idBase + i, l.x, l.y, l.z, Config.roupaBlip.icone or 0, Config.roupaBlip.cor or -1, 0)
+    end
     if p.roupa then TriggerClientEvent('base6m:roupas:aplicar', -1, src, p.roupa) end
     for outro, q in pairs(Base.online) do
         if outro ~= src and q.roupa then TriggerClientEvent('base6m:roupas:aplicar', src, outro, q.roupa) end

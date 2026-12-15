@@ -60,6 +60,7 @@ end)
 | `PlayerId()`, `GetPlayerServerId(PlayerId())`, `PlayerPedId()`, `GetEntityCoords(PlayerPedId())`, `GetActivePlayers()`, `GetPlayerName(id)` | você e os jogadores perto (posições do servidor/cliente; sem natives do jogo). |
 | `ShowNotification(texto)` | aviso no chat. |
 | `json.encode(t)`, `json.decode(s)`, `print(...)` | `print` vai para `sixm-client.log`. |
+| `AddBlipForCoord(x, y, z)` → blip, `SetBlipSprite`, `SetBlipColour`, `SetBlipScale`, `SetBlipName(b, texto)` (ou `BeginTextCommandSetBlipName`/`AddTextComponentString`/`EndTextCommandSetBlipName`), `SetBlipCoords`, `GetBlipCoords`, `DoesBlipExist`, `RemoveBlip(b)`, `SetNewWaypoint(x, y)`, `SetWaypointOff()` | ícones no mapa e GPS (máx. 64; saem quando o recurso para). No jogo: `multiplayer/docs/blips.md` (ícone/cor/estilo do GTA VI ainda não medidos; nome não aparece). |
 
 Não existe (ainda): natives do jogo direto do script (`Citizen.InvokeNative` é `nil`), `io`, `os.execute`,
 `require`, arquivos. Um script travado (laço infinito) é parado depois de 2 s de processador.
