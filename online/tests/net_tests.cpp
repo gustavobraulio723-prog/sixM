@@ -1055,6 +1055,7 @@ AddEventHandler('lv:playerRespawned', function(id) print('RENASCEU', GetEntityHe
         auto& ch = j["accounts"][lvserver::AccountStore::keyOf(a.net.license)]["characters"][0];
         CHECK(ch["hasPosition"] == true && std::fabs(ch["pos"][0].get<float>() - 42) < 0.01f);
         std::filesystem::remove_all(d);
+    });
     // ------------------------------------------------------------------ administração
     test("admin: duração, curingas de permissão e herança de grupos", [] {
         using namespace lvserver;
@@ -1268,7 +1269,7 @@ AddEventHandler('lv:playerRespawned', function(id) print('RENASCEU', GetEntityHe
         // 5 segredos errados seguidos derrubam quem está chutando
         for (int i = 0; i < 5; i++) {
             mod.net.sendChat("/login chute" + std::to_string(i));
-            pump(all, 150);
+            pump(all, 1600); // o limite de chat (5 seguidas, depois 1 a cada 1,5 s) também vale para /login
         }
         pump(all, 300);
         CHECK(mod.net.status() == Client::Status::Disconnected && mod.bot.disconnectReason.find("/login") != std::string::npos);

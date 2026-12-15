@@ -157,6 +157,7 @@ int main(int argc, char** argv) {
     cfg.resourcesDir = (tmp / "resources").string();
     cfg.admins = {"Chefe"};
     cfg.tickRate = 60;
+    cfg.chatBurst = 1000; // o teste manda dezenas de comandos seguidos
 
     {
         Harness h(cfg);

@@ -46,6 +46,8 @@ struct Config {
     std::string master;
     int maxPlayers = 64;
     int tickRate = 30;          // snapshots por segundo
+    int chatBurst = lvnet::kChatBurst;       // chat/comandos seguidos permitidos por jogador
+    int chatRefillMs = lvnet::kChatRefillMs; // depois da rajada, um a mais a cada N ms
     float cullRadius = 424.f;   // metros: só sincroniza quem está dentro desse raio
     int maxEntitiesPerPlayer = 512; // jogadores primeiro, depois veículos/props/peds
     // taxa adaptativa (só jogadores): até nearRadius vai em todo snapshot, até 2x a cada 2, além disso a cada 4.

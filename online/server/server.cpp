@@ -126,6 +126,8 @@ Config Config::load(const std::string& path, std::string* error) {
     num("port", c.port, 1, 65535);
     num("maxPlayers", c.maxPlayers, 1, 1024);
     num("tickRate", c.tickRate, 5, 120);
+    num("chatBurst", c.chatBurst, 1, 1000);
+    num("chatRefillMs", c.chatRefillMs, 1, 60000);
     num("cullRadius", c.cullRadius, 10, 100000);
     num("maxEntitiesPerPlayer", c.maxEntitiesPerPlayer, 1, 1024);
     num("nearRadius", c.nearRadius, 1, 100000);
@@ -712,9 +714,9 @@ void Server::queueReliable(Client& c, Msg type, const std::function<void(Writer&
 
 // Balde de fichas: kChatBurst mensagens seguidas, depois uma a cada kChatRefillMs.
 bool Server::chatAllowed(Client& c, int64_t now) {
-    if (c.chatRefillAt == 0) c.chatRefillAt = now;
-    double gained = double(now - c.chatRefillAt) / kChatRefillMs;
-    c.chatTokens = std::min<double>(kChatBurst, c.chatTokens + gained);
+    if (c.chatRefillAt == 0) c.chatRefillAt = now, c.chatTokens = cfg_.chatBurst;
+    double gained = double(now - c.chatRefillAt) / cfg_.chatRefillMs;
+    c.chatTokens = std::min<double>(cfg_.chatBurst, c.chatTokens + gained);
     c.chatRefillAt = now;
     if (c.chatTokens < 1.0) return false;
     c.chatTokens -= 1.0;
