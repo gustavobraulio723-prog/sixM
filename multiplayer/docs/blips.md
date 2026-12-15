@@ -135,3 +135,11 @@ usam estilo + sprite próprio (+0x128). Pares mais comuns no pool (estilo sprite
 c43f3a7c 881d1193 (79), c43f3a7c 48b01986 (72), ff09764c 6a226e4e (57), ff09764c 7602fcd1 (37),
 76743d16 59de5c6c (35), 21ef9ae7 40523e2e (19), b10e6543 93b89d7c (17), de6e2c29 6a1df6ab (15).
 `N blip aqui <estilo> [id] [sprite]` chama SET_BLIP_SPRITE(handle, sprite, 0) depois de criar.
+
+### Nome do blip (v63i) — comparação nosso x jogo (mesmo estilo c43f3a7c + sprite 881d1193)
+- O do jogo tem um objeto de texto em +0x130 (vtable 0x063162D0; hash do texto em obj+0x10, ex. 0x077428a0,
+  igual ao u32 em blip+0xC8). O nosso não tinha. Quem cria: _BLIP_SET_TEXT_BY_HASH 0x044BC690 (int, Hash) ->
+  0x020F47F0 -> 0x00C1B770, sem handler.
+- Outras diferenças (NÃO medidas): +0x104/+0x108 (nosso 933.5, jogo 3.38e9 — parece distância), +0x118/+0x11B,
+  listas +0x10..+0x38 (jogo 3 itens em +0x30, nosso 2), +0x14C/+0x14E/+0x14F.
+- `N blips` agora mostra `nome`. `N blip aqui <estilo> [id] [sprite] [nome]`.

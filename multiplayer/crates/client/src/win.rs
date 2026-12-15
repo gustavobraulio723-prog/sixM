@@ -1657,11 +1657,11 @@ fn execute(mem: &SelfMem, base: u64, seq: u64, command: &Command, dir: &std::pat
             let _ = write_output(dir, &format!("sixm-out-{seq}.txt"), text.as_bytes());
             text.trim_end().to_string()
         }
-        Command::BlipAqui { id, estilo, sprite } => {
+        Command::BlipAqui { id, estilo, sprite, nome } => {
             let pos = game::local_ped(mem, base).and_then(|p| game::read_position(mem, base, &p));
             match pos {
                 Some(p) if blip::vivo::pronto() => {
-                    let b = blip::Blip { pos: [p[0] as f32, p[1] as f32, p[2] as f32], sprite: *sprite, cor: None, escala: None, estilo: Some(*estilo) };
+                    let b = blip::Blip { pos: [p[0] as f32, p[1] as f32, p[2] as f32], sprite: *sprite, cor: None, escala: None, estilo: Some(*estilo), nome: *nome };
                     blip::vivo::pedir(blip::Pedido::Por(*id, b));
                     format!("blip {id} em {:.1} {:.1} {:.1} estilo {estilo:#010x} sprite {sprite:#010x}: pedido na fila (ver linhas blip:)", p[0], p[1], p[2])
                 }

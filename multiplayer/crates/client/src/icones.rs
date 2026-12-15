@@ -154,6 +154,8 @@ pub struct Item {
     pub estilo: u32,
     /// 0 = sem sprite próprio.
     pub sprite: u32,
+    /// [file] hash do texto: objeto em +0x130 (0x00C1B770), u32 em obj+0x10. 0 = sem nome.
+    pub nome: u32,
     pub addr: u64,
 }
 
@@ -199,7 +201,11 @@ pub fn ler(mem: &dyn crate::mem::Mem, base: u64) -> Result<Vec<Item>, String> {
             Some(p) if p != 0 => mem.u32(p + 8).unwrap_or(0),
             _ => 0,
         };
-        v.push(Item { vaga: i, handle, estilo, sprite, addr: a });
+        let nome = match mem.u64(a + 0x130) {
+            Some(p) if p != 0 => mem.u32(p + 0x10).unwrap_or(0),
+            _ => 0,
+        };
+        v.push(Item { vaga: i, handle, estilo, sprite, nome, addr: a });
     }
     Ok(v)
 }
@@ -389,7 +395,7 @@ pub fn listar(itens: &[Item], nossos: &[i32]) -> String {
         } else {
             ""
         };
-        s.push_str(&format!("vaga {} handle {:#x} estilo {:#010x} sprite {:#010x} addr {:#x}{marca}\n", i.vaga, i.handle, i.estilo, i.sprite, i.addr));
+        s.push_str(&format!("vaga {} handle {:#x} estilo {:#010x} sprite {:#010x} nome {:#010x} addr {:#x}{marca}\n", i.vaga, i.handle, i.estilo, i.sprite, i.nome, i.addr));
     }
     s.push_str("por estilo:");
     for (e, n) in por_estilo {
@@ -688,7 +694,7 @@ mod tests {
         t[0..4].copy_from_slice(&0x10u32.to_le_bytes());
         t[0x28..0x2C].copy_from_slice(&0x20u32.to_le_bytes());
         m.put(0x50_0000, t);
-        let it = vec![Item { vaga: 0, handle: 1, estilo: 0x20, sprite: 0, addr: 0 }];
+        let it = vec![Item { vaga: 0, handle: 1, estilo: 0x20, sprite: 0, nome: 0, addr: 0 }];
         let s = estilos(&m, BASE, &it);
         assert!(s.contains("n 2") && s.contains("0x00000020 vivos    1"), "{s}");
     }
