@@ -7,6 +7,8 @@
 
 use std::fmt;
 
+pub mod vehicle;
+
 pub const MAGIC: u16 = 0x364D; // "M6" little-endian on the wire
 pub const VERSION: u8 = 1;
 /// Largest datagram we ever send. Stays under a typical 1280-byte IPv6 MTU minus headers.

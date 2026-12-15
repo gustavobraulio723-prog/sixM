@@ -3,12 +3,15 @@
 //! Current scope: session handshake, per-client validation and rate limiting,
 //! interest culling and snapshot broadcast. The server relays client-reported
 //! state (client-authoritative); it does not simulate the world. Gameplay
-//! authority (damage, vehicles, ownership) is not implemented yet.
+//! authority (damage) is not implemented yet. Vehicles: see `vehicle` (ownership, seats,
+//! who may send each vehicle's state, limits).
 
 use sixm_proto::{
     self as proto, ClientPacket, PlayerState, ServerPacket, MAX_PACKET, MAX_ROSTER_ENTRIES,
     MAX_SNAPSHOT_ENTRIES,
 };
+pub mod vehicle;
+
 use std::collections::HashMap;
 use std::io;
 use std::io::{Read, Write};
@@ -40,6 +43,7 @@ pub struct Config {
     /// Shown by the launcher's server browser (served by the TCP info responder).
     pub name: String,
     pub description: String,
+    pub vehicles: vehicle::VehicleConfig,
 }
 
 pub const MIRROR_ID_BASE: u8 = 128;
@@ -59,6 +63,7 @@ impl Default for Config {
             mirror_offset_cm: None,
             name: "6M server".into(),
             description: String::new(),
+            vehicles: vehicle::VehicleConfig::default(),
         }
     }
 }
@@ -104,6 +109,8 @@ pub struct Server {
     out: Vec<u8>,
     entries: Vec<(u64, u8, PlayerState)>,
     chunk: Vec<(u8, PlayerState)>,
+    pub vehicles: vehicle::VehicleWorld,
+    t0: Instant,
 }
 
 fn json_string(s: &str) -> String {
@@ -165,6 +172,8 @@ impl Server {
         let mut slots = Vec::with_capacity(cfg.max_players as usize);
         slots.resize_with(cfg.max_players as usize, || None);
         Ok(Server {
+            vehicles: vehicle::VehicleWorld::new(cfg.vehicles.clone()),
+            t0: Instant::now(),
             cfg,
             socket,
             players: Arc::new(AtomicUsize::new(0)),
@@ -289,6 +298,13 @@ impl Server {
         self.stats.rx_bytes += data.len() as u64;
         let pkt = match proto::decode_client(data) {
             Ok(p) => p,
+            Err(proto::DecodeError::UnknownKind(_)) => {
+                match proto::vehicle::decode_vehicle_client(data) {
+                    Ok(m) => self.on_vehicle(addr, m, now),
+                    Err(_) => self.stats.bad_packets += 1,
+                }
+                return;
+            }
             Err(_) => {
                 self.stats.bad_packets += 1;
                 return;
@@ -345,6 +361,60 @@ impl Server {
         self.roster_dirty = true;
         let p = accept(self, free as u8);
         self.send_packet(addr, &p);
+        let sync = self.vehicles.full_sync(free as u8);
+        self.deliver(sync);
+    }
+
+    /// Sends vehicle messages: `To::All` goes to every connected player.
+    fn deliver(&mut self, msgs: Vec<(vehicle::To, proto::vehicle::VehicleServerMsg)>) {
+        for (to, m) in msgs {
+            let addrs: Vec<SocketAddr> = match to {
+                vehicle::To::All => self.slots.iter().flatten().map(|c| c.addr).collect(),
+                vehicle::To::One(id) => self.slots.get(id as usize).and_then(|s| s.as_ref()).map(|c| c.addr).into_iter().collect(),
+            };
+            self.out.clear();
+            if proto::vehicle::encode_vehicle_server(&m, &mut self.out).is_ok() {
+                for a in addrs {
+                    self.send(a);
+                }
+            }
+        }
+    }
+
+    fn on_vehicle(&mut self, addr: SocketAddr, m: proto::vehicle::VehicleClientMsg, now: Instant) {
+        use proto::vehicle::VehicleClientMsg as V;
+        let session = match m {
+            V::SpawnRequest { session, .. } | V::State { session, .. } | V::Enter { session, .. } | V::Exit { session, .. } | V::DeleteRequest { session, .. } => session,
+        };
+        if !self.owns(addr, session) {
+            self.stats.spoofed += 1;
+            return;
+        }
+        // Vehicle messages share the player's token bucket.
+        let (rate, burst) = (self.cfg.rate_limit_pps, self.cfg.rate_burst);
+        let c = self.slots[session as usize].as_mut().expect("owns() checked the slot");
+        c.last_rx = now;
+        let dt = now.saturating_duration_since(c.last_refill).as_secs_f32();
+        c.tokens = (c.tokens + dt * rate).min(burst);
+        c.last_refill = now;
+        if c.tokens < 1.0 {
+            self.stats.rate_limited += 1;
+            return;
+        }
+        c.tokens -= 1.0;
+        let pos = if c.has_state { Some(c.state.pos) } else { None };
+        let now_s = now.saturating_duration_since(self.t0).as_secs_f64();
+        let msgs = match m {
+            V::SpawnRequest { req, model, pos: at, yaw, .. } => self.vehicles.spawn(session, pos, req, model, at, yaw, now_s),
+            V::State { vehicle, seq, state, .. } => {
+                self.vehicles.state(session, vehicle, seq, state, now_s);
+                Vec::new()
+            }
+            V::Enter { vehicle, seat, .. } => self.vehicles.enter(session, pos, vehicle, seat),
+            V::Exit { vehicle, .. } => self.vehicles.exit(session, vehicle),
+            V::DeleteRequest { vehicle, .. } => self.vehicles.delete(session, vehicle),
+        };
+        self.deliver(msgs);
     }
 
     fn on_state(&mut self, addr: SocketAddr, session: u8, seq: u16, state: PlayerState, now: Instant) {
@@ -390,6 +460,8 @@ impl Server {
             self.players.store(self.by_addr.len(), Ordering::Relaxed);
             self.stats.leaves += 1;
             self.roster_dirty = true;
+            let msgs = self.vehicles.player_left(id);
+            self.deliver(msgs);
         }
     }
 
@@ -457,6 +529,12 @@ impl Server {
                 first = false;
                 self.out.clear();
                 if proto::encode_snapshot(tick, ack, &chunk, &mut self.out).is_ok() {
+                    self.send(addr);
+                }
+            }
+            for m in self.vehicles.snapshots_for(viewer as u8, &viewer_state.pos, tick) {
+                self.out.clear();
+                if proto::vehicle::encode_vehicle_server(&m, &mut self.out).is_ok() {
                     self.send(addr);
                 }
             }
