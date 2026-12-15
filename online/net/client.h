@@ -74,7 +74,8 @@ public:
     const std::map<uint16_t, Remote>& players() const { return remotes_; }
     std::string nameOf(uint16_t id) const;
 
-    int interpDelayMs = 100; // atraso de interpolação (absorve jitter e perda)
+    int interpDelayMs = 100; // atraso mínimo de interpolação (absorve jitter e perda); jogadores que o servidor
+                             // atualiza mais devagar (longe ou em multidão) ficam um intervalo de envio + 1 tick atrás
     int stateHz = 20;        // envios do estado local por segundo
 
 private:
@@ -114,6 +115,8 @@ private:
     int64_t lastTickAt_ = 0;
     std::vector<Snap> history_ = std::vector<Snap>(32);
     std::map<uint16_t, std::deque<Sample>> samples_;
+    std::map<uint16_t, float> delays_; // atraso de interpolação atual de cada jogador, em ms
+    int64_t lastFrame_ = 0;
     std::map<uint16_t, Remote> remotes_;
     std::deque<RelOut> relOut_;
     std::deque<uint16_t> relSeen_;

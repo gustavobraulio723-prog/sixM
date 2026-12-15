@@ -42,6 +42,12 @@ struct Config {
     int tickRate = 30;          // snapshots por segundo
     float cullRadius = 424.f;   // metros: só sincroniza quem está dentro desse raio
     int maxEntitiesPerPlayer = 512; // jogadores primeiro, depois veículos/props/peds
+    // taxa adaptativa (só jogadores): até nearRadius vai em todo snapshot, até 2x a cada 2, além disso a cada 4.
+    // Os alwaysNearest mais próximos vão sempre em todo snapshot. Se a soma passar de rateBudget jogadores por
+    // snapshot (multidão), os demais vão 2x/4x/8x mais devagar; nunca menos que 1 a cada 8 snapshots. 0 = desligado.
+    float nearRadius = 100.f;
+    int alwaysNearest = 8;
+    float rateBudget = 24.f;
     float maxSpeed = 150.f;     // m/s; acima disso o movimento é recusado (anti-teleporte)
     int timeoutSeconds = 15;
     // recursos (estilo FiveM): pasta com os recursos, quais iniciar, quem pode usar comandos restritos
@@ -119,6 +125,7 @@ private:
         int rtt = 0;
         int violations = 0;
         std::array<Snap, 32> history{};
+        std::map<uint16_t, lvnet::EntityState> rateLast; // taxa adaptativa: último movimento enviado de cada jogador
         std::deque<RelOut> relOut;
         uint16_t nextRid = 1;
         std::deque<uint16_t> relSeen;

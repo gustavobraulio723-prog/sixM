@@ -40,6 +40,9 @@ std::string Config::defaultJson() {
                {"tickRate", c.tickRate},
                {"cullRadius", c.cullRadius},
                {"maxEntitiesPerPlayer", c.maxEntitiesPerPlayer},
+               {"nearRadius", c.nearRadius},
+               {"alwaysNearest", c.alwaysNearest},
+               {"rateBudget", c.rateBudget},
                {"maxSpeed", c.maxSpeed},
                {"timeoutSeconds", c.timeoutSeconds},
                {"voiceEnabled", c.voiceEnabled},
@@ -99,6 +102,9 @@ Config Config::load(const std::string& path, std::string* error) {
     num("tickRate", c.tickRate, 5, 120);
     num("cullRadius", c.cullRadius, 10, 100000);
     num("maxEntitiesPerPlayer", c.maxEntitiesPerPlayer, 1, 1024);
+    num("nearRadius", c.nearRadius, 1, 100000);
+    num("alwaysNearest", c.alwaysNearest, 0, 1024);
+    num("rateBudget", c.rateBudget, 0, 1024);
     num("maxSpeed", c.maxSpeed, 1, 10000);
     num("timeoutSeconds", c.timeoutSeconds, 3, 600);
     str("resourcesDir", c.resourcesDir);
@@ -542,6 +548,7 @@ void Server::sendSnapshot(Client& c) {
         bool player;
     };
     std::vector<Cand> near;
+    size_t nearPlayers = 0;
     if (c.hasState) {
         float r2 = cfg_.cullRadius * cfg_.cullRadius;
         auto dist2 = [&](float x, float y, float z) {
@@ -561,6 +568,23 @@ void Server::sendSnapshot(Client& c) {
         std::sort(near.begin(), near.begin() + players, [](auto& a, auto& b) { return a.d2 < b.d2; });
         std::sort(near.begin() + players, near.end(), [](auto& a, auto& b) { return a.d2 < b.d2; });
         if ((int)near.size() > cfg_.maxEntitiesPerPlayer) near.resize(cfg_.maxEntitiesPerPlayer);
+        nearPlayers = std::min(players, near.size());
+    }
+
+    // taxa adaptativa: de quantos em quantos snapshots cada jogador é atualizado para este cliente
+    // (potências de 2, com fase pelo id para espalhar a carga entre os snapshots)
+    const bool adaptive = cfg_.rateBudget > 0;
+    int crowd = 1;
+    auto intervalOf = [&](size_t i, float d2, int mult) {
+        if (!adaptive || (int)i < cfg_.alwaysNearest) return 1;
+        float n2 = cfg_.nearRadius * cfg_.nearRadius;
+        int tier = d2 <= n2 ? 1 : d2 <= 4 * n2 ? 2 : 4;
+        return std::min(tier * mult, 8);
+    };
+    for (; adaptive && crowd < 8; crowd *= 2) {
+        float load = 0;
+        for (size_t i = 0; i < nearPlayers; i++) load += 1.f / (float)intervalOf(i, near[i].d2, crowd);
+        if (load <= cfg_.rateBudget) break;
     }
 
     Writer w(kMaxPacket + 64);
@@ -577,12 +601,26 @@ void Server::sendSnapshot(Client& c) {
     const size_t budget = kMaxPacket - 64;
     View sent; // o que o cliente terá depois deste snapshot
     std::set<uint16_t> inScope;
-    for (auto& cand : near) {
+    for (size_t ci = 0; ci < near.size(); ci++) {
+        auto& cand = near[ci];
         EntityState cur;
         if (cand.player) {
             const Client& o = clients_.at(cand.id);
             cur = EntityState::from(o.state, o.name);
             cur.flags = withKind(cur.flags, EntityKind::Player);
+            if (adaptive) {
+                // Fora da vez o cliente continua com o último movimento que mandamos (não com o do baseline, que
+                // pode ser mais velho e faria o jogador voltar para trás); o delta só reenvia se ainda não foi confirmado.
+                int k = intervalOf(ci, cand.d2, crowd);
+                auto last = c.rateLast.find(cand.id);
+                if (k > 1 && last != c.rateLast.end() && (tick_ + cand.id) % (uint32_t)k != 0) {
+                    const EntityState& l = last->second;
+                    cur.x = l.x, cur.y = l.y, cur.z = l.z, cur.heading = l.heading;
+                    cur.vx = l.vx, cur.vy = l.vy, cur.vz = l.vz;
+                } else {
+                    c.rateLast[cand.id] = cur;
+                }
+            }
         } else {
             const WorldEntity& e = world_.at(cand.id);
             PlayerState ps;
@@ -608,6 +646,7 @@ void Server::sendSnapshot(Client& c) {
     }
     w.patchU16(countAt, count);
     endMsg(w, at);
+    std::erase_if(c.rateLast, [&](const auto& kv) { return !inScope.count(kv.first); });
 
     // mensagens confiáveis pendentes (reenviadas a cada 250 ms até a confirmação)
     for (auto& rel : c.relOut) {

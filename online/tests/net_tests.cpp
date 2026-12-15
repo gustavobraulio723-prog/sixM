@@ -9,6 +9,8 @@
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <map>
+#include <cmath>
 #include <memory>
 #include <stdexcept>
 #include <thread>
@@ -277,6 +279,63 @@ int main() {
                maxIn, raw[0]->net.stats().lossPct);
         CHECK(all == 40);
         CHECK(maxIn < 400); // 30 snapshots/s de no máx. 1200 bytes ≈ 300 kbps + cabeçalhos
+    });
+
+    test("taxa adaptativa: multidão gasta menos banda e a interpolação continua em cima do caminho", [] {
+        // 10 jogadores juntos; com orçamento de 3 por snapshot, só os 2 mais próximos vão em todo snapshot
+        auto run = [](float budget, float& kbps, float& worstOff, int& seeAll, int& frozen) {
+            lvserver::Config cfg;
+            cfg.rateBudget = budget;
+            cfg.alwaysNearest = 2;
+            Harness h(cfg);
+            std::vector<std::unique_ptr<Player>> ps;
+            std::vector<Player*> raw;
+            for (int i = 0; i < 10; i++) {
+                auto p = std::make_unique<Player>();
+                p->bot.cx = (float)(i % 5) * 12;
+                p->bot.cy = (float)(i / 5) * 12;
+                p->bot.radius = 8;
+                p->bot.speed = 5 + i % 4;
+                p->bot.angle = (float)i;
+                std::string err;
+                p->net.connect("127.0.0.1", h.port, "Bot" + std::to_string(i + 1), &err);
+                raw.push_back(p.get());
+                ps.push_back(std::move(p));
+            }
+            pump(raw, 2500);
+            std::map<uint16_t, std::pair<float, float>> before;
+            for (auto& [id, st] : raw[0]->bot.seen) before[id] = {st.x, st.y};
+            // durante 1,5 s confere a cada quadro o que o primeiro jogador desenha
+            worstOff = 0;
+            int64_t end = nowMs() + 1500;
+            while (nowMs() < end) {
+                for (auto* p : raw) p->net.update(&p->bot);
+                for (auto& [id, st] : raw[0]->bot.seen) {
+                    int k = std::atoi(raw[0]->bot.joined[id].c_str() + 3) - 1;
+                    if (k < 0 || k >= 10) continue;
+                    float dx = st.x - raw[k]->bot.cx, dy = st.y - raw[k]->bot.cy;
+                    worstOff = std::max(worstOff, std::fabs(std::sqrt(dx * dx + dy * dy) - raw[k]->bot.radius));
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            kbps = 0, seeAll = 0, frozen = 0;
+            for (auto* p : raw) {
+                kbps += p->net.stats().inKbps / 10;
+                seeAll += p->bot.joined.size() == 9;
+            }
+            for (auto& [id, st] : raw[0]->bot.seen)
+                frozen += before.count(id) && before[id].first == st.x && before[id].second == st.y;
+        };
+        float full = 0, thin = 0, offFull = 0, offThin = 0;
+        int allFull = 0, allThin = 0, frozenFull = 0, frozenThin = 0;
+        run(0, full, offFull, allFull, frozenFull);
+        run(3, thin, offThin, allThin, frozenThin);
+        printf("       10 juntos: sem taxa adaptativa %.0f kbps (fora do caminho até %.0f cm) · com %.0f kbps (até %.0f cm)\n", full,
+               offFull * 100, thin, offThin * 100);
+        CHECK(allFull == 10 && allThin == 10);
+        CHECK(frozenFull == 0 && frozenThin == 0); // ninguém fica parado
+        CHECK(thin < full * 0.8f);
+        CHECK(offThin < 0.5f); // círculo de 8 m: a corda entre duas amostras passa a poucos cm do arco
     });
 
     test("Discord: monta a atividade (limites, botões só https, grupo)", [] {
