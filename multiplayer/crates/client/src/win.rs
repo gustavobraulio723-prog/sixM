@@ -959,6 +959,8 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                     crate::clima::vivo::pedir(p);
                 } else {
                     log.line(&format!("clima: {name} ignorado (clima = 0 ou parado)"));
+                }
+            }
             // Personagem do base-6m escolhido: modelo por sexo (só com modelo = 1 e modelo_por_sexo = 1).
             if name == "base6m:identidade" {
                 if let Some(sexo) = crate::modelo::sexo_de_identidade(args) {
