@@ -6,6 +6,7 @@
 
 pub mod appearance;
 pub mod cmd;
+pub mod entrada;
 pub mod game;
 pub mod link;
 pub mod lv;

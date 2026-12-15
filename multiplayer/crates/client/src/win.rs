@@ -6,7 +6,7 @@ use crate::game::{self, BUILD};
 use crate::mem::Mem;
 use crate::cmd::{self, Command};
 use crate::link::{self, Link};
-use crate::{hook, net, pe, probe, puppet};
+use crate::{entrada, hook, net, pe, probe, puppet};
 use std::ffi::c_void;
 use std::fs::File;
 use std::io::Write;
@@ -182,6 +182,12 @@ fn run(generation: u32) -> bool {
         cfg.spawn,
         cfg.walk
     ));
+    if cfg.entrada != entrada::Mode::Off {
+        log.line(&format!("config: entrada {:?}, entrada_pos {:?} (experimental, never run in the game)", cfg.entrada, cfg.entrada_pos));
+    }
+    if cfg.entrada_sessao != entrada::SessionMode::Off {
+        log.line(&format!("config: entrada_sessao {:?} (measured in the file, not tested in the game)", cfg.entrada_sessao));
+    }
     if cfg.probe {
         run_probe(&mem, base, &dir, &mut log);
     }
@@ -277,6 +283,12 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     let mut next_cmd_check = Instant::now();
     let mut hook_failed = false;
     let mut next_puppet_log = Instant::now();
+    let mut entry = entrada::Plan::new(cfg.entrada, cfg.entrada_pos);
+    let mut next_entry = Instant::now();
+    let mut entry_failed = false;
+    let mut session_plan = entrada::SessionPlan::new(cfg.entrada_sessao);
+    let mut next_session = Instant::now();
+    let mut session_seen = false;
     loop {
         std::thread::sleep(TICK);
         let now = Instant::now();
@@ -322,6 +334,19 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 // every second for the first 5 minutes, then every 10 s
                 next_pos_log = now + Duration::from_secs(if started.elapsed() < Duration::from_secs(300) { 1 } else { 10 });
             }
+        }
+
+        if entry.mode != entrada::Mode::Off && !entry_failed && now >= next_entry {
+            next_entry = now + Duration::from_millis(500);
+            if let Err(e) = entry_tick(base, &mut entry, pos.is_some(), log) {
+                entry_failed = true;
+                log.line(&format!("entrada: stopped ({e})"));
+            }
+        }
+
+        if session_plan.mode != entrada::SessionMode::Off && now >= next_session {
+            next_session = now + Duration::from_millis(500);
+            session_tick(mem, base, &mut session_plan, pos.is_some(), &mut session_seen, log);
         }
 
         let Some(server) = cfg.server else { continue };
@@ -391,6 +416,77 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 }
             }
         }
+    }
+}
+
+/// One reading of the entry state through the script hook, then the planned actions.
+/// Natives and RVAs: `game::entry`; none of them has been run in the game by us.
+fn entry_tick(base: u64, plan: &mut entrada::Plan, player: bool, log: &mut Log) -> Result<(), String> {
+    use game::entry as n;
+    // After the first unanswered call the rest are skipped, so a game with no script tick
+    // (loading) costs this thread 300 ms per reading, not 300 ms per native.
+    let silent = std::cell::Cell::new(false);
+    let ask = |rva: u32| -> Option<bool> {
+        if silent.get() {
+            return None;
+        }
+        let r = hook::run_native(base, rva, &[], 1, 1, Duration::from_millis(300)).ok().map(|r| r.results[0] & 0xff != 0);
+        silent.set(r.is_none());
+        r
+    };
+    let obs = entrada::Obs {
+        loading_screen: ask(n::GET_IS_LOADING_SCREEN_ACTIVE),
+        initial_loading_screen: ask(n::GET_IS_INITIAL_LOADING_SCREEN_ACTIVE),
+        cutscene: ask(n::IS_CUTSCENE_PLAYING),
+        faded_in: ask(n::IS_SCREEN_FADED_IN),
+        faded_out: ask(n::IS_SCREEN_FADED_OUT),
+        switch_in_progress: ask(n::IS_PLAYER_SWITCH_IN_PROGRESS),
+        load_scene_loaded: ask(n::IS_LOAD_SCENE_LOADED),
+        first_session: ask(n::IS_FIRST_GAME_SESSION),
+        player_position: player,
+    };
+    if let Some(line) = plan.changed(&obs) {
+        log.line(&line);
+    }
+    for action in plan.step(&obs) {
+        let t = Duration::from_millis(500);
+        let r = match action {
+            entrada::Action::ShutdownLoadingScreen => hook::run_native(base, n::SHUTDOWN_LOADING_SCREEN, &[], 1, 1, t).map(|_| ()),
+            entrada::Action::StopPlayerSwitch => hook::run_native(base, n::STOP_PLAYER_SWITCH, &[], 1, 1, t).map(|_| ()),
+            entrada::Action::Teleport(p) => hook::run_native(base, game::native::PLAYER_PED_ID, &[], 1, 1, t).and_then(|me| {
+                let f = |v: f32| v.to_bits() as u64;
+                let args = [me.results[0], me.results[1], f(p[0]) | (f(p[1]) << 32), f(p[2]), 0, 1, 1, f(-1.0)];
+                hook::run_native(base, game::native::SET_ENTITY_COORDS_NO_OFFSET_DEFERRED, &args, 1, 1, t).map(|_| ())
+            }),
+        };
+        log.line(&format!("entrada: {action:?} -> {}", r.as_ref().map_or_else(|e| e.clone(), |_| "called".into())));
+        r?;
+    }
+    Ok(())
+}
+
+/// `entrada_sessao`: reads the session state from memory (`game::session`), logs changes, and in
+/// modes 2/3 calls `_START_NEW_STORY_MODE` once when `entrada::SessionPlan` allows it.
+/// Measured in the file, not tested in the game.
+fn session_tick(mem: &SelfMem, base: u64, plan: &mut entrada::SessionPlan, player: bool, seen: &mut bool, log: &mut Log) {
+    let Some(state) = game::session::read_state(mem, base) else {
+        if *seen {
+            *seen = false;
+            log.line("sessao: state not readable (managers gone or a value out of range)");
+        }
+        return;
+    };
+    *seen = true;
+    if let Some(line) = plan.changed(&state) {
+        log.line(&line);
+    }
+    let (call, note) = plan.step(&state, player);
+    if let Some(note) = note {
+        log.line(&note);
+    }
+    if call {
+        let r = hook::run_native(base, game::session::START_NEW_STORY_MODE, &[], 1, 1, Duration::from_millis(2000));
+        log.line(&format!("sessao: _START_NEW_STORY_MODE -> {}", r.map_or_else(|e| format!("not run ({e})"), |_| "called".into())));
     }
 }
 
