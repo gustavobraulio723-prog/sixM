@@ -560,6 +560,12 @@ pub mod win {
     }
 
     static HOOK: AtomicIsize = AtomicIsize::new(0);
+    static ANY_INPUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    /// O jogador já apertou alguma tecla ou clicou na janela do jogo?
+    pub fn any_input() -> bool {
+        ANY_INPUT.load(Ordering::Acquire)
+    }
     static TID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
     /// Gancho WH_GETMESSAGE na linha de execução da janela do jogo: vê cada
@@ -571,6 +577,10 @@ pub mod win {
             // SAFETY: o Windows passa um MSG válido durante a chamada.
             let m = unsafe { &mut *(l as *mut Msg) };
             let open = OPEN.load(Ordering::Acquire);
+            // qualquer tecla ou clique: a tela de carregamento espera o "aperte para continuar" do jogo
+            if matches!(m.message, WM_KEYDOWN | WM_SYSKEYDOWN | 0x0201) {
+                ANY_INPUT.store(true, Ordering::Release);
+            }
             match m.message {
                 WM_KEYDOWN if !open && m.w == 0x54 && m.l & (1 << 30) == 0 => {
                     // T abre o chat; apagada, a tecla não vira 't' (TranslateMessage)

@@ -457,7 +457,14 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                     log.line("carregando: tela de carregamento saiu, jogador no servidor");
                     tela_chat.dirty = true;
                 }
-                if carregando.active() && now >= carregando_next {
+                // O jogo pede "aperte para continuar" logo depois de abrir; a tela só aparece
+                // depois da primeira tecla/clique (ou se o jogador já existe, ou depois de 3 min).
+                let mostrar = crate::tela::win::any_input() || had_player || now.duration_since(tela_started) > Duration::from_secs(180);
+                if carregando.active() && !mostrar && now >= carregando_next {
+                    carregando_next = now + Duration::from_millis(500);
+                    layer.publish(None, false, None);
+                }
+                if carregando.active() && mostrar && now >= carregando_next {
                     carregando_next = now + Duration::from_millis(100);
                     let cv = match tela_canvas.as_mut() {
                         Some(c) if c.w == w && c.h == h => c,
