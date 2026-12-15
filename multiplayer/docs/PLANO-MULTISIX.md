@@ -934,3 +934,28 @@ lista branca. Scripts que dependem de nativas do GTA V que não existem no VI n�
 | B-164 | Ligação (celular do servidor) | NADA |
 | B-165 | Ícone de quem fala | NADA (evento `6m:voz` pronto) |
 | B-166 | Efeito dentro do carro | NADA |
+
+---
+
+# APÊNDICE C — Fichas de tarefa para agentes (copiar e colar)
+
+Toda ficha segue o mesmo molde. Regras comuns: trabalhar num worktree próprio; não mudar o padrão do `sixm.ini`
+(tudo novo desligado); escrever a receita de UMA sessão no fim do HANDOFF; dizer VISTO/FEITO/MEDIR com prova.
+
+- **B-36 Nativas no Lua de cliente.** Entrada: tabelas de células em `game.rs`/`cru.rs`/`carro`/`dev`/`pvp`/`clima`.
+  Fazer: `Citizen.InvokeNative(hash, ...)` só para a lista branca; conferir `48 B9 <hash>` na imagem viva; nativas que
+  chegam em 0x00A54D90 só com handler ≠ 0. Gerar `docs/nativas.md`. Teste: `script_tests` + recurso de exemplo.
+- **B-20..24 State bags.** Servidor C++: tabela global/jogador/entidade, mudanças no canal confiável, só para quem
+  vê a entidade. Cliente: `GlobalState`, `LocalPlayer.state`, handlers. Teste: dois clientes de teste veem a mudança.
+- **B-43/44 Dono da entidade no C++.** Portar a regra do Rust `server/vehicle.rs`. Teste: `lv_server` com 2 clientes.
+- **B-48 Routing buckets.** Campo por cliente/entidade; culling filtra. Teste: `net_tests` novo.
+- **B-28 Teclas configuráveis.** Gravar a escolha do jogador; tela em Configurações. Teste: unitário + receita.
+- **B-99/B-103/B-104 Notificações, HUD, placar.** Recursos Lua no base-6m usando `SetUi`. Teste: `scripts.rs` roda o Lua.
+- **B-118..120 Camadas vRP/ESX/QB.** Só servidor primeiro; recursos de exemplo dessas bases sobem. Teste: `base6m_tests`.
+- **B-125 Banco.** SQLite no C++ com API `MySQL.query/insert/scalar` (async com callback e `.await`). Teste: unitário.
+- **B-136 Painel.** HTTP no servidor com senha; páginas: jogadores, bans, recursos, console, logs. Teste: curl.
+- **B-141/142 Anti-cheat base.** Console só com dev; hash do core no Hello. Teste: `lv_server`.
+- **B-109 Discord.** Rich Presence no launcher e no `sixm-play`. Teste: aparece no Discord.
+- **B-151 Crash.** Launcher oferece mandar os logs (com permissão). Teste: wine.
+- **P1 Dados de UI.** Ler pelo VODKA (que já abre os RPF) os arquivos de UI; guardar fora do git público. Teste: listar itens do ESC.
+- **P2 Nomes de scripts.** Listar nomes dentro do RPF de scripts; cruzar com hashes do log. Teste: tabela nome↔hash.
