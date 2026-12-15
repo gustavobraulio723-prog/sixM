@@ -33,6 +33,8 @@ pub enum Command {
     /// Hora / clima pelo console, igual aos eventos `__lv:clock` / `__lv:weather` (`clima.rs`):
     /// `hora <h> <m> [s]` (hora parada), `hora off`, `clima <NOME|0xHASH> [segundos]`, `clima off`.
     Clima(crate::clima::Pedido),
+    /// Ferramentas de desenvolvedor (`dev.rs`, só com `dev = 1`): `noclip|god|invis|freeze [on|off]`, `heal`, `tpm`, `dev`.
+    Dev(crate::dev::Pedido),
     /// Stop this client and let the loader start the newest `sixm-core.bin`.
     Reload,
 }
@@ -110,6 +112,9 @@ pub fn parse(line: &str) -> Option<(u64, Command)> {
             };
             Command::Clima(crate::clima::Pedido::Clima(Some(crate::clima::Clima { hash: crate::clima::hash_de(nome)?, transicao })))
         }
+        (n @ ("noclip" | "god" | "invis" | "invisivel" | "freeze" | "congelar" | "heal" | "curar" | "tpm" | "dev"), a) => {
+            Command::Dev(crate::dev::parse_cmd(n, a)?)
+        }
         ("ticks", []) => Command::Ticks,
         ("spawn", []) => Command::Spawn,
         ("reload", []) => Command::Reload,
@@ -167,6 +172,12 @@ mod tests {
         assert_eq!(parse("24 clima off"), Some((24, Command::Clima(crate::clima::Pedido::Clima(None)))));
         assert_eq!(parse("15 gps off"), Some((15, Command::Blip(Pedido::Gps(None)))));
         assert_eq!(parse("16 gps 1 2 3"), Some((16, Command::Blip(Pedido::Gps(Some([1.0, 2.0, 3.0]))))));
+        use crate::dev::Pedido as D;
+        assert_eq!(parse("30 noclip"), Some((30, Command::Dev(D::Noclip(None)))));
+        assert_eq!(parse("31 god off"), Some((31, Command::Dev(D::God(Some(false))))));
+        assert_eq!(parse("32 tpm"), Some((32, Command::Dev(D::Tpm))));
+        assert_eq!(parse("33 heal"), Some((33, Command::Dev(D::Curar))));
+        assert_eq!(parse("34 tpm agora"), None);
         assert_eq!(parse("17 blip 1 1 2"), None);
         assert_eq!(parse("17 blip 1 1 2 3 0"), None);
         assert_eq!(parse("10 say  bora  na orla "), Some((10, Command::Say { text: "bora  na orla".into() })));

@@ -6,7 +6,7 @@ use crate::game::{self, BUILD};
 use crate::mem::Mem;
 use crate::cmd::{self, Command};
 use crate::link::{self, Link};
-use crate::{blip, combat, cru, entrada, hook, net, pe, probe, puppet, voz};
+use crate::{blip, combat, cru, dev, entrada, hook, net, pe, probe, puppet, voz};
 use std::ffi::c_void;
 use std::fs::File;
 use std::io::Write;
@@ -229,6 +229,7 @@ fn run(generation: u32) -> bool {
         log.line(&l);
     }
     blip::vivo::ligar(false);
+    dev::vivo::ligar(false);
     crate::clima::vivo::ligar(false);
     puppet::enable(false);
     match hook::uninstall() {
@@ -380,6 +381,16 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             log.line(&l);
         }
     }
+    // Ferramentas de desenvolvedor (dev.rs): só com `dev = 1`; conferidas na imagem aqui, rodam do gancho de scripts.
+    let mut dev_pronto = false;
+    if cfg.dev.ligado {
+        let (ok, linhas) = dev::vivo::iniciar(&cfg.dev, mem, base);
+        dev_pronto = ok;
+        for l in linhas {
+            log.line(&l);
+        }
+    }
+    let mut dev_next_keyhook = Instant::now();
     let mut chat = crate::chat::History::default();
     // Telas dentro do jogo (tela.rs): o chat desenhado pelo VODKA do 6M por cima do quadro.
     let mut tela_layer = match crate::tela::win::Layer::open() {
@@ -703,6 +714,24 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 }
             }
             for l in crate::clima::vivo::drenar() {
+                log.line(&l);
+            }
+        }
+
+        if dev_pronto {
+            if pos.is_some() && !hook::installed() {
+                if let Err(e) = hook::install(base) {
+                    dev_pronto = false;
+                    log.line(&format!("dev: PARADO (script hook failed: {e})"));
+                }
+            }
+            dev::vivo::ligar(dev_pronto && pos.is_some() && hook::installed());
+            // a tecla do noclip vem do gancho de teclado da tela; sem a camada da tela ele não é ligado lá
+            if tela_layer.is_none() && now >= dev_next_keyhook {
+                dev_next_keyhook = now + Duration::from_secs(1);
+                crate::tela::win::install();
+            }
+            for l in dev::vivo::drenar() {
                 log.line(&l);
             }
         }
@@ -1300,6 +1329,14 @@ fn execute(mem: &SelfMem, base: u64, seq: u64, command: &Command, dir: &std::pat
                 "pedido na fila (ver linhas blip:)".to_string()
             } else {
                 "blips = 0 ou parado: nada feito".to_string()
+            }
+        }
+        Command::Dev(p) => {
+            if dev::vivo::pronto() {
+                dev::vivo::pedir(*p);
+                "pedido (ver linhas dev:)".to_string()
+            } else {
+                "dev = 0 no sixm.ini (ou parado): nada feito".to_string()
             }
         }
         Command::Write { addr, bytes } => {

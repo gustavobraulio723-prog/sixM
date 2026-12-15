@@ -647,6 +647,24 @@ pub mod win {
         Some(((p[0] as f32 / w as f32).clamp(0.0, 1.0), (p[1] as f32 / h as f32).clamp(0.0, 1.0)))
     }
 
+    /// Tecla do noclip (`dev.rs`, `dev_tecla`); 0 = nenhuma. Quantas vezes foi apertada desde a última leitura.
+    static DEV_VK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    static DEV_PRESSES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+    pub fn set_dev_key(vk: u16) {
+        DEV_VK.store(vk as u32, Ordering::Release);
+        DEV_PRESSES.store(0, Ordering::Release);
+    }
+
+    pub fn take_dev_presses() -> u32 {
+        DEV_PRESSES.swap(0, Ordering::AcqRel)
+    }
+
+    /// O jogo está na frente e nem o chat nem uma tela de script pegou o teclado (teclas do noclip).
+    pub fn teclas_livres() -> bool {
+        focused() && !OPEN.load(Ordering::Acquire) && !NUI_KEYS.load(Ordering::Acquire)
+    }
+
     fn push(k: Key) {
         KEYS.lock().unwrap_or_else(|e| e.into_inner()).push(k);
     }
@@ -702,6 +720,12 @@ pub mod win {
                     // T abre o chat; apagada, a tecla não vira 't' (TranslateMessage)
                     OPEN.store(true, Ordering::Release);
                     push(Key::Open);
+                    m.message = 0;
+                }
+                WM_KEYDOWN | WM_SYSKEYDOWN
+                    if !open && !nui && m.l & (1 << 30) == 0 && m.w != 0 && m.w as u32 == DEV_VK.load(Ordering::Acquire) =>
+                {
+                    DEV_PRESSES.fetch_add(1, Ordering::AcqRel);
                     m.message = 0;
                 }
                 WM_KEYDOWN | WM_SYSKEYDOWN if open => match m.w {
@@ -818,6 +842,7 @@ pub mod win {
         OPEN.store(false, Ordering::Release);
         set_nui(false, false);
         set_watch(&[]);
+        set_dev_key(0);
         let h = HOOK.swap(0, Ordering::AcqRel);
         if h != 0 {
             // SAFETY: um gancho nosso.

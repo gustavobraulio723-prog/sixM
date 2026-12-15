@@ -13,6 +13,7 @@ pub mod combat;
 pub mod conta;
 pub mod continuar;
 pub mod cru;
+pub mod dev;
 pub mod entrada;
 pub mod game;
 pub mod link;

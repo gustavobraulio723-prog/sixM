@@ -488,3 +488,17 @@ O caso novo do `base6m_tests` (aparência) foi escrito mas NÃO rodou: `./build-
   ponteiro, conferido na imagem viva e devolvido no reload), `cru_missao_flag` 0..2 (log do byte; pôr 1).
   Tudo 0 por padrão; `bin/sixm.ini` não mudou. Teste de uma sessão (5 passos, do mais seguro): `docs/jogo-cru.md`.
 - Testes: `cargo test --release -p sixm-client` ok (+3: pedir/encerrar, flag, slot/linhas); zigbuild windows ok.
+## 2026-12-15 — ferramentas de dev do jogador (`dev.rs`, `dev = 1`) — medido NO ARQUIVO, NADA rodou no jogo
+- Noclip (tecla F6 por padrão, `dev_tecla`; F10 e T recusados), `N noclip|god|invis|freeze [on|off]`, `N heal`, `N tpm`, `N dev` (estado). Só com `dev = 1` no `sixm.ini`; o servidor ainda não decide quem pode.
+- [file] Células de FREEZE_ENTITY_POSITION, SET_ENTITY_COLLISION, SET_ENTITY_INVINCIBLE, SET_ENTITY_ALPHA, RESET_ENTITY_ALPHA, GET_GAMEPLAY_CAM_ROT (ordem 2 = radianos), IS_WAYPOINT_ACTIVE, _GET_WAYPOINT_COORDS, GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD: lista no topo de `crates/client/src/dev.rs`. Nenhuma chega em 0x00A54D90 (4 níveis). FREEZE/COLLISION/INVINCIBLE usam o id do script atual como chave de um mapa de pedidos (como o SET_ENTITY_VISIBLE): o cliente repete "ligado" todo tick e "desligado" por 3 s.
+- Noclip: congela, tira colisão, move com `_SET_ENTITY_COORDS_AND_HEADING_NO_OFFSET_DEFERRED` (WASD relativo ao giro z da câmera, E sobe, Q desce, SHIFT x5; `noclip_vel` 10 m/s, `noclip_rapido`, `noclip_giro` em graus). Invisível = alpha 0 (só o que o jogo desenha; os outros veem o boneco do servidor). God = INVINCIBLE + CAN_BE_DAMAGED 0 + vida cheia a cada 250 ms. tpm: vai para (x, y, 800) congelado, procura o chão a partir de z 1000 a cada 100 ms por 8 s; sem chão usa o z do marcador, ou fica congelado no alto.
+- DESCONHECIDO: se o deferred move o ped congelado; qual eixo/sinal da câmera é o giro; quanto o chão demora a carregar longe.
+
+### Teste de UMA sessão (copiar `sixm-core.bin` novo para `VODKA\mods`; pôr `dev = 1` no `sixm.ini`; `N reload`)
+1. Olhar o `sixm-client.log`: tem que aparecer `dev: ligado`. Se aparecer `dev: PARADO`, mandar o log e parar.
+2. Apertar F6. Segurar W. O boneco voa para onde a câmera olha? Se for para trás, pôr `noclip_giro = 180`; se for de lado, `90` ou `-90`; `N reload` e testar de novo. Se não se mexer nada, mandar o log (linhas `dev: noclip em ...`). E sobe, Q desce, SHIFT rápido. F6 de novo: o boneco cai e anda normal?
+3. Marcar um ponto no mapa e escrever `N tpm`. Foi parar lá, no chão? Mandar as linhas `dev: tpm`.
+4. `N god`, pular de um prédio alto: não morreu? `N god` de novo para desligar.
+5. `N invis`: o personagem sumiu? `N invis` de novo: voltou?
+6. `N freeze`: não anda mais? `N freeze` de novo: anda? Tomar dano e `N heal`: vida encheu?
+Se o jogo cair em qualquer passo: mandar o `crashes.log` e dizer o passo.
