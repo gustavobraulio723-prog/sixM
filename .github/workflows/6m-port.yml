@@ -48,7 +48,8 @@ jobs:
             Write-Host "aplicado: $($p.Name)"
           }
           # O script de release recusa uma pasta com mudanças não salvas.
-          git -c user.name="6M build" -c user.email="noreply@users.noreply.github.com" commit -qam "6M patches"
+          git add -A
+          git -c user.name="6M build" -c user.email="noreply@users.noreply.github.com" commit -qm "6M patches"
           if ($LASTEXITCODE -ne 0) { throw "commit dos patches falhou" }
 
       - uses: actions/setup-node@v4
