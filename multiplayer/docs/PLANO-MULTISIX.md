@@ -655,3 +655,282 @@ Lembrete: P1..P12 são pesquisas da seção 7.
 | 132 | `bindings.ini` | MANTER + ajustar | instalador pode trocar `DpadUp` |
 | 133 | Configurações gráficas | MANTER | ESC → Configurações |
 
+
+---
+
+# APÊNDICE B — Catálogo completo do que ADICIONAR (igual ao FiveM)
+
+Colunas: **Item** (nome no FiveM) · **O que é** · **Estado** · **Como no multiSIX** · **Depende** · **Teste**.
+"C++" = servidor `online/server` e `online/script`. "cliente" = `multiplayer/crates/client`.
+Tarefa = id para mandar a um agente (B-xx).
+
+## B.1 Recursos (resources)
+
+| Id | Item | O que é | Estado | Como | Depende | Teste |
+|---|---|---|---|---|---|---|
+| B-01 | `fxmanifest.lua` | ficha do recurso (arquivos, versão) | FEITO (C++) | já lê `client_script`, `server_script`, `files`, `ui_page` | — | `script_tests` |
+| B-02 | `shared_script` | script que roda nos dois lados | FEITO | cliente roda shared+client | — | — |
+| B-03 | `dependency`/`dependencies` | ordem de carregar | MEDIR no código | conferir em `resources.cpp`; adicionar se falta | — | recurso B só sobe com A |
+| B-04 | `ensure/start/stop/restart/refresh` | controlar recursos | FEITO (console) | — | — | — |
+| B-05 | Restart a quente no cliente | recurso reinicia sem reconectar | NADA | servidor manda `__lv:resource_restart`; cliente recarrega só aquele Lua | B-01 | mudar texto, `restart`, ver no jogo |
+| B-06 | `server.cfg` | arquivo de configuração | FEITO como `server.json` | aceitar também `server.cfg` (linhas `ensure`, `set`, `sv_hostname`) para quem vem do FiveM | — | servidor sobe com `.cfg` |
+| B-07 | `@recurso/arquivo.lua` | importar arquivo de outro recurso | NADA | carregar do cache | B-01 | — |
+| B-08 | `lua54 'yes'` | versão do Lua | FEITO (sempre 5.4) | aceitar e ignorar | — | — |
+| B-09 | Pastas `[categoria]` | organização | FEITO | — | — | — |
+
+## B.2 Eventos e comunicação
+
+| Id | Item | O que é | Estado | Como | Teste |
+|---|---|---|---|---|---|
+| B-10 | `RegisterNetEvent`/`AddEventHandler` | ouvir eventos | FEITO | — | — |
+| B-11 | `TriggerEvent` | evento local | FEITO | — | — |
+| B-12 | `TriggerServerEvent` | cliente → servidor | FEITO (`Msg::Event`) | — | — |
+| B-13 | `TriggerClientEvent(-1)` | servidor → todos | FEITO | — | — |
+| B-14 | `TriggerLatentClientEvent` | evento grande em pedaços | NADA | fatiar no canal confiável | mandar 1 MB sem travar |
+| B-15 | `source` | quem mandou | FEITO | — | — |
+| B-16 | `CancelEvent`/`WasEventCanceled` | cancelar | MEDIR | conferir C++ | — |
+| B-17 | Eventos do sistema (`playerConnecting`, `playerDropped`, `onResourceStart`, `onResourceStop`, `onClientResourceStart`, `gameEventTriggered`, `baseevents:onPlayerDied/Killed`) | avisos padrão | parcial | listar os que existem; criar os que faltam com os mesmos nomes | script de teste recebe todos |
+| B-18 | `deferrals` (fila de entrada) | segurar a conexão (whitelist, fila) | MEDIR | `playerConnecting` com `deferrals.defer/update/done` | mensagem aparece no carregamento |
+| B-19 | Limite e validação de eventos | anti-spam | parcial (chat) | limite por evento por segundo | spam é cortado |
+
+## B.3 State bags (estado compartilhado)
+
+| Id | Item | O que é | Estado | Como | Teste |
+|---|---|---|---|---|---|
+| B-20 | `GlobalState` | valores que todos veem | NADA | tabela no servidor, mudanças vão no canal confiável | mudar no servidor, cliente lê |
+| B-21 | `Player(src).state` | estado de um jogador | NADA | idem por jogador | — |
+| B-22 | `Entity(ent).state` | estado de um carro/ped | NADA | idem por entidade, só para quem vê | — |
+| B-23 | `AddStateBagChangeHandler` | avisar quando muda | NADA | evento local | — |
+| B-24 | `replicated` true/false | cliente pode escrever? | NADA | servidor só aceita do dono, com permissão | — |
+
+## B.4 Exports, convars, comandos, timers
+
+| Id | Item | O que é | Estado | Como | Teste |
+|---|---|---|---|---|---|
+| B-25 | `exports` | um recurso chama função de outro | MEDIR | `exports.nome:func()` nos dois lados | — |
+| B-26 | `GetConvar`/`SetConvar`/`set`/`setr` | variáveis do servidor | MEDIR | `setr` vai também ao cliente | — |
+| B-27 | `RegisterCommand` (restrito) | comando com permissão | FEITO | `command.<nome>` ACE | — |
+| B-28 | `RegisterKeyMapping` | tecla configurável | FEITO (cliente) | salvar tecla do jogador em `mods\multisix-teclas.ini`; tela de teclas em Configurações (NUI) | trocar tecla e funcionar |
+| B-29 | `CreateThread`/`Wait`/`SetTimeout` | laços e tempo | FEITO | — | — |
+| B-30 | `GetGameTimer`/`GetNetworkTime` | relógio | MEDIR | — | — |
+| B-31 | `PerformHttpRequest` | servidor chama site | MEDIR | WinHTTP/curl no C++ | webhook Discord |
+| B-32 | `SetHttpHandler` | servidor responde site | parcial (info.json) | rota por recurso `/recurso/...` | — |
+| B-33 | `json`, `msgpack`, `vector3`, `quat` | utilidades | parcial | adicionar `vector2/4`, `quat`, `#v` | — |
+| B-34 | `LoadResourceFile`/`SaveResourceFile` | ler/gravar arquivo do recurso | MEDIR | só dentro da pasta | — |
+| B-35 | `GetCurrentResourceName`, `GetResourceState`, `GetNumResources` | info | MEDIR | — | — |
+
+## B.5 Nativas para scripts (cliente)
+
+O mais importante para o FiveM: o script chama as funções do jogo.
+
+| Id | Item | O que é | Estado | Como | Depende | Teste |
+|---|---|---|---|---|---|---|
+| B-36 | `Citizen.InvokeNative` | chamar nativa | NADA (nil) | **lista branca**: só nativas com células medidas (`game.rs`, `cru.rs`, `carro`, `dev`, `pvp`, `clima`, `blip`) | trava 0x00A54D90 | recurso chama 10 nativas sem cair |
+| B-37 | Nomes FiveM (`GetEntityCoords`, `SetEntityCoords`, `PlayerPedId`...) | atalhos | parcial (só posições) | tabela nome→nativa medida; gerar a partir do catálogo VISE | B-36 | — |
+| B-38 | Documentação de nativas | site/lista | NADA | gerar `docs/nativas.md` da lista branca: nome, argumentos, estado (VISTO/medido) | B-36 | — |
+| B-39 | Nativas novas sem recompilar? | — | não dá com segurança | a lista branca vem no core; um core novo por mês | — | — |
+| B-40 | Nativas do servidor (`GetPlayerName`, `GetPlayers`, `DropPlayer`, `GetPlayerPing`, `GetPlayerEndpoint`, `GetEntityCoords` no servidor, `SetPlayerRoutingBucket`) | — | parcial | completar a lista | — | — |
+
+## B.6 Sincronização de entidades (tipo OneSync)
+
+| Id | Item | O que é | Estado | Como | Teste |
+|---|---|---|---|---|---|
+| B-41 | Servidor dono do mundo | servidor sabe onde tudo está | FEITO (C++) | — | — |
+| B-42 | Culling por distância | só recebe quem está perto | FEITO (424 m) | — | — |
+| B-43 | Dono da entidade (owner) | quem simula o carro | FEITO no Rust; NADA no C++ | portar: motorista é dono; sem jogador perto → servidor congela | 2 jogadores batem carros |
+| B-44 | Migração de dono | dono sai → outro assume | NADA | — | dono desconecta e carro segue |
+| B-45 | `NetworkGetNetworkIdFromEntity` etc. | id de rede | NADA | mapa id rede ↔ handle local no cliente | — |
+| B-46 | Entidades criadas pelo cliente | carro que o jogador cria | NADA | cliente pede, servidor aprova (anti-cheat) | — |
+| B-47 | Entidades persistentes | não somem sem ninguém | parcial | `CreateVehicle` servidor | — |
+| B-48 | Routing buckets | "dimensões" (cada grupo vê só o seu) | NADA | número por jogador/entidade; culling filtra | 2 jogadores em buckets diferentes não se veem |
+| B-49 | População sincronizada | mesmo pedestre para todos | NÃO FAZER agora | caro; pedestres locais | — |
+| B-50 | Interpolação/extrapolação | movimento suave | parcial | T1.3 | — |
+| B-51 | Taxa adaptativa | menos dados de quem está longe | FEITO | — | — |
+
+## B.7 Jogadores (peds)
+
+| Id | Item | Estado | Como | Teste |
+|---|---|---|---|---|
+| B-52 | Posição/direção | VISTO | — | — |
+| B-53 | Andar/correr/parar | VISTO | TASK_GO_STRAIGHT | — |
+| B-54 | Pular/cair | FEITO | TASK_JUMP | — |
+| B-55 | Agachar | não dá | IS_PED_DUCKING é stub | — |
+| B-56 | Nadar/escalar | MEDIR | estado do ped; tarefa | ver amigo nadando |
+| B-57 | Ragdoll | MEDIR | sem nativa | — |
+| B-58 | Mirar (pose) | MEDIR | — | — |
+| B-59 | Entrar/sair de carro com animação | MEDIR | hoje é teleporte para o banco | — |
+| B-60 | Modelo e roupa | FEITO/MEDIR | `aparencia` | — |
+| B-61 | Nome em cima | FEITO | `nomes` | — |
+| B-62 | Vida/colete do outro | FEITO | Loadout | — |
+
+## B.8 Veículos
+
+| Id | Item | Estado | Como | Teste |
+|---|---|---|---|---|
+| B-63 | Criar carro (servidor/cliente) | FEITO/MEDIR | `carro.rs` | `/car akane` |
+| B-64 | Apagar carro | FEITO | DELETE_VEHICLE | — |
+| B-65 | Sincronizar posição/rotação/velocidade | FEITO | ext do State | — |
+| B-66 | Portas trancadas | FEITO/MEDIR | DOORS_LOCKED | — |
+| B-67 | Dano/saúde do motor | NADA | medir nativas | bater e o amigo ver |
+| B-68 | Cor, placa, mods (tuning) | NADA | medir nativas | — |
+| B-69 | Luzes, buzina, sirene | NADA | medir | — |
+| B-70 | Combustível (script) | NADA | só Lua | — |
+| B-71 | Passageiros | FEITO | assento | — |
+| B-72 | Barcos, aviões, motos | MEDIR | mesmos caminhos | — |
+| B-73 | Garagem (base) | FEITO (servidor) | — | — |
+
+## B.9 Objetos, portas, interiores, mapas
+
+| Id | Item | O que é | Estado | Como | Teste |
+|---|---|---|---|---|---|
+| B-74 | `CreateObject` | prop | NADA | P10 | prop aparece |
+| B-75 | Mapas em JSON (props, spawnpoints) | já no C++ | FEITO servidor | cliente desenhar via B-74 | — |
+| B-76 | Portas (trancar porta de prédio) | `doorlock` | NADA | medir nativas de porta | — |
+| B-77 | Interiores / IPL | prédios por dentro | MEDIR | achar como o jogo carrega interiores | entrar num interior fechado |
+| B-78 | Streaming de modelos novos (`stream/` .ydr/.yft) | carros/roupas próprias | MEDIR (difícil) | VODKA precisaria montar RPF extra; pesquisa grande | — |
+| B-79 | Texturas/imagens novas na UI | imagens próprias | FEITO para telas Lua (`stream` + cache) | — | — |
+| B-80 | Áudio próprio | música/sons | parcial | tocar no cliente (winmm) | — |
+
+## B.10 Armas, dano e morte
+
+| Id | Item | Estado | Como | Teste |
+|---|---|---|---|---|
+| B-81 | Dar/tirar arma | MEDIR | P7 | `/arma` |
+| B-82 | Munição | MEDIR | — | — |
+| B-83 | Tiro entre jogadores | FEITO/MEDIR | `pvp.rs` + P8 | — |
+| B-84 | Dano decidido pelo servidor | FEITO | `combat.cpp` | — |
+| B-85 | Morte e respawn (spawnmanager) | VISTO | `__lv:respawn` | — |
+| B-86 | Tela de morte | NADA | Lua | — |
+| B-87 | Reviver (médico) | NADA | `RevivePlayer` C++ | — |
+| B-88 | Ataque corpo a corpo | MEDIR | — | — |
+| B-89 | Explosões/fogo sincronizados | NADA | evento do servidor | — |
+
+## B.11 Animações e cenários
+
+| Id | Item | Estado | Como |
+|---|---|---|---|
+| B-90 | `TaskPlayAnim` (emotes) | MEDIR | P9 |
+| B-91 | Cenários (`TaskStartScenarioInPlace`) | MEDIR | — |
+| B-92 | Ver a animação do outro | NADA | campo no ext do State |
+| B-93 | Props na mão (celular, copo) | NADA | B-74 + anexar |
+
+## B.12 Interface (UI)
+
+| Id | Item | O que é | Estado | Como | Teste |
+|---|---|---|---|---|---|
+| B-94 | NUI | telas dos scripts | FEITO (declarativo) | `nui.rs` | — |
+| B-95 | NUI em HTML | telas web (como FiveM) | NADA | opção futura: WebView offscreen → imagem na camada (pesado). Começar declarativo | — |
+| B-96 | `SendNUIMessage` | mandar dados à tela | FEITO via `SetUi` | apelido para quem vem do FiveM | — |
+| B-97 | Chat | conversa | FEITO no jogo | — | — |
+| B-98 | Sugestões de comando no chat | — | NADA | `chat:addSuggestion` | — |
+| B-99 | Notificações | avisos | NADA | recurso `notify` | — |
+| B-100 | Texto 3D | texto no mundo | parcial (`screen_tags`) | `DrawText3D` Lua usando GET_SCREEN_COORD_FROM_WORLD_COORD | — |
+| B-101 | Markers (círculos no chão) | — | NADA | desenhar na camada projetado | — |
+| B-102 | Blips | ícones | FEITO/MEDIR | P4 | — |
+| B-103 | HUD própria | vida, dinheiro | NADA | recurso | — |
+| B-104 | Placar (scoreboard) | lista de jogadores | NADA | recurso + `GetPlayers` | — |
+| B-105 | Tela de carregamento | — | parcial | música, dicas, progresso | — |
+| B-106 | Barra de progresso, menus prontos (estilo NativeUI/ox_lib) | — | NADA | biblioteca Lua `multisix-lib` | — |
+| B-107 | Controle do minimapa | — | FEITO/MEDIR | — | — |
+| B-108 | Controle do menu de pausa | — | MEDIR | P1 | — |
+| B-109 | Discord Rich Presence | status no Discord | NADA | launcher/cliente usa Discord RPC (nome do servidor, jogadores) | aparece no Discord |
+
+## B.13 Gerenciadores base (como no FiveM)
+
+| Id | FiveM | O que faz | multiSIX | Estado |
+|---|---|---|---|---|
+| B-110 | `spawnmanager` | onde e como nascer | recurso padrão `multisix-spawn` (usa `__lv:teleport`, respawn) | parcial no base-6m |
+| B-111 | `mapmanager` | escolher mapas/modos | recurso padrão | NADA |
+| B-112 | `sessionmanager` | sessão/host | servidor C++ já é o host | não precisa |
+| B-113 | `basic-gamemode` | modo mínimo | recurso padrão | NADA |
+| B-114 | `chat` | chat | embutido | FEITO |
+| B-115 | `hardcap` | limite de jogadores | servidor | FEITO |
+| B-116 | `rconlog` | log remoto | painel | NADA |
+
+## B.14 Frameworks (bases) e compatibilidade
+
+| Id | Item | O que é | Estado | Como |
+|---|---|---|---|---|
+| B-117 | Base própria (base-6m) | RP pronto | FEITO (servidor) | manter |
+| B-118 | Camada vRP | scripts vRP rodarem | NADA | módulo Lua com `vRP.getUserId`, `Proxy/Tunnel` |
+| B-119 | Camada ESX | `ESX.GetPlayerFromId`... | NADA | idem |
+| B-120 | Camada QBCore | `QBCore.Functions` | NADA | idem |
+| B-121 | ox_lib-like | utilidades | NADA | B-106 |
+| B-122 | Inventário | itens | parcial (texto) | tela Lua |
+| B-123 | Dinheiro/banco | — | FEITO (base) | — |
+| B-124 | Empregos | — | FEITO (grupos) | — |
+
+Regra: a camada de compatibilidade só funciona para a parte de **servidor** e para o cliente que usa nativas da
+lista branca. Scripts que dependem de nativas do GTA V que não existem no VI não vão rodar.
+
+## B.15 Banco de dados e dados
+
+| Id | Item | Estado | Como |
+|---|---|---|---|
+| B-125 | oxmysql-like (`MySQL.query`) | NADA | começar com SQLite embutido, mesma API; MySQL depois |
+| B-126 | KVP (`SetResourceKvp`) | NADA | arquivo por recurso |
+| B-127 | Backup automático | NADA | cópia diária da pasta `dados` |
+
+## B.16 Permissões, admin, bans, logs
+
+| Id | Item | Estado | Como |
+|---|---|---|---|
+| B-128 | ACE (`add_ace`, `add_principal`, `IsPlayerAceAllowed`) | FEITO | — |
+| B-129 | Identificadores (license, ip, discord, steam) | parcial (license, name, ip) | Discord pelo launcher (OAuth) |
+| B-130 | Whitelist | FEITO | — |
+| B-131 | Ban com tempo e motivo | FEITO | — |
+| B-132 | Menu admin no jogo | NADA | T3.8 |
+| B-133 | Spectate | NADA | câmera seguindo boneco (medir câmera) |
+| B-134 | Noclip/god/tp com permissão | FEITO (cliente) / NADA (servidor) | servidor manda `__lv:dev {noclip,god}` |
+| B-135 | Logs (entradas, chat, mortes, admin) | parcial (audit) | arquivo + webhook Discord |
+| B-136 | Painel txAdmin-like | NADA | HTTP do servidor: jogadores, ban, recursos, console, reinício agendado, avisos |
+| B-137 | Reinício agendado | NADA | painel |
+
+## B.17 Anti-cheat
+
+| Id | Item | Estado | Como |
+|---|---|---|---|
+| B-138 | Velocidade/teleporte | FEITO | — |
+| B-139 | Dano pelo servidor | FEITO | — |
+| B-140 | Eventos com validação | parcial | B-19 |
+| B-141 | Console de dev travado | NADA | `sixm-cmd.txt` só com `dev` dado pelo servidor |
+| B-142 | Hash do core no Hello | NADA | servidor recusa core diferente |
+| B-143 | Entidades criadas pelo cliente | NADA | B-46 |
+| B-144 | Detectar DLL estranha | NADA (depois) | lista de módulos carregados |
+
+## B.18 Distribuição, atualização e erros
+
+| Id | Item | Estado | Como | Teste |
+|---|---|---|---|---|
+| B-145 | Lista de servidores (master) | FEITO | — | — |
+| B-146 | Favoritos/histórico/por IP | FEITO | — | — |
+| B-147 | Instalador | FEITO | T1.1 | — |
+| B-148 | Atualização do launcher | FEITO | — | — |
+| B-149 | Atualização do core e VODKA | parcial | manifest; launcher baixa antes de abrir | — |
+| B-150 | Conferir versão do jogo | FEITO | gamecheck | — |
+| B-151 | Relatório de crash | parcial (`crashes.log`) | ao abrir de novo, launcher oferece mandar `crashes.log` + `sixm-client.log` (com permissão) | — |
+| B-152 | Perfilador (profiler) | NADA | tempo por recurso por tick no cliente e no servidor; comando `profiler` | — |
+| B-153 | Console F8 no jogo | NADA no jogo | tela `nui.rs` | — |
+| B-154 | `connect` por link (`multisix://ip:porta`) | NADA | protocolo no Windows | link abre o jogo |
+
+## B.19 Desempenho (orçamento)
+
+| Id | Meta |
+|---|---|
+| B-155 | Gancho do cliente ≤ 2 ms por quadro com 64 jogadores |
+| B-156 | Lua do cliente: aviso se um recurso passar de 1 ms por tick |
+| B-157 | Rede ≤ 200 kbps por jogador |
+| B-158 | Servidor 64 jogadores ≤ 25% de 1 núcleo |
+| B-159 | Camada de tela: só o retângulo sujo |
+| B-160 | Seguradores de tarefa: nunca passar de 80 em uso |
+
+## B.20 Voz
+
+| Id | Item | Estado |
+|---|---|---|
+| B-161 | Proximidade 3D | FEITO, teste com 2 |
+| B-162 | Alcances (sussurrar/normal/gritar) | FEITO |
+| B-163 | Rádio (canais) | NADA: canal por número no servidor |
+| B-164 | Ligação (celular do servidor) | NADA |
+| B-165 | Ícone de quem fala | NADA (evento `6m:voz` pronto) |
+| B-166 | Efeito dentro do carro | NADA |
