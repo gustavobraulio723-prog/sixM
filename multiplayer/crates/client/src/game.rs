@@ -217,6 +217,34 @@ pub mod scripts {
     /// game reads as "current thread id" ([file] 0x04F61F00). [game 2026-12-15] that value was
     /// 8/15/18/24, not in the iterator's list; the argument's own +0x348 read 0.
     pub const ARG_THREAD: u64 = 0x8;
+    /// u32 "exit requested" ([file] _REQUEST_THREAD_EXIT 0x04461290 -> core 0x044815E0 writes 3
+    /// here and 0 to the byte at +0x39D; it only does so when the value is 0 or already 3).
+    pub const T_EXIT: u64 = 0x3A8;
+    /// u32 third part of the thread's program GUID ([file] 0x03E921F0 -> 0x019075A0 reads 16 bytes
+    /// at +0x410 and the u32 at +0x420). VISE (not measured by us): launcher and mission share the
+    /// GUID and this part is the mission id; 0 on ordinary scripts is our guess, logged to check.
+    pub const T_GUID_ID: u64 = 0x420;
+
+    /// Every script start goes through ONE function pointer in .data ([file] 2026-12-15):
+    /// START_NEW_SCRIPT_WITH_NAME_HASH core 0x03DDF4F0 (`call [rip]` at 0x03DDF5CD),
+    /// _START_NEW_SCRIPT_WITH_DELEGATE core 0x02098C60 (0x02098D56, 0x02098E1D) and an engine
+    /// path 0x0362F000 -> thunk 0x03DEC100 (`jmp [slot]`). Signature read from the callers:
+    /// ecx = script name hash (for the delegate path: the CALLER's own hash, [thread+0x2B8]),
+    /// rdx = 0x28-byte descriptor (+0 u32 kind 0 name-hash / 1 delegate, +8 entry, +0x10 args,
+    /// +0x18 arg count), eax = new thread id, 0 = not started. Not covered: 0x02F5A23A calls the
+    /// real function directly (an engine object with the hash at +0x1C).
+    pub const START_SLOT: u32 = 0x06C3_2278;
+    /// The real start function, stored in the slot at start-up ([file] 0x029DEF1C/0x029DEF3F).
+    /// It returns 0 itself when the hash is not in the script store or not loaded.
+    pub const START_REAL: u32 = 0x029D_E990;
+    /// The slot's value in the file before start-up: `xor eax, eax; ret` at 0x00004810.
+    pub const START_STUB: u32 = 0x0000_4810;
+    /// `FF 15 disp32` at this RVA must point at `START_SLOT` (checked live before swapping).
+    pub const START_CALL_SITE: u32 = 0x03DD_F5CD;
+
+    /// The byte SET_MISSION_FLAG writes ([file] handler 0x03E90DF0 -> 0x03E95DE0
+    /// `mov [rip], cl` -> RVA 0x09E40E38); 30 other places in the code read it.
+    pub const MISSION_FLAG: u32 = 0x09E4_0E38;
 }
 
 /// Time scale (slow motion), key `cru_tempo`. [file] objdump of the user's executable, 2026-12-15:

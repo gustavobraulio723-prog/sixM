@@ -94,8 +94,8 @@ pub const TABELA: &[Nativa] = &[
     Nativa { nome: "SCRIPT::SCRIPT_THREAD_ITERATOR_GET_NEXT_THREAD_ID", hash: 0x817C8283C31C04E9, rva: 0x04461F50, recurso: Recurso::Missoes, estado: Estado::Confirmado, risco: Risco::Nenhum, celulas: "() -> int id (0 = fim)", nota: "levantamento de scripts" },
     Nativa { nome: "SCRIPT::GET_NAME_OF_SCRIPT_WITH_THIS_ID", hash: 0xCA4D7C2F8DB34762, rva: 0x0445E410, recurso: Recurso::Missoes, estado: Estado::Confirmado, risco: Risco::Nenhum, celulas: "(int id) -> Hash 32 bits", nota: "levantamento de scripts; lê thread+0x2b8" },
     Nativa { nome: "SCRIPT::TERMINATE_THREAD", hash: 0xBF15E5AD7812AD51, rva: 0x04468B10, recurso: Recurso::Missoes, estado: Estado::Confirmado, risco: Risco::Nenhum, celulas: "(int id)", nota: "só para scripts cujo nome está em cru_matar (lista vazia por padrão); nunca para o script em que o nosso gancho está rodando" },
-    Nativa { nome: "SCRIPT::_REQUEST_THREAD_EXIT", hash: 0xA8529B93821B9BCE, rva: 0x04461290, recurso: Recurso::Missoes, estado: Estado::Desconhecido, risco: Risco::HandlerScript, celulas: "(int id)", nota: "PERIGO: chega em 0x00A54D90 (handler do script chamador), o mesmo padrão do crash de SET_ENTITY_AS_MISSION_ENTITY" },
-    Nativa { nome: "MISC::SET_MISSION_FLAG", hash: 0x37A6A63FE57FA549, rva: 0x03E90DF0, recurso: Recurso::Missoes, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "(BOOL)", nota: "grava 1 byte global; não se sabe qual valor ajuda (no GTA V, 1 é que segura eventos aleatórios)" },
+    Nativa { nome: "SCRIPT::_REQUEST_THREAD_EXIT", hash: 0xA8529B93821B9BCE, rva: 0x04461290, recurso: Recurso::Missoes, estado: Estado::Confirmado, risco: Risco::Nenhum, celulas: "(int id)", nota: "só com cru_matar_jeito 1/2: pede para o script sair sozinho (núcleo 0x044815E0 grava thread+0x3A8 = 3 e +0x39D = 0). Relido 15/12: o núcleo termina no ret 0x0444814F e NÃO chama 0x00A54D90; a marca antiga vinha da função seguinte (0x04481650, pedido de script async), que a busca lia junto" },
+    Nativa { nome: "MISC::SET_MISSION_FLAG", hash: 0x37A6A63FE57FA549, rva: 0x03E90DF0, recurso: Recurso::Missoes, estado: Estado::Incerto, risco: Risco::Nenhum, celulas: "(BOOL)", nota: "só com cru_missao_flag = 2: grava o byte global RVA 0x09E40E38 (lido em 30 lugares do código). Efeito no VI não medido (no GTA V, 1 = missão rodando, segura outras missões e eventos)" },
     Nativa { nome: "MISC::_MARK_GAME_MODE_FOR_EXIT", hash: 0x669E392E14195EE9, rva: 0x03C0F620, recurso: Recurso::Missoes, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "()", nota: "efeito no modo história não medido; pode derrubar a sessão" },
     Nativa { nome: "SCRIPT::GET_ID_OF_THIS_THREAD", hash: 0x9410969FAAADA3CB, rva: 0x04468FF0, recurso: Recurso::Missoes, estado: Estado::Confirmado, risco: Risco::Nenhum, celulas: "() -> int", nota: "usada só para saber em qual script o nosso gancho está (para nunca encerrá-lo), quando a leitura em thread+0x348 falha (medido no jogo em 2026-12-15: falha). No arquivo (0x04F61E80): acha o thread atual e devolve o u32 em +0x348, 0 se não houver; não passa pelo handler de script (0x00A54D90)" },
     Nativa { nome: "MAP::_SET_BLIP_TYPE_ENABLED", hash: 0xF2E464A4CC623307, rva: 0x044C2B70, recurso: Recurso::Blips, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "(Hash tipo, BOOL)", nota: "faltam os hashes dos tipos de blip (tabela montada em tempo de execução)" },
@@ -288,6 +288,20 @@ pub struct Config {
     /// 1 = only log when one of the game's time-scale slots goes below 1.0, 2 = also put every slot
     /// and the combined value back to 1.0 (the same values the game's own reset writes).
     pub tempo: u8,
+    /// `cru_bloquear = 0|1|2|3` (needs `cru_matar` + `cru_matar_modo >= 1` for 1, and
+    /// `cru_missoes >= 1`). 0 (default) = the thread list is checked every 5 s. 1 = every tick, so a
+    /// script of `cru_matar` is ended as soon as it appears. 2 = also put our function in the game's
+    /// "start a script" slot (`game::scripts::START_SLOT`) only to WRITE every start in the log.
+    /// 3 = like 2, and starts of `cru_matar` names are refused (the slot returns 0, as the game's
+    /// own function does for a script that is not loaded).
+    pub bloquear: u8,
+    /// `cru_matar_jeito = 0|1|2`: how a script of `cru_matar` is ended. 0 (default) =
+    /// TERMINATE_THREAD. 1 = _REQUEST_THREAD_EXIT only (the script leaves by itself, with its own
+    /// clean-up, IF it checks the request). 2 = ask first, TERMINATE_THREAD after `SAIDA_ESPERA_MS`.
+    pub matar_jeito: u8,
+    /// `cru_missao_flag = 0|1|2`: 1 = log the mission flag byte (`game::scripts::MISSION_FLAG`)
+    /// when it changes. 2 = also SET_MISSION_FLAG(TRUE) once a second while it reads 0.
+    pub missao_flag: u8,
 }
 
 impl Config {
@@ -317,6 +331,17 @@ impl Config {
                 }
                 _ => false,
             };
+        }
+        for (k, max, campo) in [("bloquear", 3u8, 0usize), ("matar_jeito", 2, 1), ("missao_flag", 2, 2)] {
+            if resto == k {
+                return match valor.parse::<u8>() {
+                    Ok(v) if v <= max => {
+                        *[&mut self.bloquear, &mut self.matar_jeito, &mut self.missao_flag][campo] = v;
+                        true
+                    }
+                    _ => false,
+                };
+            }
         }
         if resto == "tempo" {
             return match valor.parse::<u8>() {
@@ -365,7 +390,18 @@ impl Config {
 
     pub fn descrever(&self) -> String {
         let partes: Vec<String> = RECURSOS.iter().map(|(r, n)| format!("{n}={}", self.nivel(*r))).collect();
-        format!("cru={} {} matar={:x?} matar_modo={} controles={:x?} tempo={}", self.cru as u8, partes.join(" "), self.matar, self.matar_modo, self.controles, self.tempo)
+        format!(
+            "cru={} {} matar={:x?} matar_modo={} matar_jeito={} bloquear={} missao_flag={} controles={:x?} tempo={}",
+            self.cru as u8,
+            partes.join(" "),
+            self.matar,
+            self.matar_modo,
+            self.matar_jeito,
+            self.bloquear,
+            self.missao_flag,
+            self.controles,
+            self.tempo
+        )
     }
 }
 
@@ -430,6 +466,10 @@ pub struct Thread {
     pub id: u32,
     pub estado: u8,
     pub nome: u32,
+    /// u32 at +0x420 (third part of the program GUID; VISE: the mission id on launcher + mission).
+    pub guid: u32,
+    /// u32 at +0x3A8 (3 = exit requested by _REQUEST_THREAD_EXIT).
+    pub saida: u32,
 }
 
 /// Reads the script thread array. `None` when anything is unreadable or implausible.
@@ -446,7 +486,14 @@ pub fn ler_threads(mem: &dyn Mem, base: u64) -> Option<Vec<Thread>> {
         if ptr < 0x10000 || ptr % 8 != 0 {
             return None;
         }
-        out.push(Thread { ptr, id: mem.u32(ptr + T_ID)?, estado: mem.u8(ptr + T_STATE)?, nome: mem.u32(ptr + T_NAME)? });
+        out.push(Thread {
+            ptr,
+            id: mem.u32(ptr + T_ID)?,
+            estado: mem.u8(ptr + T_STATE)?,
+            nome: mem.u32(ptr + T_NAME)?,
+            guid: mem.u32(ptr + T_GUID_ID)?,
+            saida: mem.u32(ptr + T_EXIT)?,
+        });
     }
     Some(out)
 }
@@ -595,6 +642,77 @@ pub trait Jogo {
     }
     /// `cru_tempo = 2`: writes 1.0 to the 7 slots and to the combined value.
     fn tempo_forcar(&mut self) {}
+    /// `cru_missao_flag`: the byte at `game::scripts::MISSION_FLAG`. `None` = unreadable.
+    fn missao_flag(&self) -> Option<u8> {
+        None
+    }
+}
+
+/// One script start seen by our function in the start slot (`cru_bloquear >= 2`), packed in a
+/// u64 for the lock-free log ring: name hash, descriptor kind (+0: 0 name hash, 1 delegate),
+/// low 24 bits of the new thread id, refused.
+pub fn largada_empacotar(hash: u32, tipo: u8, id: u32, recusada: bool) -> u64 {
+    (hash as u64) << 32 | ((id as u64 & 0xFF_FFFF) << 8) | ((tipo as u64 & 0x7F) << 1) | recusada as u64
+}
+
+pub fn largada_linha(v: u64) -> String {
+    let hash = (v >> 32) as u32;
+    let id = ((v >> 8) & 0xFF_FFFF) as u32;
+    let tipo = match (v >> 1) & 0x7F {
+        0 => "nome".to_string(),
+        1 => "delegate (hash = script que chamou)".to_string(),
+        k => format!("tipo {k}"),
+    };
+    let nome = nome_de_script(hash).unwrap_or("?");
+    if v & 1 == 1 {
+        format!("cru: largada RECUSADA: {hash:#010x}({nome}) [{tipo}]")
+    } else if id == 0 {
+        format!("cru: largada: {hash:#010x}({nome}) [{tipo}] -> nao comecou (id 0)")
+    } else {
+        format!("cru: largada: {hash:#010x}({nome}) [{tipo}] -> thread id {id}")
+    }
+}
+
+/// What the start slot holds now (`game::scripts::START_SLOT`).
+#[derive(Debug, PartialEq, Eq)]
+pub enum Slot {
+    /// The game's own function: we may put ours.
+    Pronto,
+    /// Still the file's `xor eax, eax; ret`: the script engine is not set up yet; try later.
+    Cedo,
+    /// Already our function.
+    Nosso,
+    /// Something else (another mod?): leave it alone.
+    Estranho(u64),
+}
+
+/// [file] checks before touching the slot: the START_NEW_SCRIPT core still calls through the
+/// slot (`FF 15 disp32`), and the real start function still begins with
+/// `push rsi; sub rsp, 0x20; mov r8, [rip+..]` (56 48 83 EC 20 4C 8B 05).
+pub fn conferir_largada(mem: &dyn Mem, base: u64, nosso: u64) -> Result<Slot, String> {
+    use game::scripts::*;
+    let site = mem.bytes(base + START_CALL_SITE as u64, 6).ok_or("chamada da largada ilegivel")?;
+    if site[..2] != [0xFF, 0x15] {
+        return Err(format!("em {START_CALL_SITE:#010x} nao ha call [rip] ({:02x?})", &site[..2]));
+    }
+    let disp = i32::from_le_bytes([site[2], site[3], site[4], site[5]]) as i64;
+    if START_CALL_SITE as i64 + 6 + disp != START_SLOT as i64 {
+        return Err("a chamada da largada nao aponta para o slot medido".into());
+    }
+    let real = mem.bytes(base + START_REAL as u64, 8).ok_or("funcao de largada ilegivel")?;
+    if real != [0x56, 0x48, 0x83, 0xEC, 0x20, 0x4C, 0x8B, 0x05] {
+        return Err(format!("o comeco da funcao de largada mudou ({real:02x?})"));
+    }
+    let v = mem.u64(base + START_SLOT as u64).ok_or("slot da largada ilegivel")?;
+    Ok(if v == base + START_REAL as u64 {
+        Slot::Pronto
+    } else if v == base + START_STUB as u64 {
+        Slot::Cedo
+    } else if v == nosso && nosso != 0 {
+        Slot::Nosso
+    } else {
+        Slot::Estranho(v)
+    })
 }
 
 /// Names of the time-scale slots for the log ([file] who writes each one: `game::tempo`).
@@ -635,6 +753,9 @@ const SCRIPTS_CADA_MS: u64 = 5000;
 /// The thread iterator must end long before this; if it does not, something is wrong.
 const MAX_THREADS: usize = 4096;
 const MAX_MORTES_POR_VEZ: usize = 16;
+/// `cru_matar_jeito = 2`: time a script gets to leave by itself before TERMINATE_THREAD.
+pub const SAIDA_ESPERA_MS: u64 = 5000;
+const FLAG_CADA_MS: u64 = 1000;
 const SEM_JOGADOR_ESPERA_MS: u64 = 250;
 
 /// Which threads to terminate: the ones whose name is in `matar`, never id 0, never the thread
@@ -664,6 +785,11 @@ pub struct Plano {
     tempo_forcado: u32,
     foto_threads: Vec<(u64, u32, u8, u32)>,
     aviso_matar: bool,
+    /// Ids asked to leave (`cru_matar_jeito` 1/2): (id, name, when, terminated already).
+    pedidos: Vec<(u32, u32, u64, bool)>,
+    flag_lida: Option<u8>,
+    prox_flag: u64,
+    flag_postas: u32,
     parado: Option<String>,
     pub chamadas: u64,
 }
@@ -686,6 +812,10 @@ impl Plano {
             tempo_forcado: 0,
             foto_threads: Vec::new(),
             aviso_matar: false,
+            pedidos: Vec::new(),
+            flag_lida: None,
+            prox_flag: 0,
+            flag_postas: 0,
             parado: None,
             chamadas: 0,
         }
@@ -709,7 +839,13 @@ impl Plano {
         let mut out: Vec<usize> = AJUSTES.iter().map(|a| a.nativa).filter(|i| self.ativa(*i)).collect();
         for (r, ids) in PASSOS {
             if self.passo(*r) {
-                out.extend(ids.iter().copied().filter(|i| *i != id::TERMINATE_THREAD || !self.cfg.matar.is_empty()));
+                out.extend(ids.iter().copied().filter(|i| *i != id::TERMINATE_THREAD || (!self.cfg.matar.is_empty() && self.cfg.matar_jeito != 1)));
+                if *r == Recurso::Missoes && !self.cfg.matar.is_empty() && self.cfg.matar_jeito >= 1 {
+                    out.push(id::REQUEST_THREAD_EXIT);
+                }
+                if *r == Recurso::Missoes && self.cfg.missao_flag >= 2 {
+                    out.push(id::SET_MISSION_FLAG);
+                }
                 if *r == Recurso::Celular && !self.cfg.controles.is_empty() {
                     out.push(id::DISABLE_CONTROL_ACTION);
                 }
@@ -743,7 +879,7 @@ impl Plano {
             .collect()
     }
 
-    fn matar_por_ponteiro(&mut self, jogo: &mut dyn Jogo, log: &mut Vec<String>) {
+    fn matar_por_ponteiro(&mut self, agora_ms: u64, jogo: &mut dyn Jogo, log: &mut Vec<String>) {
         let Some(ts) = jogo.threads() else {
             log.push("cru: matar_modo: nao consegui ler a lista de threads do jogo; nada encerrado".into());
             return;
@@ -756,7 +892,9 @@ impl Plano {
                 .map(|t| {
                     let eu = if atual.contains(&t.ptr) { " <- ESTE (nosso tick)" } else { "" };
                     let nome = nome_de_script(t.nome).unwrap_or("?");
-                    format!("{:#x} id {} estado {} nome {:#010x}({nome}){eu}", t.ptr, t.id, t.estado, t.nome)
+                    let guid = if t.guid != 0 { format!(" guid {:#010x}", t.guid) } else { String::new() };
+                    let saida = if t.saida != 0 { format!(" saida {}", t.saida) } else { String::new() };
+                    format!("{:#x} id {} estado {} nome {:#010x}({nome}){guid}{saida}{eu}", t.ptr, t.id, t.estado, t.nome)
                 })
                 .collect();
             log.push(format!("cru: threads do jogo ({}), arg {:#x}, [arg+8] {:#x}: {}", ts.len(), atual[0], atual[1], linhas.join(" | ")));
@@ -770,14 +908,53 @@ impl Plano {
                 }
             }
             Ok(ids) => {
+                // Asked earlier and gone from the list (or finished, state 7): it left.
+                let vivos: Vec<u32> = ts.iter().filter(|t| t.estado != 7).map(|t| t.id).collect();
+                self.pedidos.retain(|(tid, nome, quando, _)| {
+                    let fica = vivos.contains(tid);
+                    if !fica {
+                        log.push(format!(
+                            "cru: script {nome:#010x}({}) id {tid} saiu {} ms depois do pedido",
+                            nome_de_script(*nome).unwrap_or("?"),
+                            agora_ms.saturating_sub(*quando)
+                        ));
+                    }
+                    fica
+                });
                 for tid in ids {
                     let nome = ts.iter().find(|t| t.id == tid).map_or(0, |t| t.nome);
-                    self.chamar(jogo, id::TERMINATE_THREAD, &[tid as u64]);
-                    self.mortos += 1;
-                    log.push(format!("cru: TERMINATE_THREAD id {tid} script {nome:#010x} (total {})", self.mortos));
+                    let rotulo = nome_de_script(nome).unwrap_or("?");
+                    if self.cfg.matar_jeito == 0 {
+                        self.chamar(jogo, id::TERMINATE_THREAD, &[tid as u64]);
+                        self.mortos += 1;
+                        log.push(format!("cru: TERMINATE_THREAD id {tid} script {nome:#010x}({rotulo}) (total {})", self.mortos));
+                        continue;
+                    }
+                    match self.pedidos.iter().position(|p| p.0 == tid) {
+                        None => {
+                            self.chamar(jogo, id::REQUEST_THREAD_EXIT, &[tid as u64]);
+                            self.pedidos.push((tid, nome, agora_ms, false));
+                            log.push(format!("cru: _REQUEST_THREAD_EXIT id {tid} script {nome:#010x}({rotulo}) (pedido para sair)"));
+                        }
+                        Some(k) if self.cfg.matar_jeito >= 2 && !self.pedidos[k].3 && agora_ms >= self.pedidos[k].2 + SAIDA_ESPERA_MS => {
+                            self.pedidos[k].3 = true;
+                            self.chamar(jogo, id::TERMINATE_THREAD, &[tid as u64]);
+                            self.mortos += 1;
+                            log.push(format!(
+                                "cru: script {nome:#010x}({rotulo}) id {tid} nao saiu em {} ms -> TERMINATE_THREAD (total {})",
+                                SAIDA_ESPERA_MS, self.mortos
+                            ));
+                        }
+                        Some(_) => {}
+                    }
                 }
             }
         }
+    }
+
+    /// `cru_bloquear >= 1`: the thread list is checked on every tick instead of every 5 s.
+    fn bloqueio_por_tick(&self) -> bool {
+        self.passo(Recurso::Missoes) && self.cfg.bloquear >= 1 && self.cfg.matar_modo >= 1 && !self.cfg.matar.is_empty()
     }
 
     fn parar(&mut self, por_que: String, log: &mut Vec<String>) {
@@ -928,6 +1105,25 @@ impl Plano {
             }
         }
 
+        if self.passo(Recurso::Missoes) && self.cfg.missao_flag >= 1 {
+            let v = jogo.missao_flag();
+            if v != self.flag_lida {
+                log.push(format!("cru: missao: flag (RVA 0x09E40E38) = {}", v.map_or("ilegivel".to_string(), |b| b.to_string())));
+                self.flag_lida = v;
+            }
+            if self.cfg.missao_flag >= 2 && v == Some(0) && agora_ms >= self.prox_flag {
+                self.prox_flag = agora_ms + FLAG_CADA_MS;
+                self.chamar(jogo, id::SET_MISSION_FLAG, &[1]);
+                self.flag_postas += 1;
+                if self.flag_postas == 1 || self.flag_postas % 60 == 0 {
+                    log.push(format!("cru: missao: SET_MISSION_FLAG(1) (vez {})", self.flag_postas));
+                }
+            }
+        }
+        if self.bloqueio_por_tick() {
+            self.matar_por_ponteiro(agora_ms, jogo, &mut log);
+        }
+
         if self.passo(Recurso::Missoes) && agora_ms >= self.prox_scripts {
             self.prox_scripts = agora_ms + SCRIPTS_CADA_MS;
             // The iterator is one global index ([file] RVA 0x058856C0 / 0x01CD35B0), so the whole
@@ -960,8 +1156,10 @@ impl Plano {
                 log.push(format!("cru: scripts rodando: {} threads, {} nomes: {}", lista.len(), nomes.len(), texto.join(" ")));
                 self.scripts = nomes;
             }
-            if !self.cfg.matar.is_empty() && self.cfg.matar_modo >= 1 {
-                self.matar_por_ponteiro(jogo, &mut log);
+            if self.bloqueio_por_tick() {
+                // already done above, on every tick
+            } else if !self.cfg.matar.is_empty() && self.cfg.matar_modo >= 1 {
+                self.matar_por_ponteiro(agora_ms, jogo, &mut log);
             } else if !self.cfg.matar.is_empty() {
                 let atual = jogo.id_thread_atual().or_else(|| {
                     let v = self.chamar(jogo, id::GET_ID_OF_THIS_THREAD, &[])[0] as u32;
@@ -974,9 +1172,11 @@ impl Plano {
                     Some(atual) => {
                         for tid in decidir_matar(&lista, &self.cfg.matar, atual) {
                             let hash = lista.iter().find(|(i, _)| *i == tid).map_or(0, |(_, h)| *h);
-                            self.chamar(jogo, id::TERMINATE_THREAD, &[tid as u64]);
+                            // matar_jeito 1 never terminates (TERMINATE_THREAD is not even checked then)
+                            let n = if self.cfg.matar_jeito == 1 { id::REQUEST_THREAD_EXIT } else { id::TERMINATE_THREAD };
+                            self.chamar(jogo, n, &[tid as u64]);
                             self.mortos += 1;
-                            log.push(format!("cru: TERMINATE_THREAD id {tid} script {hash:#010x} (total {})", self.mortos));
+                            log.push(format!("cru: {} id {tid} script {hash:#010x} (total {})", TABELA[n].nome, self.mortos));
                         }
                     }
                     None => log.push("cru: nao consegui ler o id do script atual; nenhum script foi encerrado desta vez".into()),
@@ -1007,6 +1207,7 @@ mod tests {
         ptrs: [u64; 2],
         tempo: Option<[f32; 8]>,
         forcados: u32,
+        flag: Option<u8>,
     }
 
     impl Jogo for Falso {
@@ -1040,6 +1241,9 @@ mod tests {
         fn threads(&self) -> Option<Vec<Thread>> {
             self.tabela.clone()
         }
+        fn missao_flag(&self) -> Option<u8> {
+            self.flag
+        }
         fn tempo_ler(&self) -> Option<[f32; 8]> {
             self.tempo
         }
@@ -1053,7 +1257,7 @@ mod tests {
     }
 
     fn th(ptr: u64, id: u32, estado: u8, nome: u32) -> Thread {
-        Thread { ptr, id, estado, nome }
+        Thread { ptr, id, estado, nome, guid: 0, saida: 0 }
     }
 
     #[test]
@@ -1141,7 +1345,7 @@ mod tests {
         m.put_u64(0x5000_0000, 0x6000_0000);
         m.put_u64(0x5000_0008, 0x7000_0000);
         for (t, id, st, nome) in [(0x6000_0000u64, 9u32, 2u8, 0xAAu32), (0x7000_0000, 0, 0, 0xBB)] {
-            let mut b = vec![0u8; 0x400];
+            let mut b = vec![0u8; 0x430];
             b[T_NAME as usize..T_NAME as usize + 4].copy_from_slice(&nome.to_le_bytes());
             b[T_STATE as usize] = st;
             b[T_ID as usize..T_ID as usize + 4].copy_from_slice(&id.to_le_bytes());
@@ -1150,6 +1354,93 @@ mod tests {
         assert_eq!(ler_threads(&m, base), Some(vec![th(0x6000_0000, 9, 2, 0xAA), th(0x7000_0000, 0, 0, 0xBB)]));
         m.put_front(0x5000_0008, 1u64.to_le_bytes().to_vec());
         assert_eq!(ler_threads(&m, base), None, "ponteiro absurdo");
+    }
+
+    #[test]
+    fn bloquear_por_tick_pede_saida_e_depois_encerra() {
+        let corrida = joaat("vehicleracing");
+        let mut c = so("missoes", "1");
+        for (k, v) in [("cru_matar", "vehicleracing"), ("cru_matar_modo", "1"), ("cru_bloquear", "1"), ("cru_matar_jeito", "2")] {
+            assert!(c.set(k, v), "{k}");
+        }
+        assert!(!c.set("cru_bloquear", "4") && !c.set("cru_matar_jeito", "3") && !c.set("cru_missao_flag", "x"));
+        let mut j = jogo();
+        j.tabela = Some(vec![th(0x100, 3, 2, 0x1), th(0x200, 7, 2, corrida)]);
+        j.ptrs = [0x100, 0];
+        let mut p = Plano::novo(c.clone());
+        assert!(p.usadas().contains(&id::REQUEST_THREAD_EXIT) && p.usadas().contains(&id::TERMINATE_THREAD));
+        let pedidos = |j: &Falso, n: &str| j.chamadas.iter().filter(|c| c.0 == n).map(|c| c.1.clone()).collect::<Vec<_>>();
+        p.tick(0, &mut j);
+        assert_eq!(pedidos(&j, "SCRIPT::_REQUEST_THREAD_EXIT"), [vec![7u64]]);
+        p.tick(8, &mut j); // every tick, not every 5 s: no second request
+        assert_eq!(pedidos(&j, "SCRIPT::_REQUEST_THREAD_EXIT").len(), 1);
+        assert!(pedidos(&j, "SCRIPT::TERMINATE_THREAD").is_empty());
+        let log = p.tick(SAIDA_ESPERA_MS, &mut j);
+        assert_eq!(pedidos(&j, "SCRIPT::TERMINATE_THREAD"), [vec![7u64]], "{log:?}");
+        // a new one appears and leaves by itself
+        j.tabela = Some(vec![th(0x100, 3, 2, 0x1), th(0x300, 9, 2, corrida)]);
+        p.tick(SAIDA_ESPERA_MS + 8, &mut j);
+        j.tabela = Some(vec![th(0x100, 3, 2, 0x1)]);
+        let log = p.tick(SAIDA_ESPERA_MS + 300, &mut j);
+        assert!(log.iter().any(|l| l.contains("id 9 saiu 292 ms")), "{log:?}");
+
+        // jeito 1: never TERMINATE_THREAD
+        assert!(c.set("cru_matar_jeito", "1"));
+        let p = Plano::novo(c);
+        assert!(!p.usadas().contains(&id::TERMINATE_THREAD) && p.usadas().contains(&id::REQUEST_THREAD_EXIT));
+    }
+
+    #[test]
+    fn flag_de_missao() {
+        let mut c = so("missoes", "1");
+        assert!(c.set("cru_missao_flag", "1"));
+        let mut j = jogo();
+        j.flag = Some(0);
+        let mut p = Plano::novo(c.clone());
+        assert!(!p.usadas().contains(&id::SET_MISSION_FLAG));
+        let log = p.tick(0, &mut j);
+        assert!(log.iter().any(|l| l.contains("flag (RVA 0x09E40E38) = 0")));
+        assert!(!nomes(&j).contains(&"SET_MISSION_FLAG"));
+        assert!(c.set("cru_missao_flag", "2"));
+        let mut p = Plano::novo(c);
+        assert!(p.usadas().contains(&id::SET_MISSION_FLAG));
+        let mut j = jogo();
+        j.flag = Some(0);
+        p.tick(0, &mut j);
+        p.tick(500, &mut j);
+        j.flag = Some(1);
+        let log = p.tick(1000, &mut j);
+        let postas: Vec<_> = j.chamadas.iter().filter(|c| c.0 == "MISC::SET_MISSION_FLAG").collect();
+        assert_eq!(postas.len(), 1);
+        assert_eq!(postas[0].1, vec![1u64]);
+        assert!(log.iter().any(|l| l.contains("= 1")));
+    }
+
+    #[test]
+    fn largada_slot_e_linhas() {
+        use crate::game::scripts::*;
+        let base = 0x1_4000_0000u64;
+        let mut m = FakeMem::default();
+        let disp = (START_SLOT as i64 - (START_CALL_SITE as i64 + 6)) as i32;
+        let mut site = vec![0xFF, 0x15];
+        site.extend(disp.to_le_bytes());
+        m.put(base + START_CALL_SITE as u64, site);
+        m.put(base + START_REAL as u64, vec![0x56, 0x48, 0x83, 0xEC, 0x20, 0x4C, 0x8B, 0x05]);
+        m.put_u64(base + START_SLOT as u64, base + START_REAL as u64);
+        assert_eq!(conferir_largada(&m, base, 0x7777), Ok(Slot::Pronto));
+        m.put_front(base + START_SLOT as u64, (base + START_STUB as u64).to_le_bytes().to_vec());
+        assert_eq!(conferir_largada(&m, base, 0x7777), Ok(Slot::Cedo));
+        m.put_front(base + START_SLOT as u64, 0x7777u64.to_le_bytes().to_vec());
+        assert_eq!(conferir_largada(&m, base, 0x7777), Ok(Slot::Nosso));
+        m.put_front(base + START_SLOT as u64, 0x1234u64.to_le_bytes().to_vec());
+        assert_eq!(conferir_largada(&m, base, 0x7777), Ok(Slot::Estranho(0x1234)));
+        m.put_front(base + START_REAL as u64, vec![0xE9, 0, 0, 0, 0, 0x90, 0x90, 0x90]);
+        assert!(conferir_largada(&m, base, 0x7777).is_err(), "funcao com gancho de outro");
+
+        let story = joaat("story000");
+        assert_eq!(largada_linha(largada_empacotar(story, 0, 41, false)), "cru: largada: 0x5b5eeffe(story000) [nome] -> thread id 41");
+        assert!(largada_linha(largada_empacotar(story, 1, 0, false)).contains("delegate") );
+        assert!(largada_linha(largada_empacotar(joaat("vehicleracing"), 0, 0, true)).contains("RECUSADA: 0x"));
     }
 
     #[test]
@@ -1470,9 +1761,75 @@ mod tests {
 pub mod vivo {
     use super::*;
     use crate::hook;
-    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
     use std::sync::Mutex;
     use std::time::Instant;
+
+    // ---- start slot (cru_bloquear >= 2). Read by `largada` on game threads: atomics only. ----
+    const LISTA_MAX: usize = 64;
+    static LISTA: [AtomicU32; LISTA_MAX] = [const { AtomicU32::new(0) }; LISTA_MAX];
+    static LISTA_N: AtomicUsize = AtomicUsize::new(0);
+    /// 3 = refuse `cru_matar` names; 2 = only log.
+    static RECUSAR: AtomicBool = AtomicBool::new(false);
+    /// The game's function that was in the slot (0 = ours is not in it).
+    static ORIG: AtomicU64 = AtomicU64::new(0);
+    static SLOT: AtomicU64 = AtomicU64::new(0);
+    const ANEL: usize = 256;
+    static ANEL_V: [AtomicU64; ANEL] = [const { AtomicU64::new(0) }; ANEL];
+    static ANEL_ESCRITO: AtomicUsize = AtomicUsize::new(0);
+
+    /// Sits in the game's start slot. Same signature as the game's function (read from its three
+    /// callers): ecx = name hash, rdx = descriptor, eax = thread id or 0.
+    unsafe extern "system" fn largada(hash: u32, desc: *mut u8) -> u32 {
+        // SAFETY: every caller passes the address of a 0x28-byte descriptor on its own stack.
+        let tipo = if desc.is_null() { 0x7F } else { (unsafe { std::ptr::read_unaligned(desc as *const u32) }) as u8 };
+        let n = LISTA_N.load(Ordering::Acquire).min(LISTA_MAX);
+        let na_lista = LISTA[..n].iter().any(|h| h.load(Ordering::Relaxed) == hash);
+        let orig = ORIG.load(Ordering::Acquire);
+        let (id, recusada) = if (na_lista && RECUSAR.load(Ordering::Acquire)) || orig == 0 {
+            (0, true)
+        } else {
+            // SAFETY: `orig` is the game's own function that was in the slot (checked by
+            // `conferir_largada` before we took its place); same signature.
+            let f: unsafe extern "system" fn(u32, *mut u8) -> u32 = unsafe { std::mem::transmute(orig as usize) };
+            (unsafe { f(hash, desc) }, false)
+        };
+        let i = ANEL_ESCRITO.fetch_add(1, Ordering::AcqRel);
+        ANEL_V[i % ANEL].store(largada_empacotar(hash, tipo, id, recusada), Ordering::Release);
+        id
+    }
+
+    fn slot_atomico(base: u64) -> &'static AtomicU64 {
+        // SAFETY: 8-byte aligned u64 in the game's writable .data (RVA 0x06C32278 is in .data,
+        // 0x067E2000..0x06E04E00); the game itself only writes it once at start-up.
+        unsafe { &*((base + crate::game::scripts::START_SLOT as u64) as *const AtomicU64) }
+    }
+
+    /// Puts the game's function back in the slot (reload). Does nothing when ours is not there.
+    pub fn soltar() -> Option<String> {
+        let slot = SLOT.load(Ordering::Acquire);
+        let orig = ORIG.load(Ordering::Acquire);
+        if slot == 0 || orig == 0 {
+            return None;
+        }
+        // SAFETY: same address as `slot_atomico` used at install time.
+        let a = unsafe { &*(slot as *const AtomicU64) };
+        let nosso = largada as *const () as u64;
+        let r = a.compare_exchange(nosso, orig, Ordering::AcqRel, Ordering::Acquire);
+        SLOT.store(0, Ordering::Release);
+        Some(match r {
+            Ok(_) => "cru: largada: funcao do jogo devolvida ao slot".into(),
+            Err(v) => format!("cru: largada: o slot ja tinha outra coisa ({v:#x}); nada devolvido"),
+        })
+    }
+
+    #[derive(PartialEq)]
+    enum Largada {
+        Desligada,
+        Esperando,
+        Instalada,
+        Desistiu,
+    }
 
     /// Script threads tick many times per frame; one tick of ours per 4 ms is enough to reach
     /// every frame's burst of script updates and bounds the "this frame" natives.
@@ -1483,6 +1840,56 @@ pub mod vivo {
         plano: Plano,
         inicio: Instant,
         log: Vec<String>,
+        largada: Largada,
+        anel_lido: usize,
+    }
+
+    impl Vivo {
+        fn largada_tick(&mut self, base: u64) {
+            let nosso = largada as *const () as u64;
+            match self.largada {
+                Largada::Esperando => match conferir_largada(&crate::win::SelfMem, base, nosso) {
+                    Ok(Slot::Cedo) => {}
+                    Ok(Slot::Pronto) => {
+                        let real = base + crate::game::scripts::START_REAL as u64;
+                        ORIG.store(real, Ordering::Release);
+                        let a = slot_atomico(base);
+                        if a.compare_exchange(real, nosso, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+                            SLOT.store(a as *const AtomicU64 as u64, Ordering::Release);
+                            self.largada = Largada::Instalada;
+                            let modo = if RECUSAR.load(Ordering::Acquire) { "recusa os nomes de cru_matar" } else { "so escreve no log" };
+                            self.log.push(format!("cru: largada: nossa funcao no slot {:#x} ({modo})", a as *const AtomicU64 as u64));
+                        }
+                    }
+                    Ok(Slot::Nosso) => self.largada = Largada::Instalada,
+                    Ok(Slot::Estranho(v)) => {
+                        self.largada = Largada::Desistiu;
+                        self.log.push(format!("cru: largada: o slot tem {v:#x}, nem o jogo nem nos; nao mexo (cru_bloquear 2/3 desligado)"));
+                    }
+                    Err(e) => {
+                        self.largada = Largada::Desistiu;
+                        self.log.push(format!("cru: largada: {e}; nao mexo (cru_bloquear 2/3 desligado)"));
+                    }
+                },
+                Largada::Instalada => {
+                    if slot_atomico(base).load(Ordering::Acquire) != nosso {
+                        self.log.push("cru: largada: o jogo trocou o slot de novo; vou conferir e por de volta".into());
+                        SLOT.store(0, Ordering::Release);
+                        self.largada = Largada::Esperando;
+                    }
+                }
+                _ => {}
+            }
+            let escrito = ANEL_ESCRITO.load(Ordering::Acquire);
+            if escrito.saturating_sub(self.anel_lido) > ANEL {
+                self.log.push(format!("cru: largada: {} linha(s) perdidas", escrito - self.anel_lido - ANEL));
+                self.anel_lido = escrito - ANEL;
+            }
+            while self.anel_lido < escrito && self.log.len() < MAX_LINHAS {
+                self.log.push(largada_linha(ANEL_V[self.anel_lido % ANEL].load(Ordering::Acquire)));
+                self.anel_lido += 1;
+            }
+        }
     }
 
     static LIGADO: AtomicBool = AtomicBool::new(false);
@@ -1534,6 +1941,9 @@ pub mod vivo {
                 std::ptr::write_volatile((self.base + FINAL as u64) as *mut f32, 1.0);
             }
         }
+        fn missao_flag(&self) -> Option<u8> {
+            crate::win::SelfMem.u8(self.base + crate::game::scripts::MISSION_FLAG as u64)
+        }
         fn atual_ptrs(&self) -> [u64; 2] {
             let m = crate::win::SelfMem;
             [self.thread, m.u64(self.thread + crate::game::scripts::ARG_THREAD).unwrap_or(0)]
@@ -1553,6 +1963,9 @@ pub mod vivo {
         let plano = Plano::novo(cfg.clone());
         let mut linhas = vec![format!("cru: {} (experimental)", cfg.descrever())];
         linhas.extend(aviso_tempo);
+        if cfg.bloquear >= 1 && (cfg.matar.is_empty() || cfg.matar_modo == 0) {
+            linhas.push("cru: cru_bloquear 1 so age com cru_matar preenchido e cru_matar_modo >= 1 (o 2/3 so registra/recusa)".into());
+        }
         linhas.extend(plano.resumo());
         let usadas = plano.usadas();
         if let Some(ruim) = usadas.iter().map(|i| &TABELA[*i]).find(|n| !conferir(mem, base, n)) {
@@ -1567,8 +1980,28 @@ pub mod vivo {
         // Written before anything is called: after a crash this is the list of suspects.
         let nomes: Vec<&str> = usadas.iter().map(|i| TABELA[*i].nome.split("::").nth(1).unwrap_or(TABELA[*i].nome)).collect();
         linhas.push(format!("cru: vai chamar: {}", nomes.join(", ")));
+        let largada = if cfg.cru && cfg.bloquear >= 2 && cfg.nivel(Recurso::Missoes) >= 1 {
+            let n = cfg.matar.len().min(LISTA_MAX);
+            for (i, h) in cfg.matar.iter().take(n).enumerate() {
+                LISTA[i].store(*h, Ordering::Relaxed);
+            }
+            LISTA_N.store(n, Ordering::Release);
+            RECUSAR.store(cfg.bloquear >= 3, Ordering::Release);
+            match conferir_largada(mem, base, largada as *const () as u64) {
+                Err(e) => {
+                    linhas.push(format!("cru: largada: {e}; cru_bloquear 2/3 desligado"));
+                    Largada::Desligada
+                }
+                Ok(s) => {
+                    linhas.push(format!("cru: largada: slot conferido ({s:?}); a funcao entra no primeiro tick com jogador"));
+                    Largada::Esperando
+                }
+            }
+        } else {
+            Largada::Desligada
+        };
         match ESTADO.lock() {
-            Ok(mut e) => *e = Some(Vivo { plano, inicio: Instant::now(), log: Vec::new() }),
+            Ok(mut e) => *e = Some(Vivo { plano, inicio: Instant::now(), log: Vec::new(), largada, anel_lido: ANEL_ESCRITO.load(Ordering::Acquire) }),
             Err(_) => return (false, linhas),
         }
         ULTIMO_MS.store(0, Ordering::Release);
@@ -1597,6 +2030,7 @@ pub mod vivo {
             return;
         }
         ULTIMO_MS.store(agora, Ordering::Relaxed);
+        v.largada_tick(base);
         let linhas = v.plano.tick(agora, &mut Real { base, thread });
         if v.log.len() < MAX_LINHAS {
             v.log.extend(linhas);

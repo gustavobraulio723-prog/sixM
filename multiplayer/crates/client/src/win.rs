@@ -225,6 +225,9 @@ fn run(generation: u32) -> bool {
     // Only a reload request ends the sync loop. Leave the game as we found it.
     crate::tela::win::uninstall();
     cru::vivo::ligar(false);
+    if let Some(l) = cru::vivo::soltar() {
+        log.line(&l);
+    }
     blip::vivo::ligar(false);
     crate::clima::vivo::ligar(false);
     puppet::enable(false);

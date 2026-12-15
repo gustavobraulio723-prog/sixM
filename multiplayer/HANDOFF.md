@@ -476,3 +476,15 @@ O caso novo do `base6m_tests` (aparência) foi escrito mas NÃO rodou: `./build-
 2. Escrever `N hora 0 0` no `sixm-cmd.txt`: tem que ficar de noite e continuar de noite. Depois `N hora 12 0`: dia. Se o jogo cair: mandar o `crashes.log` e parar aqui.
 3. `N clima 0xB677829F` (tempestade). Depois `N clima off`. Depois testar outros hashes da linha do passo 1.
 4. Com o servidor base-6m: entrar e digitar `/hora 20 0` e `/clima 0xB677829F` no chat: todo mundo conectado tem que ver igual.
+## 2026-12-15 — sem história: barrar missões (cru v38) — medido NO ARQUIVO, NADA rodou no jogo
+- Medido: toda largada de script (START_NEW_SCRIPT_WITH_NAME_HASH, _DELEGATE, um caminho do motor) passa pelo ponteiro
+  em `.data` RVA `0x06C32278` (função real `0x029DE990`, devolve 0 = não começou). `SET_MISSION_FLAG` = byte RVA `0x09E40E38`.
+  `_REQUEST_THREAD_EXIT` NÃO chega em 0x00A54D90 (a marca antiga era da função vizinha 0x04481650) → liberado.
+  Thread +0x3A8 = pedido de saída, +0x420 = parte 3 do GUID. Detalhes: `docs/jogo-cru.md`, seção "Sem história".
+- story000 fica: ele é o modo de jogo; quem começa a missão é ele, chamado pelo lançador de cada missão (VISE).
+  Plano: deixar story000 e barrar os lançadores/missões pelo nome.
+- Código (`cru.rs`, `game::scripts`): `cru_matar_jeito` 0/1/2 (encerrar / pedir saída / pedir e encerrar após 5 s),
+  `cru_bloquear` 0..3 (lista a cada tick; registrar toda largada; recusar largada dos nomes de `cru_matar` trocando o
+  ponteiro, conferido na imagem viva e devolvido no reload), `cru_missao_flag` 0..2 (log do byte; pôr 1).
+  Tudo 0 por padrão; `bin/sixm.ini` não mudou. Teste de uma sessão (5 passos, do mais seguro): `docs/jogo-cru.md`.
+- Testes: `cargo test --release -p sixm-client` ok (+3: pedir/encerrar, flag, slot/linhas); zigbuild windows ok.

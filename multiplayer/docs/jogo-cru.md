@@ -307,3 +307,52 @@ Console: `NN native <rva hex> <vezes> <hz> [células em hex]`; o resultado sai e
   olhando o que some (carros, barcos, aviões, pedestres); religar com `... 1 <tipo>`.
 
 **Cutscene**: continua como em `docs/entrada-direta.md` (não existe nativa de parar no catálogo).
+
+## Sem história: o que o story000 manda e como barrar as missões (15/12, cru v38) — NADA rodou no jogo
+
+### O que foi medido no arquivo (exe e95020b2...8993, objdump)
+- **Toda largada de script passa por UM ponteiro** em `.data`, RVA `0x06C32278`. Usam esse ponteiro:
+  `START_NEW_SCRIPT_WITH_NAME_HASH` (núcleo 0x03DDF4F0, `call [rip]` em 0x03DDF5CD),
+  `_START_NEW_SCRIPT_WITH_DELEGATE` (0x02098C60; aqui o hash é o do PRÓPRIO script que chama, `[thread+0x2B8]`)
+  e um caminho do motor (0x0362F000 → 0x03DEC100 `jmp [slot]`). Entrada: ecx = hash do nome, rdx = descritor
+  de 0x28 bytes (+0 tipo 0 nome / 1 delegate). Saída: id do thread novo, **0 = não começou**.
+- No arquivo o ponteiro vale 0x00004810 (`xor eax,eax; ret`); na partida o jogo grava a função real
+  **0x029DE990** (0x029DEF3F). Ela mesma devolve 0 quando o script não existe ou não está carregado — então
+  devolver 0 é um resultado que os chamadores já tratam.
+- Fora do ponteiro: 0x02F5A23A chama a função real direto (objeto do motor com o hash em +0x1C). Não é barrado.
+- `SET_MISSION_FLAG` (0x03E90DF0 → 0x03E95DE0) grava só 1 byte: RVA **0x09E40E38**; 30 lugares do código leem.
+- `_REQUEST_THREAD_EXIT` (0x04461290 → 0x044815E0) grava thread+0x3A8 = 3 e +0x39D = 0. **Não** chama 0x00A54D90:
+  a marca antiga de perigo era da função seguinte (0x04481650), que a busca antiga lia junto (não parava no `ret`).
+  Agora está liberada (Confirmado).
+- Thread: +0x410 (16 bytes) e +0x420 (u32) = GUID do programa (lidos pelo handler 0x03E921F0). VISE (não medido
+  por nós): lançador e missão têm o mesmo GUID e +0x420 é o id da missão.
+- Quem lança missão (VISE, testado por eles, não por nós): cada missão tem um script "lançador" que espera o
+  jogador num gatilho; o **script principal da história** (story000) é quem começa a missão depois que o lançador
+  chama um método dele. Os scripts (bytecode) não estão aqui, então os nomes exatos dos lançadores vêm do log.
+
+### Chaves novas (todas desligadas por padrão)
+```
+# cru_matar_jeito = 0   # 0 TERMINATE_THREAD (antigo) | 1 só pede para sair (_REQUEST_THREAD_EXIT) | 2 pede, e encerra 5 s depois se não saiu
+# cru_bloquear = 0      # 0 confere a lista a cada 5 s | 1 a cada tick | 2 + registra TODA largada de script no log | 3 + recusa largada dos nomes de cru_matar
+# cru_missao_flag = 0   # 1 escreve no log o byte de missão | 2 também põe SET_MISSION_FLAG(1) a cada 1 s quando está 0
+```
+- `cru_bloquear` 1 precisa de `cru_matar` e `cru_matar_modo >= 1`. 2/3 trocam o ponteiro só depois de conferir na
+  imagem viva: o `call [rip]` aponta para o slot, a função real começa com `56 48 83 EC 20 4C 8B 05`, e o slot tem a
+  função real (se tiver outra coisa, não mexe). O `reload` devolve a função do jogo ao slot.
+- Linhas novas no log: `cru: largada: <hash>(<nome>) [nome|delegate] -> thread id N`, `cru: largada RECUSADA: ...`,
+  `cru: _REQUEST_THREAD_EXIT id N ...`, `... saiu N ms depois do pedido`, `... nao saiu em 5000 ms -> TERMINATE_THREAD`,
+  `cru: missao: flag (RVA 0x09E40E38) = 0|1`, e na tabela `threads do jogo` aparecem `guid` e `saida` quando ≠ 0.
+
+### Teste de UMA sessão (do mais seguro ao mais arriscado). Copiar `sixm-core.bin` novo; depois de cada troca no `sixm.ini`, `N reload`.
+1. **Só olhar.** Acrescentar `cru_bloquear = 2` e `cru_missao_flag = 1`. Jogar 2 minutos e passar perto de um
+   ícone de missão. Mandar o log: linhas `largada:` (quem começa script) e `missao: flag`.
+2. **Pedir para sair.** `cru_bloquear = 1` + `cru_matar_jeito = 1` (lista de sempre). Ver se aparecem
+   `saiu N ms depois do pedido`. Se nada sai, é porque esses scripts não olham o pedido.
+3. **Pedir e depois encerrar.** `cru_matar_jeito = 2`. Esperado: `nao saiu em 5000 ms -> TERMINATE_THREAD` para os
+   que não saíram. Andar, atirar, entrar num carro.
+4. **Recusar na largada.** `cru_bloquear = 3`. Pôr em `cru_matar` os nomes/hashes que o passo 1 mostrou começando
+   perto da missão (NUNCA `story000`, `regions`, `shared`, `gamemodes`). Esperado: `largada RECUSADA` e o ícone/
+   missão não começa. Se cair: `crashes.log`, voltar para `cru_bloquear = 1`.
+5. **Por último (pode mudar coisas do jogo):** `cru_missao_flag = 2`. Ver se missões e eventos param de começar
+   (no GTA V esse byte = "tem missão rodando"). Se o celular, salvar ou o mapa pararem: voltar para 1.
+Se o jogo cair em qualquer passo: mandar `crashes.log` + `sixm-client.log` e dizer em qual passo.
