@@ -187,3 +187,93 @@ fn chat_goes_through_the_online_server() {
     b.close();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Combat against the real server with its default settings: a shot takes health, the victim's own
+/// game death is reported once, and the server answers with death and respawn events.
+#[test]
+fn shots_death_and_respawn_through_the_online_server() {
+    use sixm_client::combat::{self, Local, Reading, ServerEvent, Shot, Vitals, WEAPON_UNKNOWN};
+    let Some(bin) = server_binary() else {
+        eprintln!("SKIPPED: online server not built (run ./build-linux.sh at the repository root)");
+        return;
+    };
+    let port = UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let dir = std::env::temp_dir().join(format!("sixm-lv-combat-{port}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let _server =
+        Server(Command::new(bin).current_dir(&dir).args(["--port", &port.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    let addr: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
+    let mut a = link::connect(Protocol::Lv, addr, "atirador", Duration::from_secs(5)).expect("client A connects");
+    let mut b = link::connect(Protocol::Lv, addr, "alvo", Duration::from_secs(5)).expect("client B connects");
+    let (a_id, b_id) = (a.my_id().unwrap(), b.my_id().unwrap());
+    let (a_pos, b_pos) = ([100.0, 50.0, 5.0], [110.0, 50.0, 5.0]);
+
+    let mut local_b = Local::default();
+    let mut b_reading = Reading { dead: Some(false), ..Reading::default() };
+    let mut b_vitals: Option<Vitals> = None;
+    let mut a_events: Vec<ServerEvent> = Vec::new();
+    let mut b_events: Vec<ServerEvent> = Vec::new();
+    let mut b_seen_by_a: Option<Vitals> = None;
+    let start = Instant::now();
+    let (mut shots, mut death_at, mut full_health) = (0, None::<Instant>, 0u16);
+    let mut respawn: Option<[f32; 3]> = None;
+    while start.elapsed() < Duration::from_secs(20) && respawn.is_none() {
+        std::thread::sleep(Duration::from_millis(50));
+        let now = Instant::now();
+        a.send_position(a_pos, [0.0; 3], Some(0.0));
+        b.send_position(b_pos, [0.0; 3], Some(0.0));
+        if let Some(l) = local_b.loadout(&b_reading, now) {
+            b.send_loadout(&l);
+        }
+        a.send_loadout(&combat::Loadout { weapon: WEAPON_UNKNOWN, health: -1, armor: -1 });
+        let ea = a.poll();
+        let eb = b.poll();
+        local_b.on_vitals(b_id, &eb.vitals);
+        b_vitals = local_b.server.or(b_vitals);
+        if let Some((_, v)) = ea.vitals.iter().find(|(id, _)| *id == b_id) {
+            b_seen_by_a = Some(*v);
+        }
+        a_events.extend(ea.server_events.iter().filter_map(|(n, j)| combat::parse_event(n, j)));
+        for ev in eb.server_events.iter().filter_map(|(n, j)| combat::parse_event(n, j)) {
+            local_b.on_event(b_id, &ev);
+            if let ServerEvent::Respawn { pos, .. } = ev {
+                respawn = Some(pos);
+            }
+            b_events.push(ev);
+        }
+        // spawn protection lasts 3 s by default; shoot twice after it, 300 ms apart
+        let t = start.elapsed();
+        let Some(v) = b_vitals else { continue };
+        if t > Duration::from_millis(3500) && shots < 2 && v.flags & combat::VITALS_PROTECTED == 0 {
+            if shots == 0 {
+                full_health = v.health;
+            }
+            let sent = a.send_shot(&Shot { weapon: WEAPON_UNKNOWN, origin: a_pos.map(|c| c as f32), dir: [1.0, 0.0, 0.0], target: b_id, zone: 0 });
+            assert_eq!(sent, Some(shots + 1));
+            shots += 1;
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        // then B's game shows the ped dead (a fall, say)
+        if shots == 2 && death_at.is_none() && t > Duration::from_millis(4800) {
+            assert_eq!(v.health, full_health - 50, "two body shots of the default 25");
+            b_reading.dead = Some(true);
+            death_at = Some(now);
+        }
+    }
+    assert_eq!(shots, 2);
+    let hits: Vec<_> = a_events.iter().filter(|e| matches!(e, ServerEvent::Damage { victim, attacker, damage: 25, .. } if *victim == b_id && *attacker == a_id)).collect();
+    assert_eq!(hits.len(), 2, "the shooter is told about each hit: {a_events:?}");
+    assert!(b_seen_by_a.is_some(), "the shooter receives the target's vitals");
+    let deaths: Vec<_> = b_events.iter().filter(|e| matches!(e, ServerEvent::Death { victim, killer: combat::NO_TARGET, .. } if *victim == b_id)).collect();
+    assert_eq!(deaths.len(), 1, "one death by the world: {b_events:?}");
+    assert!(a_events.iter().any(|e| matches!(e, ServerEvent::Death { victim, .. } if *victim == b_id)), "everyone hears about a death");
+    assert!(respawn.is_some(), "the server respawns the dead player: {b_events:?}");
+    assert!(death_at.unwrap().elapsed() >= Duration::from_millis(4500), "not before the default 5 s");
+    // The game still shows the ped dead: the respawn point waits, and the death is not reported again.
+    assert!(local_b.take_spawn(&b_reading).is_none() && local_b.spawn_pending());
+    assert_eq!(local_b.loadout(&b_reading, Instant::now() + combat::LOADOUT_EVERY).unwrap().health, -1);
+    b_reading.dead = Some(false);
+    assert_eq!(local_b.take_spawn(&b_reading).map(|(p, _)| p), respawn);
+    a.close();
+    b.close();
+}

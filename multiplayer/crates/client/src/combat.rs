@@ -1,0 +1,299 @@
+//! Local side of combat for the `lv` protocol (`online/server/combat.h` is the authority).
+//! Pure logic: no game and no Windows code here, so it is tested on any machine.
+//!
+//! The server owns health and armour. This client only reports what the game shows
+//! (`Loadout`: weapon in hand, health, armour; the server accepts drops only) and, when the
+//! natives for it are measured, shots. See `game::combat` for what can be read today.
+
+use std::time::{Duration, Instant};
+
+/// The client cannot read the weapon in hand (`kWeaponUnknown` in `online/net/protocol.h`).
+pub const WEAPON_UNKNOWN: u32 = 0xFFFF_FFFF;
+pub const NO_TARGET: u16 = 0xFFFF;
+pub const VITALS_DEAD: u8 = 1;
+pub const VITALS_PROTECTED: u8 = 2;
+
+/// What the server holds for one player (`Msg::Vitals`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Vitals {
+    pub health: u16,
+    pub armor: u16,
+    pub weapon: u32,
+    pub flags: u8,
+}
+
+impl Vitals {
+    pub fn dead(&self) -> bool {
+        self.flags & VITALS_DEAD != 0
+    }
+}
+
+/// `Msg::Loadout`. -1 = the client cannot read that value; the server then keeps its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Loadout {
+    pub weapon: u32,
+    pub health: i16,
+    pub armor: i16,
+}
+
+/// `Msg::Shot`. `zone`: 0 body, 1 head, 2 limb.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shot {
+    pub weapon: u32,
+    pub origin: [f32; 3],
+    pub dir: [f32; 3],
+    pub target: u16,
+    pub zone: u8,
+}
+
+/// What the game adapter could read this tick. `None` = not readable on this build yet.
+/// `health` and `armor` are already in the server's scale (see `to_server_health`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Reading {
+    pub dead: Option<bool>,
+    pub health: Option<i32>,
+    pub armor: Option<i32>,
+    pub weapon: Option<u32>,
+}
+
+/// Converts a raw game health value to the server's 0..=`server_max` scale.
+/// `raw_dead_at` is the raw value at which the game considers the ped dead (in earlier games of
+/// the series it was not 0); it has to be measured, so callers only have it when `game::combat` does.
+pub fn to_server_health(raw: i32, raw_max: i32, raw_dead_at: i32, server_max: i32) -> Option<i32> {
+    if raw_max <= raw_dead_at || server_max <= 0 {
+        return None;
+    }
+    let span = (raw_max - raw_dead_at) as f64;
+    let part = ((raw - raw_dead_at) as f64 / span).clamp(0.0, 1.0);
+    let scaled = (part * server_max as f64).ceil() as i32;
+    Some(if raw <= raw_dead_at { 0 } else { scaled.max(1) })
+}
+
+/// The server's combat events (reliable `Msg::Event`, names in `online/net/protocol.h`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum ServerEvent {
+    Damage { victim: u16, attacker: u16, weapon: u32, damage: i32, health: i32, armor: i32, zone: u8 },
+    /// `killer` is `NO_TARGET` for a death by the world (fall, car, fire).
+    Death { victim: u16, killer: u16, weapon: u32, respawn_ms: u32 },
+    Respawn { pos: [f32; 3], heading: f32, health: i32, armor: i32 },
+}
+
+/// A flat JSON array of numbers, which is all the combat events carry. `None` for anything else.
+pub fn parse_numbers(json: &str) -> Option<Vec<f64>> {
+    let inner = json.trim().strip_prefix('[')?.strip_suffix(']')?.trim();
+    if inner.is_empty() {
+        return Some(Vec::new());
+    }
+    inner.split(',').map(|t| t.trim().parse::<f64>().ok().filter(|v| v.is_finite())).collect()
+}
+
+pub fn parse_event(name: &str, args: &str) -> Option<ServerEvent> {
+    let a = parse_numbers(args)?;
+    let id = |v: f64| (0.0..=65535.0).contains(&v).then_some(v as u16);
+    match (name, a.as_slice()) {
+        ("__lv:damage", [victim, attacker, weapon, damage, health, armor, zone, ..]) => Some(ServerEvent::Damage {
+            victim: id(*victim)?,
+            attacker: id(*attacker)?,
+            weapon: *weapon as u32,
+            damage: *damage as i32,
+            health: *health as i32,
+            armor: *armor as i32,
+            zone: *zone as u8,
+        }),
+        ("__lv:death", [victim, killer, weapon, respawn_ms, ..]) => {
+            Some(ServerEvent::Death { victim: id(*victim)?, killer: id(*killer)?, weapon: *weapon as u32, respawn_ms: *respawn_ms as u32 })
+        }
+        ("__lv:respawn", [x, y, z, heading, health, armor, ..]) => Some(ServerEvent::Respawn {
+            pos: [*x as f32, *y as f32, *z as f32],
+            heading: *heading as f32,
+            health: *health as i32,
+            armor: *armor as i32,
+        }),
+        _ => None,
+    }
+}
+
+/// How often the loadout is repeated when nothing changed (it travels unreliably).
+pub const LOADOUT_EVERY: Duration = Duration::from_millis(250);
+
+/// The local player's combat state between the game and the server.
+#[derive(Default)]
+pub struct Local {
+    /// The server already knows about the death the game is showing now. Without this the
+    /// client would kill the player again right after every server respawn, for as long as the
+    /// game keeps the ped dead.
+    death_acked: bool,
+    last: Option<(Loadout, Instant)>,
+    /// Where the server put us on respawn; applied once the game ped is alive again.
+    spawn: Option<([f32; 3], f32)>,
+    /// What the server holds for us.
+    pub server: Option<Vitals>,
+}
+
+impl Local {
+    /// The loadout to send now, if one is due: at once when something changed, else every `LOADOUT_EVERY`.
+    pub fn loadout(&mut self, r: &Reading, now: Instant) -> Option<Loadout> {
+        if r.dead == Some(false) {
+            self.death_acked = false;
+        }
+        let clamp = |v: i32| v.clamp(0, i16::MAX as i32) as i16;
+        let health = match r.dead {
+            Some(true) if !self.death_acked => 0,
+            Some(true) => -1,
+            _ => r.health.map_or(-1, clamp),
+        };
+        let l = Loadout { weapon: r.weapon.unwrap_or(WEAPON_UNKNOWN), health, armor: r.armor.map_or(-1, clamp) };
+        let due = match self.last {
+            Some((prev, at)) => prev != l || now.duration_since(at) >= LOADOUT_EVERY,
+            None => true,
+        };
+        if due {
+            self.last = Some((l, now));
+        }
+        due.then_some(l)
+    }
+
+    /// `Msg::Vitals` from the server. `me` is our player id.
+    pub fn on_vitals(&mut self, me: u16, list: &[(u16, Vitals)]) {
+        if let Some((_, v)) = list.iter().rev().find(|(id, _)| *id == me) {
+            if v.dead() {
+                self.death_acked = true;
+            }
+            self.server = Some(*v);
+        }
+    }
+
+    /// A combat event. Returns a line for the log when it concerns us or is a death.
+    pub fn on_event(&mut self, me: u16, ev: &ServerEvent) -> Option<String> {
+        match *ev {
+            ServerEvent::Damage { victim, attacker, damage, health, armor, .. } if victim == me => {
+                Some(format!("combat: player {attacker} hit us for {damage}; server health {health}, armour {armor}"))
+            }
+            ServerEvent::Damage { victim, attacker, damage, health, .. } if attacker == me => {
+                Some(format!("combat: we hit player {victim} for {damage}; their health {health}"))
+            }
+            ServerEvent::Damage { .. } => None,
+            ServerEvent::Death { victim, killer, respawn_ms, .. } => {
+                if victim == me {
+                    self.death_acked = true;
+                }
+                let who = if victim == me { "we".to_string() } else { format!("player {victim}") };
+                let by = if killer == NO_TARGET { "the world".to_string() } else if killer == me { "us".to_string() } else { format!("player {killer}") };
+                Some(format!("combat: {who} died, killed by {by}; respawn in {respawn_ms} ms"))
+            }
+            ServerEvent::Respawn { pos, heading, health, armor } => {
+                self.spawn = Some((pos, heading));
+                Some(format!("combat: server respawn at {:.1} {:.1} {:.1}, health {health}, armour {armor}", pos[0], pos[1], pos[2]))
+            }
+        }
+    }
+
+    /// The respawn position to move the local ped to, once: only when the game no longer shows
+    /// the ped dead (moving a dead ped is not something we have measured).
+    pub fn take_spawn(&mut self, r: &Reading) -> Option<([f32; 3], f32)> {
+        if r.dead == Some(true) {
+            return None;
+        }
+        self.spawn.take()
+    }
+
+    pub fn spawn_pending(&self) -> bool {
+        self.spawn.is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn events_parse_and_garbage_is_refused() {
+        assert_eq!(parse_numbers(" [1, 2.5,-3] "), Some(vec![1.0, 2.5, -3.0]));
+        assert_eq!(parse_numbers("[]"), Some(vec![]));
+        assert_eq!(parse_numbers("[1,\"x\"]"), None);
+        assert_eq!(parse_numbers("{}"), None);
+        assert_eq!(parse_numbers("[1e999]"), None);
+        assert_eq!(
+            parse_event("__lv:death", "[9,65535,4294967295,5000]"),
+            Some(ServerEvent::Death { victim: 9, killer: NO_TARGET, weapon: WEAPON_UNKNOWN, respawn_ms: 5000 })
+        );
+        assert_eq!(
+            parse_event("__lv:respawn", "[1.5,-2.0,30.25,90.0,200,0]"),
+            Some(ServerEvent::Respawn { pos: [1.5, -2.0, 30.25], heading: 90.0, health: 200, armor: 0 })
+        );
+        assert_eq!(
+            parse_event("__lv:damage", "[2,1,7,30,70,0,1]"),
+            Some(ServerEvent::Damage { victim: 2, attacker: 1, weapon: 7, damage: 30, health: 70, armor: 0, zone: 1 })
+        );
+        assert_eq!(parse_event("__lv:death", "[9,1]"), None, "too few arguments");
+        assert_eq!(parse_event("__lv:death", "[70000,1,0,0]"), None, "id out of range");
+        assert_eq!(parse_event("__lv:teleport", "[1,2,3,4]"), None, "not a combat event");
+    }
+
+    #[test]
+    fn health_scale() {
+        assert_eq!(to_server_health(200, 200, 100, 200), Some(200));
+        assert_eq!(to_server_health(150, 200, 100, 200), Some(100));
+        assert_eq!(to_server_health(101, 200, 100, 200), Some(2));
+        assert_eq!(to_server_health(100, 200, 100, 200), Some(0), "at the dead threshold");
+        assert_eq!(to_server_health(40, 200, 100, 200), Some(0));
+        assert_eq!(to_server_health(500, 200, 100, 200), Some(200), "never above the maximum");
+        assert_eq!(to_server_health(1, 1000, 0, 100), Some(1), "alive never rounds to dead");
+        assert_eq!(to_server_health(50, 100, 100, 200), None, "nonsense range");
+    }
+
+    #[test]
+    fn unknown_values_are_sent_as_minus_one_and_repeated() {
+        let mut l = Local::default();
+        let t = Instant::now();
+        let alive = Reading { dead: Some(false), ..Reading::default() };
+        assert_eq!(l.loadout(&alive, t), Some(Loadout { weapon: WEAPON_UNKNOWN, health: -1, armor: -1 }));
+        assert_eq!(l.loadout(&alive, t + Duration::from_millis(50)), None, "nothing changed");
+        assert!(l.loadout(&alive, t + LOADOUT_EVERY).is_some(), "repeated because the packet can be lost");
+        let armed = Reading { dead: Some(false), health: Some(180), armor: Some(40), weapon: Some(7) };
+        assert_eq!(l.loadout(&armed, t + LOADOUT_EVERY + Duration::from_millis(50)), Some(Loadout { weapon: 7, health: 180, armor: 40 }), "a change goes at once");
+    }
+
+    #[test]
+    fn a_game_death_is_reported_until_the_server_knows_and_not_again_after_respawn() {
+        let me = 4;
+        let mut l = Local::default();
+        let mut t = Instant::now();
+        let mut step = |l: &mut Local, r: &Reading| {
+            t += LOADOUT_EVERY;
+            l.loadout(r, t).unwrap().health
+        };
+        let alive = Reading { dead: Some(false), ..Reading::default() };
+        let dead = Reading { dead: Some(true), ..Reading::default() };
+        assert_eq!(step(&mut l, &alive), -1);
+        assert_eq!(step(&mut l, &dead), 0);
+        assert_eq!(step(&mut l, &dead), 0, "still not acknowledged: keep telling the server");
+        l.on_vitals(me, &[(9, Vitals::default()), (me, Vitals { flags: VITALS_DEAD, ..Vitals::default() })]);
+        assert_eq!(step(&mut l, &dead), -1);
+        // the server respawns us while the game still shows the ped dead
+        l.on_event(me, &ServerEvent::Respawn { pos: [1.0, 2.0, 3.0], heading: 0.0, health: 200, armor: 0 });
+        l.on_vitals(me, &[(me, Vitals { health: 200, ..Vitals::default() })]);
+        assert_eq!(step(&mut l, &dead), -1, "must not die again on the server");
+        assert_eq!(l.take_spawn(&dead), None, "a dead ped is not moved");
+        assert!(l.spawn_pending());
+        assert_eq!(step(&mut l, &alive), -1);
+        assert_eq!(l.take_spawn(&alive), Some(([1.0, 2.0, 3.0], 0.0)));
+        assert_eq!(l.take_spawn(&alive), None, "applied once");
+        // a new death in the game is reported again
+        assert_eq!(step(&mut l, &dead), 0);
+        // the death event alone also acknowledges it
+        assert!(l.on_event(me, &ServerEvent::Death { victim: me, killer: NO_TARGET, weapon: 0, respawn_ms: 5000 }).unwrap().contains("the world"));
+        assert_eq!(step(&mut l, &dead), -1);
+    }
+
+    #[test]
+    fn other_players_events_do_not_touch_our_state() {
+        let mut l = Local::default();
+        assert!(l.on_event(4, &ServerEvent::Damage { victim: 8, attacker: 9, weapon: 0, damage: 5, health: 1, armor: 0, zone: 0 }).is_none());
+        l.on_event(4, &ServerEvent::Death { victim: 8, killer: 9, weapon: 0, respawn_ms: 1 });
+        l.on_vitals(4, &[(8, Vitals { flags: VITALS_DEAD, ..Vitals::default() })]);
+        assert!(l.server.is_none());
+        let dead = Reading { dead: Some(true), ..Reading::default() };
+        assert_eq!(l.loadout(&dead, Instant::now()).unwrap().health, 0);
+    }
+}

@@ -139,6 +139,35 @@ bool Client::sendEvent(const std::string& name, const std::string& argsJson) {
     return true;
 }
 
+void Client::sendLoadout(uint32_t weapon, int health, int armor) {
+    if (status_ != Status::Connected) return;
+    Writer w(32);
+    writeHeader(w, token_);
+    size_t at = beginMsg(w, Msg::Loadout);
+    w.u32(weapon);
+    w.u16((uint16_t)(int16_t)std::clamp(health, -1, 32767));
+    w.u16((uint16_t)(int16_t)std::clamp(armor, -1, 32767));
+    endMsg(w, at);
+    sendPacket(w);
+}
+
+uint16_t Client::sendShot(uint32_t weapon, const float o[3], const float d[3], uint16_t target, uint8_t zone) {
+    if (status_ != Status::Connected) return 0;
+    uint16_t seq = ++shotSeq_;
+    Writer w(64);
+    writeHeader(w, token_);
+    size_t at = beginMsg(w, Msg::Shot);
+    w.u16(seq);
+    w.u32(weapon);
+    for (int i = 0; i < 3; i++) w.f32(o[i]);
+    for (int i = 0; i < 3; i++) w.f32(d[i]);
+    w.u16(target);
+    w.u8(zone);
+    endMsg(w, at);
+    sendPacket(w);
+    return seq;
+}
+
 void Client::update(IGameAdapter* game) {
     if (status_ != Status::Connecting && status_ != Status::Connected) return;
     int64_t now = nowMs();
@@ -376,6 +405,22 @@ void Client::handle(const uint8_t* data, int n, IGameAdapter* game) {
             relSeen_.push_back(rid);
             if (relSeen_.size() > 64) relSeen_.pop_front();
             if (game) game->onAccount((AccountOp)op, body);
+            break;
+        }
+        case Msg::Vitals: {
+            if (status_ != Status::Connected) break;
+            int n = b.u8();
+            for (int i = 0; i < n; i++) {
+                uint16_t id = b.u16();
+                RemoteVitals v;
+                v.health = b.u16();
+                v.armor = b.u16();
+                v.weapon = b.u32();
+                v.flags = b.u8();
+                if (!b.ok()) break;
+                vitals_[id] = v;
+                if (game) game->onVitals(id, v.health, v.armor, v.weapon, v.flags);
+            }
             break;
         }
         case Msg::RelAck: {

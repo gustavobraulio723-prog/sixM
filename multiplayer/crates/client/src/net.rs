@@ -27,11 +27,14 @@ pub struct Config {
     pub entrada_sessao: crate::entrada::SessionMode,
     /// `cru = 0|1` and the `cru_*` keys: the "raw game" switches (see `cru.rs`). Off by default.
     pub cru: crate::cru::Config,
+    /// Report the local player's death to the server and obey the server's respawn position
+    /// (experimental; uses only natives that were called live, see `game::combat`).
+    pub combat: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, walk: false, protocol: crate::link::Protocol::Lv, entrada: crate::entrada::Mode::Off, entrada_pos: None, entrada_sessao: crate::entrada::SessionMode::Off, cru: crate::cru::Config::default() }
+        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, walk: false, protocol: crate::link::Protocol::Lv, entrada: crate::entrada::Mode::Off, entrada_pos: None, entrada_sessao: crate::entrada::SessionMode::Off, cru: crate::cru::Config::default(), combat: false }
     }
 }
 
@@ -52,6 +55,7 @@ pub fn parse_ini(text: &str) -> Config {
             "entrada" => cfg.entrada = crate::entrada::Mode::parse(v).unwrap_or(cfg.entrada),
             "entrada_pos" => cfg.entrada_pos = crate::entrada::parse_pos(v),
             "entrada_sessao" => cfg.entrada_sessao = crate::entrada::SessionMode::parse(v).unwrap_or(cfg.entrada_sessao),
+            "combat" => cfg.combat = v == "1",
             "protocol" => match v.to_ascii_lowercase().as_str() {
                 "lv" => cfg.protocol = crate::link::Protocol::Lv,
                 "sixm" => cfg.protocol = crate::link::Protocol::Sixm,

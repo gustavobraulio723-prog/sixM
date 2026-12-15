@@ -65,7 +65,16 @@ std::string Config::defaultJson() {
                {"saveIntervalSeconds", c.saveIntervalSeconds},
                {"requireLicense", c.requireLicense},
                {"maxCharacters", c.maxCharacters},
-               {"startMoney", c.startMoney}};
+               {"startMoney", c.startMoney},
+               {"combat", {{"enabled", c.combat.enabled},
+                           {"maxHealth", c.combat.maxHealth},
+                           {"maxArmor", c.combat.maxArmor},
+                           {"respawnSeconds", c.combat.respawnMs / 1000.0},
+                           {"spawnProtectionSeconds", c.combat.spawnProtectionMs / 1000.0},
+                           {"maxDamagePerShot", c.combat.maxDamagePerShot},
+                           {"fallback", {{"damage", c.combat.fallback.damage}, {"rpm", c.combat.fallback.rpm}, {"range", c.combat.fallback.range},
+                                         {"headMult", c.combat.fallback.headMult}, {"limbMult", c.combat.fallback.limbMult}}},
+                           {"weapons", ojson::object()}}}};
     return j.dump(2) + "\n";
 }
 
@@ -190,6 +199,44 @@ Config Config::load(const std::string& path, std::string* error) {
     if (j.contains("requireLicense") && j["requireLicense"].is_boolean()) c.requireLicense = j["requireLicense"].get<bool>();
     num("maxCharacters", c.maxCharacters, 1, 50);
     num("startMoney", c.startMoney, 0, 1e12);
+    if (j.contains("combat") && j["combat"].is_object()) {
+        auto& cj = j["combat"];
+        auto& cs = c.combat;
+        auto cnum = [&](const ojson& o, const char* k, auto& v, double lo, double hi) {
+            if (o.contains(k) && o[k].is_number()) v = (std::remove_reference_t<decltype(v)>)std::clamp(o[k].get<double>(), lo, hi);
+        };
+        if (cj.contains("enabled") && cj["enabled"].is_boolean()) cs.enabled = cj["enabled"].get<bool>();
+        cnum(cj, "maxHealth", cs.maxHealth, 1, 10000);
+        cnum(cj, "maxArmor", cs.maxArmor, 0, 10000);
+        double rs = cs.respawnMs / 1000.0, sp = cs.spawnProtectionMs / 1000.0;
+        cnum(cj, "respawnSeconds", rs, 0, 600);
+        cnum(cj, "spawnProtectionSeconds", sp, 0, 60);
+        cs.respawnMs = (int)(rs * 1000), cs.spawnProtectionMs = (int)(sp * 1000);
+        cnum(cj, "maxDamagePerShot", cs.maxDamagePerShot, 1, 10000);
+        auto weapon = [&](const ojson& o, combat::WeaponSpec& w) {
+            cnum(o, "damage", w.damage, 0, 10000);
+            cnum(o, "rpm", w.rpm, 1, 6000);
+            cnum(o, "range", w.range, 0.5, 5000);
+            cnum(o, "headMult", w.headMult, 0, 20);
+            cnum(o, "limbMult", w.limbMult, 0, 20);
+            cnum(o, "pellets", w.pellets, 1, 32);
+        };
+        if (cj.contains("fallback") && cj["fallback"].is_object()) weapon(cj["fallback"], cs.fallback);
+        // "weapons": { "<hash do jogo, decimal ou 0x…>": {damage, rpm, range, headMult, limbMult, pellets} }
+        if (cj.contains("weapons") && cj["weapons"].is_object())
+            for (auto& [k, v] : cj["weapons"].items()) {
+                if (!v.is_object()) continue;
+                char* end = nullptr;
+                unsigned long long h = std::strtoull(k.c_str(), &end, 0);
+                if (k.empty() || *end || h > 0xFFFFFFFFull) {
+                    if (error) *error = "combat.weapons: chave inválida \"" + k + "\" (use o hash da arma, ex. 0x1B06D571)";
+                    continue;
+                }
+                combat::WeaponSpec w = cs.weapons.count((uint32_t)h) ? cs.weapons[(uint32_t)h] : cs.fallback;
+                weapon(v, w);
+                cs.weapons[(uint32_t)h] = w;
+            }
+    }
     if (c.name.size() > 80) c.name.resize(80);
     return c;
 }
@@ -265,6 +312,7 @@ void Server::log(const std::string& s) {
 
 bool Server::start(const Config& cfg, std::string* err) {
     cfg_ = cfg;
+    combat_ = combat::Combat(cfg.combat);
     if (!udp_.open(cfg.port, err)) return false;
     std::string tcpErr;
     if (tcp_.open(udp_.localPort(), &tcpErr)) {
@@ -508,6 +556,21 @@ void Server::handlePacket(const Address& from, const uint8_t* data, int n) {
             handleAccount(*c, op, body);
             break;
         }
+        case Msg::Loadout: {
+            uint32_t weapon = b.u32();
+            int16_t hp = (int16_t)b.u16(), ar = (int16_t)b.u16();
+            if (!b.ok()) break;
+            uint16_t src = c->id;
+            if (combat_.reportLocal(src, weapon, hp, ar, now)) announceDeath(src, weapon);
+            if (!clients_.count(src)) return;
+            break;
+        }
+        case Msg::Shot: {
+            uint16_t src = c->id;
+            handleShot(*c, b, now);
+            if (!clients_.count(src)) return; // derrubado por violações
+            break;
+        }
         case Msg::RelAck: {
             uint16_t rid = b.u16();
             auto& q = c->relOut;
@@ -589,6 +652,7 @@ void Server::handleHello(const Address& from, Reader& r) {
     if (!license.empty()) accounts_.login(license, c.name);
     c.lastRecv = c.joinedAt = nowMs();
     auto& ref = clients_[id] = std::move(c);
+    combat_.join(id, ref.joinedAt);
     sendWelcome(ref);
     log(ref.name + " entrou (id " + std::to_string(id) + ", " + from.str() + ", cliente " + version + ") · " +
         std::to_string(clients_.size()) + "/" + std::to_string(cfg_.maxPlayers));
@@ -684,6 +748,7 @@ void Server::removeClient(uint16_t id, const std::string& reason, bool notify) {
     it = clients_.find(id);
     if (it == clients_.end()) return;
     clients_.erase(it);
+    combat_.leave(id);
     log(name + " saiu (" + reason + ") · " + std::to_string(clients_.size()) + "/" + std::to_string(cfg_.maxPlayers));
     broadcastChat(kServerId, name + " saiu do servidor");
 }
@@ -700,7 +765,10 @@ void Server::tick() {
         std::string serr;
         if (!saveAll(&serr)) log("erro ao salvar contas: " + serr);
     }
+    combatTick(now);
     for (auto& [id, c] : clients_) sendSnapshot(c);
+    for (auto& [id, c] : clients_) sendVitals(c, now);
+    for (auto& [id, v] : combat_.all()) v.dirty = false;
 }
 
 void Server::sendSnapshot(Client& c) {
@@ -926,6 +994,137 @@ bool Server::isTalking(uint16_t id) {
     std::lock_guard lk(m_);
     auto it = clients_.find(id);
     return it != clients_.end() && !it->second.voiceMuted && nowMs() - it->second.lastVoiceAt < 300;
+}
+
+// ------------------------------------------------------------------ combate
+
+void Server::handleShot(Client& c, Reader& b, int64_t now) {
+    combat::Shot s;
+    s.seq = b.u16();
+    s.weapon = b.u32();
+    s.origin = {b.f32(), b.f32(), b.f32()};
+    s.dir = {b.f32(), b.f32(), b.f32()};
+    s.target = b.u16();
+    uint8_t zone = b.u8();
+    if (!b.ok() || !c.hasState) return;
+    s.zone = zone == 1 ? combat::Zone::Head : zone == 2 ? combat::Zone::Limb : combat::Zone::Body;
+    combat::Vec3 me{c.state.x, c.state.y, c.state.z};
+    combat::Vec3 tp;
+    const combat::Vec3* tpp = nullptr;
+    float lagS = std::clamp(c.rtt, 0, 500) / 1000.f + 0.1f; // atraso: o cliente viu o alvo ~rtt + interpolação atrás
+    float extra = std::min(4.f, std::sqrt(c.state.vx * c.state.vx + c.state.vy * c.state.vy + c.state.vz * c.state.vz) * lagS);
+    auto t = clients_.find(s.target);
+    if (s.target != combat::kNoTarget && t != clients_.end() && t->second.hasState) {
+        auto& ts = t->second.state;
+        tp = {ts.x, ts.y, ts.z};
+        tpp = &tp;
+        extra += std::min(6.f, std::sqrt(ts.vx * ts.vx + ts.vy * ts.vy + ts.vz * ts.vz) * lagS);
+    }
+    auto r = combat_.shoot(c.id, s, me, tpp, now, extra);
+    using combat::Verdict;
+    if (combat::isViolation(r.verdict)) {
+        log("tiro recusado de " + c.name + ": " + combat::verdictName(r.verdict));
+        auto* v = combat_.get(c.id);
+        if (v && v->violations > 30) removeClient(c.id, "Tiros inválidos (" + std::string(combat::verdictName(r.verdict)) + ")", true);
+        return;
+    }
+    if (r.verdict != Verdict::Hit && r.verdict != Verdict::Kill) return;
+    auto* tv = combat_.get(s.target);
+    json args = json::array({s.target, c.id, s.weapon, r.damage, tv ? tv->health : 0, tv ? tv->armor : 0, zone});
+    for (uint16_t to : {s.target, c.id}) sendEventTo(to, "__lv:damage", args.dump());
+    if (res_) res_->trigger("lv:playerDamaged", args, c.id);
+    if (r.verdict == Verdict::Kill) announceDeath(s.target, s.weapon);
+}
+
+void Server::announceDeath(uint16_t victim, uint32_t weapon) {
+    auto* v = combat_.get(victim);
+    if (!v) return;
+    json args = json::array({victim, v->killer, weapon, combat_.settings().respawnMs});
+    sendEventTo(0xFFFF, "__lv:death", args.dump());
+    auto vn = clients_.count(victim) ? clients_[victim].name : std::string("?");
+    if (v->killer != combat::kNoTarget && clients_.count(v->killer)) log(clients_[v->killer].name + " matou " + vn);
+    else log(vn + " morreu");
+    if (res_) res_->trigger("lv:playerDied", args, victim);
+}
+
+void Server::combatTick(int64_t now) {
+    std::vector<uint16_t> due;
+    combat_.forDueRespawns(now, [&](uint16_t id) { due.push_back(id); });
+    for (uint16_t id : due) {
+        auto it = clients_.find(id);
+        if (it == clients_.end()) { combat_.leave(id); continue; }
+        Client& c = it->second;
+        SpawnPoint sp{c.state.x, c.state.y, c.state.z, c.state.heading}; // sem spawnpoint: renasce onde morreu
+        if (res_) res_->randomSpawn(sp);
+        combat_.respawn(id, now);
+        teleportPlayer(id, sp.x, sp.y, sp.z, sp.heading);
+        auto* v = combat_.get(id);
+        sendEventTo(id, "__lv:respawn", json::array({sp.x, sp.y, sp.z, sp.heading, v->health, v->armor}).dump());
+        if (res_) res_->trigger("lv:playerRespawned", json::array({id}), id);
+    }
+}
+
+void Server::sendVitals(Client& c, int64_t now) {
+    bool full = now - c.vitalsSentAt >= 1000;
+    float r2 = cfg_.cullRadius * cfg_.cullRadius;
+    struct E { uint16_t id; const combat::Vitals* v; };
+    std::vector<E> out;
+    for (auto& [id, v] : combat_.all()) {
+        if (!full && !v.dirty) continue;
+        if (id != c.id) {
+            auto o = clients_.find(id);
+            if (o == clients_.end() || !o->second.hasState || !c.hasState) continue;
+            float dx = o->second.state.x - c.state.x, dy = o->second.state.y - c.state.y, dz = o->second.state.z - c.state.z;
+            if (dx * dx + dy * dy + dz * dz > r2) continue;
+        }
+        out.push_back({id, &v});
+    }
+    if (out.empty()) return;
+    if (full) c.vitalsSentAt = now;
+    const size_t per = 2 + 2 + 2 + 4 + 1;
+    for (size_t i = 0; i < out.size();) {
+        size_t n = std::min<size_t>({out.size() - i, 255, (kMaxPacket - 32) / per});
+        Writer w(kMaxPacket);
+        writeHeader(w, c.token);
+        size_t at = beginMsg(w, Msg::Vitals);
+        w.u8((uint8_t)n);
+        for (size_t k = 0; k < n; k++, i++) {
+            auto& e = out[i];
+            w.u16(e.id);
+            w.u16((uint16_t)std::clamp(e.v->health, 0, 65535));
+            w.u16((uint16_t)std::clamp(e.v->armor, 0, 65535));
+            w.u32(e.v->weapon);
+            w.u8((uint8_t)((e.v->dead ? kVitalsDead : 0) | (now < e.v->protectedUntil ? kVitalsProtected : 0)));
+        }
+        endMsg(w, at);
+        udp_.send(c.addr, w.data(), (int)w.size());
+        c.bytesOut += w.size();
+    }
+}
+
+void Server::damagePlayer(uint16_t victim, uint16_t attacker, float amount) {
+    std::lock_guard lk(m_);
+    combat::ShotResult r;
+    auto* v0 = combat_.get(victim);
+    uint32_t weapon = v0 ? v0->weapon : 0;
+    if (auto* a = combat_.get(attacker)) weapon = a->weapon;
+    bool killed = combat_.applyDamage(victim, attacker, amount, nowMs(), &r);
+    if (!r.damage) return;
+    auto* v = combat_.get(victim);
+    json args = json::array({victim, attacker, weapon, r.damage, v->health, v->armor, 0});
+    sendEventTo(victim, "__lv:damage", args.dump());
+    if (attacker != victim && clients_.count(attacker)) sendEventTo(attacker, "__lv:damage", args.dump());
+    if (res_) res_->trigger("lv:playerDamaged", args, attacker);
+    if (killed) announceDeath(victim, weapon);
+}
+
+void Server::killPlayer(uint16_t victim) {
+    std::lock_guard lk(m_);
+    auto* v = combat_.get(victim);
+    if (!v || v->dead) return;
+    uint32_t weapon = v->weapon;
+    combat_.kill(victim, combat::kNoTarget, nowMs());
+    announceDeath(victim, weapon);
 }
 
 std::string Server::resourcesJson() { return res_ ? res_->resourcesJson() : "{\"revision\":0,\"resources\":[]}"; }

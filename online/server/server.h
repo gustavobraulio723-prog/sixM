@@ -6,6 +6,7 @@
 #include "../net/protocol.h"
 #include "../net/socket.h"
 #include "accounts.h"
+#include "combat.h"
 
 #include <array>
 #include <atomic>
@@ -68,6 +69,7 @@ struct Config {
     bool requireLicense = false;   // true = recusa quem não mandar licença no Hello
     int maxCharacters = 5;
     int64_t startMoney = 500;
+    combat::Settings combat;                     // "combat": {...} no server.json (vida, colete, respawn, armas)
 
     static std::string defaultJson();
     // Lê o arquivo; se não existir, cria com os padrões. error recebe a mensagem se o JSON for inválido.
@@ -107,6 +109,9 @@ public:
     bool setVoiceMuted(uint16_t id, bool muted);
     bool isTalking(uint16_t id);
     uint64_t voiceRelayed() const { return voiceRelayed_; }
+    combat::Combat& combat() { return combat_; }
+    void damagePlayer(uint16_t victim, uint16_t attacker, float amount); // dano por script (mesmas regras de colete/morte)
+    void killPlayer(uint16_t victim);                                    // mata por script (assassino = ninguém)
 
     // contas
     AccountStore& accounts() { return accounts_; }
@@ -167,6 +172,7 @@ private:
         uint32_t charId = 0;  // personagem carregado
         std::set<std::string> loginGroups; // grupos ganhos com /login nesta sessão
         int loginFails = 0;                // /login errados seguidos (5 = expulso)
+        int64_t vitalsSentAt = 0;
     };
 
     void receive();
@@ -187,6 +193,10 @@ private:
     void httpLoop();
     void serveHttp(intptr_t c);
     void log(const std::string& s);
+    void handleShot(Client& c, lvnet::Reader& b, int64_t now);
+    void announceDeath(uint16_t victim, uint32_t weapon);
+    void combatTick(int64_t now);
+    void sendVitals(Client& c, int64_t now);
 
     Config cfg_;
     LogFn log_;
@@ -210,6 +220,7 @@ private:
     Admin admin_;
     std::map<uint32_t, std::pair<int, int64_t>> badPassword_; // ip -> (falhas, início da janela)
     std::string actorName(uint16_t source);
+    combat::Combat combat_;
 };
 
 std::string sanitizeName(const std::string& in); // vazio se inválido (3 a 20 caracteres)

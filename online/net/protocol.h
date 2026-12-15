@@ -42,6 +42,13 @@ enum class Msg : uint8_t {
     Event = 9,    // ambos (confiável) rid u16, nome str8, argumentos JSON str16 — TriggerServerEvent / TriggerClientEvent
     Voice = 10,   // C->S seq u16, alcance u8 (m), Opus... ; S->C quem fala u16, seq u16, alcance u8, Opus... (não confiável)
     Account = 11, // ambos (confiável) rid u16, op u8 (AccountOp), dados JSON str16 — personagens (ver accounts.h)
+    // Combate (servidor autoritativo; ver server/combat.h). Clientes antigos pulam tipos que não conhecem.
+    Vitals = 12,  // S->C  n u8, n × {id u16, vida u16, colete u16, arma u32, flags u8 (bit0 morto, bit1 protegido)}
+                  //       sempre inclui o próprio jogador; mudou = vai no próximo tick, senão a cada 1 s
+    Loadout = 13, // C->S  arma u32, vida i16, colete i16 (-1 = o cliente não sabe ler; só queda é aceita) — ~4 Hz e ao trocar de arma
+    Shot = 14,    // C->S  seq u16, arma u32, origem 3×f32, direção 3×f32, alvo u16 (0xFFFF = nenhum), zona u8 (0 corpo, 1 cabeça, 2 membro)
+    // Dano/morte/respawn vão como Event confiável: "__lv:damage" [vítima, atacante, arma, dano, vida, colete, zona],
+    // "__lv:death" [vítima, assassino (65535 = ambiente), arma, respawnMs], "__lv:respawn" [x, y, z, heading, vida, colete].
 };
 
 // Operações de conta/personagem. O cliente pede; o servidor responde com a MESMA op e
@@ -49,6 +56,9 @@ enum class Msg : uint8_t {
 // Load {id} → "character" completo (e teleporta se tiver posição salva); Save {} → grava a posição atual;
 // Delete {id}. Sem licença no Hello, tudo responde ok=false.
 enum class AccountOp : uint8_t { List = 1, Create = 2, Load = 3, Save = 4, Delete = 5 };
+
+constexpr uint8_t kVitalsDead = 1, kVitalsProtected = 2;
+constexpr uint32_t kWeaponUnknown = 0xFFFFFFFFu; // cliente não consegue ler a arma na mão
 
 // Tipo da entidade, guardado nos 4 bits altos de "flags" (os 12 de baixo ficam para o jogo/adaptador).
 enum class EntityKind : uint8_t { Player = 0, Vehicle = 1, Object = 2, Ped = 3 };

@@ -6,7 +6,7 @@ use crate::game::{self, BUILD};
 use crate::mem::Mem;
 use crate::cmd::{self, Command};
 use crate::link::{self, Link};
-use crate::{cru, entrada, hook, net, pe, probe, puppet};
+use crate::{combat, cru, entrada, hook, net, pe, probe, puppet};
 use std::ffi::c_void;
 use std::fs::File;
 use std::io::Write;
@@ -173,14 +173,15 @@ fn run(generation: u32) -> bool {
 
     let cfg = std::fs::read_to_string(dir.join("sixm.ini")).map(|t| net::parse_ini(&t)).unwrap_or_default();
     log.line(&format!(
-        "config: server {}, name {:?}, protocol {:?}, probe {}, puppets {}, spawn {}, walk {}",
+        "config: server {}, name {:?}, protocol {:?}, probe {}, puppets {}, spawn {}, walk {}, combat {}",
         cfg.server.map_or("not set".to_string(), |a| a.to_string()),
         cfg.name,
         cfg.protocol,
         cfg.probe,
         cfg.puppets,
         cfg.spawn,
-        cfg.walk
+        cfg.walk,
+        cfg.combat
     ));
     if cfg.entrada != entrada::Mode::Off {
         log.line(&format!("config: entrada {:?}, entrada_pos {:?} (experimental, never run in the game)", cfg.entrada, cfg.entrada_pos));
@@ -265,6 +266,27 @@ const TICK: Duration = Duration::from_millis(50);
 const RECONNECT_EVERY: Duration = Duration::from_secs(5);
 const SERVER_SILENCE: Duration = Duration::from_secs(8);
 
+/// What the game shows for the local player's combat state, read on a script thread.
+/// Uses PLAYER_PED_ID and IS_ENTITY_DEAD (both called live). Health and armour are read only when
+/// `game::combat` has them switched on, which it does not until they are measured.
+fn read_combat(base: u64, server_max_health: i32) -> Result<(combat::Reading, [u64; 2]), String> {
+    use game::native;
+    let wait = Duration::from_millis(250);
+    let me = hook::run_native(base, native::PLAYER_PED_ID, &[], 1, 1, wait)?.results;
+    if me[0] == 0 && me[1] == 0 {
+        return Err("PLAYER_PED_ID returned no entity".into());
+    }
+    let ent = [me[0], me[1]];
+    let dead = hook::run_native(base, native::IS_ENTITY_DEAD, &ent, 1, 1, wait)?.results[0] & 1 != 0;
+    let int = |rva: Option<u32>| rva.and_then(|rva| hook::run_native(base, rva, &ent, 1, 1, wait).ok()).map(|r| r.results[0] as u32 as i32);
+    let health = match (int(game::combat::GET_ENTITY_HEALTH), int(game::combat::GET_ENTITY_MAX_HEALTH), game::combat::HEALTH_DEAD_AT) {
+        (Some(raw), Some(max), Some(dead_at)) => combat::to_server_health(raw, max, dead_at, server_max_health),
+        _ => None,
+    };
+    let reading = combat::Reading { dead: Some(dead), health, armor: int(game::combat::GET_PED_ARMOUR), weapon: None };
+    Ok((reading, ent))
+}
+
 /// Reads the local ped position 20 times per second, sends it to the server
 /// when one is configured, and logs what it sees. Read-only towards the game.
 fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, log: &mut Log) {
@@ -303,6 +325,16 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
         }
     }
     let mut chat = crate::chat::History::default();
+    let mut local_combat = combat::Local::default();
+    let mut next_combat = Instant::now();
+    let mut combat_error = String::new();
+    let mut server_max_health = 0i32;
+    if cfg.combat {
+        log.line(&format!(
+            "combat on: local death -> server (IS_ENTITY_DEAD), server respawn -> local position; health readable: {}; armour, weapon, shots: not measured, off",
+            game::combat::health_readable()
+        ));
+    }
     loop {
         std::thread::sleep(TICK);
         let now = Instant::now();
@@ -405,6 +437,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 Ok(s) => {
                     log.line(&format!("connected to {server}: {}", s.label()));
                     session = Some(s);
+                    local_combat = combat::Local::default();
                     remote_names.clear();
                     prev = None;
                 }
@@ -431,6 +464,45 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 chat.push(line);
             }
             let _ = write_output(dir, "sixm-chat.txt", chat.render().as_bytes());
+        }
+        if cfg.combat {
+            if let Some(me) = s.my_id() {
+                local_combat.on_vitals(me, &events.vitals);
+                if let Some(v) = local_combat.server {
+                    server_max_health = server_max_health.max(v.health as i32);
+                }
+                for (name, args) in &events.server_events {
+                    if let Some(line) = combat::parse_event(name, args).and_then(|ev| local_combat.on_event(me, &ev)) {
+                        log.line(&line);
+                    }
+                }
+                if pos.is_some() && now >= next_combat {
+                    next_combat = now + combat::LOADOUT_EVERY;
+                    match read_combat(base, server_max_health) {
+                        Ok((reading, ent)) => {
+                            combat_error.clear();
+                            if let Some(l) = local_combat.loadout(&reading, now) {
+                                s.send_loadout(&l);
+                            }
+                            if let Some((to, _heading)) = local_combat.take_spawn(&reading) {
+                                // Same call that was measured moving the player: (entity, coords, 0, 1, 1, -1.0).
+                                let c0 = to[0].to_bits() as u64 | (to[1].to_bits() as u64) << 32;
+                                let args = [ent[0], ent[1], c0, to[2].to_bits() as u64, 0, 1, 1, (-1.0f32).to_bits() as u64];
+                                let moved = hook::run_native(base, game::native::SET_ENTITY_COORDS_NO_OFFSET_DEFERRED, &args, 1, 1, Duration::from_millis(250));
+                                log.line(&format!("combat: moved to the respawn point {:.1} {:.1} {:.1}: {}", to[0], to[1], to[2], if moved.is_ok() { "ok" } else { "native call failed" }));
+                            }
+                        }
+                        Err(e) => {
+                            // No script tick (menu, loading) or the hook is busy: try again later, log each new reason once.
+                            next_combat = now + Duration::from_secs(2);
+                            if e != combat_error {
+                                log.line(&format!("combat: cannot read the local player: {e}"));
+                                combat_error = e;
+                            }
+                        }
+                    }
+                }
+            }
         }
         if let Some(remotes) = events.remotes {
             let mut names: Vec<String> = remotes.iter().map(|r| if r.name.is_empty() { format!("#{}", r.id) } else { r.name.clone() }).collect();

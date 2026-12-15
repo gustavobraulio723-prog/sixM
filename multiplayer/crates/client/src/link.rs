@@ -25,6 +25,10 @@ pub struct Events {
     /// The other players currently visible, when a new snapshot arrived.
     pub remotes: Option<Vec<Remote>>,
     pub chat: Vec<String>,
+    /// Reliable server events (name, JSON array of arguments), each delivered once. `lv` only.
+    pub server_events: Vec<(String, String)>,
+    /// Health/armour/weapon the server holds, per player id (ours included). `lv` only.
+    pub vitals: Vec<(u16, crate::combat::Vitals)>,
 }
 
 pub trait Link {
@@ -32,6 +36,16 @@ pub trait Link {
     fn poll(&mut self) -> Events;
     /// Queues a chat line (a leading `/` runs a server command). False when this protocol has no chat.
     fn send_chat(&mut self, text: &str) -> bool;
+    /// Combat exists only in the `lv` protocol; the others ignore these.
+    fn send_loadout(&mut self, _loadout: &crate::combat::Loadout) {}
+    /// Returns the shot's sequence number when it was sent.
+    fn send_shot(&mut self, _shot: &crate::combat::Shot) -> Option<u16> {
+        None
+    }
+    /// Our player id on the server, when the protocol has 16-bit ids.
+    fn my_id(&self) -> Option<u16> {
+        None
+    }
     fn last_rx(&self) -> Instant;
     /// Set when the server said goodbye (kick, shutdown).
     fn closed(&self) -> Option<&str>;

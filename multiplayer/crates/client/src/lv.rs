@@ -5,6 +5,7 @@
 //! Packet: magic u16 'LV' | protocol u8 | reserved u8 | token u32 | messages...
 //! Message: type u8 | length u16 | body. Everything little-endian.
 
+use crate::combat::{Loadout, Shot, Vitals};
 use crate::link::{Events, Link, Remote};
 use std::collections::BTreeMap;
 use std::io;
@@ -24,6 +25,11 @@ const MSG_SNAPSHOT: u8 = 5;
 const MSG_CHAT: u8 = 6;
 const MSG_REL_ACK: u8 = 7;
 const MSG_BYE: u8 = 8;
+const MSG_EVENT: u8 = 9;
+/// 10 is `Voice` (not spoken by this client; unknown types are skipped).
+const MSG_VITALS: u8 = 12;
+const MSG_LOADOUT: u8 = 13;
+const MSG_SHOT: u8 = 14;
 
 const ENT_REMOVED: u8 = 1;
 const ENT_NAME: u8 = 2;
@@ -112,6 +118,32 @@ fn put_str8(out: &mut Vec<u8>, s: &str) {
     let b = &s.as_bytes()[..s.len().min(255)];
     out.push(b.len() as u8);
     out.extend_from_slice(b);
+}
+
+/// `Msg::Loadout`: weapon in hand plus the health/armour the game shows (-1 = cannot read).
+pub fn encode_loadout(token: u32, l: &Loadout) -> Vec<u8> {
+    let mut body = l.weapon.to_le_bytes().to_vec();
+    body.extend_from_slice(&l.health.max(-1).to_le_bytes());
+    body.extend_from_slice(&l.armor.max(-1).to_le_bytes());
+    let mut out = Vec::new();
+    header(&mut out, token);
+    message(&mut out, MSG_LOADOUT, &body);
+    out
+}
+
+/// `Msg::Shot`: seq, weapon, origin, direction, target (0xFFFF = none), zone (0 body, 1 head, 2 limb).
+pub fn encode_shot(token: u32, seq: u16, shot: &Shot) -> Vec<u8> {
+    let mut body = seq.to_le_bytes().to_vec();
+    body.extend_from_slice(&shot.weapon.to_le_bytes());
+    for c in shot.origin.iter().chain(shot.dir.iter()) {
+        body.extend_from_slice(&c.to_le_bytes());
+    }
+    body.extend_from_slice(&shot.target.to_le_bytes());
+    body.push(shot.zone);
+    let mut out = Vec::new();
+    header(&mut out, token);
+    message(&mut out, MSG_SHOT, &body);
+    out
 }
 
 pub fn encode_hello(nonce: u32, name: &str) -> Vec<u8> {
@@ -237,6 +269,10 @@ pub enum Incoming {
     Chat { rid: u16, from: u16, text: String },
     RelAck(u16),
     Bye(String),
+    /// Reliable server event (`TriggerClientEvent`); `args` is a JSON array.
+    Event { rid: u16, name: String, args: String },
+    /// What the server holds for each player in view (always includes ourselves).
+    Vitals(Vec<(u16, Vitals)>),
 }
 
 /// Splits a datagram into messages. `None` when the header is not ours.
@@ -288,6 +324,23 @@ pub fn parse_packet(data: &[u8]) -> Option<(u32, Vec<Incoming>)> {
             MSG_BYE => {
                 let why = b.str8();
                 b.ok.then_some(Incoming::Bye(why))
+            }
+            MSG_EVENT => {
+                let (rid, name, args) = (b.u16(), b.str8(), b.str16());
+                b.ok.then_some(Incoming::Event { rid, name, args })
+            }
+            MSG_VITALS => {
+                let n = b.u8();
+                let mut list = Vec::with_capacity(n as usize);
+                for _ in 0..n {
+                    let id = b.u16();
+                    let v = Vitals { health: b.u16(), armor: b.u16(), weapon: b.u32(), flags: b.u8() };
+                    if !b.ok {
+                        break;
+                    }
+                    list.push((id, v));
+                }
+                Some(Incoming::Vitals(list))
             }
             _ => None,
         };
@@ -361,6 +414,8 @@ pub struct Session {
     next_rid: u16,
     /// Reliable messages waiting for RelAck: (rid, packet, last send, tries).
     rel_out: Vec<(u16, Vec<u8>, Instant, u8)>,
+    seen_events: Vec<u16>,
+    shot_seq: u16,
     closed: Option<String>,
     /// Last position sent and when, to tell the server about legitimate jumps.
     last_sent: Option<([f32; 3], Instant)>,
@@ -417,6 +472,8 @@ impl Session {
                             seen_chat: Vec::new(),
                             next_rid: 1,
                             rel_out: Vec::new(),
+                            seen_events: Vec::new(),
+                            shot_seq: 0,
                             closed: None,
                         });
                     }
@@ -491,6 +548,21 @@ impl Link for Session {
                     }
                     Incoming::RelAck(rid) => self.rel_out.retain(|(r, ..)| *r != rid),
                     Incoming::Bye(why) => self.closed = Some(why),
+                    Incoming::Event { rid, name, args } => {
+                        // Reliable: always acknowledge, deliver once.
+                        let mut ack = Vec::new();
+                        header(&mut ack, self.token);
+                        message(&mut ack, MSG_REL_ACK, &rid.to_le_bytes());
+                        let _ = self.sock.send(&ack);
+                        if !self.seen_events.contains(&rid) {
+                            self.seen_events.push(rid);
+                            if self.seen_events.len() > 64 {
+                                self.seen_events.remove(0);
+                            }
+                            events.server_events.push((name, args));
+                        }
+                    }
+                    Incoming::Vitals(list) => events.vitals.extend(list),
                     _ => {}
                 }
             }
@@ -531,6 +603,19 @@ impl Link for Session {
         let _ = self.sock.send(&packet);
         self.rel_out.push((rid, packet, Instant::now(), 1));
         true
+    }
+
+    fn send_loadout(&mut self, loadout: &Loadout) {
+        let _ = self.sock.send(&encode_loadout(self.token, loadout));
+    }
+
+    fn send_shot(&mut self, shot: &Shot) -> Option<u16> {
+        self.shot_seq = self.shot_seq.wrapping_add(1);
+        self.sock.send(&encode_shot(self.token, self.shot_seq, shot)).ok().map(|_| self.shot_seq)
+    }
+
+    fn my_id(&self) -> Option<u16> {
+        Some(self.id)
     }
 
     fn last_rx(&self) -> Instant {
@@ -688,6 +773,42 @@ mod tests {
         assert_eq!(msgs.len(), 2);
         assert!(matches!(&msgs[0], Incoming::Welcome(w) if w.id == 4 && w.tick_rate == 30 && w.server_name == "Servidor" && w.motd == "oi"));
         assert_eq!(msgs[1], Incoming::Bye("kick".into()));
+
+        // combat messages: byte layout of `online/net/protocol.h` (Loadout 8 bytes, Shot 33, Vitals 1 + 11 n)
+        let l = encode_loadout(5, &Loadout { weapon: 0xAABBCCDD, health: -1, armor: 40 });
+        assert_eq!(&l[8..], &[MSG_LOADOUT, 8, 0, 0xDD, 0xCC, 0xBB, 0xAA, 0xFF, 0xFF, 40, 0]);
+        let sh = encode_shot(5, 3, &Shot { weapon: 7, origin: [1.0, 2.0, 3.0], dir: [0.0, 1.0, 0.0], target: 9, zone: 1 });
+        assert_eq!(sh.len(), 8 + 3 + 33);
+        assert_eq!((sh[8], sh[9], sh[11], sh[13]), (MSG_SHOT, 33, 3, 7));
+        assert_eq!(&sh[sh.len() - 3..], &[9, 0, 1]);
+        let mut v = Vec::new();
+        header(&mut v, 5);
+        let mut body = vec![2u8];
+        for (id, hp, ar, wp, fl) in [(4u16, 150u16, 20u16, 7u32, 0u8), (9, 0, 0, 0xFFFF_FFFF, 1)] {
+            body.extend_from_slice(&id.to_le_bytes());
+            body.extend_from_slice(&hp.to_le_bytes());
+            body.extend_from_slice(&ar.to_le_bytes());
+            body.extend_from_slice(&wp.to_le_bytes());
+            body.push(fl);
+        }
+        message(&mut v, MSG_VITALS, &body);
+        let mut ev = 12u16.to_le_bytes().to_vec();
+        put_str8(&mut ev, "__lv:death");
+        ev.extend_from_slice(&12u16.to_le_bytes());
+        ev.extend_from_slice(b"[9,4,7,5000]");
+        message(&mut v, MSG_EVENT, &ev);
+        let (_, msgs) = parse_packet(&v).unwrap();
+        assert_eq!(
+            msgs[0],
+            Incoming::Vitals(vec![
+                (4, Vitals { health: 150, armor: 20, weapon: 7, flags: 0 }),
+                (9, Vitals { health: 0, armor: 0, weapon: 0xFFFF_FFFF, flags: 1 })
+            ])
+        );
+        assert_eq!(msgs[1], Incoming::Event { rid: 12, name: "__lv:death".into(), args: "[9,4,7,5000]".into() });
+        for n in 0..v.len() {
+            let _ = parse_packet(&v[..n]);
+        }
 
         assert!(parse_packet(&[]).is_none());
         assert!(parse_packet(&[0x4C, 0x56, 9, 0, 0, 0, 0, 0]).is_none(), "wrong protocol version");
