@@ -210,6 +210,14 @@ pub enum Key {
     Escape,
     Up,
     Down,
+    /// Só com uma tela de script no foco (`nui.rs`).
+    Tab,
+    /// Tecla do jogo que um script mapeou (`RegisterKeyMapping`); o jogo também a recebe.
+    Vk(u16),
+    /// Botão esquerdo do mouse (só com o mouse no foco de uma tela de script).
+    MouseLeft,
+    /// Roda do mouse, em passos (+ para cima).
+    Wheel(i32),
 }
 
 #[derive(Clone, Debug)]
@@ -430,6 +438,9 @@ pub mod win {
         fn UnhookWindowsHookEx(hook: isize) -> i32;
         fn CallNextHookEx(hook: isize, code: i32, w: usize, l: isize) -> isize;
         fn GetForegroundWindow() -> isize;
+        fn GetCursorPos(p: *mut [i32; 2]) -> i32;
+        fn ScreenToClient(hwnd: isize, p: *mut [i32; 2]) -> i32;
+        fn GetClientRect(hwnd: isize, r: *mut [i32; 4]) -> i32;
     }
 
     const PAGE_READWRITE: u32 = 0x04;
@@ -437,6 +448,9 @@ pub mod win {
     const WM_KEYDOWN: u32 = 0x100;
     const WM_CHAR: u32 = 0x102;
     const WM_SYSKEYDOWN: u32 = 0x104;
+    const WM_LBUTTONDOWN: u32 = 0x201;
+    const WM_LBUTTONUP: u32 = 0x202;
+    const WM_MOUSEWHEEL: u32 = 0x20A;
 
     /// A memória compartilhada (aberta uma vez por processo; sobrevive ao reload).
     pub struct Layer {
@@ -532,6 +546,55 @@ pub mod win {
     static KEYS: Mutex<Vec<Key>> = Mutex::new(Vec::new());
     static OPEN: AtomicBool = AtomicBool::new(false);
     static HWND: AtomicIsize = AtomicIsize::new(0);
+    /// Uma tela de script tem o teclado / o mouse (`SetNuiFocus`).
+    static NUI_KEYS: AtomicBool = AtomicBool::new(false);
+    static NUI_MOUSE: AtomicBool = AtomicBool::new(false);
+    /// Teclas que algum script mapeou (bit por código virtual).
+    static WATCH: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
+
+    /// Uma tela de script pediu o teclado e/ou o mouse.
+    pub fn set_nui(keys: bool, mouse: bool) {
+        NUI_KEYS.store(keys, Ordering::Release);
+        NUI_MOUSE.store(mouse, Ordering::Release);
+    }
+
+    /// As teclas que os scripts mapearam (as outras não são avisadas).
+    pub fn set_watch(vks: &[u16]) {
+        let mut bits = [0u64; 4];
+        for &v in vks {
+            if v < 256 {
+                bits[v as usize / 64] |= 1 << (v % 64);
+            }
+        }
+        for (a, b) in WATCH.iter().zip(bits) {
+            a.store(b, Ordering::Relaxed);
+        }
+    }
+
+    fn watched(vk: usize) -> bool {
+        vk < 256 && WATCH[vk / 64].load(Ordering::Relaxed) & (1 << (vk % 64)) != 0
+    }
+
+    /// Onde está o cursor dentro da área da janela do jogo (0..1 em x e y), se estiver nela.
+    pub fn cursor() -> Option<(f32, f32)> {
+        let hwnd = HWND.load(Ordering::Relaxed);
+        if hwnd == 0 {
+            return None;
+        }
+        let mut p = [0i32; 2];
+        let mut r = [0i32; 4];
+        // SAFETY: chamadas simples do Win32 com ponteiros para variáveis locais.
+        unsafe {
+            if GetCursorPos(&mut p) == 0 || ScreenToClient(hwnd, &mut p) == 0 || GetClientRect(hwnd, &mut r) == 0 {
+                return None;
+            }
+        }
+        let (w, h) = (r[2] - r[0], r[3] - r[1]);
+        if w <= 0 || h <= 0 {
+            return None;
+        }
+        Some(((p[0] as f32 / w as f32).clamp(0.0, 1.0), (p[1] as f32 / h as f32).clamp(0.0, 1.0)))
+    }
 
     fn push(k: Key) {
         KEYS.lock().unwrap_or_else(|e| e.into_inner()).push(k);
@@ -581,8 +644,10 @@ pub mod win {
             if matches!(m.message, WM_KEYDOWN | WM_SYSKEYDOWN | 0x0201) {
                 ANY_INPUT.store(true, Ordering::Release);
             }
+            let nui = NUI_KEYS.load(Ordering::Acquire);
+            let nui_mouse = NUI_MOUSE.load(Ordering::Acquire);
             match m.message {
-                WM_KEYDOWN if !open && m.w == 0x54 && m.l & (1 << 30) == 0 => {
+                WM_KEYDOWN if !open && !nui && m.w == 0x54 && m.l & (1 << 30) == 0 => {
                     // T abre o chat; apagada, a tecla não vira 't' (TranslateMessage)
                     OPEN.store(true, Ordering::Release);
                     push(Key::Open);
@@ -619,6 +684,40 @@ pub mod win {
                     if let Some(c) = char::from_u32(m.w as u32).filter(|c| !c.is_control()) {
                         push(Key::Char(c));
                     }
+                    m.message = 0;
+                }
+                // tela de script com o teclado (o VODKA não passa teclas ao jogo com `input` ligado)
+                WM_KEYDOWN | WM_SYSKEYDOWN if nui => {
+                    let k = match m.w {
+                        0x0D => Some(Key::Enter),
+                        0x1B => Some(Key::Escape),
+                        0x08 => Some(Key::Backspace),
+                        0x26 => Some(Key::Up),
+                        0x28 => Some(Key::Down),
+                        0x09 => Some(Key::Tab),
+                        _ => None,
+                    };
+                    if let Some(k) = k {
+                        push(k);
+                        m.message = 0;
+                    }
+                }
+                WM_CHAR if nui => {
+                    if let Some(c) = char::from_u32(m.w as u32).filter(|c| !c.is_control()) {
+                        push(Key::Char(c));
+                    }
+                    m.message = 0;
+                }
+                // tecla mapeada por um script: avisa e deixa o jogo receber também
+                WM_KEYDOWN | WM_SYSKEYDOWN if !open && !nui && m.l & (1 << 30) == 0 && watched(m.w) => push(Key::Vk(m.w as u16)),
+                WM_LBUTTONDOWN if nui_mouse => {
+                    push(Key::MouseLeft);
+                    m.message = 0;
+                }
+                WM_LBUTTONUP if nui_mouse => m.message = 0,
+                WM_MOUSEWHEEL if nui_mouse => {
+                    let delta = ((m.w >> 16) & 0xFFFF) as u16 as i16;
+                    push(Key::Wheel(i32::from(delta) / 120));
                     m.message = 0;
                 }
                 _ => {}
@@ -666,6 +765,8 @@ pub mod win {
     /// Tira o gancho (antes do reload, que descarrega este código).
     pub fn uninstall() {
         OPEN.store(false, Ordering::Release);
+        set_nui(false, false);
+        set_watch(&[]);
         let h = HOOK.swap(0, Ordering::AcqRel);
         if h != 0 {
             // SAFETY: um gancho nosso.
