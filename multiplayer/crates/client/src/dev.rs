@@ -78,7 +78,7 @@ pub const TODAS: [Nat; 17] = [
 ];
 
 /// Por quanto tempo o "desligado" é repetido depois de desligar (ver o topo: pedidos por script).
-pub const SOLTAR_MS: u64 = 3000;
+pub const SOLTAR_MS: u64 = 10_000; // v42: era 3000; no jogo o boneco ficou congelado depois do F6
 /// Altura de espera do tpm enquanto o chão do marcador carrega.
 pub const TPM_ALTO: f32 = 800.0;
 /// Altura de onde se procura o chão para baixo.

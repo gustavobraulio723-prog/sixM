@@ -646,6 +646,11 @@ pub trait Jogo {
     fn missao_flag(&self) -> Option<u8> {
         None
     }
+    /// v42: `_GET_PAUSE_STATE_FLAGS` (hud.rs, [file] 0x03E86BE0). `None` = not checked / unknown.
+    /// Not 0 = pause menu / map (hypothesis: only "0 = playing" is assumed).
+    fn pausa(&mut self) -> Option<u8> {
+        None
+    }
 }
 
 /// One script start seen by our function in the start slot (`cru_bloquear >= 2`), packed in a
@@ -747,6 +752,11 @@ pub fn conferir_tempo(mem: &dyn Mem, base: u64) -> bool {
 /// 0x04F61ED8 both read it); TERMINATE_THREAD ignores id 0.
 pub const THREAD_ID_OFF: u64 = 0x348;
 
+/// v42: after a destroy, wait this long before the next (v41 destroyed every tick: open/close loop).
+const CELULAR_DEPOIS_MS: u64 = 3000;
+/// v42: this many destroys within `CELULAR_JANELA_MS` = the game keeps reopening it; stop destroying.
+const CELULAR_DESISTE: usize = 4;
+const CELULAR_JANELA_MS: u64 = 20_000;
 const CELULAR_CADA_MS: u64 = 0; // todo tick: medido no jogo (2026-12-15) que a cada 250 ms o celular chega a aparecer na mao
 const PROCURADO_CADA_MS: u64 = 1000;
 const SCRIPTS_CADA_MS: u64 = 5000;
@@ -779,6 +789,9 @@ pub struct Plano {
     max_lido: bool,
     scripts: Vec<u32>,
     celular_fechado: u32,
+    celular_vezes: Vec<u64>,
+    celular_desistiu: bool,
+    pausa_ult: Option<u8>,
     mortos: u32,
     controles_logado: bool,
     tempo_lentos: Vec<usize>,
@@ -806,6 +819,9 @@ impl Plano {
             max_lido: false,
             scripts: Vec::new(),
             celular_fechado: 0,
+            celular_vezes: Vec::new(),
+            celular_desistiu: false,
+            pausa_ult: None,
             mortos: 0,
             controles_logado: false,
             tempo_lentos: Vec::new(),
@@ -1032,7 +1048,19 @@ impl Plano {
             }
         }
 
-        if self.passo(Recurso::Celular) && agora_ms >= self.prox_celular {
+        // v42: pause menu / map open -> no time-scale forcing and no control disabling this tick.
+        let pausado = match jogo.pausa() {
+            Some(f) => {
+                if self.pausa_ult != Some(f) {
+                    log.push(format!("cru: pausa bits {:#04x} -> {:#04x}", self.pausa_ult.unwrap_or(0), f));
+                    self.pausa_ult = Some(f);
+                }
+                f != 0
+            }
+            None => false,
+        };
+
+        if self.passo(Recurso::Celular) && !self.celular_desistiu && agora_ms >= self.prox_celular {
             self.prox_celular = agora_ms + CELULAR_CADA_MS;
             if let Some(j) = pegar(self, jogo) {
                 match self.chamar(jogo, id::IS_PED_MOBILE_PHONE_ACTIVE, &[j.0, j.1])[0] {
@@ -1040,6 +1068,13 @@ impl Plano {
                     1 => {
                         self.chamar(jogo, id::DESTROY_MOBILE_PHONE_FOR_PED, &[j.0, j.1, 0, 0]);
                         self.celular_fechado += 1;
+                        self.prox_celular = agora_ms + CELULAR_DEPOIS_MS;
+                        self.celular_vezes.retain(|t| agora_ms.saturating_sub(*t) < CELULAR_JANELA_MS);
+                        self.celular_vezes.push(agora_ms);
+                        if self.celular_vezes.len() >= CELULAR_DESISTE {
+                            self.celular_desistiu = true;
+                            log.push(format!("cru: celular: o jogo reabre sempre ({} vezes em {} s); parei de fechar (N reload volta)", CELULAR_DESISTE, CELULAR_JANELA_MS / 1000));
+                        }
                         if self.celular_fechado == 1 || self.celular_fechado % 20 == 0 {
                             log.push(format!("cru: celular aberto -> _DESTROY_MOBILE_PHONE_FOR_PED ({} vez(es))", self.celular_fechado));
                         }
@@ -1054,7 +1089,7 @@ impl Plano {
 
         // [file] DISABLE_CONTROL_ACTION (0x04BC94F0 -> 0x04BED290): 1st int only compared with 2
         // (then sets one global byte), hash looked up in the input hash map, BOOL passed on.
-        if self.passo(Recurso::Celular) && !self.cfg.controles.is_empty() {
+        if self.passo(Recurso::Celular) && !pausado && !self.cfg.controles.is_empty() {
             for k in 0..self.cfg.controles.len() {
                 let (h, b) = self.cfg.controles[k];
                 self.chamar(jogo, id::DISABLE_CONTROL_ACTION, &[0, h as u64, b as u64]);
@@ -1078,7 +1113,9 @@ impl Plano {
                         log.push(if t.is_empty() { "cru: tempo: tudo em 1.0".into() } else { format!("cru: tempo: lento: {}", t.join(" ")) });
                         self.tempo_lentos = lentos.clone();
                     }
-                    if self.cfg.tempo >= 2 && !lentos.is_empty() {
+                    // v42: a slot at 0.0 = the game is paused (pause menu/map); never force it back.
+                    let parado0 = v.iter().any(|x| *x == 0.0);
+                    if self.cfg.tempo >= 2 && !lentos.is_empty() && !pausado && !parado0 {
                         jogo.tempo_forcar();
                         self.tempo_forcado += 1;
                         if self.tempo_forcado == 1 || self.tempo_forcado % 200 == 0 {
@@ -1900,6 +1937,8 @@ pub mod vivo {
         base: u64,
         thread: u64,
     }
+    /// v42: `hud::PAUSA` checked in the live image by `iniciar`.
+    static PAUSA_OK: AtomicBool = AtomicBool::new(false);
 
     impl Jogo for Real {
         fn chamar(&mut self, n: &'static Nativa, celulas: &[u64]) -> [u64; 4] {
@@ -1941,6 +1980,13 @@ pub mod vivo {
                 std::ptr::write_volatile((self.base + FINAL as u64) as *mut f32, 1.0);
             }
         }
+        fn pausa(&mut self) -> Option<u8> {
+            if !PAUSA_OK.load(Ordering::Acquire) {
+                return None;
+            }
+            // SAFETY: handler checked by `iniciar` (hash in the live image); no cells; script thread.
+            Some(unsafe { hook::call_native(self.base, crate::hud::PAUSA.rva, &[]) }[0] as u8)
+        }
         fn missao_flag(&self) -> Option<u8> {
             crate::win::SelfMem.u8(self.base + crate::game::scripts::MISSION_FLAG as u64)
         }
@@ -1962,6 +2008,11 @@ pub mod vivo {
         }
         let plano = Plano::novo(cfg.clone());
         let mut linhas = vec![format!("cru: {} (experimental)", cfg.descrever())];
+        let pausa_ok = crate::hud::conferir(mem, base, &crate::hud::PAUSA);
+        PAUSA_OK.store(pausa_ok, Ordering::Release);
+        if !pausa_ok {
+            linhas.push("cru: _GET_PAUSE_STATE_FLAGS nao bate na imagem; sem protecao do menu de pausa".into());
+        }
         linhas.extend(aviso_tempo);
         if cfg.bloquear >= 1 && (cfg.matar.is_empty() || cfg.matar_modo == 0) {
             linhas.push("cru: cru_bloquear 1 so age com cru_matar preenchido e cru_matar_modo >= 1 (o 2/3 so registra/recusa)".into());

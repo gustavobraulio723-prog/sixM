@@ -449,6 +449,9 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     // Scripts de cliente e telas dos scripts (scripts.rs, nui.rs): baixados do servidor ao conectar.
     let mut scripts = crate::scripts::Scripts::default();
     let mut ui_shown = false;
+    // v42: depois de esconder a camada, a memória compartilhada ainda tem os pixels antigos (ex.: a tela
+    // PERSONAGENS); a próxima publicação tem que ser inteira, senão o T (chat, só a região do chat) mostra o resto velho.
+    let mut camada_velha = false;
     // voz 3D: sixm_voice.dll na mesma pasta (voz.rs); sem ele o resto segue igual
     let voz = match voz::Voz::load(dir) {
         Ok(v) => {
@@ -611,14 +614,16 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 let ui_now = !scripts.screens.is_empty() || scripts.screens.focused();
                 if tela_chat.visible(now) || area.is_some() || ui_now {
                     // só o que mudou (chat, nomes) quando não há (nem havia) tela de script
-                    let part = (!resized && !ui_now && !ui_shown)
+                    let part = (!resized && !ui_now && !ui_shown && !camada_velha)
                         .then(|| crate::tela::union(crate::tela::union(Some(crate::tela::Chat::region(w, h)), area), tela_tags_area))
                         .flatten();
                     layer.publish(Some(cv), tela_chat.open || scripts.screens.focused(), part);
                     ui_shown = ui_now;
+                    camada_velha = false;
                 } else {
                     layer.publish(None, false, None);
                     ui_shown = false;
+                    camada_velha = true;
                 }
                 tela_tags_area = area;
             }
