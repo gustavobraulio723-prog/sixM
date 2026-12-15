@@ -64,11 +64,23 @@ pub struct Config {
     pub escala: f32,
     /// `icones_intervalo = 3000` (ms).
     pub intervalo_ms: u64,
+    /// `icones_modo = escala|remover`. escala = SET_BLIP_SCALE (v48: sem efeito visível no jogo).
+    /// remover = REMOVE_BLIP: [file] 0x05E53300 só apaga se o blip for recurso (tipo 0x10) do HANDLER do
+    /// script atual (vtable +0xA8 do handler), então tenta em cada tick de script com handler != 0, em lotes.
+    /// SET_BLIP_DISPLAY / SET_BLIP_ALPHA / SET_BLIP_HIDDEN_ON_LEGEND NÃO existem no catálogo deste exe.
+    pub modo: Modo,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Modo {
+    #[default]
+    Escala,
+    Remover,
 }
 
 impl Config {
     pub fn padrao() -> Config {
-        Config { ligado: false, manter: Vec::new(), escala: 0.0, intervalo_ms: 3000 }
+        Config { ligado: false, manter: Vec::new(), escala: 0.0, intervalo_ms: 3000, modo: Modo::Escala }
     }
     pub fn set(&mut self, k: &str, v: &str) -> bool {
         let v = v.trim();
@@ -90,6 +102,13 @@ impl Config {
                 Ok(e) if e.is_finite() && (0.0..=10.0).contains(&e) => self.escala = e,
                 _ => return false,
             },
+            "icones_modo" => {
+                self.modo = match v {
+                    "escala" => Modo::Escala,
+                    "remover" => Modo::Remover,
+                    _ => return false,
+                }
+            }
             "icones_intervalo" => match v.parse::<u64>() {
                 Ok(ms) if (250..=60_000).contains(&ms) => self.intervalo_ms = ms,
                 _ => return false,
@@ -100,7 +119,7 @@ impl Config {
     }
     pub fn descrever(&self) -> String {
         let m: Vec<String> = self.manter.iter().map(|h| format!("{h:#010x}")).collect();
-        format!("icones={} icones_manter=[{}] icones_escala={} icones_intervalo={}", self.ligado as u8, m.join(","), self.escala, self.intervalo_ms)
+        format!("icones={} icones_modo={:?} icones_manter=[{}] icones_escala={} icones_intervalo={}", self.ligado as u8, self.modo, m.join(","), self.escala, self.intervalo_ms)
     }
 }
 
@@ -194,6 +213,27 @@ pub fn escolher(itens: &[Item], cfg: &Config, nossos: &[i32]) -> Vec<i32> {
         .collect()
 }
 
+/// Bytes crus de +0x80..+0x150 dos primeiros `n` blips (para achar o campo que o mapa lê).
+pub fn despejo(mem: &dyn crate::mem::Mem, itens: &[Item], n: usize) -> String {
+    let mut s = String::new();
+    for i in itens.iter().take(n) {
+        s.push_str(&format!("blip {:#x} estilo {:#010x}:", i.handle, i.estilo));
+        match mem.bytes(i.addr + 0x80, 0xD0) {
+            Some(b) => {
+                for (k, c) in b.chunks(16).enumerate() {
+                    s.push_str(&format!("\n  +{:03x}:", 0x80 + k * 16));
+                    for x in c {
+                        s.push_str(&format!(" {x:02x}"));
+                    }
+                }
+            }
+            None => s.push_str(" ilegivel"),
+        }
+        s.push('\n');
+    }
+    s
+}
+
 /// Texto do `N blips`.
 pub fn listar(itens: &[Item], nossos: &[i32]) -> String {
     let mut s = format!("{} blips\n", itens.len());
@@ -221,6 +261,9 @@ pub fn conferir(mem: &dyn crate::mem::Mem, base: u64) -> Result<(), String> {
     if !crate::blip::conferir(mem, base, &SET_BLIP_SCALE) {
         return Err(format!("o codigo em {:#010x} nao tem o hash de SET_BLIP_SCALE", SET_BLIP_SCALE.rva));
     }
+    if !crate::blip::conferir(mem, base, &crate::blip::REMOVE_BLIP) || !crate::blip::conferir_handler_atual(mem, base) {
+        return Err("REMOVE_BLIP ou handler do script atual nao batem com o arquivo".into());
+    }
     if mem.bytes(base + ACHAR_RVA as u64, ACHAR_BYTES.len()).is_none_or(|b| b != ACHAR_BYTES) {
         return Err(format!("os bytes em {ACHAR_RVA:#010x} (busca no pool) nao sao os do arquivo"));
     }
@@ -240,6 +283,9 @@ pub mod vivo {
         log: Vec<String>,
         passadas: u64,
         ultimo_n: usize,
+        fila: Vec<i32>,
+        tentados: u64,
+        removidos: u64,
     }
 
     static LIGADO: AtomicBool = AtomicBool::new(false);
@@ -268,7 +314,7 @@ pub mod vivo {
             }
         }
         if let Ok(mut g) = ESTADO.lock() {
-            *g = Some(Vivo { cfg: cfg.clone(), inicio: Instant::now(), log: Vec::new(), passadas: 0, ultimo_n: usize::MAX });
+            *g = Some(Vivo { cfg: cfg.clone(), inicio: Instant::now(), log: Vec::new(), passadas: 0, ultimo_n: usize::MAX, fila: Vec::new(), tentados: 0, removidos: 0 });
         }
         (true, linhas)
     }
@@ -287,6 +333,22 @@ pub mod vivo {
         }
         let Ok(mut g) = ESTADO.try_lock() else { return };
         let Some(v) = g.as_mut() else { return };
+        if v.cfg.modo == Modo::Remover && !v.fila.is_empty() {
+            // SAFETY: bytes de 0x00A54D90 conferidos em `iniciar`; sem argumentos.
+            let h: unsafe extern "system" fn() -> u64 = unsafe { std::mem::transmute((base + crate::blip::HANDLER_ATUAL as u64) as usize) };
+            if unsafe { h() } != 0 {
+                let n = v.fila.len().min(64);
+                for hb in v.fila.drain(..n) {
+                    let mut var: u64 = hb as u32 as u64;
+                    // SAFETY: REMOVE_BLIP conferido; célula 0 = ponteiro para a variável; handler != 0 neste tick.
+                    unsafe { crate::hook::call_native(base, crate::blip::REMOVE_BLIP.rva, &[&mut var as *mut u64 as u64]) };
+                    v.tentados += 1;
+                    if var as u32 == 0 {
+                        v.removidos += 1;
+                    }
+                }
+            }
+        }
         let agora = v.inicio.elapsed().as_millis() as u64 + v.cfg.intervalo_ms;
         if agora < ULTIMO_MS.load(Ordering::Relaxed) + v.cfg.intervalo_ms {
             return;
@@ -302,6 +364,18 @@ pub mod vivo {
         };
         let nossos = crate::blip::vivo::handles();
         let alvo = escolher(&itens, &v.cfg, &nossos);
+        if v.passadas == 0 {
+            v.log.push(format!("icones: despejo (10 blips):\n{}", despejo(&crate::win::SelfMem, &itens, 10).trim_end()));
+        }
+        if v.cfg.modo == Modo::Remover {
+            v.passadas += 1;
+            v.log.push(format!(
+                "icones: remover passada {}: {} blips, alvo {}, tentados {} removidos {} (total)",
+                v.passadas, itens.len(), alvo.len(), v.tentados, v.removidos
+            ));
+            v.fila = alvo;
+            return;
+        }
         let escala = v.cfg.escala.to_bits() as u64;
         for h in alvo.iter().take(1024) {
             // SAFETY: handler conferido em `iniciar`; (int @0, f32 @8) lidos do handler; thread de script.
@@ -396,6 +470,8 @@ mod tests {
         assert_eq!(c.manter, vec![0xA, 0xB]);
         assert!(!c.set("icones_escala", "-1"));
         assert!(!c.set("icones_intervalo", "10"));
+        assert!(c.set("icones_modo", "remover") && c.modo == Modo::Remover);
+        assert!(!c.set("icones_modo", "x"));
         assert!(!c.set("outra", "1"));
     }
 }
