@@ -38,3 +38,38 @@ Config.itensIniciais = { agua = 2, sanduiche = 2, celular = 1 }
 
 Config.veiculoInicial = nil -- ex.: 'nome_do_modelo' para dar um carro na garagem no primeiro login
 Config.distanciaChat = 20.0 -- /me e /do só aparecem para quem está perto (metros)
+
+-- ===== Loja de roupas (server/roupas.lua, client_roupas.lua, regras em roupas.lua) =====
+-- Ponto da loja: chegue perto (raio) e aperte E. A 1ª loja fica a ~8 m do Config.spawn; o lugar NÃO foi
+-- conferido no jogo (pode cair dentro de parede). Para trocar: fique no lugar, leia "pos x=..." no sixm-client.log.
+Config.lojasRoupa = {
+    { nome = 'Loja de Roupas', x = -2398.0, y = -3503.0, z = 9.24, raio = 2.5 },
+}
+Config.roupaToleranciaServidor = 4.0 -- metros a mais que o servidor aceita (posição chega atrasada)
+
+-- Partes à venda. tipo 'roupa' = componente (slot 0..11), 'acessorio' = prop (slot 0..7), igual ao
+-- modelo do protocolo (proto/appearance.rs). O SIGNIFICADO de cada slot no GTA VI é DESCONHECIDO:
+-- os números abaixo seguem o GTA V só como chute e precisam ser conferidos (multiplayer/docs/loja-roupas.md).
+-- maxDrawable/maxTexture: limite do menu enquanto não existe native para perguntar ao jogo quantas há.
+Config.roupaPartes = {
+    { tipo = 'roupa',     slot = 11, nome = 'Jaqueta', preco = 120, maxDrawable = 60, maxTexture = 15 },
+    { tipo = 'roupa',     slot = 8,  nome = 'Camiseta', preco = 60, maxDrawable = 60, maxTexture = 15 },
+    { tipo = 'roupa',     slot = 4,  nome = 'Calça',   preco = 80,  maxDrawable = 60, maxTexture = 15 },
+    { tipo = 'roupa',     slot = 6,  nome = 'Sapato',  preco = 70,  maxDrawable = 40, maxTexture = 15 },
+    { tipo = 'acessorio', slot = 0,  nome = 'Chapéu',  preco = 40,  maxDrawable = 40, maxTexture = 10 },
+    { tipo = 'acessorio', slot = 1,  nome = 'Óculos',  preco = 30,  maxDrawable = 30, maxTexture = 10 },
+}
+
+-- Natives do jogo que a loja precisa. nil = DESCONHECIDO no build 1.0.2.1 (não medido): a parte
+-- correspondente fica desligada e o resto (menu, compra, salvar, sincronizar) funciona.
+-- NUNCA preencher com hash de GTA V nem chute. Receita para medir: multiplayer/docs/loja-roupas.md.
+Config.roupaNatives = {
+    criarBlip = nil,         -- cria o ícone no mapa numa coordenada (GTA V: ADD_BLIP_FOR_COORD) — sem candidato no catálogo
+    iconeBlip = nil,         -- muda o ícone do blip
+    nomeBlip = nil,          -- texto do blip
+    aplicarRoupa = nil,      -- (ped, slot, drawable, texture) — GTA V: SET_PED_COMPONENT_VARIATION, NÃO existe no catálogo do VI
+    aplicarAcessorio = nil,  -- (ped, slot, drawable, texture) — GTA V: SET_PED_PROP_INDEX, idem
+    contarDrawables = nil,   -- (ped, slot) -> n — GTA V: GET_NUMBER_OF_PED_DRAWABLE_VARIATIONS, idem
+    contarTexturas = nil,    -- (ped, slot, drawable) -> n
+}
+Config.roupaBlip = { icone = nil, cor = nil } -- ids do ícone/cor: DESCONHECIDOS

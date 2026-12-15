@@ -4,6 +4,9 @@
 #include "../net/client.h"
 #include "../net/license.h"
 #include "../server/server.h"
+#include "lauxlib.h"
+#include "lua.h"
+#include "lualib.h"
 
 #include <atomic>
 #include <chrono>
@@ -133,6 +136,19 @@ static void test(const char* name, Harness* h, F f) {
         if (h) printf("  log do servidor:\n%s", h->logs.dump().c_str());
     }
     fflush(stdout);
+}
+
+// regras puras da loja de roupas: config.lua + roupas.lua + online/tests/roupas_test.lua num Lua sozinho
+static std::string roupasPuras(const fs::path& base) {
+    lua_State* L = luaL_newstate();
+    luaL_openlibs(L);
+    std::string out;
+    for (auto f : {base / "config.lua", base / "roupas.lua", fs::path("online/tests/roupas_test.lua")}) {
+        if (luaL_dofile(L, f.string().c_str()) != LUA_OK) { out = std::string("erro: ") + lua_tostring(L, -1); break; }
+        if (lua_isstring(L, -1)) out = lua_tostring(L, -1);
+    }
+    lua_close(L);
+    return out;
 }
 
 int main(int argc, char** argv) {
@@ -303,6 +319,60 @@ int main(int argc, char** argv) {
             b.c.disconnect();
             CHECK(!h.logs.has("erro") && !h.logs.has("ERRO"));
         });
+    }
+    {
+        // loja de roupas: perto da loja abre o menu, compra cobra só o que mudou, todos recebem, volta ao reiniciar
+        test("loja de roupas: regras puras (roupas_test.lua)", nullptr, [&] {
+            std::string r = roupasPuras(src / "resources" / "[base]" / "base-6m");
+            if (!r.empty()) throw std::runtime_error(r);
+        });
+        const float lx = -2398.0f, ly = -3503.0f, lz = 9.24f; // Config.lojasRoupa[1]
+        std::string roupa = R"([{"roupas":[{"slot":11,"drawable":5,"texture":2}],"acessorios":[{"slot":0,"drawable":1,"texture":0}]}])";
+        for (int volta = 0; volta < 2; volta++) {
+            Harness h(cfg);
+            Player a, b;
+            test(volta == 0 ? "loja de roupas: abrir, comprar, cobrar e mandar para todos" : "loja de roupas: roupa volta depois de reiniciar", &h, [&] {
+                join(h, a, "Cliente");
+                if (volta == 0) CHECK(cmd(a, "/registrar Rita Rocha 25", "Personagem criado!"));
+                else CHECK(until({&a}, [&] { return a.g.got("Bem-vindo de volta, Rita Rocha"); }));
+                join(h, b, "Vizinho");
+                if (volta == 0) CHECK(cmd(b, "/registrar Davi Dias 33", "Personagem criado!", {&a}));
+                if (volta == 1) {
+                    // quem chega recebe a roupa salva de quem já está online
+                    std::string ida = "base6m:roupas:aplicar [" + std::to_string(a.c.myId()) + ",{";
+                    CHECK(until({&a, &b}, [&] { return b.g.got(ida) && b.g.got("\"drawable\":5"); }));
+                    return;
+                }
+                a.g.me.x = 0, a.g.me.y = 0, a.g.me.z = 0, a.g.me.flags = kTeleportFlag;
+                until({&a, &b}, [] { return false; }, 300);
+                a.c.sendEvent("base6m:roupas:abrir", "[1]");
+                CHECK(until({&a, &b}, [&] { return a.g.got("não está numa loja"); }));
+                a.c.sendEvent("base6m:roupas:comprar", roupa);
+                CHECK(until({&a, &b}, [&] { return a.g.got("Você saiu da loja"); }));
+                a.g.me.x = lx + 1, a.g.me.y = ly, a.g.me.z = lz;
+                until({&a, &b}, [] { return false; }, 300);
+                a.c.sendEvent("base6m:roupas:abrir", "[1]");
+                CHECK(until({&a, &b}, [&] { return a.g.got("base6m:roupas:menu [1,"); }));
+                a.c.sendEvent("base6m:roupas:comprar", R"([{"roupas":[{"slot":11,"drawable":999,"texture":0}]}])");
+                CHECK(until({&a, &b}, [&] { return a.g.got("Roupa recusada: Jaqueta fora do limite"); }));
+                a.c.sendEvent("base6m:roupas:comprar", roupa);
+                CHECK(until({&a, &b}, [&] { return a.g.got("Roupa comprada por $160"); }));
+                std::string ida = "base6m:roupas:aplicar [" + std::to_string(a.c.myId()) + ",{";
+                CHECK(until({&a, &b}, [&] { return b.g.got(ida); }));
+                CHECK(cmd(a, "/saldo", "Carteira: $340", {&b}));
+                // comprar de novo sem abrir: recusado (menu fechou)
+                a.c.sendEvent("base6m:roupas:comprar", roupa);
+                a.g.ev.clear(); a.g.chat.clear();
+                a.c.sendEvent("base6m:roupas:abrir", "[1]");
+                CHECK(until({&a, &b}, [&] { return a.g.got("\"drawable\":5"); })); // menu traz a roupa salva
+                a.c.sendEvent("base6m:roupas:comprar", roupa);
+                CHECK(until({&a, &b}, [&] { return a.g.got("Roupa comprada por $0"); }));
+                CHECK(!h.logs.has("erro") && !h.logs.has("ERRO"));
+            });
+            a.c.disconnect();
+            b.c.disconnect();
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        }
     }
     fs::remove_all(tmp, ec);
     printf("\n%d ok, %d falharam\n", passed, failed);

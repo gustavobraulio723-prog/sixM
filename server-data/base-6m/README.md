@@ -33,6 +33,7 @@ Tem que aparecer a linha `[base-6m] carregado: 4 grupos, 5 itens, spawn NÃO def
 | `/me texto` · `/do texto` | fala de RP, só quem está perto vê |
 | `/ooc texto` | fala fora do RP, todo mundo vê |
 | `/multar id 100` | só a polícia |
+| `E` perto da loja (ou `/roupas`) | loja de roupas — ponto em `Config.lojasRoupa`; aplicar a roupa no boneco ainda depende de native não medida (`multiplayer/docs/loja-roupas.md`) |
 
 O `id` desses comandos é o número do personagem (o `#1`, `#2`… do `/rg`).
 

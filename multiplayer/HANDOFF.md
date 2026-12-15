@@ -341,3 +341,10 @@ Receita (uma sessão de jogo, sem reiniciar; copiar `sixm-core.bin` novo para `V
 3. Se o log disse `nao esta na lista`: por último na sessão, `cru_matar_modo = 2` + `N reload` (pode derrubar o jogo; `crashes.log`).
 4. Só no fim: acrescentar `story000` e depois `regions` ao `cru_matar`, um de cada vez (são o modo de jogo / regiões; podem levar junto o mapa ou o jogador).
 Não feito: blips (nenhuma nativa confirmada), eventos aleatórios (só via `cru_matar` quando os nomes forem conhecidos).
+
+## 2026-12-15 — loja de roupas no base-6m — NÃO vista no jogo
+- `server-data/base-6m/resources/[base]/base-6m/`: `roupas.lua` (regras puras), `server/roupas.lua`, `client_roupas.lua`, bloco no `config.lua` (`Config.lojasRoupa` a ~8 m do spawn, `Config.roupaPartes`, `Config.roupaNatives` todas nil). Detalhes, eventos e receitas: `multiplayer/docs/loja-roupas.md`.
+- Funciona com servidor real + clientes de teste: distância conferida no servidor, menu, validação, cobra só o que mudou, salva em `p.roupa` (mesmo formato das listas clothes/props do proto), `base6m:roupas:aplicar` para todos, reenvio ao nascer e depois de reiniciar.
+- DESCONHECIDO/desligado: blip (nenhuma native de criar), aplicar roupa (sem SET_PED_COMPONENT_VARIATION no catálogo do VI), contagem de modelos, significado dos slots, teclas no jogo. Cliente escrito contra a API de hoje (DrawText2D/comandos `roupas_*`) e usa `RegisterKeyMapping`/`Citizen.InvokeNative` só se a nova API de scripts do jogo trouxer (docs/scripts-nui.md ainda não existia).
+- Bonecos: falta o cliente Rust repassar `base6m:roupas:aplicar` ao ped do boneco e reaplicar quando ele é recriado.
+- Testes: `./build-linux.sh` exit 0; `./build-linux/base6m_tests` 12 ok, exit 0 (3 novos, incl. `online/tests/roupas_test.lua`).
