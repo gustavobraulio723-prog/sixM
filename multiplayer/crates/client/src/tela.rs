@@ -407,6 +407,57 @@ impl Chat {
     }
 }
 
+// ---------------------------------------------------------------- nomes
+
+/// Um nome em cima de um boneco: centro horizontal `x` e base `y` em pixels, tamanho da letra.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tag {
+    pub name: String,
+    pub x: f32,
+    pub y: f32,
+    pub px: u16,
+}
+
+/// Desenha os nomes (etiqueta translúcida no estilo do chat, letra condensada branca) e devolve o
+/// retângulo que cobre todos (x, y, w, h), para mandar só essa parte. Nomes fora da tela são pulados.
+pub fn draw_tags(cv: &mut Canvas, fonts: &mut Fonts, tags: &[Tag]) -> Option<(u32, u32, u32, u32)> {
+    let mut area: Option<(f32, f32, f32, f32)> = None;
+    for t in tags {
+        let text: String = t.name.chars().take(32).collect();
+        let tw = fonts.width(Face::Cond, t.px, &text);
+        let (pad_x, pad_y) = (f32::from(t.px) * 0.45, f32::from(t.px) * 0.2);
+        let (bw, bh) = (tw + pad_x * 2.0, f32::from(t.px) * 1.15 + pad_y * 2.0);
+        let (bx, by) = (t.x - bw / 2.0, t.y - bh);
+        if bx + bw < 0.0 || by + bh < 0.0 || bx > cv.w as f32 || by > cv.h as f32 {
+            continue;
+        }
+        cv.rect(bx, by, bw, bh, bh / 2.0, PANEL);
+        fonts.draw(cv, Face::Cond, t.px, bx + pad_x, by + pad_y, &text, Rgba(255, 255, 255, 0.96), true);
+        area = Some(match area {
+            None => (bx, by, bx + bw, by + bh),
+            Some((x0, y0, x1, y1)) => (x0.min(bx), y0.min(by), x1.max(bx + bw), y1.max(by + bh)),
+        });
+    }
+    let (x0, y0, x1, y1) = area?;
+    let x0 = (x0.floor() - 2.0).clamp(0.0, cv.w as f32) as u32;
+    let y0 = (y0.floor() - 2.0).clamp(0.0, cv.h as f32) as u32;
+    let x1 = (x1.ceil() + 2.0).clamp(0.0, cv.w as f32) as u32;
+    let y1 = (y1.ceil() + 2.0).clamp(0.0, cv.h as f32) as u32;
+    (x1 > x0 && y1 > y0).then_some((x0, y0, x1 - x0, y1 - y0))
+}
+
+/// União de dois retângulos (x, y, w, h).
+pub fn union(a: Option<(u32, u32, u32, u32)>, b: Option<(u32, u32, u32, u32)>) -> Option<(u32, u32, u32, u32)> {
+    match (a, b) {
+        (None, r) | (r, None) => r,
+        (Some(a), Some(b)) => {
+            let (x0, y0) = (a.0.min(b.0), a.1.min(b.1));
+            let (x1, y1) = ((a.0 + a.2).max(b.0 + b.2), (a.1 + a.3).max(b.1 + b.3));
+            Some((x0, y0, x1 - x0, y1 - y0))
+        }
+    }
+}
+
 // ---------------------------------------------------------------- Windows
 
 #[cfg(windows)]
@@ -797,5 +848,25 @@ mod preview {
         for ch in "/tp 2".chars() { c.key(Key::Char(ch)); }
         c.draw(&mut cv, &mut fonts, t);
         std::fs::write(std::env::var("PREVIEW_OUT").unwrap(), &cv.px).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod tag_tests {
+    use super::*;
+
+    #[test]
+    fn tags_draw_and_report_their_area() {
+        let mut cv = Canvas::new(1920, 1080);
+        let mut fonts = Fonts::load();
+        let tags = [Tag { name: "Lucia".into(), x: 960.0, y: 400.0, px: 22 }, Tag { name: "Fora".into(), x: -500.0, y: -500.0, px: 22 }];
+        let (x, y, w, h) = draw_tags(&mut cv, &mut fonts, &tags).unwrap();
+        assert!(x < 960 && x + w > 960 && y + h >= 398 && y < 400, "{x} {y} {w} {h}");
+        assert!(w < 200 && h < 60, "only the visible tag");
+        let lit = cv.px.chunks_exact(4).filter(|p| p[3] > 0).count();
+        assert!(lit > 500);
+        assert_eq!(draw_tags(&mut Canvas::new(100, 100), &mut fonts, &[]), None);
+        assert_eq!(union(Some((0, 0, 10, 10)), Some((20, 5, 10, 10))), Some((0, 0, 30, 15)));
+        assert_eq!(union(None, Some((1, 2, 3, 4))), Some((1, 2, 3, 4)));
     }
 }

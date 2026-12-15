@@ -402,3 +402,42 @@ Detalhes e receita de UMA abertura: `docs/entrar-sem-save.md`.
 - DESCONHECIDO: valor de vida "morto", significado dos BOOL do SET_ENTITY_HEALTH, 3º argumento de _SET_ENTITY_TARGETTABLE, valor de relação "ódio", ids de osso (zona sempre corpo), escala do colete.
 - Próximo passo: receita de 6 passos em `docs/combate-pvp.md` numa sessão só (reload entre passos), começando com `combate_ler = 1`.
 - Testes: `cargo test --release -p sixm-client` ok; `cargo zigbuild ... x86_64-pc-windows-gnu` exit 0.
+## 2026-12-15 — bonecos parecidos com o jogador (cliente v35) — NADA disto rodou no jogo
+Pedido: boneco com o mesmo modelo e roupa do jogador remoto, animação, nome em cima, sem IA ambiente.
+Medido NO ARQUIVO (exe SHA-256 e95020b2...8993, capstone; detalhes e células em `game.rs` `look`):
+- `GET_SCREEN_COORD_FROM_WORLD_COORD` 0x03C0C570: células (x|y<<32, z, f32* sx, f32* sy) -> BOOL; devolve 0..1 e
+  só 1 quando dentro da tela, senão sx = sy = -1.0 (0x029E3070). Usado no lugar da matriz da câmera (não precisa medir matriz).
+- Coleções de roupa: `_REQUEST_OUTFIT_COLLECTION` 0x03E8F4A0 (sem célula, u32), `_COPY_PED_OUTFIT_TO_COLLECTION` 0x03E83710
+  (ped, coleção) -> BOOL, `_INSERT_OUTFIT_COLLECTION_ITEM` 0x03E82810 (coleção, item u64), `_RELEASE_OUTFIT_COLLECTION` 0x03E8EE50,
+  `_FETCH_OUTFIT_COLLECTION_KITS_ASYNC` 0x03E840E0 (coleção, cancel, token), `_ADD_INVENTORY_ITEM_TO_PED` 0x03E829C0 (ped, coleção, cancel, token).
+- Pool de coleções (0x02772490): base RVA 0x078A34D0, contagem u32 em +4, entrada = base+8+slot*0x80, geração u16 em +0x78,
+  objeto em +0x48 com contagem u32 em +4 e ponteiro dos itens u64 em +8. O cliente lê os itens direto daí (evita
+  `_GET_ELEMENTS_OF_OUTFIT`, que usa o id do script atual 0x04F61F00 e um buffer de 24 bytes que já derrubou o jogo na VISE).
+- `SET_BLOCKING_OF_NON_TEMPORARY_EVENTS`, `SET_PED_KEEP_TASK` 0x04BD95E0, e todas as acima: busca de chamadas diretas
+  4 níveis NÃO chega em 0x00A54D90/0x04F61E80/0x04F61F00 (o caminho do crash do SET_ENTITY_AS_MISSION_ENTITY, que a busca acha).
+- NÃO medido por nós (VISE `docs/re-deep/outfits-and-peds-tasks-1.0.2.1.md`): hash do tipo da tarefa de roupa 0xAF22FD63D109E336,
+  status da tarefa em +0x12 (5 = pronto), e a ordem pedir -> inserir itens (flag 1 = com corpo/cabeça) -> fetch -> add -> soltar.
+Código:
+- `look.rs` (puro, testado): `Look {model, items}`, evento `6m:aparencia`, leitura do pool, posição/tamanho do nome.
+- `lv.rs`: `encode_event` / `Link::send_event` (Msg::Event C->S, igual ao `Client::sendEvent` do C++).
+- base-6m: `server/aparencia.lua` repassa a aparência a todos e manda a de quem já está para quem chega (teste em `base6m_tests`).
+- `spawn.rs`: token por (programa, hash de tipo), `outfit_task`, `task_status`; 96 seguradores (cada vestida gasta 2).
+- `puppet.rs`: `set_look`, vestir (`dress_step`), calmo, nomes (`screen_tags`). `tela.rs`: `draw_tags` (etiqueta no estilo do chat).
+- `win.rs`: lê a própria aparência a cada 10 s e manda quando muda; aplica as que chegam; desenha os nomes na camada.
+`sixm.ini` (tudo 0 por padrão): `aparencia_ler`, `aparencia` (modelo do remoto na criação), `aparencia_vestir`, `boneco_calmo`,
+`nomes`, `nomes_altura` (metros acima da coordenada do boneco; padrão 1.0, ajuste visual).
+Não feito: veículo do boneco (o protocolo `lv` não manda em que carro/assento o jogador está), pulo/queda (`JUMP_TASK_KNOWN`
+continua falso), animação além de andar/correr/parar (já existia com `walk = 1`).
+
+Receita — UMA sessão de jogo, dois clientes (ou o `sixm-ghost`, que não manda aparência: para o teste de roupa precisa de
+um 2º jogador de verdade; sozinho dá para testar 1, 2 e 4 com `N spawn`). Copiar `sixm-core.bin` novo, depois `N reload` a cada troca do ini:
+1. `aparencia_ler = 1`. Log: `aparencia: model 0x..., N item(s) enviada ao servidor`. Esperado 3+ itens (VISE: Lucia = 3 roupas).
+   Se der `not found in the pool` -> o layout do pool difere; mandar o log e parar o item 3.
+2. `nomes = 1`, `puppets = 1`, `spawn = 1`, depois `N spawn`. Ver o nome em cima do boneco de teste. Se ficar alto/baixo,
+   ajustar `nomes_altura` (0.9 a 1.2) e `N reload`. Se não aparecer: log `tela:` e se o boneco existe.
+3. (com 2º jogador) `aparencia = 1` + `aparencia_vestir = 1`. Log esperado: `dressing: X/Y items ... fetch task`, depois
+   `dressed with Y items`. Se `timed out in the fetch step (task status Some(n))` -> anotar n. Se o jogo cair: `crashes.log`
+   e desligar `aparencia_vestir`.
+4. `boneco_calmo = 1`, atirar para o alto perto do boneco: ele não deve fugir. Log `set to ignore events`. Se cair, `crashes.log`.
+Testes desta rodada: `cargo test --release -p sixm-client` ok (112 + integração); `cargo zigbuild` windows ok.
+O caso novo do `base6m_tests` (aparência) foi escrito mas NÃO rodou: `./build-linux.sh` passou do tempo nesta máquina.

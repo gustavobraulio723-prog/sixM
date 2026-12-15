@@ -221,6 +221,23 @@ pub fn encode_account(token: u32, rid: u16, op: u8, json: &str) -> Vec<u8> {
     out
 }
 
+/// `Msg::Event` C->S (reliable, TriggerServerEvent): rid u16, name str8, JSON array str16.
+/// Same limits as `Client::sendEvent` in `online/net/client.cpp` (name 1..255, args <= 4000).
+pub fn encode_event(token: u32, rid: u16, name: &str, args_json: &str) -> Option<Vec<u8>> {
+    if name.is_empty() || name.len() > 255 || args_json.len() > 4000 {
+        return None;
+    }
+    let mut body = rid.to_le_bytes().to_vec();
+    body.push(name.len() as u8);
+    body.extend_from_slice(name.as_bytes());
+    body.extend_from_slice(&(args_json.len() as u16).to_le_bytes());
+    body.extend_from_slice(args_json.as_bytes());
+    let mut out = Vec::new();
+    header(&mut out, token);
+    message(&mut out, MSG_EVENT, &body);
+    Some(out)
+}
+
 fn quantize_vel(v: f32) -> i16 {
     if !v.is_finite() {
         return 0;
@@ -714,6 +731,15 @@ impl Link for Session {
         let rid = self.next_rid;
         self.next_rid = self.next_rid.wrapping_add(1).max(1);
         let packet = encode_account(self.token, rid, op, json);
+        let _ = self.sock.send(&packet);
+        self.rel_out.push((rid, packet, Instant::now(), 1));
+        true
+    }
+
+    fn send_event(&mut self, name: &str, args_json: &str) -> bool {
+        let rid = self.next_rid;
+        let Some(packet) = encode_event(self.token, rid, name, args_json) else { return false };
+        self.next_rid = self.next_rid.wrapping_add(1).max(1);
         let _ = self.sock.send(&packet);
         self.rel_out.push((rid, packet, Instant::now(), 1));
         true

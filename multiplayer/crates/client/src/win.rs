@@ -183,6 +183,13 @@ fn run(generation: u32) -> bool {
         cfg.walk,
         cfg.combat
     ));
+    puppet::enable_appearance(cfg.look.modelo);
+    puppet::enable_calm(cfg.look.calmo);
+    puppet::enable_dress(cfg.look.vestir);
+    puppet::enable_tags(cfg.look.nomes, cfg.look.nomes_altura);
+    if cfg.look != net::LookConfig::default() {
+        log.line(&format!("config: aparencia {:?} (look.rs; experimental, never run in the game)", cfg.look));
+    }
     if cfg.entrada != entrada::Mode::Off {
         log.line(&format!("config: entrada {:?}, entrada_pos {:?} (experimental, never run in the game)", cfg.entrada, cfg.entrada_pos));
     }
@@ -363,6 +370,10 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     let mut tela_seen = 0u64;
     let mut tela_next_hook = Instant::now();
     let mut tela_checked = false;
+    let mut tela_tags_area: Option<(u32, u32, u32, u32)> = None;
+    let mut look_sent: Option<crate::look::Look> = None;
+    let mut look_next = Instant::now();
+    let mut look_error = String::new();
     let tela_started = Instant::now();
     // Tela de carregamento do servidor dentro do jogo (carregando.rs): o conteúdo vem do info.json do servidor.
     let mut carregando = crate::carregando::Loading::new(Instant::now());
@@ -490,7 +501,20 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 }
             }
             let resized = tela_canvas.as_ref().is_some_and(|c| c.w != w || c.h != h);
-            if !carregando.active() && (resized || tela_chat.needs_draw(now)) {
+            // Nomes em cima dos bonecos (`nomes = 1`): posição na tela vinda do tick de script.
+            let tags: Vec<crate::tela::Tag> = if cfg.look.nomes && !carregando.active() {
+                puppet::screen_tags()
+                    .into_iter()
+                    .filter_map(|t| {
+                        let (x, y) = crate::look::tag_pixels(true, t.sx, t.sy, w, h)?;
+                        let px = crate::look::tag_px(t.dist, 80.0)?;
+                        Some(crate::tela::Tag { name: t.name, x, y, px: (u32::from(px) * h / 1080).clamp(10, 60) as u16 })
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            if !carregando.active() && (resized || tela_chat.needs_draw(now) || !tags.is_empty() || tela_tags_area.is_some()) {
                 let cv = match tela_canvas.as_mut() {
                     Some(c) if c.w == w && c.h == h => c,
                     _ => tela_canvas.insert(crate::tela::Canvas::new(w, h)),
@@ -498,12 +522,15 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 cv.clear();
                 let fonts = tela_fonts.get_or_insert_with(crate::tela::Fonts::load);
                 tela_chat.draw(cv, fonts, now);
-                if tela_chat.visible(now) {
-                    let part = (!resized).then(|| crate::tela::Chat::region(w, h));
-                    layer.publish(Some(cv), tela_chat.open, part);
+                let area = crate::tela::draw_tags(cv, fonts, &tags);
+                if tela_chat.visible(now) || area.is_some() {
+                    // only what changed: the chat box, the names now and where names were before
+                    let part = (!resized).then(|| crate::tela::union(crate::tela::union(Some(crate::tela::Chat::region(w, h)), area), tela_tags_area)).flatten();
+                    layer.publish(Some(cv), tela_chat.open, if resized { None } else { part });
                 } else {
                     layer.publish(None, false, None);
                 }
+                tela_tags_area = area;
             }
         }
 
@@ -629,6 +656,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                         s.send_account(op, &json);
                     }
                     session = Some(s);
+                    look_sent = None;
                     local_combat = combat::Local::default();
                     remote_names.clear();
                     prev = None;
@@ -682,6 +710,29 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             s.send_position(p, vel, heading);
             prev = Some((p, now));
         }
+        // Our model + outfit for the other players' puppets (`aparencia_ler = 1`, look.rs).
+        if cfg.look.ler && pos.is_some() && now >= look_next {
+            look_next = now + Duration::from_secs(10);
+            let read = if hook::installed() { Ok(()) } else { hook::install(base).map_err(|e| e.to_string()) }.and_then(|()| read_local_look(mem, base));
+            match read {
+                Ok(look) => {
+                    look_error.clear();
+                    if look_sent.as_ref() != Some(&look) {
+                        let sent = s.send_event(crate::look::EVENT, &crate::look::encode_args(&look));
+                        log.line(&format!("aparencia: {} {}", look.summary(), if sent { "enviada ao servidor" } else { "NAO enviada (protocolo sem eventos)" }));
+                        if sent {
+                            look_sent = Some(look);
+                        }
+                    }
+                }
+                Err(e) => {
+                    if e != look_error {
+                        log.line(&format!("aparencia: nao consegui ler a roupa ({e})"));
+                        look_error = e;
+                    }
+                }
+            }
+        }
         let events = s.poll();
         if let Some(v) = voz.as_ref() {
             for pkt in &events.voice {
@@ -720,6 +771,12 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
         for (name, args) in &events.server_events {
             if let Some((to, _heading)) = combat::parse_teleport(name, args) {
                 server_tp = Some((to, 0u8));
+            }
+            if let Some((id, look)) = crate::look::parse_server(name, args) {
+                if Some(id) != s.my_id() {
+                    log.line(&format!("aparencia: jogador {id}: {}", look.summary()));
+                    puppet::set_look(id, &look);
+                }
             }
             // Messages scripts send to this player (FiveM-style chat:addMessage) go to the chat history too.
             if name == "chat:addMessage" {
@@ -1097,4 +1154,32 @@ pub unsafe extern "system" fn DllMain(module: *mut c_void, reason: u32, _reserve
         MODULE.store(module as usize, Ordering::Release);
     }
     1
+}
+
+/// Reads the local player's model and worn outfit: GET_ENTITY_MODEL, then a temporary outfit
+/// collection filled with _COPY_PED_OUTFIT_TO_COLLECTION and read from the collection pool
+/// (game.rs `look`), then released. All calls [file]-measured; never run in the game yet.
+fn read_local_look(mem: &dyn crate::mem::Mem, base: u64) -> Result<crate::look::Look, String> {
+    use game::look as g;
+    let wait = Duration::from_millis(250);
+    let me = hook::run_native(base, game::native::PLAYER_PED_ID, &[], 1, 1, wait)?.results;
+    if me[0] == 0 && me[1] == 0 {
+        return Err("PLAYER_PED_ID returned no entity".into());
+    }
+    let model = hook::run_native(base, game::native::GET_ENTITY_MODEL, &[me[0], me[1]], 1, 1, wait)?.results[0];
+    if model == 0 {
+        return Err("GET_ENTITY_MODEL returned 0".into());
+    }
+    let coll = hook::run_native(base, g::REQUEST_OUTFIT_COLLECTION, &[], 1, 1, wait)?.results[0] as u32;
+    if coll == 0 || coll & 0xFFFF == 0xFFFF {
+        return Err(format!("no free outfit collection ({coll:#x})"));
+    }
+    let copied = hook::run_native(base, g::COPY_PED_OUTFIT_TO_COLLECTION, &[me[0], me[1], coll as u64], 1, 1, wait).map(|r| r.results[0] & 1 != 0);
+    let items = crate::look::read_collection(mem, base, coll);
+    let _ = hook::run_native(base, g::RELEASE_OUTFIT_COLLECTION, &[coll as u64], 1, 1, wait);
+    match (copied?, items) {
+        (true, Some(items)) => Ok(crate::look::Look { model, items }),
+        (false, _) => Err(format!("_COPY_PED_OUTFIT_TO_COLLECTION returned false (collection {coll:#x})")),
+        (true, None) => Err(format!("collection {coll:#x} not found in the pool (layout differs?)")),
+    }
 }

@@ -37,11 +37,33 @@ pub struct Config {
     pub personagem: Option<String>,
     /// `auto_continuar = 0|1`: aperta SHIFT sozinho na tela "aperte para continuar" (`continuar.rs`). Desligado por padrão.
     pub auto_continuar: bool,
+    /// Puppets that look like the remote player (`look.rs`), each off by default:
+    /// `aparencia_ler = 1` reads our model + outfit items and sends them (event `6m:aparencia`);
+    /// `aparencia = 1` creates each puppet with the remote's model; `aparencia_vestir = 1` dresses
+    /// it with the remote's items; `boneco_calmo = 1` makes created puppets ignore events;
+    /// `nomes = 1` draws names above puppets, `nomes_altura` metres above the entity coordinates.
+    pub look: LookConfig,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LookConfig {
+    pub ler: bool,
+    pub modelo: bool,
+    pub vestir: bool,
+    pub calmo: bool,
+    pub nomes: bool,
+    pub nomes_altura: f32,
+}
+
+impl Default for LookConfig {
+    fn default() -> Self {
+        LookConfig { ler: false, modelo: false, vestir: false, calmo: false, nomes: false, nomes_altura: 1.0 }
+    }
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, walk: false, protocol: crate::link::Protocol::Lv, entrada: crate::entrada::Mode::Off, entrada_pos: None, entrada_sessao: crate::entrada::SessionMode::Off, cru: crate::cru::Config::default(), combat: false, pvp: crate::pvp::Config::default(), personagem: None, auto_continuar: false }
+        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, walk: false, protocol: crate::link::Protocol::Lv, entrada: crate::entrada::Mode::Off, entrada_pos: None, entrada_sessao: crate::entrada::SessionMode::Off, cru: crate::cru::Config::default(), combat: false, pvp: crate::pvp::Config::default(), personagem: None, auto_continuar: false, look: LookConfig::default() }
     }
 }
 
@@ -64,6 +86,18 @@ pub fn parse_ini(text: &str) -> Config {
             "entrada_sessao" => cfg.entrada_sessao = crate::entrada::SessionMode::parse(v).unwrap_or(cfg.entrada_sessao),
             "combat" => cfg.combat = v == "1",
             "auto_continuar" => cfg.auto_continuar = v == "1",
+            "aparencia_ler" => cfg.look.ler = v == "1",
+            "aparencia" | "appearance" => cfg.look.modelo = v == "1",
+            "aparencia_vestir" => cfg.look.vestir = v == "1",
+            "boneco_calmo" => cfg.look.calmo = v == "1",
+            "nomes" => cfg.look.nomes = v == "1",
+            "nomes_altura" => {
+                if let Ok(h) = v.parse::<f32>() {
+                    if (0.0..=3.0).contains(&h) {
+                        cfg.look.nomes_altura = h;
+                    }
+                }
+            }
             "personagem" if !v.is_empty() && v.chars().count() <= 40 => cfg.personagem = Some(v.to_string()),
             "protocol" => match v.to_ascii_lowercase().as_str() {
                 "lv" => cfg.protocol = crate::link::Protocol::Lv,
@@ -193,6 +227,10 @@ mod tests {
         assert!(c.probe);
         let c = parse_ini("server = not-an-address\nname = this-name-is-way-too-long-for-the-protocol");
         assert_eq!(c, Config::default());
+        assert_eq!(Config::default().look, LookConfig::default());
+        let l = parse_ini("aparencia_ler = 1\naparencia=1\naparencia_vestir=1\nboneco_calmo=1\nnomes=1\nnomes_altura=0.9").look;
+        assert_eq!(l, LookConfig { ler: true, modelo: true, vestir: true, calmo: true, nomes: true, nomes_altura: 0.9 });
+        assert_eq!(parse_ini("nomes_altura = 9").look.nomes_altura, 1.0, "out of range is ignored");
     }
 
     #[test]

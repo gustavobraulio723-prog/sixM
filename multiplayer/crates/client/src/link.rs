@@ -46,6 +46,10 @@ pub trait Link {
     fn send_account(&mut self, _op: u8, _json: &str) -> bool {
         false
     }
+    /// Script event to the server (`TriggerServerEvent`). False when this protocol has none.
+    fn send_event(&mut self, _name: &str, _args_json: &str) -> bool {
+        false
+    }
     /// 20 ms of our voice (Opus). False when this protocol has no voice.
     fn send_voice(&mut self, _seq: u16, _range_m: u8, _opus: &[u8]) -> bool {
         false
