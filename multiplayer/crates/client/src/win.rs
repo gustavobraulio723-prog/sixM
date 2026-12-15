@@ -1482,7 +1482,7 @@ fn execute(mem: &SelfMem, base: u64, seq: u64, command: &Command, dir: &std::pat
         },
         Command::Blips => {
             let text = match crate::icones::conferir(mem, base).and_then(|_| crate::icones::ler(mem, base)) {
-                Ok(v) => crate::icones::listar(&v, &blip::vivo::handles()),
+                Ok(v) => format!("{}\n{}", crate::icones::diagnostico(mem, base), crate::icones::listar(&v, &blip::vivo::handles())),
                 Err(e) => format!("icones: nao li o pool: {e}\n"),
             };
             let _ = write_output(dir, &format!("sixm-out-{seq}.txt"), text.as_bytes());

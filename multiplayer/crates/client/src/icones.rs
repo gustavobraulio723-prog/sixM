@@ -144,7 +144,8 @@ pub fn ler(mem: &dyn crate::mem::Mem, base: u64) -> Result<Vec<Item>, String> {
         }
         let a = itens + i as u64 * tam;
         let Some(cab) = mem.bytes(a + B_HANDLE, 0x0C) else { continue };
-        if cab[0x0A] != 0 || cab[0x0B] != 1 {
+        // +0x14B (iniciado) NÃO é filtrado: a busca do jogo (0x00C1A900) só olha +0x14A.
+        if cab[0x0A] != 0 {
             continue;
         }
         if u32::from_le_bytes(cab[0..4].try_into().unwrap()) as i32 != handle {
@@ -158,6 +159,30 @@ pub fn ler(mem: &dyn crate::mem::Mem, base: u64) -> Result<Vec<Item>, String> {
         v.push(Item { vaga: i, handle, estilo, sprite, addr: a });
     }
     Ok(v)
+}
+
+/// [file] +0x10 = u32 usados (`lock inc` em 0x00C1C1B5 ao criar). Linha de diagnóstico do pool cru.
+pub fn diagnostico(mem: &dyn crate::mem::Mem, base: u64) -> String {
+    let Some(pool) = mem.u64(base + POOL_PTR as u64) else { return "pool: ponteiro ilegivel".into() };
+    if pool == 0 {
+        return "pool: ponteiro = 0".into();
+    }
+    let g = |o: u64| mem.u32(pool + o).map_or("?".to_string(), |v| format!("{v:#x}"));
+    let mut s = format!(
+        "pool {pool:#x}: itens {:#x} item {} vagas {} usados {} mascara {} bandeiras {:#x}",
+        mem.u64(pool).unwrap_or(0), g(P_TAMANHO), g(P_VAGAS), g(0x10), g(P_MASCARA), mem.u64(pool + P_BANDEIRAS).unwrap_or(0)
+    );
+    if let (Some(band), Some(n), Some(m)) = (mem.u64(pool + P_BANDEIRAS), mem.u32(pool + P_VAGAS), mem.u32(pool + P_MASCARA)) {
+        if n > 0 && n <= MAX_VAGAS {
+            if let Some(b) = mem.bytes(band, n as usize * 4) {
+                let fl: Vec<u32> = b.chunks(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect();
+                let ocup = fl.iter().filter(|f| !**f & m == 0).count();
+                let nz = fl.iter().filter(|f| **f & 0x00ff_ffff != 0 || **f & 0x8000_0000 != 0).count();
+                s.push_str(&format!("; ocupadas {ocup}; bandeiras !=0 {nz}; primeiras {:x?}", &fl[..fl.len().min(8)]));
+            }
+        }
+    }
+    s
 }
 
 /// Quais handles esconder.
@@ -233,7 +258,10 @@ pub mod vivo {
             return (false, linhas);
         }
         match ler(mem, base) {
-            Ok(v) => linhas.push(format!("icones: pool ok, {} blips agora", v.len())),
+            Ok(v) => {
+                linhas.push(format!("icones: pool ok, {} blips agora", v.len()));
+                linhas.push(format!("icones: {}", diagnostico(mem, base)));
+            }
             Err(e) => {
                 linhas.push(format!("icones: PARADO: {e}"));
                 return (false, linhas);
@@ -339,13 +367,14 @@ mod tests {
         ]);
         let v = ler(&m, BASE).unwrap();
         let hs: Vec<i32> = v.iter().map(|i| i.handle).collect();
-        assert_eq!(hs, vec![0x05, 0x103, 0x507]);
+        assert_eq!(hs, vec![0x05, 0x103, 0x507, 0x601]);
         let cfg = Config::padrao();
-        assert_eq!(escolher(&v, &cfg, &[0x507]), vec![0x05]);
+        assert_eq!(escolher(&v, &cfg, &[0x507]), vec![0x05, 0x601]);
         let mut c2 = cfg.clone();
         assert!(c2.set("icones_manter", "0x1111"));
-        assert!(escolher(&v, &c2, &[0x507]).is_empty());
-        assert!(listar(&v, &[0x507]).starts_with("3 blips\n"));
+        assert_eq!(escolher(&v, &c2, &[0x507]), vec![0x601]);
+        assert!(listar(&v, &[0x507]).starts_with("4 blips\n"));
+        assert!(diagnostico(&m, BASE).contains("ocupadas 6"));
     }
 
     #[test]
