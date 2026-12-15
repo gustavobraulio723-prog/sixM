@@ -445,6 +445,32 @@ int main(int argc, char** argv) {
             std::this_thread::sleep_for(std::chrono::milliseconds(200));
         }
     }
+    {
+        // aparência dos bonecos: repassa a todos, quem chega recebe a de quem já está, lixo é ignorado
+        Harness h(cfg);
+        Player a, b;
+        test("aparência: modelo e roupa vão para todos e para quem chega", &h, [&] {
+            join(h, a, "Lucia");
+            a.c.sendEvent("6m:aparencia", R"(["fbf1dae41545b75d","44e21c90dc09f658"])");
+            std::string ida = "6m:aparencia [" + std::to_string(a.c.myId()) + ",\"fbf1dae41545b75d\",\"44e21c90dc09f658\"]";
+            CHECK(until({&a}, [&] { return a.g.got(ida); }));
+            join(h, b, "Jason");
+            b.c.sendEvent("6m:aparencia", R"(["abc",""])");
+            CHECK(until({&a, &b}, [&] { return b.g.got(ida); }));
+            std::string volta = "6m:aparencia [" + std::to_string(b.c.myId()) + ",\"abc\",\"\"]";
+            CHECK(until({&a, &b}, [&] { return a.g.got(volta); }));
+            a.g.ev.clear();
+            b.c.sendEvent("6m:aparencia", R"(["0",""])");
+            b.c.sendEvent("6m:aparencia", R"(["abc","123"])");
+            b.c.sendEvent("6m:aparencia", R"(["zz",""])");
+            until({&a, &b}, [] { return false; }, 400);
+            CHECK(!a.g.got("6m:aparencia"));
+            CHECK(!h.logs.has("erro") && !h.logs.has("ERRO"));
+        });
+        a.c.disconnect();
+        b.c.disconnect();
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    }
     fs::remove_all(tmp, ec);
     printf("\n%d ok, %d falharam\n", passed, failed);
     return failed ? 1 : 0;

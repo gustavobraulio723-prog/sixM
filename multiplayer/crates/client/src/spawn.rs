@@ -118,11 +118,11 @@ mod live {
     /// Pinned task holders. A holder is never released: releasing needs the collector's
     /// "finished" check, which is not ported. One holder (16 bytes) per created ped stays in use
     /// until the game closes, so creation stops after `HOLDERS` peds in one session.
-    const HOLDERS: usize = 32;
+    const HOLDERS: usize = 96;
     static mut HOLDER_WORDS: [[u32; 4]; HOLDERS] = [[0; 4]; HOLDERS];
     static NEXT_HOLDER: AtomicUsize = AtomicUsize::new(0);
     /// Token per script program (0 = that program has no ped task type).
-    static TOKENS: Mutex<Vec<(u64, u32)>> = Mutex::new(Vec::new());
+    static TOKENS: Mutex<Vec<(u64, u64, u32)>> = Mutex::new(Vec::new());
     static TLS_SAME: AtomicUsize = AtomicUsize::new(0);
     static TLS_DIFF: AtomicUsize = AtomicUsize::new(0);
     static TLS_NULL: AtomicUsize = AtomicUsize::new(0);
@@ -169,7 +169,7 @@ mod live {
 
     /// What the script threads looked like while a request was waiting (for the log).
     pub fn survey() -> String {
-        let (with, total) = TOKENS.lock().map(|c| (c.iter().filter(|(_, t)| *t != 0).count(), c.len())).unwrap_or((0, 0));
+        let (with, total) = TOKENS.lock().map(|c| (c.iter().filter(|(_, h, t)| *h == cfg::PED_TASK_TYPE_HASH && *t != 0).count(), c.iter().filter(|(_, h, _)| *h == cfg::PED_TASK_TYPE_HASH).count())).unwrap_or((0, 0));
         format!(
             "{total} script program(s) seen, {with} can create peds; game TLS slot {}; thread pointer in TLS: same {} / different {} / empty {}",
             match TLS_SLOT.load(Ordering::Relaxed) {
@@ -196,6 +196,57 @@ mod live {
         Refused(&'static str),
     }
 
+    /// Type token for `type_hash` in the program `thread` is running, once the TLS state lets the
+    /// pin helper work. Shared by ped creation and the outfit tasks (`dress`).
+    fn token_for(base: u64, thread: u64, type_hash: u64) -> Result<u32, Outcome> {
+        let program = program_of(thread);
+        if program < 0x10000 {
+            return Err(Outcome::NoToken);
+        }
+        let block = tls_block0(base);
+        let tls_thread = if block < 0x10000 { 0 } else { SelfMem.u64(block + cfg::TLS_SCRIPT_THREAD).unwrap_or(0) };
+        let collector = if block < 0x10000 { 0 } else { SelfMem.u64(block + cfg::TLS_COLLECTOR).unwrap_or(0) };
+        let counter = if tls_thread == 0 { &TLS_NULL } else if tls_thread == thread { &TLS_SAME } else { &TLS_DIFF };
+        counter.fetch_add(1, Ordering::Relaxed);
+        let token = {
+            let Ok(mut cache) = TOKENS.try_lock() else { return Err(Outcome::NoToken) };
+            match cache.iter().find(|(p, h, _)| *p == program && *h == type_hash) {
+                Some((_, _, t)) => *t,
+                None => {
+                    let t = find_task_token(&SelfMem, program, type_hash).unwrap_or(0);
+                    if cache.len() >= 512 {
+                        cache.clear();
+                    }
+                    cache.push((program, type_hash, t));
+                    t
+                }
+            }
+        };
+        if token == 0 {
+            return Err(Outcome::NoToken);
+        }
+        if tls_thread != thread || collector < 0x10000 {
+            // The pin helper takes the script thread and the collector from TLS: without the
+            // thread it silently does nothing (an unpinned task is the known crash), without
+            // the collector it would fault. The game sets both before it runs a script.
+            return Err(Outcome::NoToken);
+        }
+        Ok(token)
+    }
+
+    /// Pins a task object the game returned, so the collector keeps it. None when no holder is left.
+    unsafe fn pin_task(base: u64, task: u64) -> Option<u32> {
+        let slot = NEXT_HOLDER.fetch_add(1, Ordering::AcqRel);
+        if slot >= HOLDERS {
+            return None;
+        }
+        // SAFETY: each slot is handed out once; the game writes the 16 bytes of the holder.
+        let holder = unsafe { std::ptr::addr_of_mut!(HOLDER_WORDS[slot]) } as *mut u32;
+        let pin: unsafe extern "system" fn(*mut u32, u64) = unsafe { std::mem::transmute((base + cfg::PIN_TASK as u64) as usize) };
+        unsafe { pin(holder, task) };
+        Some(unsafe { holder.read() })
+    }
+
     /// Asks the game to create a ped of `model` at `pos`. `thread` is the interpreter's first argument.
     ///
     /// # Safety
@@ -207,38 +258,10 @@ mod live {
         if holders_left() == 0 {
             return Outcome::Refused("no free task holder left in this session");
         }
-        let program = program_of(thread);
-        if program < 0x10000 {
-            return Outcome::NoToken;
-        }
-        let block = tls_block0(base);
-        let tls_thread = if block < 0x10000 { 0 } else { SelfMem.u64(block + cfg::TLS_SCRIPT_THREAD).unwrap_or(0) };
-        let collector = if block < 0x10000 { 0 } else { SelfMem.u64(block + cfg::TLS_COLLECTOR).unwrap_or(0) };
-        let counter = if tls_thread == 0 { &TLS_NULL } else if tls_thread == thread { &TLS_SAME } else { &TLS_DIFF };
-        counter.fetch_add(1, Ordering::Relaxed);
-        let token = {
-            let Ok(mut cache) = TOKENS.try_lock() else { return Outcome::NoToken };
-            match cache.iter().find(|(p, _)| *p == program) {
-                Some((_, t)) => *t,
-                None => {
-                    let t = find_task_token(&SelfMem, program, cfg::PED_TASK_TYPE_HASH).unwrap_or(0);
-                    if cache.len() >= 256 {
-                        cache.clear();
-                    }
-                    cache.push((program, t));
-                    t
-                }
-            }
+        let token = match token_for(base, thread, cfg::PED_TASK_TYPE_HASH) {
+            Ok(t) => t,
+            Err(o) => return o,
         };
-        if token == 0 {
-            return Outcome::NoToken;
-        }
-        if tls_thread != thread || collector < 0x10000 {
-            // The pin helper takes the script thread and the collector from TLS: without the
-            // thread it silently does nothing (an unpinned task is the known crash), without
-            // the collector it would fault. The game sets both before it runs a script.
-            return Outcome::NoToken;
-        }
         unsafe { hook::call_native(base, native::REQUEST_MODEL, &[model]) };
         let args = create_args(model, pos, heading_rad, token);
         let task = unsafe { hook::call_native(base, native::CREATE_PED_OUTFIT_VARIANT, &args) }[0];
@@ -247,18 +270,44 @@ mod live {
         }
         let mut holder0 = 0;
         if task >= 0x10000 {
-            let slot = NEXT_HOLDER.fetch_add(1, Ordering::AcqRel);
-            if slot >= HOLDERS {
+            match unsafe { pin_task(base, task) } {
                 // Cannot pin: the request is already queued, so report it; the caller stops creating.
-                return Outcome::Queued { token, task, holder0: 0 };
+                None => return Outcome::Queued { token, task, holder0: 0 },
+                Some(h) => holder0 = h,
             }
-            // SAFETY: each slot is handed out once; the game writes the 16 bytes of the holder.
-            let holder = unsafe { std::ptr::addr_of_mut!(HOLDER_WORDS[slot]) } as *mut u32;
-            let pin: unsafe extern "system" fn(*mut u32, u64) = unsafe { std::mem::transmute((base + cfg::PIN_TASK as u64) as usize) };
-            unsafe { pin(holder, task) };
-            holder0 = unsafe { holder.read() };
         }
         Outcome::Queued { token, task, holder0 }
+    }
+
+    /// One outfit task (`_FETCH_OUTFIT_COLLECTION_KITS_ASYNC` or `_ADD_INVENTORY_ITEM_TO_PED`) with
+    /// the outfit type token of the running program. `ped` = None runs the fetch for `collection`.
+    /// Gated by the caller (`aparencia_vestir`); the type hash and the task layout come from VISE.
+    ///
+    /// # Safety
+    /// Same as `create`.
+    pub unsafe fn outfit_task(base: u64, thread: u64, collection: u32, ped: Option<(u64, u64)>) -> Outcome {
+        use crate::game::look as g;
+        if holders_left() == 0 {
+            return Outcome::Refused("no free task holder left in this session");
+        }
+        let token = match token_for(base, thread, g::OUTFIT_TASK_TYPE_HASH) {
+            Ok(t) => t,
+            Err(o) => return o,
+        };
+        let task = match ped {
+            None => (unsafe { hook::call_native(base, g::FETCH_OUTFIT_COLLECTION_KITS_ASYNC, &[collection as u64, 0, token as u64]) })[0],
+            Some(e) => (unsafe { hook::call_native(base, g::ADD_INVENTORY_ITEM_TO_PED, &[e.0, e.1, collection as u64, 0, token as u64]) })[0],
+        };
+        if task < 0x10000 {
+            return Outcome::Refused("the game returned no task");
+        }
+        let holder0 = unsafe { pin_task(base, task) }.unwrap_or(0);
+        Outcome::Queued { token, task, holder0 }
+    }
+
+    /// Status byte of a pinned task (VISE: 5 = done). None when unreadable.
+    pub fn task_status(task: u64) -> Option<u8> {
+        SelfMem.u8(task + crate::game::look::TASK_STATUS)
     }
 }
 

@@ -208,19 +208,6 @@ pub mod account_op {
     pub const DELETE: u8 = 5;
 }
 
-/// `Msg::Event` (reliable): rid u16, name str8, JSON args str16 (`TriggerServerEvent`).
-pub fn encode_event(token: u32, rid: u16, name: &str, args: &str) -> Vec<u8> {
-    let mut body = rid.to_le_bytes().to_vec();
-    put_str8(&mut body, name);
-    let a = if args.len() <= 8000 { args } else { "[]" };
-    body.extend_from_slice(&(a.len() as u16).to_le_bytes());
-    body.extend_from_slice(a.as_bytes());
-    let mut out = Vec::new();
-    header(&mut out, token);
-    message(&mut out, MSG_EVENT, &body);
-    out
-}
-
 /// `Msg::Account` (reliable): rid u16, op u8, JSON str16. The server answers with the same op.
 pub fn encode_account(token: u32, rid: u16, op: u8, json: &str) -> Vec<u8> {
     let j = &json.as_bytes()[..json.len().min(4000)];
@@ -232,6 +219,23 @@ pub fn encode_account(token: u32, rid: u16, op: u8, json: &str) -> Vec<u8> {
     header(&mut out, token);
     message(&mut out, MSG_ACCOUNT, &body);
     out
+}
+
+/// `Msg::Event` C->S (reliable, TriggerServerEvent): rid u16, name str8, JSON array str16.
+/// Same limits as `Client::sendEvent` in `online/net/client.cpp` (name 1..255, args <= 4000).
+pub fn encode_event(token: u32, rid: u16, name: &str, args_json: &str) -> Option<Vec<u8>> {
+    if name.is_empty() || name.len() > 255 || args_json.len() > 4000 {
+        return None;
+    }
+    let mut body = rid.to_le_bytes().to_vec();
+    body.push(name.len() as u8);
+    body.extend_from_slice(name.as_bytes());
+    body.extend_from_slice(&(args_json.len() as u16).to_le_bytes());
+    body.extend_from_slice(args_json.as_bytes());
+    let mut out = Vec::new();
+    header(&mut out, token);
+    message(&mut out, MSG_EVENT, &body);
+    Some(out)
 }
 
 fn quantize_vel(v: f32) -> i16 {
@@ -723,19 +727,19 @@ impl Link for Session {
         true
     }
 
-    fn send_event(&mut self, name: &str, args: &str) -> bool {
+    fn send_account(&mut self, op: u8, json: &str) -> bool {
         let rid = self.next_rid;
         self.next_rid = self.next_rid.wrapping_add(1).max(1);
-        let packet = encode_event(self.token, rid, name, args);
+        let packet = encode_account(self.token, rid, op, json);
         let _ = self.sock.send(&packet);
         self.rel_out.push((rid, packet, Instant::now(), 1));
         true
     }
 
-    fn send_account(&mut self, op: u8, json: &str) -> bool {
+    fn send_event(&mut self, name: &str, args_json: &str) -> bool {
         let rid = self.next_rid;
+        let Some(packet) = encode_event(self.token, rid, name, args_json) else { return false };
         self.next_rid = self.next_rid.wrapping_add(1).max(1);
-        let packet = encode_account(self.token, rid, op, json);
         let _ = self.sock.send(&packet);
         self.rel_out.push((rid, packet, Instant::now(), 1));
         true
@@ -880,7 +884,7 @@ mod tests {
 
     #[test]
     fn event_layout_matches_the_server_reader() {
-        let p = encode_event(9, 5, "loja:comprar", "[1,\"a\"]");
+        let p = encode_event(9, 5, "loja:comprar", "[1,\"a\"]").unwrap();
         // header 8, tipo 1, tamanho 2, rid 2, nome str8, args str16
         assert_eq!(&p[8..9], &[MSG_EVENT]);
         let body = &p[11..];

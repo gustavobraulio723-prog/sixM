@@ -379,6 +379,68 @@ Missões: `story000` NÃO está no padrão. Ele é o modo de jogo (deeplink `ame
 2. Seta para cima abre o celular? Trocar para `cru_controles = INPUT_PHONE/1`, `N reload`. Ainda abre? Jeito garantido: no `bindings.ini` do VODKA trocar `DpadUp = Up` por `DpadUp = none` (com o jogo fechado).
 3. Missões, no fim da sessão (pode derrubar o jogo): acrescentar `story000` no fim do `cru_matar`, `N reload`, esperar 10 s. Andar, atirar, entrar num carro. Mandar o log e dizer se o boneco continua mexendo. Se cair: tirar `story000` de novo.
 4. Se o passo 3 deu certo, para tirar tudo de missão: `cru_matar = drivethrumeltdown, nieauthored, coppatdown, vehicleracing, worldevents, story000, storyhubs`.
+## WIP (pausado): tela de carregamento com arquivos locais, música e dicas
+- FEITO (servidor): `loadingScreen.image`/`music` no server.json podem ser caminhos relativos à pasta do server.json
+  (ex. `"loading/fundo.jpg"`). `Config::load` confere (`isLocalLoadingPath`: sem `..`, sem barra inicial, sem esquema),
+  troca no info.json por `/server-files/<caminho>` e o servidor serve SÓ esses arquivos em HTTP simples (Content-Type
+  por extensão, máx. 32 MB). Arquivo que falta vira "" com aviso. Teste em `online/tests/script_tests.cpp`.
+  O cliente já baixa imagem com caminho `/...` (carregando.rs `image_location`), então a imagem local já funciona.
+- FALTA: imagem de exemplo em `server-data/base-6m/loading/`; cliente tocar `music` (ideia: symphonia mp3/ogg/wav +
+  winmm waveOut, volume `carregando_volume` no sixm.ini, fade junto com `opacity()`); carrossel de `loadingScreen.tips[]`.
+  O launcher (`src/core/launcher.h`) ainda espera https em image/music.
+## 2026-12-15 — entrar sem save e pular o "aperte SHIFT" — NADA visto no jogo
+Detalhes e receita de UMA abertura: `docs/entrar-sem-save.md`.
+- Caminho medido: com save o jogo vai de `story000` "continuar" direto ao mapa (visto); sem save pede NEWGAME (prólogo); não há modo sem história nos dados e `defaultgamemode` cai num `int3`. Então "sem save" = dar um save base antes do jogo abrir.
+- `sixm-play`: `save_base = 1` (padrão 0) copia `mods\sixm-save\` (árvore da pasta `saves`) para `<dados VODKA>\7952987A\saves` só se lá não houver `SARC*`; nunca sobrescreve. Pasta de dados: `save_base_dados`, `LARP_DATA_DIR`, `<VODKA>\data`, `%LOCALAPPDATA%\app.skuza.vodka\data`, `%LOCALAPPDATA%\larp\data` (só a que tem `7952987A`; caminho real no PC do dono NÃO conferido: `vodka.exe config`). Resultado em `mods\sixm-play-save.txt`. Save não vai no git.
+- Cliente `continuar.rs`: `auto_continuar = 1` (padrão 0) aperta SHIFT esquerdo por `SendInput` a cada 1,5 s com a janela do jogo na frente, para com jogador no mundo / 40 toques / 150 s. Base: `bindings.ini` (`A = Shift, Enter`) e imports do `vodka.exe` (`GetAsyncKeyState`, raw input). Não sabido se o jogo aceita tecla injetada.
+- Não feito: ped "freemode" (sem native de modelo do jogador medida); prólogo continua se não houver save base.
+- `cargo test --release -p sixm-client -p sixm-play` ok; zigbuild windows ok.
+## 2026-12-15 — PvP: módulo `pvp.rs` (tudo desligado por padrão) — NADA rodou no jogo
+- Medido NO ARQUIVO (capstone, exe e95020b2...8993): células de 13 nativas de combate (vida, vida máx, colete = **f32**, arma 32 bits, IS_PED_SHOOTING, mira livre, pode-levar-dano, SET_ENTITY_HEALTH = 7 células, limpar último dano, dano-por-entidade, alvo, grupos de relação). Árvore de 4 níveis sem 0x00A54D90. GET_ENTITY_PLAYER_IS_FREE_AIMING_AT: jogador 0 = global do jogador local (RVA 0x0AB56E38, o mesmo LOCAL_PLAYER), saída = Entity 16 bytes por ponteiro. Tabela e riscos em `docs/combate-pvp.md`.
+- Não existe GIVE_WEAPON_TO_PED no jogo; `_GIVE_WEAPON_TO_PED_WITH_OPTIONS` usa uma struct de 48 bytes desconhecida → armas pelo servidor NÃO feitas (só documentadas).
+- Cliente: `pvp::Plano` (lógica testada, 9 testes) roda no gancho a cada 100 ms; `puppet::entidades()` dá (id, ped). Acerto = vida do boneco caiu (`combate_pvp`) ou tiro mirando nele (`combate_mira`) → `Msg::Shot` (alvo, arma, origem/direção lidas com GET_ENTITY_COORDS, zona 0). `combate_aplicar` + `combate_morto_em` → dano/morte do servidor viram SET_ENTITY_HEALTH no ped local. `combate_ler` manda a arma (e a vida, se `combate_morto_em`) no Loadout. Hashes conferidos na imagem viva antes de chamar (`cru::conferir_hash`).
+- DESCONHECIDO: valor de vida "morto", significado dos BOOL do SET_ENTITY_HEALTH, 3º argumento de _SET_ENTITY_TARGETTABLE, valor de relação "ódio", ids de osso (zona sempre corpo), escala do colete.
+- Próximo passo: receita de 6 passos em `docs/combate-pvp.md` numa sessão só (reload entre passos), começando com `combate_ler = 1`.
+- Testes: `cargo test --release -p sixm-client` ok; `cargo zigbuild ... x86_64-pc-windows-gnu` exit 0.
+## 2026-12-15 — bonecos parecidos com o jogador (cliente v35) — NADA disto rodou no jogo
+Pedido: boneco com o mesmo modelo e roupa do jogador remoto, animação, nome em cima, sem IA ambiente.
+Medido NO ARQUIVO (exe SHA-256 e95020b2...8993, capstone; detalhes e células em `game.rs` `look`):
+- `GET_SCREEN_COORD_FROM_WORLD_COORD` 0x03C0C570: células (x|y<<32, z, f32* sx, f32* sy) -> BOOL; devolve 0..1 e
+  só 1 quando dentro da tela, senão sx = sy = -1.0 (0x029E3070). Usado no lugar da matriz da câmera (não precisa medir matriz).
+- Coleções de roupa: `_REQUEST_OUTFIT_COLLECTION` 0x03E8F4A0 (sem célula, u32), `_COPY_PED_OUTFIT_TO_COLLECTION` 0x03E83710
+  (ped, coleção) -> BOOL, `_INSERT_OUTFIT_COLLECTION_ITEM` 0x03E82810 (coleção, item u64), `_RELEASE_OUTFIT_COLLECTION` 0x03E8EE50,
+  `_FETCH_OUTFIT_COLLECTION_KITS_ASYNC` 0x03E840E0 (coleção, cancel, token), `_ADD_INVENTORY_ITEM_TO_PED` 0x03E829C0 (ped, coleção, cancel, token).
+- Pool de coleções (0x02772490): base RVA 0x078A34D0, contagem u32 em +4, entrada = base+8+slot*0x80, geração u16 em +0x78,
+  objeto em +0x48 com contagem u32 em +4 e ponteiro dos itens u64 em +8. O cliente lê os itens direto daí (evita
+  `_GET_ELEMENTS_OF_OUTFIT`, que usa o id do script atual 0x04F61F00 e um buffer de 24 bytes que já derrubou o jogo na VISE).
+- `SET_BLOCKING_OF_NON_TEMPORARY_EVENTS`, `SET_PED_KEEP_TASK` 0x04BD95E0, e todas as acima: busca de chamadas diretas
+  4 níveis NÃO chega em 0x00A54D90/0x04F61E80/0x04F61F00 (o caminho do crash do SET_ENTITY_AS_MISSION_ENTITY, que a busca acha).
+- NÃO medido por nós (VISE `docs/re-deep/outfits-and-peds-tasks-1.0.2.1.md`): hash do tipo da tarefa de roupa 0xAF22FD63D109E336,
+  status da tarefa em +0x12 (5 = pronto), e a ordem pedir -> inserir itens (flag 1 = com corpo/cabeça) -> fetch -> add -> soltar.
+Código:
+- `look.rs` (puro, testado): `Look {model, items}`, evento `6m:aparencia`, leitura do pool, posição/tamanho do nome.
+- `lv.rs`: `encode_event` / `Link::send_event` (Msg::Event C->S, igual ao `Client::sendEvent` do C++).
+- base-6m: `server/aparencia.lua` repassa a aparência a todos e manda a de quem já está para quem chega (teste em `base6m_tests`).
+- `spawn.rs`: token por (programa, hash de tipo), `outfit_task`, `task_status`; 96 seguradores (cada vestida gasta 2).
+- `puppet.rs`: `set_look`, vestir (`dress_step`), calmo, nomes (`screen_tags`). `tela.rs`: `draw_tags` (etiqueta no estilo do chat).
+- `win.rs`: lê a própria aparência a cada 10 s e manda quando muda; aplica as que chegam; desenha os nomes na camada.
+`sixm.ini` (tudo 0 por padrão): `aparencia_ler`, `aparencia` (modelo do remoto na criação), `aparencia_vestir`, `boneco_calmo`,
+`nomes`, `nomes_altura` (metros acima da coordenada do boneco; padrão 1.0, ajuste visual).
+Não feito: veículo do boneco (o protocolo `lv` não manda em que carro/assento o jogador está), pulo/queda (`JUMP_TASK_KNOWN`
+continua falso), animação além de andar/correr/parar (já existia com `walk = 1`).
+
+Receita — UMA sessão de jogo, dois clientes (ou o `sixm-ghost`, que não manda aparência: para o teste de roupa precisa de
+um 2º jogador de verdade; sozinho dá para testar 1, 2 e 4 com `N spawn`). Copiar `sixm-core.bin` novo, depois `N reload` a cada troca do ini:
+1. `aparencia_ler = 1`. Log: `aparencia: model 0x..., N item(s) enviada ao servidor`. Esperado 3+ itens (VISE: Lucia = 3 roupas).
+   Se der `not found in the pool` -> o layout do pool difere; mandar o log e parar o item 3.
+2. `nomes = 1`, `puppets = 1`, `spawn = 1`, depois `N spawn`. Ver o nome em cima do boneco de teste. Se ficar alto/baixo,
+   ajustar `nomes_altura` (0.9 a 1.2) e `N reload`. Se não aparecer: log `tela:` e se o boneco existe.
+3. (com 2º jogador) `aparencia = 1` + `aparencia_vestir = 1`. Log esperado: `dressing: X/Y items ... fetch task`, depois
+   `dressed with Y items`. Se `timed out in the fetch step (task status Some(n))` -> anotar n. Se o jogo cair: `crashes.log`
+   e desligar `aparencia_vestir`.
+4. `boneco_calmo = 1`, atirar para o alto perto do boneco: ele não deve fugir. Log `set to ignore events`. Se cair, `crashes.log`.
+Testes desta rodada: `cargo test --release -p sixm-client` ok (112 + integração); `cargo zigbuild` windows ok.
+O caso novo do `base6m_tests` (aparência) foi escrito mas NÃO rodou: `./build-linux.sh` passou do tempo nesta máquina.
 ## 2026-12-15 — scripts de cliente + telas dos scripts (WIP, PAUSADO pelo dono) — NÃO visto no jogo
 - `crates/client/src/scripts.rs`: ao conectar (protocolo lv) baixa `/resources.json` + `/files/...` do próprio servidor (TCP, mesma porta), confere SHA-256, cache em `mods\sixm-cache\`, roda shared+client `.lua` de cada recurso num Lua 5.4 (mlua vendored) isolado: sem io/os/require/debug, `load` só texto, 64 MB, chamada parada após 2 s (hook global, vale em coroutines). API: eventos (RegisterNetEvent/AddEventHandler/TriggerEvent/TriggerServerEvent), CreateThread/Wait/SetTimeout, RegisterCommand/ExecuteCommand/RegisterKeyMapping, SetUi/RemoveUi/SetNuiFocus/RegisterNuiCallback, PlayerId/GetEntityCoords etc. (posições do cliente/snapshots, sem natives), json, vector3.
 - `crates/client/src/nui.rs`: tela declarativa (coluna, linha, texto, botao, entrada, lista, espaco), layout 1080p escalado, hit-test, foco, Tab/Enter/Esc/setas/roda, cursor próprio desenhado.
@@ -392,5 +454,5 @@ Missões: `story000` NÃO está no padrão. Ele é o modo de jogo (deeplink `ame
 - Ao entrar o servidor NÃO carrega mais ninguém sozinho: manda `base6m:personagens {lista, max, erro}`; `client.lua` desenha a tela (lista / Novo: nome, sobrenome, idade, sexo M/F / Apagar com tela de confirmação). Eventos ao servidor: `base6m:criarPersonagem {nome,sobrenome,idade,sexo}`, `base6m:escolherPersonagem id`, `base6m:apagarPersonagem id, true` (sem `true` recusa; só sem personagem carregado), `base6m:pedirPersonagens`. Chat de reserva: `/personagem [id]`, `/registrar Nome Sobrenome Idade [M/F]`.
 - Não usa o sistema de contas C++ (`accounts.cpp`/`Msg::Account`, que o launcher/`lv` usam): o base-6m tem o próprio banco Lua por licença. Funciona sem o launcher escolher personagem.
 - Aparência: botão "Aparência (em breve)" desligado — não há natives medidas de rosto/corpo/modelo por sexo. Para ligar: medir a native de trocar modelo/rosto e ligar em `base6m:nasceu`.
-- Testes: `base6m_tests` (13 ok, caso novo "tela de personagens") e `scripts.rs::base6m_tela_de_personagens` (roda o client.lua de verdade). Windows build ok.
+- Testes: `base6m_tests` (14 ok, caso novo "tela de personagens") e `scripts.rs::base6m_tela_de_personagens` (roda o client.lua de verdade). Windows build ok.
 - Conferir no jogo: entrar no servidor base-6m -> tem que aparecer a tela PERSONAGENS com o cursor; criar, entrar, reconectar e ver a lista.

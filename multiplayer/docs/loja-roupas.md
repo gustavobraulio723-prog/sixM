@@ -39,6 +39,12 @@ distância, menu), `server/roupas.lua` (servidor), `client_roupas.lua` (cliente)
 4. Pôr o valor medido em `Config.roupaNatives` só depois de chamado com sucesso no jogo e anotar no HANDOFF.
 
 ## Bonecos dos outros jogadores (`client/src/puppet.rs`)
+Atualização (15/12, cliente v35): a roupa REAL do jogo já vai para os bonecos por outro caminho, sem a loja:
+`aparencia_ler` + `aparencia_vestir` no `sixm.ini` (itens de roupa do próprio jogo = kit|estado em u64, evento
+`6m:aparencia`, `server/aparencia.lua`). Ver HANDOFF "bonecos parecidos com o jogador". A loja continua com
+`Config.roupaNatives` nil: o modelo slot/drawable/texture não existe neste jogo; trocar a loja para itens (kit, estado)
+é o próximo passo dela.
+
 Para a roupa aparecer no boneco: (a) o cliente Rust precisa repassar o evento `base6m:roupas:aplicar` (ou o
 `Appearance` do protocolo) para o ped do boneco daquele id — hoje `puppet::set_appearance` só guarda o modelo
 (u64) e está desligado; (b) a mesma native do passo 2 chamada no ped do boneco (ped criado por script, não o

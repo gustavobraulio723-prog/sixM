@@ -183,6 +183,13 @@ fn run(generation: u32) -> bool {
         cfg.walk,
         cfg.combat
     ));
+    puppet::enable_appearance(cfg.look.modelo);
+    puppet::enable_calm(cfg.look.calmo);
+    puppet::enable_dress(cfg.look.vestir);
+    puppet::enable_tags(cfg.look.nomes, cfg.look.nomes_altura);
+    if cfg.look != net::LookConfig::default() {
+        log.line(&format!("config: aparencia {:?} (look.rs; experimental, never run in the game)", cfg.look));
+    }
     if cfg.entrada != entrada::Mode::Off {
         log.line(&format!("config: entrada {:?}, entrada_pos {:?} (experimental, never run in the game)", cfg.entrada, cfg.entrada_pos));
     }
@@ -323,6 +330,10 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     let mut session_plan = entrada::SessionPlan::new(cfg.entrada_sessao);
     let mut next_session = Instant::now();
     let mut session_seen = false;
+    let mut continuar = crate::continuar::Plano::new(cfg.auto_continuar, Instant::now());
+    if cfg.auto_continuar {
+        log.line("auto_continuar: ligado (aperta SHIFT na tela 'aperte para continuar'; nunca visto no jogo)");
+    }
     // "Jogo cru" (cru.rs): checked against the live image here, run from the script hook.
     let mut cru_pronto = false;
     if cfg.cru.cru {
@@ -335,6 +346,15 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             log.line("cru: transito tira os pedestres da rua; com puppets = 1 e spawn = 0 nao vai haver pedestre para emprestar. Use spawn = 1.");
         }
     }
+    // PvP (pvp.rs): checked against the live image here, run from the script hook. Off by default.
+    let (pvp_pronto, linhas) = crate::pvp::vivo::iniciar(&cfg.pvp, mem, base);
+    for l in linhas {
+        log.line(&l);
+    }
+    if pvp_pronto && !cfg.combat {
+        log.line("combate: combat = 0 no sixm.ini: acertos e dano do servidor nao vao/voltam (so leitura e log)");
+    }
+    let mut pvp_leitura: Option<crate::pvp::Leitura> = None;
     let mut chat = crate::chat::History::default();
     // Telas dentro do jogo (tela.rs): o chat desenhado pelo VODKA do 6M por cima do quadro.
     let mut tela_layer = match crate::tela::win::Layer::open() {
@@ -350,6 +370,10 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     let mut tela_seen = 0u64;
     let mut tela_next_hook = Instant::now();
     let mut tela_checked = false;
+    let mut tela_tags_area: Option<(u32, u32, u32, u32)> = None;
+    let mut look_sent: Option<crate::look::Look> = None;
+    let mut look_next = Instant::now();
+    let mut look_error = String::new();
     let tela_started = Instant::now();
     // Tela de carregamento do servidor dentro do jogo (carregando.rs): o conteúdo vem do info.json do servidor.
     let mut carregando = crate::carregando::Loading::new(Instant::now());
@@ -501,7 +525,20 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             if resized {
                 scripts.screens.invalidate();
             }
-            if !carregando.active() && (resized || tela_chat.needs_draw(now) || scripts.screens.dirty) {
+            // Nomes em cima dos bonecos (`nomes = 1`): posição na tela vinda do tick de script.
+            let tags: Vec<crate::tela::Tag> = if cfg.look.nomes && !carregando.active() {
+                puppet::screen_tags()
+                    .into_iter()
+                    .filter_map(|t| {
+                        let (x, y) = crate::look::tag_pixels(true, t.sx, t.sy, w, h)?;
+                        let px = crate::look::tag_px(t.dist, 80.0)?;
+                        Some(crate::tela::Tag { name: t.name, x, y, px: (u32::from(px) * h / 1080).clamp(10, 60) as u16 })
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            if !carregando.active() && (resized || tela_chat.needs_draw(now) || !tags.is_empty() || tela_tags_area.is_some() || scripts.screens.dirty) {
                 let cv = match tela_canvas.as_mut() {
                     Some(c) if c.w == w && c.h == h => c,
                     _ => tela_canvas.insert(crate::tela::Canvas::new(w, h)),
@@ -509,17 +546,21 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 cv.clear();
                 let fonts = tela_fonts.get_or_insert_with(crate::tela::Fonts::load);
                 tela_chat.draw(cv, fonts, now);
+                let area = crate::tela::draw_tags(cv, fonts, &tags);
                 scripts.screens.draw(cv, fonts);
                 let ui_now = !scripts.screens.is_empty() || scripts.screens.focused();
-                if tela_chat.visible(now) || ui_now {
-                    // só a região do chat quando não há (nem havia) tela de script
-                    let part = (!resized && !ui_now && !ui_shown).then(|| crate::tela::Chat::region(w, h));
+                if tela_chat.visible(now) || area.is_some() || ui_now {
+                    // só o que mudou (chat, nomes) quando não há (nem havia) tela de script
+                    let part = (!resized && !ui_now && !ui_shown)
+                        .then(|| crate::tela::union(crate::tela::union(Some(crate::tela::Chat::region(w, h)), area), tela_tags_area))
+                        .flatten();
                     layer.publish(Some(cv), tela_chat.open || scripts.screens.focused(), part);
                     ui_shown = ui_now;
                 } else {
                     layer.publish(None, false, None);
                     ui_shown = false;
                 }
+                tela_tags_area = area;
             }
         }
 
@@ -593,11 +634,32 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             }
         }
 
+        if pvp_pronto {
+            if pos.is_some() && !hook::installed() {
+                if let Err(e) = hook::install(base) {
+                    log.line(&format!("combate: script hook failed: {e}"));
+                }
+            }
+            crate::pvp::vivo::ligar(pos.is_some() && hook::installed());
+        }
+
         if entry.mode != entrada::Mode::Off && !entry_failed && now >= next_entry {
             next_entry = now + Duration::from_millis(500);
             if let Err(e) = entry_tick(base, &mut entry, pos.is_some(), log) {
                 entry_failed = true;
                 log.line(&format!("entrada: stopped ({e})"));
+            }
+        }
+
+        if continuar.ligado && continuar.acabou.is_none() {
+            if continuar.passo(now, pos.is_some(), game_window_in_front()) {
+                let ok = press_shift();
+                if continuar.toques == 1 || !ok {
+                    log.line(&format!("auto_continuar: SHIFT {} (toque {})", if ok { "mandado" } else { "recusado pelo Windows" }, continuar.toques));
+                }
+            }
+            if let Some(why) = continuar.acabou {
+                log.line(&format!("auto_continuar: parou ({why}) depois de {} toques", continuar.toques));
             }
         }
 
@@ -628,6 +690,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                         log.line("scripts: baixando os scripts de cliente do servidor");
                     }
                     session = Some(s);
+                    look_sent = None;
                     local_combat = combat::Local::default();
                     remote_names.clear();
                     prev = None;
@@ -689,6 +752,29 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             s.send_position(p, vel, heading);
             prev = Some((p, now));
         }
+        // Our model + outfit for the other players' puppets (`aparencia_ler = 1`, look.rs).
+        if cfg.look.ler && pos.is_some() && now >= look_next {
+            look_next = now + Duration::from_secs(10);
+            let read = if hook::installed() { Ok(()) } else { hook::install(base).map_err(|e| e.to_string()) }.and_then(|()| read_local_look(mem, base));
+            match read {
+                Ok(look) => {
+                    look_error.clear();
+                    if look_sent.as_ref() != Some(&look) {
+                        let sent = s.send_event(crate::look::EVENT, &crate::look::encode_args(&look));
+                        log.line(&format!("aparencia: {} {}", look.summary(), if sent { "enviada ao servidor" } else { "NAO enviada (protocolo sem eventos)" }));
+                        if sent {
+                            look_sent = Some(look);
+                        }
+                    }
+                }
+                Err(e) => {
+                    if e != look_error {
+                        log.line(&format!("aparencia: nao consegui ler a roupa ({e})"));
+                        look_error = e;
+                    }
+                }
+            }
+        }
         let events = s.poll();
         if let Some(v) = voz.as_ref() {
             for pkt in &events.voice {
@@ -727,6 +813,12 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
         for (name, args) in &events.server_events {
             if let Some((to, _heading)) = combat::parse_teleport(name, args) {
                 server_tp = Some((to, 0u8));
+            }
+            if let Some((id, look)) = crate::look::parse_server(name, args) {
+                if Some(id) != s.my_id() {
+                    log.line(&format!("aparencia: jogador {id}: {}", look.summary()));
+                    puppet::set_look(id, &look);
+                }
             }
             // Messages scripts send to this player (FiveM-style chat:addMessage) go to the chat history too.
             if name == "chat:addMessage" {
@@ -810,16 +902,53 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 if let Some(v) = local_combat.server {
                     server_max_health = server_max_health.max(v.health as i32);
                 }
+                if pvp_pronto {
+                    let (linhas, acertos, leitura) = crate::pvp::vivo::drenar();
+                    for l in linhas {
+                        log.line(&l);
+                    }
+                    for a in acertos {
+                        if a.alvo == u16::MAX {
+                            log.line(&format!("combate: acerto no boneco de teste ({}); nao vai ao servidor", a.como));
+                            continue;
+                        }
+                        let seq = s.send_shot(&a.shot());
+                        log.line(&format!("combate: tiro ao servidor: alvo {} ({}), seq {:?}", a.alvo, a.como, seq));
+                    }
+                    if leitura.is_some() {
+                        pvp_leitura = leitura;
+                    }
+                }
                 for (name, args) in &events.server_events {
-                    if let Some(line) = combat::parse_event(name, args).and_then(|ev| local_combat.on_event(me, &ev)) {
+                    let Some(ev) = combat::parse_event(name, args) else { continue };
+                    if let Some(line) = local_combat.on_event(me, &ev) {
                         log.line(&line);
+                    }
+                    if let (true, true, Some(morto), Some(l)) = (pvp_pronto, cfg.pvp.aplicar, cfg.pvp.morto_em, pvp_leitura) {
+                        let bruto = match ev {
+                            combat::ServerEvent::Damage { victim, health, .. } if victim == me => {
+                                crate::pvp::para_bruto(health, server_max_health, morto, l.vida_max)
+                            }
+                            combat::ServerEvent::Death { victim, .. } if victim == me => Some(morto),
+                            _ => None,
+                        };
+                        if let Some(b) = bruto {
+                            crate::pvp::vivo::aplicar(b);
+                        }
                     }
                 }
                 if pos.is_some() && now >= next_combat {
                     next_combat = now + combat::LOADOUT_EVERY;
                     match read_combat(base, server_max_health) {
-                        Ok((reading, ent)) => {
+                        Ok((mut reading, ent)) => {
                             combat_error.clear();
+                            // pvp.rs readings (cells read from the handlers; values not yet seen in the game)
+                            if let (true, Some(l)) = (cfg.pvp.ler, pvp_leitura) {
+                                reading.weapon = Some(l.arma);
+                                if let Some(m) = cfg.pvp.morto_em {
+                                    reading.health = combat::to_server_health(l.vida, l.vida_max, m, server_max_health).or(reading.health);
+                                }
+                            }
                             if let Some(l) = local_combat.loadout(&reading, now) {
                                 s.send_loadout(&l);
                             }
@@ -947,6 +1076,57 @@ fn session_tick(mem: &SelfMem, base: u64, plan: &mut entrada::SessionPlan, playe
 }
 
 /// Writes `data` to `<name>` through a temporary file, so a reader never sees half a file.
+/// A janela da frente é deste processo (o jogo).
+fn game_window_in_front() -> bool {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetForegroundWindow() -> isize;
+        fn GetWindowThreadProcessId(hwnd: isize, pid: *mut u32) -> u32;
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentProcessId() -> u32;
+    }
+    // SAFETY: chamadas simples do Win32.
+    unsafe {
+        let w = GetForegroundWindow();
+        let mut pid = 0u32;
+        w != 0 && GetWindowThreadProcessId(w, &mut pid) != 0 && pid == GetCurrentProcessId()
+    }
+}
+
+/// Um toque de SHIFT esquerdo (descer e subir) pelo `SendInput`, com o código de varredura (0x2A),
+/// para chegar igual pela entrada crua e pelo `GetAsyncKeyState`.
+fn press_shift() -> bool {
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct KeybdInput {
+        kind: u32,
+        _p0: u32,
+        vk: u16,
+        scan: u16,
+        flags: u32,
+        time: u32,
+        extra: usize,
+        _pad: [u8; 8],
+    }
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn SendInput(n: u32, inputs: *const KeybdInput, size: i32) -> u32;
+    }
+    const INPUT_KEYBOARD: u32 = 1;
+    const KEYEVENTF_KEYUP: u32 = 2;
+    const VK_LSHIFT: u16 = 0xA0;
+    let down = KeybdInput { kind: INPUT_KEYBOARD, _p0: 0, vk: VK_LSHIFT, scan: 0x2A, flags: 0, time: 0, extra: 0, _pad: [0; 8] };
+    const _: () = assert!(std::mem::size_of::<KeybdInput>() == 40);
+    let up = KeybdInput { flags: KEYEVENTF_KEYUP, ..down };
+    // SAFETY: estruturas INPUT (40 bytes em x64) montadas acima.
+    let a = unsafe { SendInput(1, &down, std::mem::size_of::<KeybdInput>() as i32) };
+    std::thread::sleep(Duration::from_millis(60));
+    let b = unsafe { SendInput(1, &up, std::mem::size_of::<KeybdInput>() as i32) };
+    a == 1 && b == 1
+}
+
 fn write_output(dir: &std::path::Path, name: &str, data: &[u8]) -> std::io::Result<()> {
     let tmp = dir.join(format!("{name}.tmp"));
     std::fs::write(&tmp, data)?;
@@ -1052,4 +1232,32 @@ pub unsafe extern "system" fn DllMain(module: *mut c_void, reason: u32, _reserve
         MODULE.store(module as usize, Ordering::Release);
     }
     1
+}
+
+/// Reads the local player's model and worn outfit: GET_ENTITY_MODEL, then a temporary outfit
+/// collection filled with _COPY_PED_OUTFIT_TO_COLLECTION and read from the collection pool
+/// (game.rs `look`), then released. All calls [file]-measured; never run in the game yet.
+fn read_local_look(mem: &dyn crate::mem::Mem, base: u64) -> Result<crate::look::Look, String> {
+    use game::look as g;
+    let wait = Duration::from_millis(250);
+    let me = hook::run_native(base, game::native::PLAYER_PED_ID, &[], 1, 1, wait)?.results;
+    if me[0] == 0 && me[1] == 0 {
+        return Err("PLAYER_PED_ID returned no entity".into());
+    }
+    let model = hook::run_native(base, game::native::GET_ENTITY_MODEL, &[me[0], me[1]], 1, 1, wait)?.results[0];
+    if model == 0 {
+        return Err("GET_ENTITY_MODEL returned 0".into());
+    }
+    let coll = hook::run_native(base, g::REQUEST_OUTFIT_COLLECTION, &[], 1, 1, wait)?.results[0] as u32;
+    if coll == 0 || coll & 0xFFFF == 0xFFFF {
+        return Err(format!("no free outfit collection ({coll:#x})"));
+    }
+    let copied = hook::run_native(base, g::COPY_PED_OUTFIT_TO_COLLECTION, &[me[0], me[1], coll as u64], 1, 1, wait).map(|r| r.results[0] & 1 != 0);
+    let items = crate::look::read_collection(mem, base, coll);
+    let _ = hook::run_native(base, g::RELEASE_OUTFIT_COLLECTION, &[coll as u64], 1, 1, wait);
+    match (copied?, items) {
+        (true, Some(items)) => Ok(crate::look::Look { model, items }),
+        (false, _) => Err(format!("_COPY_PED_OUTFIT_TO_COLLECTION returned false (collection {coll:#x})")),
+        (true, None) => Err(format!("collection {coll:#x} not found in the pool (layout differs?)")),
+    }
 }

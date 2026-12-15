@@ -112,6 +112,62 @@ pub mod native {
     pub const DELETE_PED: u32 = 0x04BC_9280;
 }
 
+/// Puppets that look like the remote player: name tag projection, calm AI, outfit copy.
+/// Every handler below: [file] 2026-12-15 objdump/capstone of the user's exe (SHA-256 e95020b2...),
+/// the negative-arg-count path writes the catalogue hash (checked), and a 4-level direct-call
+/// search from the handler does NOT reach 0x00A54D90 / 0x04F61E80 / 0x04F61F00 (the "calling
+/// script" lookups that crashed SET_ENTITY_AS_MISSION_ENTITY) unless said otherwise.
+/// [runtime] none of these was called by us yet, except SET_BLOCKING_OF_NON_TEMPORARY_EVENTS
+/// (`native::`, used live on borrowed ambient peds since v13).
+pub mod look {
+    /// GET_SCREEN_COORD_FROM_WORLD_COORD 0x3374F13934AF2850. Cells: 0 = x | y<<32, 1 = z
+    /// (16 bytes copied as one vector), 2 = f32* screen x, 3 = f32* screen y; result cell 0 = BOOL
+    /// (low byte). [file] 0x03C2DD40 -> 0x029E3070: projects, writes x/y, returns 1 only when
+    /// 0 <= x <= 1 and 0 <= y <= 1 (constant 1.0 at RVA 0x05FC6ED8); otherwise both outputs = -1.0.
+    pub const GET_SCREEN_COORD_FROM_WORLD_COORD: u32 = 0x03C0_C570;
+    /// SET_PED_KEEP_TASK 0xF043FD1068E2C789: (Entity 2 cells, BOOL cell 2). [file] reads [+0x10] != 0.
+    pub const SET_PED_KEEP_TASK: u32 = 0x04BD_95E0;
+    /// _REQUEST_OUTFIT_COLLECTION 0xF3C87E2F9F2FF6B1: no argument; result cell 0 = u32 handle
+    /// (slot in the low 16 bits, generation in the high 16). [file] 0x03E8F4C7 -> 0x03E99A40.
+    pub const REQUEST_OUTFIT_COLLECTION: u32 = 0x03E8_F4A0;
+    /// _RELEASE_OUTFIT_COLLECTION 0x8D7FC24751107432: (u32 handle cell 0).
+    pub const RELEASE_OUTFIT_COLLECTION: u32 = 0x03E8_EE50;
+    /// _COPY_PED_OUTFIT_TO_COLLECTION 0xB50C7619AE6B8700: (Entity 2 cells, u32 handle cell 2) -> BOOL.
+    pub const COPY_PED_OUTFIT_TO_COLLECTION: u32 = 0x03E8_3710;
+    /// _INSERT_OUTFIT_COLLECTION_ITEM 0x702229C7017811F7: (u32 handle cell 0, u64 item cell 1) -> BOOL.
+    pub const INSERT_OUTFIT_COLLECTION_ITEM: u32 = 0x03E8_2810;
+    /// _FETCH_OUTFIT_COLLECTION_KITS_ASYNC 0x7CB2C44217AD78A0: (u32 handle, u64 cancel token,
+    /// u32 type token) -> task pointer. [file] reads cells 0 (32 bit), 1 (64 bit), 2 (32 bit).
+    pub const FETCH_OUTFIT_COLLECTION_KITS_ASYNC: u32 = 0x03E8_40E0;
+    /// _ADD_INVENTORY_ITEM_TO_PED 0xCB938A84ADA7AA53: (Entity 2 cells, u32 handle cell 2,
+    /// u64 cancel token cell 3, u32 type token cell 4) -> task pointer. [file] reads exactly those.
+    pub const ADD_INVENTORY_ITEM_TO_PED: u32 = 0x03E8_29C0;
+
+    /// Outfit collection pool. [file] 0x02772490 (handle -> collection, used by
+    /// _GET_ELEMENTS_OF_OUTFIT through 0x01143140): `movzx eax, cx; cmp eax, [0x1478A34D4]; jae null;
+    /// entry = 0x1478A34D0 + 8 + slot*0x80; null unless u16 [entry+0x78] == handle >> 16`;
+    /// 0x01143140 returns entry + 0x48. In that object 0x03EB2870.. reads u32 count at +4 and the
+    /// u64 item array pointer at +8 (each item = kit hash low 32 | state hash high 32).
+    /// Reading it ourselves avoids _GET_ELEMENTS_OF_OUTFIT, whose script-array result needs the
+    /// current script id (0x04F61F00 in its call tree) and a 24-byte out buffer.
+    pub const COLL_POOL: u32 = 0x078A_34D0;
+    pub const COLL_POOL_COUNT: u64 = 4;
+    pub const COLL_FIRST_ENTRY: u64 = 8;
+    pub const COLL_ENTRY_SIZE: u64 = 0x80;
+    pub const COLL_ENTRY_GEN: u64 = 0x78;
+    pub const COLL_ENTRY_OBJECT: u64 = 0x48;
+    pub const COLL_OBJ_COUNT: u64 = 4;
+    pub const COLL_OBJ_ITEMS: u64 = 8;
+
+    /// NOT measured by us — VISE docs/re-deep/outfits-and-peds-tasks-1.0.2.1.md (their in-game
+    /// notes): type hash of the outfit task (for the type token of FETCH/ADD above), task status
+    /// u8 at +0x12 with 5 = done, and the order REQUEST -> INSERT items -> FETCH -> ADD -> RELEASE.
+    /// Used only behind `aparencia_vestir = 1` (default off).
+    pub const OUTFIT_TASK_TYPE_HASH: u64 = 0xAF22_FD63_D109_E336;
+    pub const TASK_STATUS: u64 = 0x12;
+    pub const TASK_DONE: u8 = 5;
+}
+
 /// Natives for entering the map directly (module `entrada`). RVA and hash from the VISE native
 /// catalogue (profiles/natives.1.0.2.1.json); argument and result cell counts from
 /// ragetools/vi-natives. [file] covered by the catalogue-wide check above (handler embeds the hash).

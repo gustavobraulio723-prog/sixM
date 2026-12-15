@@ -50,6 +50,21 @@ struct Remote {
     model: Option<u64>,
     /// What the remote is doing, from the received velocity (for the log and name plates).
     gait: motion::Gait,
+    /// Outfit items announced for this player (`look.rs`); empty = none yet.
+    items: Vec<u64>,
+    /// The puppet entity that already got the "calm" calls (`boneco_calmo`).
+    calmed: Option<Entity>,
+    dress: Dress,
+}
+
+/// Dressing a created puppet in the remote player's outfit (`aparencia_vestir = 1`, VISE recipe).
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Dress {
+    Idle,
+    Fetching { ped: Entity, coll: u32, task: u64, until: Instant },
+    Adding { ped: Entity, coll: u32, task: u64, until: Instant },
+    /// Dressed (or failed) for this ped with this many items; redone when either changes.
+    Done { ped: Entity, items: usize },
 }
 
 impl Remote {
@@ -76,6 +91,9 @@ impl Remote {
             name,
             model: None,
             gait: motion::Gait::Idle,
+            items: Vec::new(),
+            calmed: None,
+            dress: Dress::Idle,
         }
     }
 }
@@ -117,6 +135,13 @@ pub fn inherit(peds: &[Entity]) {
     if let Ok(mut c) = CREATED.lock() {
         c.extend_from_slice(peds);
     }
+}
+
+/// Script thread (pvp): (player id, puppet ped) for every remote that has a ped now.
+pub fn entidades() -> Vec<(u16, Entity)> {
+    let Ok(guard) = SHARED.try_lock() else { return Vec::new() };
+    let Some(shared) = guard.as_ref() else { return Vec::new() };
+    shared.remotes.iter().filter_map(|(id, r)| r.entity.map(|e| (*id, e))).collect()
 }
 
 pub fn enable_walk(on: bool) {
@@ -188,6 +213,8 @@ struct Shared {
     released: Vec<Entity>,
     /// Character model per player id, announced before or after the player appears.
     appearance: HashMap<u16, u64>,
+    /// Outfit items per player id (`look.rs`), announced before or after the player appears.
+    items: HashMap<u16, Vec<u64>>,
 }
 
 static SHARED: Mutex<Option<Shared>> = Mutex::new(None);
@@ -207,14 +234,12 @@ const LEFT_AFTER: Duration = Duration::from_secs(5);
 /// `appearance = 1` in sixm.ini.
 static APPEARANCE_ENABLED: AtomicBool = AtomicBool::new(false);
 
-#[allow(dead_code)] // gated: no caller until measured (see recipe above)
 pub fn enable_appearance(on: bool) {
     APPEARANCE_ENABLED.store(on, Ordering::Release);
 }
 
 /// Worker thread: the character model a remote player chose. Used for the next ped created for
 /// that player (an existing puppet is not swapped). Ignored unless `enable_appearance(true)`.
-#[allow(dead_code)] // gated: no caller until measured (see recipe above)
 pub fn set_appearance(id: u16, model: u64) {
     let Ok(mut guard) = SHARED.lock() else { return };
     let shared = guard.get_or_insert_with(Shared::default);
@@ -224,47 +249,66 @@ pub fn set_appearance(id: u16, model: u64) {
     }
 }
 
-/// One name plate: the player's name and the point 1 m above the puppet's feet position target.
-#[allow(dead_code)] // gated: no caller until measured (see recipe above)
+/// Worker thread: model + outfit a remote player announced (server event `6m:aparencia`).
+/// The model is used for the next ped created for that player (only with `appearance = 1`);
+/// the items for dressing (only with `aparencia_vestir = 1`).
+pub fn set_look(id: u16, look: &crate::look::Look) {
+    set_appearance(id, look.model);
+    let Ok(mut guard) = SHARED.lock() else { return };
+    let shared = guard.get_or_insert_with(Shared::default);
+    shared.items.insert(id, look.items.clone());
+    if let Some(r) = shared.remotes.get_mut(&id) {
+        r.items = look.items.clone();
+    }
+}
+
+/// Name tags (`nomes = 1`): the script tick projects the point `tag height` above each puppet
+/// with GET_SCREEN_COORD_FROM_WORLD_COORD (game.rs `look`, measured in the exe) and the worker
+/// thread draws the names on the overlay layer (`tela.rs`). The height is a visual setting
+/// (`nomes_altura`, metres above the entity coordinates), not a game value.
 #[derive(Clone, Debug, PartialEq)]
-pub struct NamePlate {
-    pub id: u16,
+pub struct ScreenTag {
     pub name: String,
-    pub head: [f32; 3],
-    pub gait: motion::Gait,
+    /// 0..1 across / down the game view, as the native returns them.
+    pub sx: f32,
+    pub sy: f32,
+    /// Metres from the local player.
+    pub dist: f32,
 }
 
-/// Height above the entity coordinates (ped root, about hip height) where a name goes. Not
-/// measured on VI; GTA V peds are ~1.0 m from root to the top of the head.
-#[allow(dead_code)] // gated: no caller until measured (see recipe above)
-pub const NAME_ABOVE_ROOT_M: f32 = 1.0;
+static TAGS_ENABLED: AtomicBool = AtomicBool::new(false);
+static TAG_HEIGHT_MM: AtomicU64 = AtomicU64::new(1000);
+static TAGS: Mutex<Option<(Instant, Vec<ScreenTag>)>> = Mutex::new(None);
 
-/// Name plates for whoever draws them. DRAWING IS DESCONHECIDO: no text/draw natives
-/// (BEGIN_TEXT_COMMAND_DISPLAY_TEXT, GET_SCREEN_COORD_FROM_WORLD_COORD, ...) and no overlay exist in
-/// this client yet, and there is no camera matrix measured to project world points ourselves.
-/// Recipe: find GET_SCREEN_COORD_FROM_WORLD_COORD and the text-draw natives in the VISE catalogue
-/// for 1.0.2.1, check each handler's argument reads in the executable (like TASK_GO_STRAIGHT_TO_COORD),
-/// call them once from `script_tick` for the console test player and confirm on screen. Until then
-/// this list is only data (used by `status`).
-#[allow(dead_code)] // gated: no caller until measured (see recipe above)
-pub fn name_plates() -> Vec<NamePlate> {
-    let Ok(guard) = SHARED.lock() else { return Vec::new() };
-    let Some(shared) = guard.as_ref() else { return Vec::new() };
-    shared
-        .remotes
-        .iter()
-        .filter(|(_, r)| r.pos.iter().all(|v| v.is_finite()))
-        .map(|(id, r)| {
-            let base = r.readback.unwrap_or(r.pos);
-            NamePlate {
-                id: *id,
-                name: if r.name.is_empty() { format!("#{id}") } else { r.name.clone() },
-                head: [base[0], base[1], base[2] + NAME_ABOVE_ROOT_M],
-                gait: r.gait,
-            }
-        })
-        .collect()
+pub fn enable_tags(on: bool, height_m: f32) {
+    TAGS_ENABLED.store(on, Ordering::Release);
+    TAG_HEIGHT_MM.store((height_m.clamp(0.0, 3.0) * 1000.0) as u64, Ordering::Relaxed);
 }
+
+/// Worker thread: the tags of the last script tick (empty when older than 300 ms).
+pub fn screen_tags() -> Vec<ScreenTag> {
+    let Ok(g) = TAGS.lock() else { return Vec::new() };
+    match g.as_ref() {
+        Some((at, v)) if at.elapsed() < Duration::from_millis(300) => v.clone(),
+        _ => Vec::new(),
+    }
+}
+
+/// `boneco_calmo = 1`: created puppets get SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(1) (no fleeing,
+/// no reacting to shots or cars; the same call is used live on borrowed peds since v13) and
+/// SET_PED_KEEP_TASK(1) (keeps the walk task), once per ped. Off by default: never called on a
+/// created (script-owned) ped yet.
+static CALM_ENABLED: AtomicBool = AtomicBool::new(false);
+pub fn enable_calm(on: bool) {
+    CALM_ENABLED.store(on, Ordering::Release);
+}
+
+/// `aparencia_vestir = 1`: dress created puppets with the remote player's outfit items.
+static DRESS_ENABLED: AtomicBool = AtomicBool::new(false);
+pub fn enable_dress(on: bool) {
+    DRESS_ENABLED.store(on, Ordering::Release);
+}
+
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static LAST_TICK_MS: AtomicU64 = AtomicU64::new(0);
 static START: Mutex<Option<Instant>> = Mutex::new(None);
@@ -332,6 +376,7 @@ pub fn update_remotes(remotes: &[crate::link::Remote]) {
                 let model = shared.appearance.get(&remote.id).copied();
                 let mut r = Remote::new(remote.pos, remote.vel, remote.name.clone(), now, None);
                 r.model = model;
+                r.items = shared.items.get(&remote.id).cloned().unwrap_or_default();
                 shared.remotes.insert(remote.id, r);
             }
         }
@@ -354,6 +399,7 @@ pub fn update_remotes(remotes: &[crate::link::Remote]) {
     });
     for id in gone {
         shared.appearance.remove(&id);
+        shared.items.remove(&id);
         // A creation still in flight for a player who left: drop the request so the new ped is
         // not created for nobody. (A request already accepted by the game cannot be withdrawn;
         // that ped stays unclaimed in the world, as before.)
@@ -473,6 +519,11 @@ pub fn script_tick(base: u64, thread: u64) {
     let mut rejected = std::mem::take(&mut shared.rejected);
     let mut probe = shared.probe;
     let mut events: Vec<String> = Vec::new();
+    let tags_on = TAGS_ENABLED.load(Ordering::Acquire);
+    let tag_height = TAG_HEIGHT_MM.load(Ordering::Relaxed) as f32 / 1000.0;
+    let calm_on = CALM_ENABLED.load(Ordering::Acquire);
+    let dress_on = DRESS_ENABLED.load(Ordering::Acquire);
+    let mut tags: Vec<ScreenTag> = Vec::new();
     for (id, r) in shared.remotes.iter_mut() {
         if let Some(until) = r.test_until {
             if !r.pos[0].is_finite() {
@@ -764,6 +815,45 @@ pub fn script_tick(base: u64, thread: u64) {
                 );
                 r.readback = Some(actual.unwrap_or_else(|| unpack_vec(&unsafe { hook::call_native(base, native::GET_ENTITY_COORDS, &[e.0, e.1, 1]) })));
             }
+            if calm_on && r.created && r.calmed != Some(e) {
+                // [file] both handlers read (Entity, BOOL) and do not reach the calling-script
+                // lookup that crashed SET_ENTITY_AS_MISSION_ENTITY (game.rs `look`).
+                unsafe {
+                    hook::call_native(base, native::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS, &[e.0, e.1, 1]);
+                    hook::call_native(base, crate::game::look::SET_PED_KEEP_TASK, &[e.0, e.1, 1]);
+                }
+                r.calmed = Some(e);
+                events.push(format!("player {id}: puppet {:#x}:{:#x} set to ignore events and keep its task", e.0, e.1));
+            }
+            if dress_on && r.created && !r.items.is_empty() {
+                dress_step(base, thread, *id, r, e, now, &mut events);
+            }
+            if tags_on {
+                let at = actual.unwrap_or_else(|| unpack_vec(&unsafe { hook::call_native(base, native::GET_ENTITY_COORDS, &[e.0, e.1, 1]) }));
+                let head = [at[0], at[1], at[2] + tag_height];
+                if head.iter().all(|v| v.is_finite()) {
+                    let (mut sx, mut sy) = (-1.0f32, -1.0f32);
+                    let (c0, c1) = pack_vec(head);
+                    // [file] (vector 2 cells, f32* x, f32* y) -> BOOL; see game.rs `look`.
+                    let on = unsafe {
+                        hook::call_native(
+                            base,
+                            crate::game::look::GET_SCREEN_COORD_FROM_WORLD_COORD,
+                            &[c0, c1, &mut sx as *mut f32 as u64, &mut sy as *mut f32 as u64],
+                        )
+                    }[0] & 1
+                        != 0;
+                    if on {
+                        let name = if r.name.is_empty() { format!("#{id}") } else { r.name.clone() };
+                        tags.push(ScreenTag { name, sx, sy, dist: dist(at, my_pos) });
+                    }
+                }
+            }
+        }
+    }
+    if tags_on {
+        if let Ok(mut t) = TAGS.try_lock() {
+            *t = Some((now, tags));
         }
     }
     if let (Some(unclaimed), Ok(mut slot)) = (spawn_result, SPAWN_RESULT.try_lock()) {
@@ -777,5 +867,79 @@ pub fn script_tick(base: u64, thread: u64) {
     if shared.events.len() > 200 {
         let drop = shared.events.len() - 200;
         shared.events.drain(..drop);
+    }
+}
+
+/// One step of dressing puppet `e` (VISE recipe: collection with every item -> fetch task ->
+/// add-to-ped task -> release). Each task is pinned like ped creation. Runs only with
+/// `aparencia_vestir = 1` on created peds.
+fn dress_step(base: u64, thread: u64, id: u16, r: &mut Remote, e: Entity, now: Instant, events: &mut Vec<String>) {
+    use crate::game::look as g;
+    let release = |coll: u32| unsafe {
+        hook::call_native(base, g::RELEASE_OUTFIT_COLLECTION, &[coll as u64]);
+    };
+    match r.dress {
+        Dress::Done { ped, items } if ped == e && items == r.items.len() => {}
+        Dress::Idle | Dress::Done { .. } => {
+            if r.moves % 10 != 0 {
+                return; // at most one try every ~0.5 s
+            }
+            let coll = unsafe { hook::call_native(base, g::REQUEST_OUTFIT_COLLECTION, &[]) }[0] as u32;
+            if coll == 0 || coll & 0xFFFF == 0xFFFF {
+                r.dress = Dress::Done { ped: e, items: r.items.len() };
+                events.push(format!("player {id}: no free outfit collection ({coll:#x}); not dressed"));
+                return;
+            }
+            let inserted = r.items.iter().filter(|it| unsafe { hook::call_native(base, g::INSERT_OUTFIT_COLLECTION_ITEM, &[coll as u64, **it]) }[0] & 1 != 0).count();
+            match unsafe { spawn::outfit_task(base, thread, coll, None) } {
+                spawn::Outcome::Queued { task, .. } => {
+                    events.push(format!("player {id}: dressing: {inserted}/{} items in collection {coll:#x}, fetch task {task:#x}", r.items.len()));
+                    r.dress = Dress::Fetching { ped: e, coll, task, until: now + Duration::from_secs(10) };
+                }
+                spawn::Outcome::NoToken => release(coll),
+                spawn::Outcome::Refused(why) => {
+                    release(coll);
+                    r.dress = Dress::Done { ped: e, items: r.items.len() };
+                    events.push(format!("player {id}: dressing refused: {why}"));
+                }
+            }
+        }
+        Dress::Fetching { ped, coll, task, until } | Dress::Adding { ped, coll, task, until } => {
+            let adding = matches!(r.dress, Dress::Adding { .. });
+            if ped != e || now > until {
+                release(coll);
+                r.dress = Dress::Done { ped: e, items: r.items.len() };
+                if ped == e {
+                    events.push(format!(
+                        "player {id}: dressing timed out in the {} step (task status {:?})",
+                        if adding { "add" } else { "fetch" },
+                        spawn::task_status(task)
+                    ));
+                } else {
+                    r.dress = Dress::Idle;
+                }
+                return;
+            }
+            if spawn::task_status(task) != Some(g::TASK_DONE) {
+                return;
+            }
+            if adding {
+                release(coll);
+                r.dress = Dress::Done { ped: e, items: r.items.len() };
+                events.push(format!("player {id}: dressed with {} items (add task {task:#x} done)", r.items.len()));
+                return;
+            }
+            match unsafe { spawn::outfit_task(base, thread, coll, Some(e)) } {
+                spawn::Outcome::Queued { task, .. } => {
+                    r.dress = Dress::Adding { ped: e, coll, task, until: now + Duration::from_secs(10) };
+                }
+                spawn::Outcome::NoToken => {}
+                spawn::Outcome::Refused(why) => {
+                    release(coll);
+                    r.dress = Dress::Done { ped: e, items: r.items.len() };
+                    events.push(format!("player {id}: dressing refused in the add step: {why}"));
+                }
+            }
+        }
     }
 }

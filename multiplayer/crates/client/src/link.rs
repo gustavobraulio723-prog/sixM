@@ -43,11 +43,11 @@ pub trait Link {
     /// Combat exists only in the `lv` protocol; the others ignore these.
     fn send_loadout(&mut self, _loadout: &crate::combat::Loadout) {}
     /// Account request (`lv::account_op`). False when this protocol has no accounts.
-    /// Reliable event for a server script (`TriggerServerEvent`; `args` = JSON array). False when this protocol has no events.
-    fn send_event(&mut self, _name: &str, _args: &str) -> bool {
+    fn send_account(&mut self, _op: u8, _json: &str) -> bool {
         false
     }
-    fn send_account(&mut self, _op: u8, _json: &str) -> bool {
+    /// Script event to the server (`TriggerServerEvent`). False when this protocol has none.
+    fn send_event(&mut self, _name: &str, _args_json: &str) -> bool {
         false
     }
     /// 20 ms of our voice (Opus). False when this protocol has no voice.
