@@ -238,3 +238,9 @@ Medido NO ARQUIVO nesta rodada:
 Mudanças v24 (ainda NÃO vistas no jogo): `_CLEAR_ALL_AMBIENT_POPULATION_OF_TYPE(0..3)` a cada 2 s no nível 2 do trânsito (para os carros que sobram; risco: não se sabe se poupa os bonecos criados por script); celular lido em todo tick; mensagens `chat:addMessage` do servidor entram no histórico do chat (`sixm-chat.txt`).
 
 Cuidado operacional: `device_commit_files` com o mesmo `stagedPath` reescrito logo antes pode mandar a versão ANTIGA do arquivo (aconteceu com o `sixm.ini`: `cru` chegou desligado). Usar nome de arquivo novo a cada envio e reler o arquivo do PC para conferir.
+
+### 2026-12-15 (continuação) — v24 a v26 no jogo
+- v24 no jogo: passa "bem pouco carro" (1 perto, 2 ao fundo, dito pelo dono); boneco criado (`N spawn`) ficou 14 s com `_CLEAR_ALL_AMBIENT_POPULATION_OF_TYPE` rodando a cada 2 s (readback igual): a limpeza não apaga ped criado por script. `chat:addMessage` aparece no log ("Base: Bem-vindo de volta, Ian Oliveira (#1)").
+- Celular: abre na SETA PARA CIMA do controle (dito pelo dono); com leitura em todo tick ainda sobe e desce. Falta o hash da ação de controle dessa tecla para `DISABLE_CONTROL_ACTION` (0x04BC94F0, células `(int, Hash ação, BOOL)`, 1º int não medido).
+- `cru_matar` NÃO encerra nada ainda: `thread+0x348` lê 0; `GET_ID_OF_THIS_THREAD` devolve 0 (filtra por estado/lookup em 0x04F61E80); `[thread+8]+0x348` dá 8/15/18/24, que não aparecem na lista do `SCRIPT_THREAD_ITERATOR_GET_NEXT_THREAD_ID`. Próximo passo: logar os ids da lista ao lado dos hashes e comparar.
+- Scripts sem nome vistos: 0xA84E304A (sempre), 0x6BF9FB5B, 0x8E304CE4, 0xF0E8FC3E, 0xD934E3EC, 0xEA6A7C88, 0x9866AF61.
