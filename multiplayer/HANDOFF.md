@@ -211,3 +211,12 @@ Open decisions / next steps:
 - [file] RVA 0x00A54D90 (the crash of SET_ENTITY_AS_MISSION_ENTITY) = current thread id (0x04F61E80, TLS +0x1478) -> thread -> `[thread + 0x378]`. Thread id is the u32 at thread+0x348. A 3-level direct-call search flags REMOVE_BLIP, DOES_BLIP_EXIST, _SET_OBJECTIVE_BLIP_ACTIVE, _REQUEST_THREAD_EXIT (and DELETE_PED) with the same pattern; they stay locked.
 - Usable now: phone closed when seen open; script survey + TERMINATE_THREAD for names in `cru_matar` (empty by default); objective text cleared; wanted level off; vehicle/ped density 0 every frame. UNKNOWN: blips (no confirmed native at all), which scripts are missions, stopping the phone from opening, cutscenes.
 - Table, puppet risk, test order and measuring recipes: `docs/jogo-cru.md`.
+
+## 2026-12-14 — junção dos 17 branches `agente/*` (client v21)
+
+Tudo abaixo está em `main`. Nada foi testado no jogo.
+- Juntados: bonecos, veiculos, personagem-dados, entrada-direta (2 rodadas), jogo-cru, escala, chat, contas, admin, combate, resources, base-vrp, lista-servidores, carregamento, personagem-tela, meu-servidor, instalador.
+- Decisões da junção: `Msg::Account = 11`, combate renumerado para `Vitals = 12`, `Loadout = 13`, `Shot = 14` (C++ `protocol.h` e Rust `lv.rs`). Hello: `nonce, nome, versão [, licença str8 (pode ser vazia) [, senha str8]]`. Identificador `license:<sha256>` vale para ban/whitelist/grupos. Limite de chat configurável (`chatBurst`, `chatRefillMs` no server.json).
+- Verificado depois da junção: `./build-linux.sh` saída 0; `net_tests` 34/0, `script_tests` 14/0, `voice_tests` 5/0, `base6m_tests` 8/0 (rodar da raiz do repo); `cargo test --release` saída 0; `build-windows.sh v21` saída 0.
+- Pendências de ligação: launcher não chama `loadOrCreateLicense` nem manda licença/senha/personagem; cliente Rust não manda licença no Hello nem fala `Msg::Account`; base-6m identifica por nome (trocar por `license:`); `loadingScreen` não é enviado pelos servidores; conferir se `sixm-play` acha o VODKA em `{app}\jogo` do instalador; workflow `installer.yml` nunca rodou.
+- Primeiro teste no jogo (uma abertura): `entrada_sessao = 1` + `cru = 1` com save normal, mandar `sixm-client.log`; depois o mesmo sem saves (copiar a pasta antes). Ver `docs/entrada-direta.md` e `docs/jogo-cru.md`.
