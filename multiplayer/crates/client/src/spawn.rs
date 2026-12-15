@@ -279,6 +279,33 @@ mod live {
         Outcome::Queued { token, task, holder0 }
     }
 
+    /// Asks the game to create a vehicle of `model` at `pos` (`carro.rs`). Same token/pin path as
+    /// `create`, with the vehicle task type and `_CREATE_VEHICLE_FROM_SETUP_ASYNC` (`carro::celulas_criar`).
+    /// The model must already be loaded (the caller polls HAS_MODEL_LOADED).
+    ///
+    /// # Safety
+    /// Same as `create`.
+    pub unsafe fn create_vehicle(base: u64, thread: u64, model: u64, pos: [f32; 3], heading_rad: f32) -> Outcome {
+        if model == 0 || !position_ok(pos) || !heading_rad.is_finite() {
+            return Outcome::Refused("bad model or position");
+        }
+        if holders_left() == 0 {
+            return Outcome::Refused("no free task holder left in this session");
+        }
+        let token = match token_for(base, thread, cfg::VEHICLE_TASK_TYPE_HASH) {
+            Ok(t) => t,
+            Err(o) => return o,
+        };
+        let args = crate::carro::celulas_criar(model, pos, heading_rad, token);
+        let task = unsafe { hook::call_native(base, crate::game::carro::CREATE_VEHICLE_FROM_SETUP_ASYNC.0, &args) }[0];
+        if task < 0x10000 {
+            return Outcome::Refused("the game returned no task");
+        }
+        // An unpinned task was the ped crash; without a holder the request is already queued, so report it.
+        let holder0 = unsafe { pin_task(base, task) }.unwrap_or(0);
+        Outcome::Queued { token, task, holder0 }
+    }
+
     /// One outfit task (`_FETCH_OUTFIT_COLLECTION_KITS_ASYNC` or `_ADD_INVENTORY_ITEM_TO_PED`) with
     /// the outfit type token of the running program. `ped` = None runs the fetch for `collection`.
     /// Gated by the caller (`aparencia_vestir`); the type hash and the task layout come from VISE.

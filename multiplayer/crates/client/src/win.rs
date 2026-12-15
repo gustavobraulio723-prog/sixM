@@ -390,6 +390,15 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             log.line(&l);
         }
     }
+    // Carros (carro.rs): conferidos na imagem aqui, rodam do gancho de scripts. Desligado por padrão.
+    let mut carro_pronto = false;
+    if cfg.carro.ligado || cfg.carro.remotos {
+        let (ok, linhas) = crate::carro::vivo::iniciar(&cfg.carro, mem, base);
+        carro_pronto = ok;
+        for l in linhas {
+            log.line(&l);
+        }
+    }
     let mut dev_next_keyhook = Instant::now();
     let mut chat = crate::chat::History::default();
     // Telas dentro do jogo (tela.rs): o chat desenhado pelo VODKA do 6M por cima do quadro.
@@ -736,6 +745,19 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             }
         }
 
+        if carro_pronto {
+            if pos.is_some() && !hook::installed() {
+                if let Err(e) = hook::install(base) {
+                    carro_pronto = false;
+                    log.line(&format!("carro: PARADO (script hook failed: {e})"));
+                }
+            }
+            crate::carro::vivo::ligar(carro_pronto && pos.is_some() && hook::installed());
+            for l in crate::carro::vivo::drenar() {
+                log.line(&l);
+            }
+        }
+
         if entry.mode != entrada::Mode::Off && !entry_failed && now >= next_entry {
             next_entry = now + Duration::from_millis(500);
             if let Err(e) = entry_tick(base, &mut entry, pos.is_some(), log) {
@@ -868,7 +890,19 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 }
             }
         }
-        let events = s.poll();
+        let mut events = s.poll();
+        // Server vehicles (lv EntityKind::Vehicle) go to carro.rs; only players stay in `remotes`.
+        if let Some(all) = events.remotes.take() {
+            let (players, vehicles) = crate::link::split_world(all);
+            if carro_pronto {
+                let lista: Vec<crate::carro::VeiculoServidor> = vehicles
+                    .iter()
+                    .map(|r| crate::carro::VeiculoServidor { id: r.id, modelo: r.name.clone(), pos: r.pos, heading_deg: r.heading_deg })
+                    .collect();
+                crate::carro::vivo::servidor(&lista);
+            }
+            events.remotes = Some(players);
+        }
         if let Some(v) = voz.as_ref() {
             for pkt in &events.voice {
                 v.incoming(pkt);
@@ -1337,6 +1371,13 @@ fn execute(mem: &SelfMem, base: u64, seq: u64, command: &Command, dir: &std::pat
                 "pedido (ver linhas dev:)".to_string()
             } else {
                 "dev = 0 no sixm.ini (ou parado): nada feito".to_string()
+            }
+        }
+        Command::Carro(p) => {
+            if crate::carro::vivo::pronto() {
+                crate::carro::vivo::pedir(p.clone())
+            } else {
+                "carros = 0 no sixm.ini (ou parado): nada feito".to_string()
             }
         }
         Command::Write { addr, bytes } => {

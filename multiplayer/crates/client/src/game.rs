@@ -467,6 +467,114 @@ pub mod spawn {
     pub const RECORD_HASH: u64 = 0x10;
     /// Type hash of the ped creation task. [VISE source]
     pub const PED_TASK_TYPE_HASH: u64 = 0x50C4_00F3_3D4A_0D55;
+    /// Type hash of the vehicle creation task. [VISE docs/re-deep/entity-lifecycle-1.0.2.1.md 2.4]
+    /// Not in the exe (it lives in the script programs). [file] the vehicle create handler passes
+    /// its cell 13 to the same token resolver as the ped one (0x0192D3C0, `mov ebx, r8d`).
+    pub const VEHICLE_TASK_TYPE_HASH: u64 = 0xB160_382E_3F59_FF92;
+}
+
+/// Vehicles (`carro.rs`). Every handler: [file] 2026-12-15 objdump of the user's exe
+/// (SHA-256 e95020b2...8993); RVA and hash from the VISE catalogue, the hash is the `movabs rcx`
+/// in each handler's negative-argc path (also checked live by `cru::conferir_hash` before use).
+/// "cells" = what the handler reads from the argument array; Entity = 2 cells, Vector3 = 2 cells.
+/// A 4-level direct-call search from each handler was run against 0x00A54D90 / 0x04F61E80 /
+/// 0x04F61F00 (the "calling script" lookups of the SET_ENTITY_AS_MISSION_ENTITY crash); hits noted.
+/// [runtime] none of these has been called by us yet.
+pub mod carro {
+    /// (rva, catalogue hash).
+    pub type Nat = (u32, u64);
+    /// (u64 model). No result. No hit.
+    pub const REQUEST_MODEL: Nat = (0x0446_1060, 0x9DB9_03CF_05D7_01C5);
+    /// (u64 model) -> BOOL (movzx al). No hit.
+    pub const HAS_MODEL_LOADED: Nat = (0x0446_95E0, 0x622A_2E49_ED7C_4747);
+    /// (u64 model) -> BOOL. No hit.
+    pub const IS_MODEL_A_VEHICLE: Nat = (0x0446_0540, 0xD218_24F5_CAB0_9D98);
+    /// 14 cells: cells 0..11 = a 0x60-byte setup block copied as 3 ymm loads, cell 12 = a qword passed
+    /// by pointer to the token resolver (VISE: 0 in every working call), cell 13 = u32 type token.
+    /// Returns a task object pointer. Inside (0x04AB82C0) the block's +0x20 is read as the 16-byte
+    /// position, +0x38/+0x39/+0x48 as bytes. Values of the block: VISE 2.3 (see `carro::bloco`).
+    /// Hit: 0x04AB82C0 -> 0x04F61E80 (script id; null-safe, returns 0). The ped create native that
+    /// works in game reaches the same function.
+    pub const CREATE_VEHICLE_FROM_SETUP_ASYNC: Nat = (0x04A8_0260, 0xE964_9529_58DE_F7B3);
+    /// (Ped 2, Vehicle 2, int seat @+0x20). No result. No hit.
+    pub const SET_PED_INTO_VEHICLE: Nat = (0x04BF_8EA0, 0x61E3_F9C2_08A4_F29D);
+    /// (Vehicle 2) -> int (cdqe). No hit. Used for the seat number instead of guessing -1 / 0.
+    pub const GET_DRIVER_SEAT_INDEX: Nat = (0x04BF_3F30, 0x6CAB_0930_19D8_AB2F);
+    /// (Vehicle 2, int @+0x10). No hit. What the int values mean is NOT measured (GTA V: 1 open, 2 locked).
+    pub const SET_VEHICLE_DOORS_LOCKED: Nat = (0x04A9_2FE0, 0xF8A2_AA26_6908_7595);
+    /// (Vehicle 2) -> int (cdqe). No hit.
+    pub const GET_VEHICLE_DOOR_LOCK_STATUS: Nat = (0x04A8_6480, 0xB0DB_962C_3798_02EB);
+    /// (Ped 2, BOOL @+0x10) -> Entity (16 bytes). [file] with BOOL 0 only the vehicle component of the
+    /// ped is looked at (0x009AD460: `xor bpl,1` skips the fallback search); we pass 0.
+    pub const GET_VEHICLE_PED_IS_USING: Nat = (0x04BF_5050, 0xE5D1_5782_9F6B_52FE);
+    /// (Ped 2) -> int (cdqe). No hit.
+    pub const GET_SEAT_PED_IS_USING: Nat = (0x04BF_4CF0, 0xDDD5_FF1A_B189_34A8);
+    /// (Vehicle 2, int seat @+0x10) -> Entity. No hit.
+    pub const GET_PED_IN_VEHICLE_SEAT: Nat = (0x04A8_5110, 0x8F49_AC99_44BF_22DD);
+    /// (Entity* ref): cell 0 is a POINTER to the 16-byte reference (`mov rcx,[rax]`); the callee
+    /// 0x04AB70F0 zeroes the 16 bytes afterwards in every case. Hit: 0x01D291E0 -> 0x00A54D90, but
+    /// [file] that path only compares the owner's handler with 0x00A54D90's result (which is null-safe,
+    /// returns 0) and skips the delete when they differ: no null dereference. VISE: crashes on
+    /// ambient vehicles, fine on created ones; the client only deletes vehicles it created.
+    pub const DELETE_VEHICLE: Nat = (0x04A8_0530, 0x73B5_8F07_1DF5_6F62);
+    /// (Ped 2). No result. No hit.
+    pub const WARP_PED_OUT_OF_VEHICLE: Nat = (0x04BF_AA50, 0x44C8_8ED0_1F49_E127);
+    /// (Vector3 2, f32 radius @+0x10, u64 model @+0x18 (r9, full qword), int flags @+0x20) -> Entity.
+    /// No hit. Flag values NOT measured: we pass 0 and check the model of what comes back.
+    pub const GET_CLOSEST_VEHICLE: Nat = (0x04A8_24C0, 0xC9BA_E7E4_AD0B_A2FC);
+    /// (Entity 2) -> BOOL. No hit.
+    pub const IS_ENTITY_A_VEHICLE: Nat = (0x03C0_D8E0, 0xA033_13B3_3C26_950B);
+    /// (Entity 2, BOOL, BOOL, BOOL). No hit. Not called (kept for the recipe).
+    pub const SET_VEHICLE_ENGINE_ON: Nat = (0x04A9_3160, 0x3465_D187_49B3_05EB);
+    pub const DOES_ENTITY_EXIST: Nat = (0x03C0_7510, 0xD1F0_E988_2BD4_2914);
+    pub const GET_ENTITY_MODEL: Nat = (0x03C0_A460, 0x6DEF_2C9A_2589_560C);
+    pub const GET_ENTITY_COORDS: Nat = (0x03C0_9D00, 0x6C66_0BB2_5792_A0F9);
+    pub const GET_ENTITY_HEADING: Nat = (0x03C0_9ED0, 0x91D0_AAF8_3DCF_226A);
+    pub const PLAYER_PED_ID: Nat = (0x0450_4480, 0x6471_F11F_F69D_8A77);
+    /// Hit: -> 0x04F61E80 (null-safe). Used on created peds before (puppets) without a crash.
+    pub const SET_ENTITY_VISIBLE: Nat = (0x03C1_4F80, 0x37B2_7ED0_E86B_4B03);
+    pub const SET_ENTITY_ALPHA: Nat = (0x03C1_2E30, 0xE261_8458_F208_96D4);
+    pub const SET_ENTITY_COORDS_AND_HEADING_NO_OFFSET_DEFERRED: Nat = (0x03CD_7190, 0x15BC_F836_1608_42C5);
+
+    pub const TODAS: [(&str, Nat); 22] = [
+        ("REQUEST_MODEL", REQUEST_MODEL),
+        ("HAS_MODEL_LOADED", HAS_MODEL_LOADED),
+        ("IS_MODEL_A_VEHICLE", IS_MODEL_A_VEHICLE),
+        ("_CREATE_VEHICLE_FROM_SETUP_ASYNC", CREATE_VEHICLE_FROM_SETUP_ASYNC),
+        ("SET_PED_INTO_VEHICLE", SET_PED_INTO_VEHICLE),
+        ("_GET_DRIVER_SEAT_INDEX", GET_DRIVER_SEAT_INDEX),
+        ("SET_VEHICLE_DOORS_LOCKED", SET_VEHICLE_DOORS_LOCKED),
+        ("GET_VEHICLE_DOOR_LOCK_STATUS", GET_VEHICLE_DOOR_LOCK_STATUS),
+        ("GET_VEHICLE_PED_IS_USING", GET_VEHICLE_PED_IS_USING),
+        ("GET_SEAT_PED_IS_USING", GET_SEAT_PED_IS_USING),
+        ("GET_PED_IN_VEHICLE_SEAT", GET_PED_IN_VEHICLE_SEAT),
+        ("DELETE_VEHICLE", DELETE_VEHICLE),
+        ("_WARP_PED_OUT_OF_VEHICLE", WARP_PED_OUT_OF_VEHICLE),
+        ("GET_CLOSEST_VEHICLE", GET_CLOSEST_VEHICLE),
+        ("IS_ENTITY_A_VEHICLE", IS_ENTITY_A_VEHICLE),
+        ("DOES_ENTITY_EXIST", DOES_ENTITY_EXIST),
+        ("GET_ENTITY_MODEL", GET_ENTITY_MODEL),
+        ("GET_ENTITY_COORDS", GET_ENTITY_COORDS),
+        ("GET_ENTITY_HEADING", GET_ENTITY_HEADING),
+        ("PLAYER_PED_ID", PLAYER_PED_ID),
+        ("SET_ENTITY_VISIBLE", SET_ENTITY_VISIBLE),
+        ("SET_ENTITY_ALPHA", SET_ENTITY_ALPHA),
+    ];
+
+    /// Task object of the async create (VISE 2.5, not measured by us): u8 status (5 = done),
+    /// error cell (non-zero = refused), result Entity (2 cells).
+    pub const TASK_STATUS: u64 = 0x12;
+    pub const TASK_DONE: u8 = 5;
+    pub const TASK_ERROR: u64 = 0x20;
+    pub const TASK_RESULT: u64 = 0x28;
+
+    /// The game's model-name hash. [file] 0x04F66DE0: MurmurHash3_x64_128 constants
+    /// (0x87C37B91114253D5, 0x4CF5AD432745937F, 0x52DCE729, 0x38495AB5, fmix 0xFF51AFD7ED558CCD /
+    /// 0xC4CEB9FE1A85EC53), seed 0, returns fmix(h1)+fmix(h2) (= h1 of the 128-bit result); every byte
+    /// goes through the table at RVA 0x065B23B0, which differs from identity only in A-Z -> a-z and
+    /// '\\' -> '/'. Our `carro::model_hash` reproduces the 8 values VISE lists as checked in game.
+    pub const MODEL_HASH_FN: u32 = 0x04F6_6DE0;
+    pub const MODEL_NAME_FOLD_TABLE: u32 = 0x065B_23B0;
 }
 
 /// Global holding a pointer to the local player's ped. [vodka]

@@ -708,6 +708,8 @@ impl Link for Session {
                     pos: e.pos,
                     vel: [e.vel[0] as f32 / 50.0, e.vel[1] as f32 / 50.0, e.vel[2] as f32 / 50.0],
                     name: e.name.clone(),
+                    kind: (e.flags >> 12) as u8,
+                    heading_deg: e.heading as f32 * 360.0 / 65536.0,
                 })
                 .collect();
             events.remotes = Some(remotes);

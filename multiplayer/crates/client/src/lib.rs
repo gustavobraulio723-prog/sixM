@@ -30,6 +30,7 @@ pub mod scripts;
 pub mod spawn;
 pub mod tela;
 pub mod carregando;
+pub mod carro;
 pub mod vehicle;
 pub mod voz;
 

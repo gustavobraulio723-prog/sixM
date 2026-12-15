@@ -35,6 +35,8 @@ pub enum Command {
     Clima(crate::clima::Pedido),
     /// Ferramentas de desenvolvedor (`dev.rs`, só com `dev = 1`): `noclip|god|invis|freeze [on|off]`, `heal`, `tpm`, `dev`.
     Dev(crate::dev::Pedido),
+    /// Carros (`carro.rs`): `carro <modelo|0xHASH>`, `apagarcarro`, `trancarcarro <n>`.
+    Carro(crate::carro::Pedido),
     /// Stop this client and let the loader start the newest `sixm-core.bin`.
     Reload,
 }
@@ -115,6 +117,9 @@ pub fn parse(line: &str) -> Option<(u64, Command)> {
         (n @ ("noclip" | "god" | "invis" | "invisivel" | "freeze" | "congelar" | "heal" | "curar" | "tpm" | "dev"), a) => {
             Command::Dev(crate::dev::parse_cmd(n, a)?)
         }
+        ("carro", [m]) => Command::Carro(crate::carro::Pedido::Criar { model: crate::carro::modelo(m)? }),
+        ("apagarcarro", []) => Command::Carro(crate::carro::Pedido::Apagar),
+        ("trancarcarro", [n]) => Command::Carro(crate::carro::Pedido::Trancar(n.parse().ok()?)),
         ("ticks", []) => Command::Ticks,
         ("spawn", []) => Command::Spawn,
         ("reload", []) => Command::Reload,
@@ -178,6 +183,13 @@ mod tests {
         assert_eq!(parse("32 tpm"), Some((32, Command::Dev(D::Tpm))));
         assert_eq!(parse("33 heal"), Some((33, Command::Dev(D::Curar))));
         assert_eq!(parse("34 tpm agora"), None);
+        use crate::carro::Pedido as C;
+        assert_eq!(parse("20 carro akane"), Some((20, Command::Carro(C::Criar { model: 0x81C1_7FD1_616D_25F4 }))));
+        assert_eq!(parse("21 carro 0x81C17FD1616D25F4"), Some((21, Command::Carro(C::Criar { model: 0x81C1_7FD1_616D_25F4 }))));
+        assert_eq!(parse("22 apagarcarro"), Some((22, Command::Carro(C::Apagar))));
+        assert_eq!(parse("23 trancarcarro 2"), Some((23, Command::Carro(C::Trancar(2)))));
+        assert_eq!(parse("24 carro"), None);
+        assert_eq!(parse("24 trancarcarro x"), None);
         assert_eq!(parse("17 blip 1 1 2"), None);
         assert_eq!(parse("17 blip 1 1 2 3 0"), None);
         assert_eq!(parse("10 say  bora  na orla "), Some((10, Command::Say { text: "bora  na orla".into() })));

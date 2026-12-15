@@ -13,11 +13,24 @@ pub enum Protocol {
     Sixm,
 }
 
+#[derive(Clone, Debug, PartialEq)]
 pub struct Remote {
     pub id: u16,
     pub pos: [f32; 3],
     pub vel: [f32; 3],
+    /// Player name; for a world entity (`kind` != 0) the server puts the model name here.
     pub name: String,
+    /// `lv` entity kind (4 high bits of the flags): 0 player, 1 vehicle, 2 object, 3 ped. Always 0 for `sixm`.
+    pub kind: u8,
+    /// Heading in degrees as the server sent it (`lv`); 0 for `sixm`.
+    pub heading_deg: f32,
+}
+
+/// Splits a snapshot into players and server vehicles. Objects and server peds are dropped (nothing
+/// in the client draws them; before this they were taken for players and got a puppet).
+pub fn split_world(remotes: Vec<Remote>) -> (Vec<Remote>, Vec<Remote>) {
+    let (players, rest): (Vec<Remote>, Vec<Remote>) = remotes.into_iter().partition(|r| r.kind == 0);
+    (players, rest.into_iter().filter(|r| r.kind == 1).collect())
 }
 
 #[derive(Default)]
@@ -113,6 +126,8 @@ impl Link for SixmLink {
                                 sixm_proto::dequantize_velocity(s.vel[2]),
                             ],
                             name: self.names.iter().find(|(n, _)| n == id).map_or_else(String::new, |(_, n)| n.clone()),
+                            kind: 0,
+                            heading_deg: 0.0,
                         })
                         .collect();
                     // Far players arrive every other snapshot; merging is left to the consumer's timeout.
