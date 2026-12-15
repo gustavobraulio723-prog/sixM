@@ -45,6 +45,8 @@ pub struct Config {
     pub look: LookConfig,
     /// `blips = 0|1` and the `blip_*` keys: map icons and GPS asked by the server (see `blip.rs`). Off by default.
     pub blip: crate::blip::Config,
+    /// `clima = 0|1`, `hora_fixa`, `clima_fixo`: hora e clima do servidor (see `clima.rs`). Off by default.
+    pub clima: crate::clima::Config,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -65,7 +67,7 @@ impl Default for LookConfig {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, walk: false, protocol: crate::link::Protocol::Lv, entrada: crate::entrada::Mode::Off, entrada_pos: None, entrada_sessao: crate::entrada::SessionMode::Off, cru: crate::cru::Config::default(), combat: false, pvp: crate::pvp::Config::default(), personagem: None, auto_continuar: false, look: LookConfig::default(), blip: crate::blip::Config::default() }
+        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, walk: false, protocol: crate::link::Protocol::Lv, entrada: crate::entrada::Mode::Off, entrada_pos: None, entrada_sessao: crate::entrada::SessionMode::Off, cru: crate::cru::Config::default(), combat: false, pvp: crate::pvp::Config::default(), personagem: None, auto_continuar: false, look: LookConfig::default(), blip: crate::blip::Config::default(), clima: crate::clima::Config::default() }
     }
 }
 
@@ -111,6 +113,9 @@ pub fn parse_ini(text: &str) -> Config {
             }
             k if k == "blips" || k.starts_with("blip_") => {
                 cfg.blip.set(k, v);
+            }
+            k @ ("clima" | "hora_fixa" | "clima_fixo") => {
+                cfg.clima.set(k, v);
             }
             k if k == "cru" || k.starts_with("cru_") => {
                 cfg.cru.set(k, v);

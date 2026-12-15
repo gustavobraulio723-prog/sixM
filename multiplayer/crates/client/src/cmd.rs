@@ -30,6 +30,9 @@ pub enum Command {
     /// `blip <id> <x> <y> <z> [estilo hex]`, `blipoff <id>`, `gps <x> <y> <z>`, `gps off`. Números decimais
     /// (o estilo em hex).
     Blip(crate::blip::Pedido),
+    /// Hora / clima pelo console, igual aos eventos `__lv:clock` / `__lv:weather` (`clima.rs`):
+    /// `hora <h> <m> [s]` (hora parada), `hora off`, `clima <NOME|0xHASH> [segundos]`, `clima off`.
+    Clima(crate::clima::Pedido),
     /// Stop this client and let the loader start the newest `sixm-core.bin`.
     Reload,
 }
@@ -91,6 +94,22 @@ pub fn parse(line: &str) -> Option<(u64, Command)> {
             let n = |v: &str| v.parse::<f32>().ok().filter(|v| v.is_finite() && v.abs() < 100_000.0);
             Command::Blip(crate::blip::Pedido::Gps(Some([n(x)?, n(y)?, n(z)?])))
         }
+        ("hora", [off]) if off.eq_ignore_ascii_case("off") => Command::Clima(crate::clima::Pedido::Hora(None)),
+        ("hora", [h, m, rest @ ..]) if rest.len() <= 1 => {
+            let s = match rest.first() {
+                Some(s) => s.parse().ok()?,
+                None => 0,
+            };
+            Command::Clima(crate::clima::Pedido::Hora(Some(crate::clima::Hora::nova(h.parse().ok()?, m.parse().ok()?, s, 0)?)))
+        }
+        ("clima", [off]) if off.eq_ignore_ascii_case("off") => Command::Clima(crate::clima::Pedido::Clima(None)),
+        ("clima", [nome, rest @ ..]) if rest.len() <= 1 => {
+            let transicao = match rest.first() {
+                Some(t) => t.parse::<f32>().ok().filter(|t| (0.0..=600.0).contains(t))?,
+                None => 0.0,
+            };
+            Command::Clima(crate::clima::Pedido::Clima(Some(crate::clima::Clima { hash: crate::clima::hash_de(nome)?, transicao })))
+        }
         ("ticks", []) => Command::Ticks,
         ("spawn", []) => Command::Spawn,
         ("reload", []) => Command::Reload,
@@ -138,6 +157,14 @@ mod tests {
             Some((13, Command::Blip(Pedido::Por(1, Blip { pos: [-2395.5, -3500.0, 9.2], sprite: 0, cor: None, escala: None, estilo: Some(0x1234_abcd) }))))
         );
         assert_eq!(parse("14 blipoff 1"), Some((14, Command::Blip(Pedido::Tirar(1)))));
+        assert_eq!(parse("20 hora 12 0"), Some((20, Command::Clima(crate::clima::Pedido::Hora(crate::clima::Hora::nova(12, 0, 0, 0))))));
+        assert_eq!(parse("21 hora off"), Some((21, Command::Clima(crate::clima::Pedido::Hora(None)))));
+        assert_eq!(parse("22 hora 25 0"), None);
+        assert_eq!(
+            parse("23 clima 0xB677829F 10"),
+            Some((23, Command::Clima(crate::clima::Pedido::Clima(Some(crate::clima::Clima { hash: 0xB677829F, transicao: 10.0 })))))
+        );
+        assert_eq!(parse("24 clima off"), Some((24, Command::Clima(crate::clima::Pedido::Clima(None)))));
         assert_eq!(parse("15 gps off"), Some((15, Command::Blip(Pedido::Gps(None)))));
         assert_eq!(parse("16 gps 1 2 3"), Some((16, Command::Blip(Pedido::Gps(Some([1.0, 2.0, 3.0]))))));
         assert_eq!(parse("17 blip 1 1 2"), None);

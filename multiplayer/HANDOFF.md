@@ -465,3 +465,14 @@ O caso novo do `base6m_tests` (aparência) foi escrito mas NÃO rodou: `./build-
 - Aparência: botão "Aparência (em breve)" desligado — não há natives medidas de rosto/corpo/modelo por sexo. Para ligar: medir a native de trocar modelo/rosto e ligar em `base6m:nasceu`.
 - Testes: `base6m_tests` (14 ok, caso novo "tela de personagens") e `scripts.rs::base6m_tela_de_personagens` (roda o client.lua de verdade). Windows build ok.
 - Conferir no jogo: entrar no servidor base-6m -> tem que aparecer a tela PERSONAGENS com o cursor; criar, entrar, reconectar e ver a lista.
+## 2026-12-15 — hora e clima do servidor (`clima.rs`, `clima = 0` por padrão) — medido NO ARQUIVO, NADA rodou no jogo
+- Medido (capstone, exe e95020b2...8993; células e caminhos no topo de `crates/client/src/clima.rs`): SET_CLOCK_TIME 0x03CD69A0 (h, m, s, BOOL; BOOL≠0 dispara evento "pular tempo" → mandamos 0), GET_CLOCK_HOURS/MINUTES, SET_WEATHER_TYPE 0x03E920D0 (7 células; `(hash,1,1,0,0,0,0)` = troca na hora e fica, `(hash,0,0,1,seg,0,0)` = transição), GET_PREV/NEXT_WEATHER_TYPE_HASH_NAME, CLEAR_WEATHER_TYPE_PERSIST, CLEAR_OVERRIDE_WEATHER. Busca de 4 níveis: nenhuma chega em 0x00A54D90. **PAUSE_CLOCK chega (0x03CE0480 → 0x00A54D90): não é usada**; hora parada = o cliente repõe a hora 1x/s quando o relógio anda.
+- Não existe NETWORK_OVERRIDE_CLOCK_TIME nem SET_OVERRIDE_WEATHER no catálogo deste jogo. Nomes de clima: só nos dados do jogo; conhecidos por hash THUNDER 0xB677829F, HAIL 0x75A9E268, RAIN 0x54A69840 (=joaat "RAIN"). O cliente loga a tabela viva (RVA 0x0AB45E80 contagem, 0x0AB45EB8 ponteiro, passo 0x38) e recusa hash que não está nela.
+- Servidor: `__lv:clock [h,m,s,ms_por_min]` (0 = parada), `__lv:weather ["NOME"|"0xHASH", seg]` / `["off"]`. base-6m `server/clima.lua`: manda ao nascer e a hora a cada 30 s; `/hora 12 30 [parada]`, `/clima NOME [seg]`, `/clima off` (admin). `Config.hora`, `Config.clima`.
+- Console: `N hora 12 0` (parada), `N hora off`, `N clima RAIN`, `N clima 0xB677829F 10`, `N clima off`. ini: `clima = 1`, `hora_fixa = 12:00`, `clima_fixo = NOME|0xHASH` (ganham do servidor).
+
+### Teste de uma sessão (dono, sozinho; copiar `sixm-core.bin` novo para `VODKA\mods`, `N reload` depois de mudar o ini)
+1. No `sixm.ini` pôr `clima = 1` e dar `N reload`. No `sixm-client.log` tem que aparecer `clima: tabela de climas do jogo (...)` — manda essa linha (é a lista de climas que existem).
+2. Escrever `N hora 0 0` no `sixm-cmd.txt`: tem que ficar de noite e continuar de noite. Depois `N hora 12 0`: dia. Se o jogo cair: mandar o `crashes.log` e parar aqui.
+3. `N clima 0xB677829F` (tempestade). Depois `N clima off`. Depois testar outros hashes da linha do passo 1.
+4. Com o servidor base-6m: entrar e digitar `/hora 20 0` e `/clima 0xB677829F` no chat: todo mundo conectado tem que ver igual.

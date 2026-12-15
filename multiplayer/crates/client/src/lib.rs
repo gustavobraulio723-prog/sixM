@@ -7,6 +7,7 @@
 pub mod appearance;
 pub mod blip;
 pub mod chat;
+pub mod clima;
 pub mod cmd;
 pub mod combat;
 pub mod conta;

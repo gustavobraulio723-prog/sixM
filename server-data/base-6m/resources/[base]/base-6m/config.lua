@@ -74,3 +74,7 @@ Config.roupaNatives = {
 -- multiplayer/docs/blips.md). icone = hash do SET_BLIP_SPRITE, cor = int do _BLIP_OVERRIDE_COLOUR: DESCONHECIDOS
 -- no GTA VI (nil = não mexe). O blip só aparece no jogo com blips = 1 e blip_estilo medido no sixm.ini.
 Config.roupaBlip = { icone = nil, cor = nil, idBase = 1000 }
+-- Hora e clima iguais para todos (server/clima.lua). msPorMinuto 5000 = velocidade normal do jogo, 0 = parada.
+-- clima.inicial: nome ou '0xHASH' do clima; nil = o jogo decide. Nomes do GTA VI ainda não conhecidos (ver log do cliente).
+Config.hora = { inicio = 12, msPorMinuto = 5000 }
+Config.clima = { inicial = nil }

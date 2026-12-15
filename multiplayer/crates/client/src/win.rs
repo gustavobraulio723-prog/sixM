@@ -226,6 +226,7 @@ fn run(generation: u32) -> bool {
     crate::tela::win::uninstall();
     cru::vivo::ligar(false);
     blip::vivo::ligar(false);
+    crate::clima::vivo::ligar(false);
     puppet::enable(false);
     match hook::uninstall() {
         Ok(()) => log.line("reload: script hook removed; handing over to the new client"),
@@ -361,6 +362,17 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     if cfg.blip.ligado {
         let (ok, linhas) = blip::vivo::iniciar(&cfg.blip, mem, base);
         blip_pronto = ok;
+        for l in linhas {
+            log.line(&l);
+        }
+    }
+    // Hora e clima do servidor (clima.rs): conferidos na imagem aqui, rodam do gancho de scripts.
+    let mut clima_pronto = false;
+    let mut clima_tabela: Option<Vec<u32>> = None;
+    let mut proxima_tabela = Instant::now();
+    if cfg.clima.ligado {
+        let (ok, linhas) = crate::clima::vivo::iniciar(&cfg.clima, mem, base);
+        clima_pronto = ok;
         for l in linhas {
             log.line(&l);
         }
@@ -666,6 +678,32 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             }
         }
 
+        if clima_pronto {
+            if pos.is_some() && !hook::installed() {
+                if let Err(e) = hook::install(base) {
+                    clima_pronto = false;
+                    log.line(&format!("clima: PARADO (script hook failed: {e})"));
+                }
+            }
+            crate::clima::vivo::ligar(clima_pronto && pos.is_some() && hook::installed());
+            if Instant::now() >= proxima_tabela {
+                proxima_tabela = Instant::now() + Duration::from_secs(10);
+                if let Some((t, apelidos)) = crate::clima::ler_tabela(mem, base) {
+                    let mut todos = t.clone();
+                    todos.extend(apelidos.iter().copied());
+                    if clima_tabela.as_ref() != Some(&todos) {
+                        let nomes: Vec<String> = t.iter().map(|h| crate::clima::descrever_hash(*h)).collect();
+                        log.line(&format!("clima: tabela de climas do jogo ({}): {}; apelidos {}", t.len(), nomes.join(", "), apelidos.len()));
+                        crate::clima::vivo::set_tabela(todos.clone());
+                        clima_tabela = Some(todos);
+                    }
+                }
+            }
+            for l in crate::clima::vivo::drenar() {
+                log.line(&l);
+            }
+        }
+
         if entry.mode != entrada::Mode::Off && !entry_failed && now >= next_entry {
             next_entry = now + Duration::from_millis(500);
             if let Err(e) = entry_tick(base, &mut entry, pos.is_some(), log) {
@@ -841,6 +879,13 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 if Some(id) != s.my_id() {
                     log.line(&format!("aparencia: jogador {id}: {}", look.summary()));
                     puppet::set_look(id, &look);
+                }
+            }
+            if let Some(p) = crate::clima::parse_evento(name, args) {
+                if clima_pronto {
+                    crate::clima::vivo::pedir(p);
+                } else {
+                    log.line(&format!("clima: {name} ignorado (clima = 0 ou parado)"));
                 }
             }
             if let Some(p) = blip::parse_evento(name, args) {
@@ -1237,6 +1282,14 @@ fn execute(mem: &SelfMem, base: u64, seq: u64, command: &Command, dir: &std::pat
             };
             let _ = write_output(dir, &format!("sixm-out-{seq}.txt"), text.as_bytes());
             text.trim_end().to_string()
+        }
+        Command::Clima(p) => {
+            if crate::clima::vivo::pronto() {
+                crate::clima::vivo::pedir(p.clone());
+                "pedido feito (ver linhas clima:)".to_string()
+            } else {
+                "clima = 0 ou parado: nada feito".to_string()
+            }
         }
         Command::Blip(p) => {
             if blip::vivo::pronto() {
