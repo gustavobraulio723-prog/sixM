@@ -30,6 +30,8 @@ pub struct Events {
 pub trait Link {
     fn send_position(&mut self, pos: [f64; 3], vel: [f64; 3], heading_deg: Option<f32>);
     fn poll(&mut self) -> Events;
+    /// Queues a chat line (a leading `/` runs a server command). False when this protocol has no chat.
+    fn send_chat(&mut self, text: &str) -> bool;
     fn last_rx(&self) -> Instant;
     /// Set when the server said goodbye (kick, shutdown).
     fn closed(&self) -> Option<&str>;
@@ -90,6 +92,10 @@ impl Link for SixmLink {
             }
         }
         events
+    }
+
+    fn send_chat(&mut self, _text: &str) -> bool {
+        false // the sixm test protocol has no chat message
     }
 
     fn last_rx(&self) -> Instant {

@@ -328,9 +328,15 @@ void Server::handlePacket(const Address& from, const uint8_t* data, int n) {
             if (std::find(c->relSeen.begin(), c->relSeen.end(), rid) != c->relSeen.end()) break;
             c->relSeen.push_back(rid);
             if (c->relSeen.size() > 64) c->relSeen.pop_front();
-            if (text.size() > 200) text.resize(200);
             text.erase(std::remove_if(text.begin(), text.end(), [](char ch) { return (unsigned char)ch < 0x20; }), text.end());
+            truncateUtf8(text, kMaxChatBytes);
             if (text.empty()) break;
+            if (!chatAllowed(*c, now)) {
+                if (!c->chatWarned) sendChatTo(c->id, "Calma: muitas mensagens seguidas, espere um pouco.");
+                c->chatWarned = true; // um aviso só por rajada
+                break;
+            }
+            c->chatWarned = false;
             uint16_t src = c->id;
             std::string author = c->name;
             if (text[0] == '/') { // comando de script (RegisterCommand)
@@ -488,6 +494,17 @@ void Server::queueReliable(Client& c, Msg type, const std::function<void(Writer&
     endMsg(w, at);
     c.relOut.push_back({rid, w.bytes(), 0});
     if (c.relOut.size() > 256) c.relOut.pop_front();
+}
+
+// Balde de fichas: kChatBurst mensagens seguidas, depois uma a cada kChatRefillMs.
+bool Server::chatAllowed(Client& c, int64_t now) {
+    if (c.chatRefillAt == 0) c.chatRefillAt = now;
+    double gained = double(now - c.chatRefillAt) / kChatRefillMs;
+    c.chatTokens = std::min<double>(kChatBurst, c.chatTokens + gained);
+    c.chatRefillAt = now;
+    if (c.chatTokens < 1.0) return false;
+    c.chatTokens -= 1.0;
+    return true;
 }
 
 void Server::broadcastChat(uint16_t from, const std::string& text) {

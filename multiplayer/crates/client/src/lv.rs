@@ -139,6 +139,24 @@ pub fn quantize_heading(deg: f32) -> u16 {
 }
 
 #[allow(clippy::too_many_arguments)]
+/// Client chat message (reliable): rid u16, from u16 (ignored by the server), text str16.
+pub fn encode_chat(token: u32, rid: u16, from: u16, text: &str) -> Vec<u8> {
+    let text = crate::chat::clean(text);
+    let mut body = Vec::with_capacity(6 + text.len());
+    body.extend_from_slice(&rid.to_le_bytes());
+    body.extend_from_slice(&from.to_le_bytes());
+    body.extend_from_slice(&(text.len() as u16).to_le_bytes());
+    body.extend_from_slice(text.as_bytes());
+    let mut out = Vec::new();
+    header(&mut out, token);
+    message(&mut out, MSG_CHAT, &body);
+    out
+}
+
+/// Resend interval and attempts for reliable messages we send.
+const REL_RESEND: Duration = Duration::from_millis(300);
+const REL_TRIES: u8 = 20;
+
 pub fn encode_state(token: u32, client_time: u32, ack_tick: u32, ping_ms: u16, pos: [f32; 3], heading_deg: f32, vel: [f32; 3], flags: u16) -> Vec<u8> {
     let mut body = Vec::with_capacity(40);
     body.extend_from_slice(&client_time.to_le_bytes());
@@ -292,6 +310,12 @@ impl Default for Snapshots {
 }
 
 impl Snapshots {
+    /// Name of player `id` in the newest view, when known.
+    pub fn name_of(&self, id: u16) -> Option<String> {
+        let view = &self.history[self.last_tick as usize % self.history.len()].1;
+        view.get(&id).map(|e| e.name.clone()).filter(|n| !n.is_empty())
+    }
+
     /// Applies a snapshot body. Returns the new view, or `None` when it is old, malformed,
     /// or based on a tick we no longer have (the server then resends from our last ack).
     pub fn apply(&mut self, body: &[u8]) -> Option<&View> {
@@ -326,12 +350,17 @@ pub struct Session {
     sock: UdpSocket,
     pub id: u16,
     token: u32,
+    /// Our name as the server registered it (it may add " (2)" to a repeated name).
+    pub my_name: String,
     pub server_name: String,
     pub tick_rate: u8,
     snaps: Snapshots,
     start: Instant,
     last_rx: Instant,
     seen_chat: Vec<u16>,
+    next_rid: u16,
+    /// Reliable messages waiting for RelAck: (rid, packet, last send, tries).
+    rel_out: Vec<(u16, Vec<u8>, Instant, u8)>,
     closed: Option<String>,
     /// Last position sent and when, to tell the server about legitimate jumps.
     last_sent: Option<([f32; 3], Instant)>,
@@ -377,6 +406,7 @@ impl Session {
                             sock,
                             id: w.id,
                             token: w.token,
+                            my_name: w.my_name,
                             server_name: w.server_name,
                             tick_rate: w.tick_rate.max(1),
                             snaps: Snapshots::default(),
@@ -385,6 +415,8 @@ impl Session {
                             start: Instant::now(),
                             last_rx: Instant::now(),
                             seen_chat: Vec::new(),
+                            next_rid: 1,
+                            rel_out: Vec::new(),
                             closed: None,
                         });
                     }
@@ -447,14 +479,31 @@ impl Link for Session {
                             if self.seen_chat.len() > 64 {
                                 self.seen_chat.remove(0);
                             }
-                            events.chat.push(if from == 0 { format!("[server] {text}") } else { format!("[{from}] {text}") });
+                            let who = if from == crate::chat::SERVER_ID {
+                                "Servidor".to_string()
+                            } else if from == self.id {
+                                self.my_name.clone() // snapshots never list ourselves
+                            } else {
+                                self.snaps.name_of(from).unwrap_or_else(|| format!("#{from}"))
+                            };
+                            events.chat.push(format!("{who}: {text}"));
                         }
                     }
+                    Incoming::RelAck(rid) => self.rel_out.retain(|(r, ..)| *r != rid),
                     Incoming::Bye(why) => self.closed = Some(why),
                     _ => {}
                 }
             }
         }
+        let now = Instant::now();
+        for (_, packet, sent, tries) in self.rel_out.iter_mut() {
+            if now.duration_since(*sent) >= REL_RESEND {
+                let _ = self.sock.send(packet);
+                *sent = now;
+                *tries += 1;
+            }
+        }
+        self.rel_out.retain(|(.., tries)| *tries < REL_TRIES);
         if got_snapshot {
             let view = &self.snaps.history[self.snaps.last_tick as usize % self.snaps.history.len()].1;
             let remotes: Vec<Remote> = view
@@ -470,6 +519,18 @@ impl Link for Session {
             events.remotes = Some(remotes);
         }
         events
+    }
+
+    fn send_chat(&mut self, text: &str) -> bool {
+        if crate::chat::clean(text).is_empty() {
+            return false;
+        }
+        let rid = self.next_rid;
+        self.next_rid = self.next_rid.wrapping_add(1).max(1);
+        let packet = encode_chat(self.token, rid, self.id, text);
+        let _ = self.sock.send(&packet);
+        self.rel_out.push((rid, packet, Instant::now(), 1));
+        true
     }
 
     fn last_rx(&self) -> Instant {
@@ -535,6 +596,17 @@ mod tests {
         assert!(!is_jump([0.0; 3], [8.0, 0.0, 0.0], 0.1), "80 m/s vehicle");
         assert!(is_jump([0.0; 3], [200.0, 0.0, 0.0], 0.1), "position changed when the save loaded");
         assert!(is_jump([0.0; 3], [0.0, 0.0, 30.0], 0.0), "zero dt is clamped");
+    }
+
+    #[test]
+    fn chat_layout_and_cut() {
+        let p = encode_chat(0xAABBCCDD, 7, 3, &format!("{}é", "x".repeat(199)));
+        assert_eq!(p[8], MSG_CHAT);
+        let body = &p[11..];
+        assert_eq!(&body[..4], &[7, 0, 3, 0]);
+        let len = u16::from_le_bytes([body[4], body[5]]) as usize;
+        assert_eq!(len, 199);
+        assert_eq!(body.len(), 6 + len);
     }
 
     #[test]

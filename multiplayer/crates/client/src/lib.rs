@@ -5,6 +5,7 @@
 //! remote players in the game is not implemented yet.
 
 pub mod appearance;
+pub mod chat;
 pub mod cmd;
 pub mod cru;
 pub mod entrada;

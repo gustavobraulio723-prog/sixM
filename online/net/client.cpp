@@ -102,7 +102,9 @@ void Client::sendChat(const std::string& text) {
     if (status_ != Status::Connected || text.empty()) return;
     queueReliable(Msg::Chat, [&](Writer& w) {
         w.u16(myId_);
-        w.str16(text.substr(0, 200));
+        std::string t = text;
+        truncateUtf8(t, kMaxChatBytes);
+        w.str16(t);
     });
 }
 
