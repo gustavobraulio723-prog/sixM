@@ -128,3 +128,10 @@ posição deles ignora a troca.
 Entrada de 0x28 bytes: +0 hash, +8 hash do **pai** (herança: 0xc43f3a7c -> 0xff09764c -> 0xe4df46d5 raiz),
 +0x10/+0x14 n itens, +0x18 ponteiro da lista, +0x20 = 1 quando tem lista. `N estilo <hash>` mostra a cadeia e as listas.
 `N blip aqui <estilo> [id]` cria um blip na posição do jogador (id padrão 900).
+
+### Ícone de verdade = estilo + sprite (v61i)
+Teste no jogo (v60i): `N blip aqui c43f3a7c` criou um ponto preto no mapa e no mundo. Os ícones do jogo
+usam estilo + sprite próprio (+0x128). Pares mais comuns no pool (estilo sprite, quantos):
+c43f3a7c 881d1193 (79), c43f3a7c 48b01986 (72), ff09764c 6a226e4e (57), ff09764c 7602fcd1 (37),
+76743d16 59de5c6c (35), 21ef9ae7 40523e2e (19), b10e6543 93b89d7c (17), de6e2c29 6a1df6ab (15).
+`N blip aqui <estilo> [id] [sprite]` chama SET_BLIP_SPRITE(handle, sprite, 0) depois de criar.

@@ -1651,13 +1651,13 @@ fn execute(mem: &SelfMem, base: u64, seq: u64, command: &Command, dir: &std::pat
             let _ = write_output(dir, &format!("sixm-out-{seq}.txt"), text.as_bytes());
             text.trim_end().to_string()
         }
-        Command::BlipAqui { id, estilo } => {
+        Command::BlipAqui { id, estilo, sprite } => {
             let pos = game::local_ped(mem, base).and_then(|p| game::read_position(mem, base, &p));
             match pos {
                 Some(p) if blip::vivo::pronto() => {
-                    let b = blip::Blip { pos: [p[0] as f32, p[1] as f32, p[2] as f32], sprite: 0, cor: None, escala: None, estilo: Some(*estilo) };
+                    let b = blip::Blip { pos: [p[0] as f32, p[1] as f32, p[2] as f32], sprite: *sprite, cor: None, escala: None, estilo: Some(*estilo) };
                     blip::vivo::pedir(blip::Pedido::Por(*id, b));
-                    format!("blip {id} em {:.1} {:.1} {:.1} estilo {estilo:#010x}: pedido na fila (ver linhas blip:)", p[0], p[1], p[2])
+                    format!("blip {id} em {:.1} {:.1} {:.1} estilo {estilo:#010x} sprite {sprite:#010x}: pedido na fila (ver linhas blip:)", p[0], p[1], p[2])
                 }
                 Some(_) => "blips = 0 ou parado: nada feito".to_string(),
                 None => "posicao do jogador ilegivel".to_string(),
