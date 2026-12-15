@@ -66,6 +66,15 @@ fn pose_of(s: &PlayerState, extrapolated: bool) -> Pose {
     }
 }
 
+/// Whether two samples are further apart than `snap_m` metres (a teleport, not movement).
+pub fn is_jump(a: &PlayerState, b: &PlayerState, snap_m: f32) -> bool {
+    if !snap_m.is_finite() {
+        return false;
+    }
+    let lim_cm = (snap_m.max(0.0) as f64 * 100.0) as u64;
+    crate::distance_sq_cm(&a.pos, &b.pos) > lim_cm.saturating_mul(lim_cm)
+}
+
 impl Buffer {
     pub fn new(capacity: usize) -> Buffer {
         Buffer { samples: VecDeque::with_capacity(capacity.max(2)), capacity: capacity.max(2) }
@@ -107,12 +116,24 @@ impl Buffer {
 
     /// Pose at `render_t` (server seconds). None only when empty.
     pub fn sample(&self, render_t: f64, max_extrapolation: f64) -> Option<Pose> {
+        self.sample_snap(render_t, max_extrapolation, f32::INFINITY)
+    }
+
+    /// Like `sample`, but two neighbouring samples further apart than `snap_m` metres are a
+    /// teleport (respawn, warp, entering a far interior): the pose holds the older sample and
+    /// switches to the newer one at its time instead of sliding across the map. Extrapolation
+    /// also stops (velocity zero) when the newest step was such a jump.
+    pub fn sample_snap(&self, render_t: f64, max_extrapolation: f64, snap_m: f32) -> Option<Pose> {
         let (&(t0, ref first), &(tn, ref last)) = (self.samples.front()?, self.samples.back()?);
         if render_t <= t0 {
             return Some(pose_of(first, false));
         }
         if render_t >= tn {
             let mut p = pose_of(last, render_t > tn);
+            let n = self.samples.len();
+            if n >= 2 && is_jump(&self.samples[n - 2].1, last, snap_m) {
+                p.vel = [0.0; 3];
+            }
             let dt = (render_t - tn).min(max_extrapolation.max(0.0)) as f32;
             for i in 0..3 {
                 p.pos[i] += p.vel[i] * dt;
@@ -125,6 +146,9 @@ impl Buffer {
         let (tb, ref b) = self.samples[hi];
         let f = ((render_t - ta) / (tb - ta)) as f32;
         let (pa, pb) = (pose_of(a, false), pose_of(b, false));
+        if is_jump(a, b, snap_m) {
+            return Some(pa);
+        }
         let lerp = |x: f32, y: f32| x + (y - x) * f;
         Some(Pose {
             pos: [lerp(pa.pos[0], pb.pos[0]), lerp(pa.pos[1], pb.pos[1]), lerp(pa.pos[2], pb.pos[2])],
@@ -224,6 +248,32 @@ mod tests {
         assert!((d - 0.45).abs() < 1e-9);
         // rendering `d` behind the arrival of the newest sample is still inside the buffer
         assert!(!b.sample(0.4 + 0.04 - d, 0.25).unwrap().extrapolated);
+    }
+
+    #[test]
+    fn far_jump_snaps_instead_of_sliding() {
+        let mut b = Buffer::new(8);
+        b.push(0.0, st(0.0, 0.0, 0.0));
+        b.push(0.1, st(500.0, 0.0, 0.0)); // respawn across the map
+        let p = b.sample_snap(0.05, 0.25, 30.0).unwrap();
+        assert_eq!(p.pos[0], 0.0, "holds the old place until the jump");
+        assert_eq!(b.sample_snap(0.1, 0.25, 30.0).unwrap().pos[0], 500.0);
+        // plain sample still interpolates (old behaviour)
+        assert!((b.sample(0.05, 0.25).unwrap().pos[0] - 250.0).abs() < 0.1);
+        // short steps still interpolate with snapping on
+        b.push(0.2, st(501.0, 0.0, 10.0));
+        assert!((b.sample_snap(0.15, 0.25, 30.0).unwrap().pos[0] - 500.5).abs() < 0.01);
+    }
+
+    #[test]
+    fn no_extrapolation_right_after_a_jump() {
+        let mut b = Buffer::new(8);
+        b.push(0.0, st(0.0, 0.0, 0.0));
+        b.push(0.1, st(800.0, 0.0, 50.0));
+        let p = b.sample_snap(0.3, 0.25, 30.0).unwrap();
+        assert_eq!(p.pos[0], 800.0);
+        assert!(!is_jump(&st(0.0, 0.0, 0.0), &st(29.0, 0.0, 0.0), 30.0));
+        assert!(!is_jump(&st(0.0, 0.0, 0.0), &st(900.0, 0.0, 0.0), f32::INFINITY));
     }
 
     #[test]

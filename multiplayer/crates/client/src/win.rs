@@ -187,6 +187,7 @@ fn run(generation: u32) -> bool {
     puppet::enable_calm(cfg.look.calmo);
     puppet::enable_dress(cfg.look.vestir);
     puppet::enable_tags(cfg.look.nomes, cfg.look.nomes_altura);
+    puppet::enable_smooth(cfg.look.suave);
     crate::modelo::vivo::configurar(&cfg.modelo);
     if cfg.modelo != crate::modelo::Config::default() {
         log.line(&format!("config: modelo {:?} (modelo.rs; experimental, nunca rodou no jogo)", cfg.modelo));

@@ -58,6 +58,17 @@ pub fn gait(vel: [f32; 3]) -> Gait {
 /// console on a created ped and watch it in game; only then switch `Gait::Airborne` to it.
 pub const JUMP_TASK_KNOWN: bool = false;
 
+/// Plausibility of a received remote position/velocity: finite, inside the map bounds the
+/// spawn code accepts (|x|,|y| < 32768 m), a sane height, and a speed no vehicle reaches.
+pub fn remote_ok(pos: [f32; 3], vel: [f32; 3]) -> bool {
+    pos.iter().chain(vel.iter()).all(|v| v.is_finite())
+        && pos[0].abs() < 32768.0
+        && pos[1].abs() < 32768.0
+        && pos[2] > -1000.0
+        && pos[2] < 10000.0
+        && vel.iter().all(|v| v.abs() < 300.0)
+}
+
 fn hspeed(vel: [f32; 3]) -> f32 {
     (vel[0] * vel[0] + vel[1] * vel[1]).sqrt()
 }
@@ -146,6 +157,16 @@ pub fn go_straight_args(ped: (u64, u64), to: [f32; 3], ratio: f32, timeout_ms: i
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remote_plausibility() {
+        assert!(remote_ok([100.0, -2000.0, 30.0], [3.0, 0.0, -1.0]));
+        assert!(!remote_ok([f32::NAN, 0.0, 0.0], [0.0; 3]));
+        assert!(!remote_ok([0.0, 0.0, 0.0], [f32::INFINITY, 0.0, 0.0]));
+        assert!(!remote_ok([40000.0, 0.0, 0.0], [0.0; 3]));
+        assert!(!remote_ok([0.0, 0.0, 50000.0], [0.0; 3]));
+        assert!(!remote_ok([0.0, 0.0, 0.0], [0.0, 900.0, 0.0]));
+    }
 
     #[test]
     fn far_fast_or_unknown_means_teleport() {

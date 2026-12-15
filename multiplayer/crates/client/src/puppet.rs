@@ -55,6 +55,8 @@ struct Remote {
     /// The puppet entity that already got the "calm" calls (`boneco_calmo`).
     calmed: Option<Entity>,
     dress: Dress,
+    /// Received positions with their arrival time, for `boneco_suave` (smoothed following).
+    buf: sixm_proto::interp::Buffer,
 }
 
 /// Dressing a created puppet in the remote player's outfit (`aparencia_vestir = 1`, VISE recipe).
@@ -94,6 +96,7 @@ impl Remote {
             items: Vec::new(),
             calmed: None,
             dress: Dress::Idle,
+            buf: sixm_proto::interp::Buffer::new(SMOOTH_SAMPLES),
         }
     }
 }
@@ -113,6 +116,40 @@ struct SpawnReq {
     model: u64,
     pos: [f32; 3],
     deadline: Instant,
+}
+
+/// `boneco_suave = 1`: follow each remote player through a small jitter buffer (render a little
+/// in the past, interpolate between received positions, snap on teleports) instead of chasing
+/// the newest packet. Off by default: then the puppet behaves exactly as before.
+static SMOOTH_ENABLED: AtomicBool = AtomicBool::new(false);
+const SMOOTH_SAMPLES: usize = 16;
+/// Never render further behind than this, however irregular the packets are (seconds).
+const SMOOTH_MAX_DELAY_S: f64 = 0.35;
+/// Past the newest packet, keep moving along the last velocity for at most this long (seconds).
+const SMOOTH_MAX_EXTRAP_S: f64 = 0.25;
+/// Two consecutive packets further apart than this are a teleport, not movement (metres).
+const SMOOTH_SNAP_M: f32 = 30.0;
+/// Our snapshots arrive at about 20 Hz (the 50 ms tick of the server).
+const SMOOTH_SNAPSHOT_DT: f64 = 0.05;
+static EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+
+pub fn enable_smooth(on: bool) {
+    SMOOTH_ENABLED.store(on, Ordering::Release);
+}
+
+fn clock_s(now: Instant) -> f64 {
+    now.saturating_duration_since(*EPOCH.get_or_init(Instant::now)).as_secs_f64()
+}
+
+fn to_state(pos: [f32; 3], vel: [f32; 3]) -> Option<sixm_proto::PlayerState> {
+    use sixm_proto::{quantize_meters, quantize_velocity};
+    Some(sixm_proto::PlayerState {
+        pos: [quantize_meters(pos[0])?, quantize_meters(pos[1])?, quantize_meters(pos[2])?],
+        yaw: 0,
+        vel: [quantize_velocity(vel[0])?, quantize_velocity(vel[1])?, quantize_velocity(vel[2])?],
+        flags: 0,
+        anim: 0,
+    })
 }
 
 static SPAWN_ENABLED: AtomicBool = AtomicBool::new(false);
@@ -371,13 +408,22 @@ pub fn update_remotes(remotes: &[crate::link::Remote]) {
     let Ok(mut guard) = SHARED.lock() else { return };
     let shared = guard.get_or_insert_with(Shared::default);
     let now = Instant::now();
+    let t = clock_s(now);
     for remote in remotes {
+        // A broken or hostile packet must not move (or create) a ped somewhere absurd.
+        if !motion::remote_ok(remote.pos, remote.vel) {
+            continue;
+        }
+        let name_ok = remote.name.chars().count() <= 64;
         match shared.remotes.get_mut(&remote.id) {
             Some(r) => {
+                if let Some(st) = to_state(remote.pos, remote.vel) {
+                    r.buf.push(t, st);
+                }
                 r.pos = remote.pos;
                 r.vel = remote.vel;
                 r.at = now;
-                if !remote.name.is_empty() && r.name != remote.name {
+                if name_ok && !remote.name.is_empty() && r.name != remote.name {
                     r.name = remote.name.clone();
                 }
             }
@@ -387,7 +433,11 @@ pub fn update_remotes(remotes: &[crate::link::Remote]) {
                     remote.id, remote.name, remote.pos[0], remote.pos[1], remote.pos[2]
                 ));
                 let model = shared.appearance.get(&remote.id).copied();
-                let mut r = Remote::new(remote.pos, remote.vel, remote.name.clone(), now, None);
+                let name = if name_ok { remote.name.clone() } else { String::new() };
+                let mut r = Remote::new(remote.pos, remote.vel, name, now, None);
+                if let Some(st) = to_state(remote.pos, remote.vel) {
+                    r.buf.push(t, st);
+                }
                 r.model = model;
                 r.items = shared.items.get(&remote.id).cloned().unwrap_or_default();
                 shared.remotes.insert(remote.id, r);
@@ -537,6 +587,8 @@ pub fn script_tick(base: u64, thread: u64) {
     let tag_height = TAG_HEIGHT_MM.load(Ordering::Relaxed) as f32 / 1000.0;
     let calm_on = CALM_ENABLED.load(Ordering::Acquire);
     let dress_on = DRESS_ENABLED.load(Ordering::Acquire);
+    let smooth_on = SMOOTH_ENABLED.load(Ordering::Acquire);
+    let now_s = clock_s(now);
     let mut tags: Vec<ScreenTag> = Vec::new();
     for (id, r) in shared.remotes.iter_mut() {
         if let Some(until) = r.test_until {
@@ -551,7 +603,19 @@ pub fn script_tick(base: u64, thread: u64) {
         if age > STALE {
             continue;
         }
-        let lead = age.as_secs_f32().min(0.25);
+        let mut lead = age.as_secs_f32().min(0.25);
+        if smooth_on && !r.buf.is_empty() {
+            let delay = sixm_proto::interp::suggested_delay(r.buf.last_gap(), SMOOTH_SNAPSHOT_DT).min(SMOOTH_MAX_DELAY_S);
+            let render_t = now_s - delay;
+            if let Some(p) = r.buf.sample_snap(render_t, SMOOTH_MAX_EXTRAP_S, SMOOTH_SNAP_M) {
+                if p.pos.iter().chain(p.vel.iter()).all(|v| v.is_finite()) {
+                    r.pos = p.pos;
+                    r.vel = p.vel;
+                    lead = 0.0;
+                }
+            }
+            r.buf.trim(render_t);
+        }
         let target = [r.pos[0] + r.vel[0] * lead, r.pos[1] + r.vel[1] * lead, r.pos[2] + r.vel[2] * lead];
 
         if let Some(e) = r.entity {
