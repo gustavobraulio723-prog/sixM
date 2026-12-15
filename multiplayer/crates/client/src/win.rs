@@ -236,6 +236,7 @@ fn run(generation: u32) -> bool {
     dev::vivo::ligar(false);
     crate::clima::vivo::ligar(false);
     crate::hud::vivo::ligar(false);
+    crate::pausa::vivo::desligar();
     puppet::enable(false);
     match hook::uninstall() {
         Ok(()) => log.line("reload: script hook removed; handing over to the new client"),
@@ -394,6 +395,18 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
         hud_pronto = ok;
         for l in linhas {
             log.line(&l);
+        }
+    }
+    // Menu de pausa sem parar o mundo (pausa.rs): lê/escreve memória daqui (não depende do gancho de scripts).
+    let mut pausa_plano: Option<crate::pausa::Plano> = None;
+    let mut proxima_pausa = Instant::now();
+    if cfg.pausa.nivel > 0 || cfg.pausa.foco {
+        match crate::pausa::conferir(mem, base) {
+            Ok(()) => {
+                log.line(&format!("pausa: menu_sem_pausa {} foco {} (codigo do jogo conferido)", cfg.pausa.nivel, cfg.pausa.foco as u8));
+                pausa_plano = Some(crate::pausa::Plano::new(cfg.pausa));
+            }
+            Err(e) => log.line(&format!("pausa: PARADO ({e}); nada sera escrito")),
         }
     }
     // Ferramentas de desenvolvedor (dev.rs): só com `dev = 1`; conferidas na imagem aqui, rodam do gancho de scripts.
@@ -747,6 +760,22 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             }
             for l in crate::clima::vivo::drenar() {
                 log.line(&l);
+            }
+        }
+
+        if let Some(p) = pausa_plano.as_mut() {
+            if now >= proxima_pausa {
+                proxima_pausa = now + Duration::from_millis(20);
+                if let Some(l) = crate::pausa::ler(mem, base) {
+                    let mut linhas = Vec::new();
+                    let ticks = hook::TICKS.load(std::sync::atomic::Ordering::Relaxed);
+                    let ms = log.start.elapsed().as_millis() as u64;
+                    let acoes = p.passo(&l, ticks, ms, &mut linhas);
+                    crate::pausa::vivo::aplicar(base, &acoes, p.travando());
+                    for x in linhas {
+                        log.line(&x);
+                    }
+                }
             }
         }
 

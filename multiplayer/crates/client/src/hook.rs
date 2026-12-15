@@ -146,6 +146,7 @@ unsafe extern "system" fn detour(a: usize, b: usize, c: usize, d: usize) -> u64 
     crate::dev::vivo::script_tick(BASE.load(Ordering::Relaxed));
     crate::clima::vivo::script_tick(BASE.load(Ordering::Relaxed));
     crate::hud::vivo::script_tick(BASE.load(Ordering::Relaxed));
+    crate::pausa::vivo::script_tick(BASE.load(Ordering::Relaxed));
     crate::carro::vivo::script_tick(BASE.load(Ordering::Relaxed), a as u64);
     crate::modelo::vivo::script_tick(BASE.load(Ordering::Relaxed), a as u64);
     // SAFETY: the trampoline holds the original first bytes and jumps back into the function.

@@ -591,3 +591,13 @@ Retoma o "veículos estilo FiveM" pausado acima. Detalhes e receita: `docs/carro
   servidor C++ real); `net_tests` 35/0 (+kExt); zigbuild windows ok.
 - Receita de UMA sessão (sozinho com o fantasma): `docs/carros.md`, seção "Jogador no carro".
 
+## 2026-12-15 — menu de pausa sem parar o mundo (`pausa.rs`, `menu_sem_pausa = 0` por padrão, cliente v44) — medido NO ARQUIVO, NADA rodou no jogo
+- [file] Relógios por quadro em 0x022264D0: andam só se `0x0ABBE2E0 == 0` (SET_GAME_PAUSED, pedidos 0x0744627A/B) `&& 0x07446278 == 0` ("jogo pausado?" 0x04F7B6A0, ~450 chamadas; bits 1/2 ligados só na transição da contagem de pausadores registrados u32 0x074462F0/0x074462F4, registro 0x022269B0) `&& 0x0ABBE2E1 == 0` (cópia por quadro de 0x07446279, que só 0x00878890 liga — parece foco da janela) — OU `(vaga 1 0x06DD88F4 < 1.0) && trava 0x098F8278` (o jogo já usa esse caminho em 0x028BB4A0). Detalhe no topo de `crates/client/src/pausa.rs`.
+- NÃO medido: qual pausador é o menu do ESC; se o nosso gancho roda com o menu aberto (VISE viu nativas de script chegando); se zerar os bits faz a física/bonecos andarem ou só os relógios.
+- Código: roda da linha do cliente (não depende do gancho), a cada 50 ms; confere 6 trechos de código do jogo antes (`pausa: PARADO` se não bater). Nível 1 só loga; 2 zera 0x07446278 e 0x0ABBE2E0; 3 também trava + vaga 1 = 0.5 (também a cada tick do gancho), devolve a trava ao fechar; `menu_sem_pausa_foco = 1` zera 0x07446279. Não mexe no dev.rs.
+### Teste de UMA sessão (copiar `sixm-core.bin` novo para `VODKA\mods`, `N reload` depois de mudar o ini)
+1. No `sixm.ini`: `menu_sem_pausa = 1`. `N reload`. Log: `pausa: menu_sem_pausa 1 ... conferido`. Se `pausa: PARADO`, mandar o log e parar.
+2. Abrir o ESC, esperar 5 s, fechar. Abrir o mapa, 5 s, fechar. Mandar as linhas `pausa:` (dizem quais bits ligaram, se o relógio do jogo andou e quantos ticks o nosso gancho rodou).
+3. `menu_sem_pausa = 2`, `N reload`. Ficar perto de um carro andando (ou do boneco `N spawn`), abrir o ESC: o mundo continua mexendo atrás do menu? O menu ainda funciona? Fechar e dizer.
+4. Se no 3 o mundo ainda parou: `menu_sem_pausa = 3`, `N reload`, repetir. Se o jogo cair: `crashes.log` e voltar para 1.
+5. Opcional: `menu_sem_pausa_foco = 1`, clicar fora da janela do jogo: continua rodando?

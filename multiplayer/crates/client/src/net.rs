@@ -49,6 +49,8 @@ pub struct Config {
     pub clima: crate::clima::Config,
     /// `hud = 0|1` + `hud_*`: HUD limpo de RP (see `hud.rs`). Off by default.
     pub hud: crate::hud::Config,
+    /// `menu_sem_pausa = 0..3`, `menu_sem_pausa_foco`: menu de pausa sem parar o mundo (see `pausa.rs`). Off by default.
+    pub pausa: crate::pausa::Config,
     /// `dev = 0|1` and `dev_tecla`, `noclip_*`: developer tools of the local player (see `dev.rs`). Off by default.
     pub dev: crate::dev::Config,
     /// `carros`, `carros_remotos`, `carro_trancar`: vehicles in the game (see `carro.rs`). Off by default.
@@ -75,7 +77,7 @@ impl Default for LookConfig {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, walk: false, protocol: crate::link::Protocol::Lv, entrada: crate::entrada::Mode::Off, entrada_pos: None, entrada_sessao: crate::entrada::SessionMode::Off, cru: crate::cru::Config::default(), combat: false, pvp: crate::pvp::Config::default(), personagem: None, auto_continuar: false, look: LookConfig::default(), blip: crate::blip::Config::default(), clima: crate::clima::Config::default(), hud: crate::hud::Config::default(), dev: crate::dev::Config::default(), carro: crate::carro::Config::default(), modelo: crate::modelo::Config::default() }
+        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, walk: false, protocol: crate::link::Protocol::Lv, entrada: crate::entrada::Mode::Off, entrada_pos: None, entrada_sessao: crate::entrada::SessionMode::Off, cru: crate::cru::Config::default(), combat: false, pvp: crate::pvp::Config::default(), personagem: None, auto_continuar: false, look: LookConfig::default(), blip: crate::blip::Config::default(), clima: crate::clima::Config::default(), hud: crate::hud::Config::default(), pausa: crate::pausa::Config::default(), dev: crate::dev::Config::default(), carro: crate::carro::Config::default(), modelo: crate::modelo::Config::default() }
     }
 }
 
@@ -128,6 +130,9 @@ pub fn parse_ini(text: &str) -> Config {
             }
             k if k == "blips" || k.starts_with("blip_") => {
                 cfg.blip.set(k, v);
+            }
+            k @ ("menu_sem_pausa" | "menu_sem_pausa_foco") => {
+                cfg.pausa.set(k, v);
             }
             k if k == "hud" || k.starts_with("hud_") => {
                 cfg.hud.set(k, v);
