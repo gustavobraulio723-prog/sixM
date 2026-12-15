@@ -1,10 +1,11 @@
 Config = {}
 
--- Ponto onde o jogador nasce.
--- DEFINIR: medir no jogo com o comando de posição do cliente (/pos) e colar aqui, ex.: { x = 0.0, y = 0.0, z = 0.0, heading = 0.0 }.
--- Enquanto for nil o servidor NÃO teleporta ninguém (o jogador fica onde o jogo colocar).
--- Não há coordenada medida e confiável do GTA VI no repositório ainda.
-Config.spawn = nil
+-- Ponto onde o jogador nasce (quem já jogou volta para a última posição salva).
+-- Medido no jogo em 2026-12-15 (build 1.0.2.1): posição do jogador local no sixm-client.log,
+-- parado numa calçada perto de onde o save carrega. heading em graus.
+-- Para trocar: fique no lugar desejado, leia a linha "pos x=... y=... z=... heading=..." do sixm-client.log e cole aqui.
+-- nil = o servidor não teleporta ninguém.
+Config.spawn = { x = -2403.33, y = -3507.56, z = 9.24, heading = 246.0 }
 
 Config.dinheiroInicial = { carteira = 500, banco = 5000 }
 Config.salarioMinutos = 15 -- de quanto em quanto tempo cai o salário do grupo

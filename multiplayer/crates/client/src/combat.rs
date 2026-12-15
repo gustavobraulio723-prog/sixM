@@ -87,6 +87,20 @@ pub fn parse_numbers(json: &str) -> Option<Vec<f64>> {
     inner.split(',').map(|t| t.trim().parse::<f64>().ok().filter(|v| v.is_finite())).collect()
 }
 
+/// `__lv:teleport` [x, y, z, heading in degrees]: the server moves the local player (spawn, /tp, saved position).
+/// Coordinates beyond 100 km are refused.
+pub fn parse_teleport(name: &str, args: &str) -> Option<([f32; 3], f32)> {
+    if name != "__lv:teleport" {
+        return None;
+    }
+    match parse_numbers(args)?.as_slice() {
+        [x, y, z, rest @ ..] if [x, y, z].iter().all(|v| v.abs() < 100_000.0) => {
+            Some(([*x as f32, *y as f32, *z as f32], rest.first().copied().unwrap_or(0.0) as f32))
+        }
+        _ => None,
+    }
+}
+
 pub fn parse_event(name: &str, args: &str) -> Option<ServerEvent> {
     let a = parse_numbers(args)?;
     let id = |v: f64| (0.0..=65535.0).contains(&v).then_some(v as u16);
@@ -205,6 +219,15 @@ impl Local {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn teleport_event_is_parsed_and_bounded() {
+        assert_eq!(parse_teleport("__lv:teleport", "[-2403.33,-3507.56,9.24,246]"), Some(([-2403.33, -3507.56, 9.24], 246.0)));
+        assert_eq!(parse_teleport("__lv:teleport", "[1,2,3]"), Some(([1.0, 2.0, 3.0], 0.0)));
+        assert_eq!(parse_teleport("__lv:teleport", "[1,2]"), None);
+        assert_eq!(parse_teleport("__lv:teleport", "[1e9,2,3,4]"), None);
+        assert_eq!(parse_teleport("__lv:respawn", "[1,2,3,4]"), None);
+    }
 
     #[test]
     fn events_parse_and_garbage_is_refused() {

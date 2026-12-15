@@ -164,7 +164,7 @@ int main(int argc, char** argv) {
         Player chefe, ze;
         test("server.json de exemplo sobe o base-6m sem erro", &h, [&] {
             CHECK(cfg.resources == std::vector<std::string>{"base-6m"});
-            CHECK(h.logs.has("carregado: 4 grupos, 5 itens, spawn NÃO definido"));
+            CHECK(h.logs.has("carregado: 4 grupos, 5 itens, spawn definido"));
             CHECK(!h.logs.has("erro") && !h.logs.has("ERRO"));
         });
         test("primeira entrada: pede criação, valida e cria identidade completa", &h, [&] {
@@ -178,8 +178,8 @@ int main(int argc, char** argv) {
             CHECK(cmd(chefe, "/rg", "#1 Ana Silva, 30 anos | RG "));
             CHECK(chefe.g.got("| Civil"));
             CHECK(cmd(chefe, "/registrar Outra Pessoa 30", "Você já tem personagem"));
-            // spawn não definido: o servidor não teleporta ninguém
-            CHECK(!chefe.g.got("__lv:teleport"));
+            // spawn definido no config.lua: quem acabou de criar o personagem é levado para lá
+            CHECK(until({&chefe}, [&] { return chefe.g.got("__lv:teleport"); }));
         });
         test("dinheiro: carteira, banco, depositar, sacar, pix", &h, [&] {
             join(h, ze, "Zeca");

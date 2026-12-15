@@ -326,6 +326,8 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     }
     let mut chat = crate::chat::History::default();
     let mut local_combat = combat::Local::default();
+    let mut server_tp: Option<([f32; 3], u8)> = None;
+    let mut next_tp = Instant::now();
     let mut next_combat = Instant::now();
     let mut combat_error = String::new();
     let mut server_max_health = 0i32;
@@ -464,6 +466,44 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 chat.push(line);
             }
             let _ = write_output(dir, "sixm-chat.txt", chat.render().as_bytes());
+        }
+        // Server teleport (spawn point, saved position, /tp): applied to the local player with the call
+        // that was measured moving it. Kept until the player exists and the script hook answers.
+        for (name, args) in &events.server_events {
+            if let Some((to, _heading)) = combat::parse_teleport(name, args) {
+                server_tp = Some((to, 0u8));
+            }
+        }
+        if let (Some((to, tries)), true) = (server_tp, pos.is_some()) {
+            if now >= next_tp {
+                next_tp = now + Duration::from_secs(1);
+                let moved = if hook::installed() { Ok(()) } else { hook::install(base).map_err(|e| e.to_string()) }.and_then(|()| {
+                    let wait = Duration::from_millis(250);
+                    let me = hook::run_native(base, game::native::PLAYER_PED_ID, &[], 1, 1, wait)?.results;
+                    if me[0] == 0 && me[1] == 0 {
+                        return Err("PLAYER_PED_ID returned no entity".to_string());
+                    }
+                    let c0 = to[0].to_bits() as u64 | (to[1].to_bits() as u64) << 32;
+                    let args = [me[0], me[1], c0, to[2].to_bits() as u64, 0, 1, 1, (-1.0f32).to_bits() as u64];
+                    hook::run_native(base, game::native::SET_ENTITY_COORDS_NO_OFFSET_DEFERRED, &args, 1, 1, wait).map(|_| ())
+                });
+                match moved {
+                    Ok(()) => {
+                        log.line(&format!("server teleport: moved to {:.1} {:.1} {:.1}", to[0], to[1], to[2]));
+                        server_tp = None;
+                    }
+                    Err(e) if tries >= 10 => {
+                        log.line(&format!("server teleport: gave up after 10 tries ({e})"));
+                        server_tp = None;
+                    }
+                    Err(e) => {
+                        if tries == 0 {
+                            log.line(&format!("server teleport: waiting ({e})"));
+                        }
+                        server_tp = Some((to, tries + 1));
+                    }
+                }
+            }
         }
         if cfg.combat {
             if let Some(me) = s.my_id() {
