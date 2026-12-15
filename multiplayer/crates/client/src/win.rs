@@ -696,8 +696,9 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                             let _ = write_output(dir, "sixm-chat.txt", chat.render().as_bytes());
                         }
                     } else {
+                        let t_cmd = Instant::now();
                         let summary = execute(mem, base, seq, &command, dir);
-                        log.line(&format!("cmd {seq} {command:?}: {summary}"));
+                        log.line(&format!("cmd {seq} {command:?}: {summary} ({} ms)", t_cmd.elapsed().as_millis()));
                     }
                 }
             }
@@ -1523,7 +1524,9 @@ fn texto_achar(t: String, seq: u64, dir: &std::path::Path) -> String {
         let mut alvo16 = texto_utf16(&t);
         alvo16.extend_from_slice(&[0, 0]);
         let mut achados: Vec<(u64, Vec<u8>, bool)> = Vec::new();
-        const PEDACO: usize = 64 * 1024 * 1024;
+        // Pedaços pequenos e uma pausa entre eles: ler GBs de uma vez com ReadProcessMemory deixava as outras
+        // leituras do cliente (laço principal, console) esperando minutos (v66i no jogo).
+        const PEDACO: usize = 1024 * 1024;
         let mut buf = Vec::new();
         'fora: for (base, tam) in regioes_legiveis() {
             let mut o = 0usize;
@@ -1547,6 +1550,7 @@ fn texto_achar(t: String, seq: u64, dir: &std::path::Path) -> String {
                         }
                     }
                 }
+                std::thread::sleep(Duration::from_millis(1));
                 if o + n >= tam {
                     break;
                 }
@@ -1558,8 +1562,17 @@ fn texto_achar(t: String, seq: u64, dir: &std::path::Path) -> String {
             s.push_str(&format!("{a:#x} {}\n", if *u { "utf16" } else { "utf8" }));
         }
         let _ = write_output(&dir, &format!("sixm-out-{seq}.txt"), s.as_bytes());
+        // Soma aos achados anteriores (a troca sempre relê e confere os bytes antes de escrever).
         if let Ok(mut g) = TEXTOS_ACHADOS.lock() {
-            *g = achados;
+            for a in achados {
+                if !g.iter().any(|x| x.0 == a.0) {
+                    g.push(a);
+                }
+            }
+            let n = g.len();
+            if n > 512 {
+                g.drain(..n - 512);
+            }
         }
         DESPEJANDO.store(false, Ordering::Release);
     });
@@ -1570,7 +1583,7 @@ fn texto_achar(t: String, seq: u64, dir: &std::path::Path) -> String {
 fn texto_troca(addr: u64, novo: &str) -> String {
     let Ok(g) = TEXTOS_ACHADOS.lock() else { return "textotroca: erro interno".into() };
     let Some((_, orig, u16)) = g.iter().find(|(a, _, _)| *a == addr).cloned() else {
-        return "textotroca: endereco nao veio do ultimo textoachar".into();
+        return "textotroca: endereco nao veio de nenhum textoachar".into();
     };
     drop(g);
     let mut novo_b = if u16 { texto_utf16(novo) } else { novo.as_bytes().to_vec() };
@@ -1608,7 +1621,8 @@ fn despejar(tipo: crate::despejo::Tipo, dir: &std::path::Path) -> String {
         let t0 = Instant::now();
         let mem = SelfMem;
         let mut d = Despejo::novo(tipo);
-        const PEDACO: usize = 64 * 1024 * 1024;
+        // 4 MB por vez + pausa: pedaços de 64 MB travavam as leituras do laço principal (console minutos atrasado).
+        const PEDACO: usize = 4 * 1024 * 1024;
         const SOBRA: usize = 512 * 1024;
         let mut buf = Vec::new();
         for (base, tam) in regioes_legiveis() {
@@ -1621,6 +1635,7 @@ fn despejar(tipo: crate::despejo::Tipo, dir: &std::path::Path) -> String {
                 if mem.read(base + o as u64, &mut buf) {
                     d.pedaco(base + o as u64, &buf);
                 }
+                std::thread::sleep(Duration::from_millis(1));
                 if o + n >= tam {
                     break;
                 }
