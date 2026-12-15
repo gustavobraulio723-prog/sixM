@@ -163,6 +163,23 @@ pub mod scripts {
     pub const ARG_THREAD: u64 = 0x8;
 }
 
+/// Time scale (slow motion), key `cru_tempo`. [file] objdump of the user's executable, 2026-12-15:
+/// SET_TIME_SCALE (handler 0x03E91720) -> 0x03E957B0: unless the lock byte 0x098F8278 is set,
+/// stores its float in slot 1 (`SLOTS + 4`), then the minimum of the 7 slots (maximum when the
+/// u32 at 0x0AB778B0 is non-zero) into `FINAL`. Every other writer of a slot recomputes `FINAL` the
+/// same way. Writers found: slot 0 0x00F52140 (`[obj+0x5c]`), slot 2 0x022592D5 / 0x01F68F83
+/// (0.1, next to the "HUD_Map_Expand" strings), slot 3 0x00C4A8DC / 0x01D5D689; slots 4..6 only
+/// by the resets (0x02226246, 0x05A55240, which also write 1.0 to `FINAL`). `.data` starts as
+/// seven 1.0. NOT measured: which slot the weapon wheel (TAB = LB in VODKA's bindings) uses.
+pub mod tempo {
+    pub const SLOTS: u32 = 0x06DD_88F0;
+    pub const FINAL: u32 = 0x06DF_5B80;
+    /// `vmovss [rip+disp], xmm0` into slot 1 inside 0x03E957B0.
+    pub const SITE_SLOT_SCRIPT: u32 = 0x03E9_57C2;
+    /// `vmovss [rip+disp], xmm0` into `FINAL` inside 0x03E957B0.
+    pub const SITE_FINAL: u32 = 0x03E9_5835;
+}
+
 /// How the game starts a session (module `entrada`, key `entrada_sessao`).
 /// [file] every item below was read from the disassembly of the user's executable on 2026-12-14
 /// (capstone, file SHA-256 e95020b2...8993). NOTHING here has been read or called in the running

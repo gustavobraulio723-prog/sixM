@@ -284,6 +284,10 @@ pub struct Config {
     /// `cru_controles`: input hashes (rage__InputType) for DISABLE_CONTROL_ACTION every tick,
     /// with the BOOL 3rd argument. Empty (default) = not called.
     pub controles: Vec<(u32, bool)>,
+    /// `cru_tempo = 0|1|2` (TAB/weapon-wheel slow motion; see `game::tempo`). 0 (default) = off,
+    /// 1 = only log when one of the game's time-scale slots goes below 1.0, 2 = also put every slot
+    /// and the combined value back to 1.0 (the same values the game's own reset writes).
+    pub tempo: u8,
 }
 
 impl Config {
@@ -309,6 +313,15 @@ impl Config {
             return match valor.parse::<u8>() {
                 Ok(v) if v <= 2 => {
                     self.matar_modo = v;
+                    true
+                }
+                _ => false,
+            };
+        }
+        if resto == "tempo" {
+            return match valor.parse::<u8>() {
+                Ok(v) if v <= 2 => {
+                    self.tempo = v;
                     true
                 }
                 _ => false,
@@ -352,7 +365,7 @@ impl Config {
 
     pub fn descrever(&self) -> String {
         let partes: Vec<String> = RECURSOS.iter().map(|(r, n)| format!("{n}={}", self.nivel(*r))).collect();
-        format!("cru={} {} matar={:x?} matar_modo={} controles={:x?}", self.cru as u8, partes.join(" "), self.matar, self.matar_modo, self.controles)
+        format!("cru={} {} matar={:x?} matar_modo={} controles={:x?} tempo={}", self.cru as u8, partes.join(" "), self.matar, self.matar_modo, self.controles, self.tempo)
     }
 }
 
@@ -571,6 +584,40 @@ pub trait Jogo {
     fn atual_ptrs(&self) -> [u64; 2] {
         [0, 0]
     }
+    /// `cru_tempo`: the 7 time-scale slots and the combined value (`game::tempo`). `None` = unreadable.
+    fn tempo_ler(&self) -> Option<[f32; 8]> {
+        None
+    }
+    /// `cru_tempo = 2`: writes 1.0 to the 7 slots and to the combined value.
+    fn tempo_forcar(&mut self) {}
+}
+
+/// Names of the time-scale slots for the log ([file] who writes each one: `game::tempo`).
+pub const TEMPO_SLOTS: [&str; 8] = ["0(objeto)", "1(script SET_TIME_SCALE)", "2(mapa/ui 0.1)", "3(camera/efeito)", "4", "5", "6", "final"];
+
+/// True when every value looks like a time scale (finite, 0..=10). Anything else = wrong build.
+pub fn tempo_plausivel(v: &[f32; 8]) -> bool {
+    v.iter().all(|x| x.is_finite() && (0.0..=10.0).contains(x))
+}
+
+/// Indices of the slots (and the combined value, index 7) below 1.0.
+pub fn tempo_lentos(v: &[f32; 8]) -> Vec<usize> {
+    (0..8).filter(|i| v[*i] < 0.999).collect()
+}
+
+/// [file] the live image must still store to the slot and to the combined value from the
+/// SET_TIME_SCALE core (`vmovss [rip+disp], xmm0` = C5 FA 11 05 disp32 at both sites).
+pub fn conferir_tempo(mem: &dyn Mem, base: u64) -> bool {
+    use game::tempo::*;
+    let site = |rva: u32, alvo: u32| -> bool {
+        let Some(b) = mem.bytes(base + rva as u64, 8) else { return false };
+        if b[..4] != [0xC5, 0xFA, 0x11, 0x05] {
+            return false;
+        }
+        let disp = i32::from_le_bytes([b[4], b[5], b[6], b[7]]) as i64;
+        (rva as i64 + 8 + disp) == alvo as i64
+    };
+    site(SITE_SLOT_SCRIPT, SLOTS + 4) && site(SITE_FINAL, FINAL)
 }
 
 /// [file] the thread id is the u32 at +0x348 of the thread object (RVA 0x01CD35D0 and
@@ -608,6 +655,8 @@ pub struct Plano {
     celular_fechado: u32,
     mortos: u32,
     controles_logado: bool,
+    tempo_lentos: Vec<usize>,
+    tempo_forcado: u32,
     foto_threads: Vec<(u64, u32, u8, u32)>,
     aviso_matar: bool,
     parado: Option<String>,
@@ -628,6 +677,8 @@ impl Plano {
             celular_fechado: 0,
             mortos: 0,
             controles_logado: false,
+            tempo_lentos: Vec::new(),
+            tempo_forcado: 0,
             foto_threads: Vec::new(),
             aviso_matar: false,
             parado: None,
@@ -832,6 +883,31 @@ impl Plano {
             }
         }
 
+        if self.cfg.tempo >= 1 {
+            match jogo.tempo_ler() {
+                Some(v) if !tempo_plausivel(&v) => {
+                    self.parar(format!("tempo: valores estranhos {v:?}; build diferente?"), &mut log);
+                    return log;
+                }
+                Some(v) => {
+                    let lentos = tempo_lentos(&v);
+                    if lentos != self.tempo_lentos {
+                        let t: Vec<String> = lentos.iter().map(|i| format!("{}={:.3}", TEMPO_SLOTS[*i], v[*i])).collect();
+                        log.push(if t.is_empty() { "cru: tempo: tudo em 1.0".into() } else { format!("cru: tempo: lento: {}", t.join(" ")) });
+                        self.tempo_lentos = lentos.clone();
+                    }
+                    if self.cfg.tempo >= 2 && !lentos.is_empty() {
+                        jogo.tempo_forcar();
+                        self.tempo_forcado += 1;
+                        if self.tempo_forcado == 1 || self.tempo_forcado % 200 == 0 {
+                            log.push(format!("cru: tempo: voltei para 1.0 ({} vez(es))", self.tempo_forcado));
+                        }
+                    }
+                }
+                None => {}
+            }
+        }
+
         if self.passo(Recurso::Policia) && agora_ms >= self.prox_procurado {
             self.prox_procurado = agora_ms + PROCURADO_CADA_MS;
             if let Some(j) = pegar(self, jogo) {
@@ -924,6 +1000,8 @@ mod tests {
         sem_fim: bool,
         tabela: Option<Vec<Thread>>,
         ptrs: [u64; 2],
+        tempo: Option<[f32; 8]>,
+        forcados: u32,
     }
 
     impl Jogo for Falso {
@@ -957,6 +1035,13 @@ mod tests {
         fn threads(&self) -> Option<Vec<Thread>> {
             self.tabela.clone()
         }
+        fn tempo_ler(&self) -> Option<[f32; 8]> {
+            self.tempo
+        }
+        fn tempo_forcar(&mut self) {
+            self.forcados += 1;
+            self.tempo = Some([1.0; 8]);
+        }
         fn atual_ptrs(&self) -> [u64; 2] {
             self.ptrs
         }
@@ -964,6 +1049,55 @@ mod tests {
 
     fn th(ptr: u64, id: u32, estado: u8, nome: u32) -> Thread {
         Thread { ptr, id, estado, nome }
+    }
+
+    #[test]
+    fn tempo_config_conferir_e_tick() {
+        let mut c = Config::default();
+        assert!(c.set("cru_tempo", "2") && c.tempo == 2);
+        assert!(!c.set("cru_tempo", "3") && c.tempo == 2);
+        // site check: C5 FA 11 05 disp32, rip = site + 8
+        let base = 0x1_4000_0000u64;
+        let mut m = FakeMem::default();
+        let d1 = (game::tempo::SLOTS + 4) as i64 - (game::tempo::SITE_SLOT_SCRIPT as i64 + 8);
+        let d2 = game::tempo::FINAL as i64 - (game::tempo::SITE_FINAL as i64 + 8);
+        let mut b1 = vec![0xC5, 0xFA, 0x11, 0x05];
+        b1.extend((d1 as i32).to_le_bytes());
+        let mut b2 = vec![0xC5, 0xFA, 0x11, 0x05];
+        b2.extend((d2 as i32).to_le_bytes());
+        m.put(base + game::tempo::SITE_SLOT_SCRIPT as u64, b1.clone());
+        assert!(!conferir_tempo(&m, base), "falta o segundo");
+        m.put(base + game::tempo::SITE_FINAL as u64, b2);
+        assert!(conferir_tempo(&m, base));
+        // the real file: 0x143e957c2 c5 fa 11 05 2a 31 f4 02 / 0x143e95835 c5 fa 11 05 43 03 f6 02
+        assert_eq!(d1 as i32, 0x02F4_312A);
+        assert_eq!(d2 as i32, 0x02F6_0343);
+        // tick: logs and forces only when something is slow
+        let mut cfgt = cfg(&[("cru", "1"), ("cru_tempo", "2")]);
+        for (_, n) in RECURSOS.iter() {
+            cfgt.set(&format!("cru_{n}"), "0");
+        }
+        let mut p = Plano::novo(cfgt);
+        let mut j = jogo();
+        j.tempo = Some([1.0; 8]);
+        p.tick(10, &mut j);
+        assert_eq!(j.forcados, 0);
+        let mut lento = [1.0f32; 8];
+        lento[2] = 0.1;
+        lento[7] = 0.1;
+        j.tempo = Some(lento);
+        let l = p.tick(20, &mut j);
+        assert_eq!(j.forcados, 1);
+        assert!(l.iter().any(|x| x.contains("2(mapa/ui 0.1)=0.100")), "{l:?}");
+        j.tempo = Some([f32::NAN; 8]);
+        p.tick(30, &mut j);
+        assert!(p.parado().is_some());
+        // level 1 only logs
+        let mut p = Plano::novo(cfg(&[("cru", "1"), ("cru_tempo", "1")]));
+        let mut j = jogo();
+        j.tempo = Some(lento);
+        p.tick(10, &mut j);
+        assert_eq!(j.forcados, 0);
     }
 
     #[test]
@@ -1374,6 +1508,27 @@ pub mod vivo {
         fn threads(&self) -> Option<Vec<Thread>> {
             ler_threads(&crate::win::SelfMem, self.base)
         }
+        fn tempo_ler(&self) -> Option<[f32; 8]> {
+            use crate::game::tempo::*;
+            let m = crate::win::SelfMem;
+            let mut v = [0f32; 8];
+            for i in 0..7 {
+                v[i] = f32::from_bits(m.u32(self.base + SLOTS as u64 + i as u64 * 4)?);
+            }
+            v[7] = f32::from_bits(m.u32(self.base + FINAL as u64)?);
+            Some(v)
+        }
+        fn tempo_forcar(&mut self) {
+            use crate::game::tempo::*;
+            // SAFETY: .data floats of the game image (checked by `conferir_tempo` in `iniciar`);
+            // the game's own reset (0x05A55240) writes 1.0 to the same addresses.
+            unsafe {
+                for i in 0..7u64 {
+                    std::ptr::write_volatile((self.base + SLOTS as u64 + i * 4) as *mut f32, 1.0);
+                }
+                std::ptr::write_volatile((self.base + FINAL as u64) as *mut f32, 1.0);
+            }
+        }
         fn atual_ptrs(&self) -> [u64; 2] {
             let m = crate::win::SelfMem;
             [self.thread, m.u64(self.thread + crate::game::scripts::ARG_THREAD).unwrap_or(0)]
@@ -1384,15 +1539,22 @@ pub mod vivo {
     /// plan. Returns (ready, log lines). Nothing is called until `ligar(true)`.
     pub fn iniciar(cfg: &Config, mem: &dyn Mem, base: u64) -> (bool, Vec<String>) {
         LIGADO.store(false, Ordering::Release);
+        let mut cfg = cfg.clone();
+        let mut aviso_tempo = None;
+        if cfg.cru && cfg.tempo >= 1 && !conferir_tempo(mem, base) {
+            cfg.tempo = 0;
+            aviso_tempo = Some("cru: tempo: o codigo do SET_TIME_SCALE nao bate com o medido; cru_tempo desligado".to_string());
+        }
         let plano = Plano::novo(cfg.clone());
-        let mut linhas = vec![format!("cru: {} (experimental, nunca rodou no jogo)", cfg.descrever())];
+        let mut linhas = vec![format!("cru: {} (experimental)", cfg.descrever())];
+        linhas.extend(aviso_tempo);
         linhas.extend(plano.resumo());
         let usadas = plano.usadas();
         if let Some(ruim) = usadas.iter().map(|i| &TABELA[*i]).find(|n| !conferir(mem, base, n)) {
             linhas.push(format!("cru: PARADO antes de comecar: o codigo em {:#010x} nao tem o hash de {}; nada sera chamado", ruim.rva, ruim.nome));
             return (false, linhas);
         }
-        if usadas.is_empty() {
+        if usadas.is_empty() && cfg.tempo == 0 {
             linhas.push("cru: nada a chamar com esta configuracao".into());
             return (false, linhas);
         }
