@@ -119,6 +119,13 @@ pub fn inherit(peds: &[Entity]) {
     }
 }
 
+/// Script thread (pvp): (player id, puppet ped) for every remote that has a ped now.
+pub fn entidades() -> Vec<(u16, Entity)> {
+    let Ok(guard) = SHARED.try_lock() else { return Vec::new() };
+    let Some(shared) = guard.as_ref() else { return Vec::new() };
+    shared.remotes.iter().filter_map(|(id, r)| r.entity.map(|e| (*id, e))).collect()
+}
+
 pub fn enable_walk(on: bool) {
     WALK_ENABLED.store(on, Ordering::Release);
 }

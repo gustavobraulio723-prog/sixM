@@ -20,6 +20,7 @@ pub mod motion;
 pub mod net;
 pub mod pe;
 pub mod probe;
+pub mod pvp;
 pub mod spawn;
 pub mod tela;
 pub mod carregando;

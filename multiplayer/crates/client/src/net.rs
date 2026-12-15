@@ -30,6 +30,8 @@ pub struct Config {
     /// Report the local player's death to the server and obey the server's respawn position
     /// (experimental; uses only natives that were called live, see `game::combat`).
     pub combat: bool,
+    /// PvP (`combate_*` keys, pvp.rs). All off by default.
+    pub pvp: crate::pvp::Config,
     /// `personagem = Nome`: personagem escolhido no launcher (o `sixm-play` escreve). Com licença,
     /// o cliente carrega (ou cria) esse personagem no servidor `lv` depois de conectar (`conta.rs`).
     pub personagem: Option<String>,
@@ -39,7 +41,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, walk: false, protocol: crate::link::Protocol::Lv, entrada: crate::entrada::Mode::Off, entrada_pos: None, entrada_sessao: crate::entrada::SessionMode::Off, cru: crate::cru::Config::default(), combat: false, personagem: None, auto_continuar: false }
+        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, walk: false, protocol: crate::link::Protocol::Lv, entrada: crate::entrada::Mode::Off, entrada_pos: None, entrada_sessao: crate::entrada::SessionMode::Off, cru: crate::cru::Config::default(), combat: false, pvp: crate::pvp::Config::default(), personagem: None, auto_continuar: false }
     }
 }
 
@@ -68,6 +70,9 @@ pub fn parse_ini(text: &str) -> Config {
                 "sixm" => cfg.protocol = crate::link::Protocol::Sixm,
                 _ => {}
             },
+            k if k.starts_with("combate_") => {
+                cfg.pvp.set(k, v);
+            }
             k if k == "cru" || k.starts_with("cru_") => {
                 cfg.cru.set(k, v);
             }

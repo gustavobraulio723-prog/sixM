@@ -339,6 +339,15 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             log.line("cru: transito tira os pedestres da rua; com puppets = 1 e spawn = 0 nao vai haver pedestre para emprestar. Use spawn = 1.");
         }
     }
+    // PvP (pvp.rs): checked against the live image here, run from the script hook. Off by default.
+    let (pvp_pronto, linhas) = crate::pvp::vivo::iniciar(&cfg.pvp, mem, base);
+    for l in linhas {
+        log.line(&l);
+    }
+    if pvp_pronto && !cfg.combat {
+        log.line("combate: combat = 0 no sixm.ini: acertos e dano do servidor nao vao/voltam (so leitura e log)");
+    }
+    let mut pvp_leitura: Option<crate::pvp::Leitura> = None;
     let mut chat = crate::chat::History::default();
     // Telas dentro do jogo (tela.rs): o chat desenhado pelo VODKA do 6M por cima do quadro.
     let mut tela_layer = match crate::tela::win::Layer::open() {
@@ -568,6 +577,15 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             }
         }
 
+        if pvp_pronto {
+            if pos.is_some() && !hook::installed() {
+                if let Err(e) = hook::install(base) {
+                    log.line(&format!("combate: script hook failed: {e}"));
+                }
+            }
+            crate::pvp::vivo::ligar(pos.is_some() && hook::installed());
+        }
+
         if entry.mode != entrada::Mode::Off && !entry_failed && now >= next_entry {
             next_entry = now + Duration::from_millis(500);
             if let Err(e) = entry_tick(base, &mut entry, pos.is_some(), log) {
@@ -749,16 +767,53 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 if let Some(v) = local_combat.server {
                     server_max_health = server_max_health.max(v.health as i32);
                 }
+                if pvp_pronto {
+                    let (linhas, acertos, leitura) = crate::pvp::vivo::drenar();
+                    for l in linhas {
+                        log.line(&l);
+                    }
+                    for a in acertos {
+                        if a.alvo == u16::MAX {
+                            log.line(&format!("combate: acerto no boneco de teste ({}); nao vai ao servidor", a.como));
+                            continue;
+                        }
+                        let seq = s.send_shot(&a.shot());
+                        log.line(&format!("combate: tiro ao servidor: alvo {} ({}), seq {:?}", a.alvo, a.como, seq));
+                    }
+                    if leitura.is_some() {
+                        pvp_leitura = leitura;
+                    }
+                }
                 for (name, args) in &events.server_events {
-                    if let Some(line) = combat::parse_event(name, args).and_then(|ev| local_combat.on_event(me, &ev)) {
+                    let Some(ev) = combat::parse_event(name, args) else { continue };
+                    if let Some(line) = local_combat.on_event(me, &ev) {
                         log.line(&line);
+                    }
+                    if let (true, true, Some(morto), Some(l)) = (pvp_pronto, cfg.pvp.aplicar, cfg.pvp.morto_em, pvp_leitura) {
+                        let bruto = match ev {
+                            combat::ServerEvent::Damage { victim, health, .. } if victim == me => {
+                                crate::pvp::para_bruto(health, server_max_health, morto, l.vida_max)
+                            }
+                            combat::ServerEvent::Death { victim, .. } if victim == me => Some(morto),
+                            _ => None,
+                        };
+                        if let Some(b) = bruto {
+                            crate::pvp::vivo::aplicar(b);
+                        }
                     }
                 }
                 if pos.is_some() && now >= next_combat {
                     next_combat = now + combat::LOADOUT_EVERY;
                     match read_combat(base, server_max_health) {
-                        Ok((reading, ent)) => {
+                        Ok((mut reading, ent)) => {
                             combat_error.clear();
+                            // pvp.rs readings (cells read from the handlers; values not yet seen in the game)
+                            if let (true, Some(l)) = (cfg.pvp.ler, pvp_leitura) {
+                                reading.weapon = Some(l.arma);
+                                if let Some(m) = cfg.pvp.morto_em {
+                                    reading.health = combat::to_server_health(l.vida, l.vida_max, m, server_max_health).or(reading.health);
+                                }
+                            }
                             if let Some(l) = local_combat.loadout(&reading, now) {
                                 s.send_loadout(&l);
                             }

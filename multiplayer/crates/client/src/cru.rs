@@ -472,14 +472,19 @@ pub fn decidir_matar_ptr(ts: &[Thread], matar: &[u32], atual: [u64; 2], forcar: 
 /// the file does: `mov rcx, <hash>` (48 B9 imm64) on its "negative argument count" path.
 /// [file] for the natives in `TABELA` the pattern sits between +0x2A and +0x7B of the handler.
 pub fn conferir(mem: &dyn Mem, base: u64, n: &Nativa) -> bool {
-    if n.rva < game::BUILD.text_rva.0 || n.rva >= game::BUILD.text_rva.1 {
+    conferir_hash(mem, base, n.rva, n.hash)
+}
+
+/// Same check for any (handler RVA, native hash) pair (used by `pvp`).
+pub fn conferir_hash(mem: &dyn Mem, base: u64, rva: u32, hash: u64) -> bool {
+    if rva < game::BUILD.text_rva.0 || rva >= game::BUILD.text_rva.1 {
         return false;
     }
-    let Some(code) = mem.bytes(base + n.rva as u64, 0x100) else { return false };
+    let Some(code) = mem.bytes(base + rva as u64, 0x100) else { return false };
     let mut pat = [0u8; 10];
     pat[0] = 0x48;
     pat[1] = 0xB9;
-    pat[2..].copy_from_slice(&n.hash.to_le_bytes());
+    pat[2..].copy_from_slice(&hash.to_le_bytes());
     code.windows(10).any(|w| w == pat)
 }
 
