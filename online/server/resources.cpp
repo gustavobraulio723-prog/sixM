@@ -703,6 +703,31 @@ void ResourceManager::registerNatives(Runtime& rt) {
         lua_pushboolean(L, RM(L).srv_.isTalking((uint16_t)idArg(L, 1)));
         return 1;
     });
+    // identificadores como no FiveM: "license:<sha256>" (se o jogador entrou pelo launcher), "name:<nome>", "ip:<ip>"
+    rt.reg("GetPlayerIdentifiers", [](lua_State* L) -> int {
+        auto ids = RM(L).srv_.identifiersOf((uint16_t)idArg(L, 1));
+        lua_createtable(L, (int)ids.size(), 0);
+        for (size_t i = 0; i < ids.size(); i++) lua_pushstring(L, ids[i].c_str()), lua_rawseti(L, -2, (int)i + 1);
+        return 1;
+    });
+    rt.reg("GetNumPlayerIdentifiers", [](lua_State* L) -> int {
+        lua_pushinteger(L, (lua_Integer)RM(L).srv_.identifiersOf((uint16_t)idArg(L, 1)).size());
+        return 1;
+    });
+    rt.reg("GetPlayerIdentifier", [](lua_State* L) -> int { // índice começa em 0, como no FiveM
+        auto ids = RM(L).srv_.identifiersOf((uint16_t)idArg(L, 1));
+        lua_Integer i = luaL_checkinteger(L, 2);
+        if (i < 0 || i >= (lua_Integer)ids.size()) lua_pushnil(L);
+        else lua_pushstring(L, ids[(size_t)i].c_str());
+        return 1;
+    });
+    rt.reg("GetPlayerIdentifierByType", [](lua_State* L) -> int { // GetPlayerIdentifierByType(src, 'license')
+        std::string t = std::string(luaL_checkstring(L, 2)) + ":";
+        for (auto& id : RM(L).srv_.identifiersOf((uint16_t)idArg(L, 1)))
+            if (id.rfind(t, 0) == 0) return lua_pushstring(L, id.c_str()), 1;
+        lua_pushnil(L);
+        return 1;
+    });
     rt.reg("GetPlayerPed", [](lua_State* L) -> int {
         int id = idArg(L, 1);
         lua_pushinteger(L, RM(L).srv_.clients_.count((uint16_t)id) ? id : 0);

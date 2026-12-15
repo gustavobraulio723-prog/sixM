@@ -71,6 +71,9 @@ struct Config {
     std::string accountsFile = "accounts.json"; // "" = só em memória (nada é gravado)
     int saveIntervalSeconds = 60;  // salva posições e grava o arquivo a cada N s (e sempre ao sair)
     bool requireLicense = false;   // true = recusa quem não mandar licença no Hello
+    // tela de carregamento enviada no info.json (formato em src/core/launcher.h, LoadingScreen):
+    // objeto {"image","title","text","color","music","rules":[]} ou URL HTTPS de um JSON assim. Vazio = não manda.
+    std::string loadingScreenJson;
     int maxCharacters = 5;
     int64_t startMoney = 500;
     combat::Settings combat;                     // "combat": {...} no server.json (vida, colete, respawn, armas)
@@ -124,7 +127,8 @@ public:
     // administração (ver admin.h). source 0 = console (pode tudo).
     Admin& admin() { return admin_; }
     bool can(uint16_t source, const std::string& perm);
-    std::vector<std::string> identifiersOf(uint16_t id);
+    std::vector<std::string> identifiersOf(uint16_t id);  // sem trava (chamar com o servidor travado)
+    std::vector<std::string> identifiersFor(uint16_t id); // com trava (testes e console)
     // comandos de admin (kick, ban, unban, bans, whitelist, password, setgroup, perms, audit, players, login…).
     // handled=false se a linha não é um deles. Usado pelo console e pelo chat ("/kick 3").
     std::string adminCommand(uint16_t source, const std::string& line, bool* handled);

@@ -362,6 +362,8 @@ void ServerInfo::applyLive(const std::string& text) {
         tags = strs(j, "tags");
         if (tags.size() > 8) tags.resize(8);
     }
+    if (auto it = j.find("password"); it != j.end() && it->is_boolean()) needsPassword = it->get<bool>();
+    if (auto it = j.find("requireLicense"); it != j.end() && it->is_boolean()) requireLicense = it->get<bool>();
     if (auto it = j.find("loadingScreen"); it != j.end()) {
         loading = {};
         loadingUrl.clear();
@@ -778,7 +780,7 @@ std::string sanitizePlayer(const std::string& name) {
 }
 
 std::vector<std::string> buildArgs(const std::vector<std::string>& tmpl, const std::string& host, int port,
-                                   const std::string& player, const std::string& gamePath) {
+                                   const std::string& player, const std::string& gamePath, const LaunchExtras& ex) {
     auto rep = [](std::string s, const std::string& from, const std::string& to) {
         for (size_t p = 0; (p = s.find(from, p)) != std::string::npos; p += to.size()) s.replace(p, from.size(), to);
         return s;
@@ -789,6 +791,18 @@ std::vector<std::string> buildArgs(const std::vector<std::string>& tmpl, const s
         a = rep(a, "{port}", std::to_string(port));
         a = rep(a, "{player}", player);
         a = rep(a, "{gamepath}", gamePath);
+        // opcionais: vazio = some o argumento e a opção antes dele
+        bool optional = false;
+        for (auto& [ph, val] : {std::pair<const char*, const std::string*>{"{license}", &ex.license}, {"{password}", &ex.password},
+                                {"{charactername}", &ex.characterName}, {"{character}", &ex.character}}) {
+            if (a.find(ph) == std::string::npos) continue;
+            optional = true;
+            a = rep(a, ph, *val);
+        }
+        if (optional && a.empty()) {
+            if (!out.empty() && !out.back().empty() && out.back()[0] == '-') out.pop_back();
+            continue;
+        }
         out.push_back(a);
     }
     return out;
@@ -809,13 +823,14 @@ std::wstring quoteArg(const std::wstring& a) {
 }
 
 std::shared_ptr<void> launchGame(const fs::path& dir, const Manifest& m, const ServerInfo& server,
-                                 const std::vector<std::string>& tmpl, const std::string& player, const fs::path& gamePath) {
+                                 const std::vector<std::string>& tmpl, const std::string& player, const fs::path& gamePath,
+                                 const LaunchExtras& extras) {
     std::string name = sanitizePlayer(player);
     if (name.empty()) throw Error("Nome de jogador inválido (3 a 20 letras, números, espaço, - ou _)");
     fs::path exe = safeJoin(dir, m.executable);
     if (fileSize(exe) < 0) throw Error("Executável do cliente não encontrado. Use \"Reparar\".");
     std::wstring cmd = quoteArg(exe.wstring());
-    for (auto& a : buildArgs(tmpl, server.host, server.port, name, pathStr(gamePath))) cmd += L" " + quoteArg(widen(a));
+    for (auto& a : buildArgs(tmpl, server.host, server.port, name, pathStr(gamePath), extras)) cmd += L" " + quoteArg(widen(a));
     STARTUPINFOW si{};
     si.cb = sizeof si;
     PROCESS_INFORMATION pi{};

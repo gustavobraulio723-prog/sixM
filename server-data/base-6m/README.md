@@ -106,6 +106,17 @@ Conta: `Base.chaveDe(src)` em `server/core.lua` usa `GetPlayerIdentifiers` se o 
 
 Dentro do próprio recurso, a tabela `Base` tem: `personagem(src)`, `porId(id)`, `criarPersonagem`, `nascer`, `darDinheiro`, `pagar`, `temPermissao(src, 'policia.multar')`, `setGrupo`, `darItem`, `peso`, `darVeiculo`, `avisar`.
 
+## Conta do jogador (licença)
+
+Quem entra pelo launcher 6M (ou pelo `LeonidaClient.exe`) manda a licença do PC; o base-6m guarda o
+personagem pela chave `license:<sha256>` (função `Base.chaveDe`, usa `GetPlayerIdentifierByType(src, 'license')`).
+Sem licença, usa o nome como antes (`nome:<nome>`).
+
+- `Config.migrarPorNome = true`: um personagem antigo, guardado pelo nome, passa para a licença na primeira vez que
+  alguém com licença entrar com aquele nome (fica no log: "passou da chave nome:... para a licença"). Depois disso,
+  trocar de nome não perde o personagem e outra pessoa com o mesmo nome não pega ele.
+- `Config.exigirLicenca = true`: recusa quem entrar sem licença.
+
 ## Teste automático
 
 Da pasta do projeto: `./build-linux/base6m_tests`. Ele liga o servidor com esta pasta (numa cópia), entra com jogadores de teste e confere tudo, inclusive desligar e ligar de novo para ver se salvou.

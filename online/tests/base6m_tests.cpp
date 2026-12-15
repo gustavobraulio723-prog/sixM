@@ -2,6 +2,7 @@
 // conecta clientes reais por UDP e passa por identidade, dinheiro, grupos, inventário, garagem, chat, admin e salvamento.
 // Rode da raiz do repositório: ./build-linux/base6m_tests
 #include "../net/client.h"
+#include "../net/license.h"
 #include "../server/server.h"
 
 #include <atomic>
@@ -109,8 +110,9 @@ static bool until(std::vector<Player*> ps, C cond, int ms = 4000) {
     return false;
 }
 
-static void join(Harness& h, Player& p, const char* name) {
+static void join(Harness& h, Player& p, const char* name, const std::string& license = "") {
     std::string err;
+    p.c.license = license;
     CHECK(p.c.connect("127.0.0.1", h.port, name, &err));
     CHECK(until({&p}, [&] { return p.c.status() == Client::Status::Connected; }));
 }
@@ -276,6 +278,31 @@ int main(int argc, char** argv) {
         });
         chefe.c.disconnect();
         novo.c.disconnect();
+    }
+    {
+        // conta pela licença do launcher: o personagem antigo (guardado pelo nome) passa para a licença
+        Harness h(cfg);
+        std::string lic = lvnet::generateLicense();
+        test("licença: migra o personagem do nome para a licença e segue a licença", &h, [&] {
+            Player a;
+            join(h, a, "Chefe", lic);
+            CHECK(until({&a}, [&] { return a.g.got("Bem-vindo de volta, Ana Silva (#1)"); }));
+            CHECK(h.logs.has("passou da chave nome:Chefe para a licença"));
+            a.c.disconnect();
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+            // mesmo dono (mesma licença) com outro nome: continua sendo a Ana
+            Player b;
+            join(h, b, "OutroNome", lic);
+            CHECK(until({&b}, [&] { return b.g.got("Bem-vindo de volta, Ana Silva (#1)"); }));
+            // alguém sem licença usando o nome "Chefe" não pega mais a Ana
+            Player intruso;
+            join(h, intruso, "Chefe");
+            CHECK(until({&intruso, &b}, [&] { return intruso.g.got("base6m:abrirCriacao"); }));
+            CHECK(!intruso.g.got("Ana Silva"));
+            intruso.c.disconnect();
+            b.c.disconnect();
+            CHECK(!h.logs.has("erro") && !h.logs.has("ERRO"));
+        });
     }
     fs::remove_all(tmp, ec);
     printf("\n%d ok, %d falharam\n", passed, failed);

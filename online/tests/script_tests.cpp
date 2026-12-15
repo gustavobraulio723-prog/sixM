@@ -1,5 +1,6 @@
 // Testes dos recursos/scripts: Lua isolado, fxmanifest, comandos, eventos, mapas, download para o cliente.
 #include "../net/client.h"
+#include "../net/license.h"
 #include "../net/sha256.h"
 #include "../script/client_resources.h"
 #include "../script/runtime.h"
@@ -371,6 +372,32 @@ static void serverTests() {
         CHECK(list.find("[rodando] base 2.0.1") != std::string::npos);
         CHECK(list.find("[rodando] mapa") != std::string::npos);
         CHECK(h.server->console("entities").find("1 veículos, 2 props, 1 peds") != std::string::npos);
+    });
+
+    test("info.json: avisa senha, licença e manda a tela de carregamento", [&] {
+        lvserver::Config c2 = cfg;
+        c2.admin.password = "segredo";
+        c2.loadingScreenJson = R"({"title":"Vice RP","color":"#ff5fa2"})";
+        Harness h(c2);
+        json info = json::parse(httpGet(h.port, "/info.json"));
+        CHECK(info["password"] == true && info["requireLicense"] == false);
+        CHECK(info["loadingScreen"]["title"] == "Vice RP");
+        json open = json::parse(httpGet(h.port, "/resources.json")); // o resto continua igual
+        CHECK(open.contains("resources"));
+    });
+
+    test("GetPlayerIdentifiers: license primeiro, depois name e ip", [&] {
+        Harness h(cfg);
+        Client c;
+        TestGame g;
+        c.license = lvnet::generateLicense();
+        std::string err;
+        CHECK(c.connect("127.0.0.1", h.port, "Licenciado", &err));
+        CHECK(pumpUntil(c, g, [&] { return c.status() == Client::Status::Connected; }));
+        auto ids = h.server->identifiersFor(c.myId());
+        CHECK(ids.size() == 3 && ids[0].rfind("license:", 0) == 0 && ids[1] == "name:Licenciado" && ids[2] == "ip:127.0.0.1");
+        CHECK(ids[0].find(c.license) == std::string::npos); // a licença em si nunca aparece (só o hash)
+        c.disconnect();
     });
 
     test("resources.json e /files: só o que foi publicado, com SHA-256 certo", [&] {

@@ -7,6 +7,7 @@
 #include "core/launcher.h"
 #include "core/net.h"
 #include "../online/net/discord.h"
+#include "../online/net/license.h"
 #include "../online/voice/voice_audio.h"
 #include "../online/voice/voice_settings.h"
 #include "platform.h"
@@ -127,6 +128,11 @@ struct App {
 
     // personagens (JSON local por enquanto; ver characters.h)
     chars::Store chars;
+    std::string license;                          // licença deste PC (segredo: nunca mostrar nem logar)
+    std::map<std::string, std::string> passwords; // senha por servidor, só na memória
+    lv::ServerInfo pwTarget;                      // servidor esperando a senha
+    bool wantPassword = false, pwShow = false;
+    char pwBuf[128]{};
     bool charEditing = false;
     chars::Character charDraft;
     char charName[49]{};
@@ -400,6 +406,7 @@ void doPlay(lv::ServerInfo target) {
     fs::path gamePath, dir;
     std::string player;
     std::vector<std::string> args;
+    lv::LaunchExtras extras;
     {
         std::lock_guard lk(A->m);
         if (!A->manifest || !A->gc) { A->launching = false; return; }
@@ -409,6 +416,9 @@ void doPlay(lv::ServerInfo target) {
         dir = lv::u8path(A->set.installDir);
         player = A->set.player;
         args = A->cfg.launchArgs;
+        extras.license = A->license;
+        if (auto it = A->passwords.find(target.key()); it != A->passwords.end()) extras.password = it->second;
+        if (auto* c = A->chars.find(A->chars.selected)) extras.character = c->id, extras.characterName = c->name;
         if (A->set.showDiscord && !A->cfg.discord.applicationId.empty()) {
             args.insert(args.end(), {"-discord", A->cfg.discord.applicationId});
             if (!A->cfg.discord.largeImage.empty()) args.insert(args.end(), {"-discordImage", A->cfg.discord.largeImage});
@@ -424,7 +434,7 @@ void doPlay(lv::ServerInfo target) {
                             " arquivo(s)). Clique em Verificar em Configurações.");
         if (lv::checkStatus(man, dir) != lv::InstallStatus::Ready)
             throw lv::Error("O cliente online precisa ser instalado/atualizado primeiro.");
-        proc = lv::launchGame(dir, man, target, args, player, gamePath);
+        proc = lv::launchGame(dir, man, target, args, player, gamePath, extras);
     } catch (const std::exception& e) {
         err = e.what();
     }
@@ -645,6 +655,16 @@ void play(const lv::ServerInfo& target) {
         A->error = A->chars.list.empty() ? "Crie um personagem antes de entrar." : "Escolha um personagem antes de entrar.";
         return;
     }
+    if (target.requireLicense && A->license.empty()) {
+        A->error = "Este servidor exige a licença do launcher, e não consegui criar o arquivo de licença (sem permissão de escrita?).";
+        return;
+    }
+    if (target.needsPassword && !A->passwords.count(target.key())) { // pergunta a senha antes de abrir o jogo
+        A->pwTarget = target;
+        A->pwBuf[0] = 0;
+        A->wantPassword = true;
+        return;
+    }
     if (A->st != St::Ready || A->launching) return;
     A->launching = true;
     A->status = "Iniciando o jogo…";
@@ -671,13 +691,26 @@ void connectDirect() {
     lv::ServerInfo s;
     s.host = host;
     s.port = port;
-    if (auto r = findRow(s.key())) s = r->info;
-    else s.name = "Conexão direta";
     if (A->st != St::Ready) {
         A->error = "Conclua a verificação/instalação antes de conectar.";
         return;
     }
-    play(s);
+    if (auto r = findRow(s.key())) {
+        play(r->info);
+        return;
+    }
+    // servidor fora da lista: lê o info.json primeiro (nome, senha, licença, tela de carregamento)
+    s.name = "Conexão direta";
+    A->status = "Consultando " + s.key() + "…";
+    std::thread([s]() mutable { // não usa startJob: play() abre o seu próprio job logo depois
+        auto q = lv::queryServer(s.host, s.port, 2500);
+        if (!q.info.empty()) s.applyLive(q.info);
+        {
+            std::lock_guard lk(A->m);
+            A->later.push_back([s] { std::lock_guard lk2(A->m); play(s); });
+        }
+        wakeUi();
+    }).detach();
 }
 
 // ================================================================== widgets
@@ -2807,6 +2840,59 @@ void firstRunModal() {
     ImGui::EndPopup();
 }
 
+// Senha do servidor: perguntada ao clicar em Conectar quando o info.json diz "password": true.
+// Fica só na memória (por servidor) e vai para o jogo pelo placeholder {password} de launchArgs.
+void passwordModal() {
+    if (A->wantPassword) {
+        A->wantPassword = false;
+        A->pwShow = false;
+        ImGui::OpenPopup("##senha");
+    }
+    ImVec2 W = ImGui::GetIO().DisplaySize;
+    ImVec2 sz(s(480), s(270));
+    ImGui::SetNextWindowPos(ImVec2((W.x - sz.x) * 0.5f, (W.y - sz.y) * 0.5f));
+    ImGui::SetNextWindowSize(sz);
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0, 0, 0, 0));
+    bool open = ImGui::BeginPopupModal("##senha", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove);
+    ImGui::PopStyleColor(2);
+    if (!open) return;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 a = ImGui::GetWindowPos(), b(a.x + sz.x, a.y + sz.y);
+    dl->AddRectFilled(a, b, IM_COL32(16, 12, 30, 245), s(6));
+    dl->AddRect(a, b, alpha(col::pink, 0.5f), s(6));
+    float x = a.x + s(28), y = a.y + s(26), w = sz.x - s(56);
+    textSpaced(dl, F.condLg, ImVec2(x, y), col::text, "SENHA DO SERVIDOR", s(1));
+    y += s(40);
+    text(dl, F.body, ImVec2(x, y), kSoft, ellipsize(F.body, A->pwTarget.display() + " pede senha para entrar.", w).c_str());
+    y += s(36);
+    ImGui::SetCursorScreenPos(ImVec2(x, y));
+    ImGui::SetNextItemWidth(w);
+    inputStyle(true);
+    if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+    bool enter = ImGui::InputTextWithHint("##pw", "Senha", A->pwBuf, sizeof A->pwBuf,
+                                          ImGuiInputTextFlags_EnterReturnsTrue | (A->pwShow ? 0 : ImGuiInputTextFlags_Password));
+    inputStyle(false);
+    y += s(52);
+    bool show = A->pwShow;
+    if (toggle(dl, "pwshow", "Mostrar senha", &show, ImVec2(x, y))) A->pwShow = show;
+    float by = b.y - s(26) - s(44);
+    bool go = button(dl, "pwok", "Entrar", ImVec2(x, by), ImVec2(s(180), s(44)), Btn::Primary, A->pwBuf[0] != 0) || (enter && A->pwBuf[0]);
+    if (go) {
+        A->passwords[A->pwTarget.key()] = A->pwBuf;
+        memset(A->pwBuf, 0, sizeof A->pwBuf);
+        ImGui::CloseCurrentPopup();
+        lv::ServerInfo t = A->pwTarget;
+        A->later.push_back([t] { std::lock_guard lk(A->m); play(t); });
+    }
+    if (button(dl, "pwcancel", "Cancelar", ImVec2(x + s(192), by), ImVec2(s(140), s(44)), Btn::Ghost, true) ||
+        ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+        memset(A->pwBuf, 0, sizeof A->pwBuf);
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+}
+
 void updatePresence() {
     bool want = A->set.showDiscord && !A->cfg.discord.applicationId.empty();
     if (!want) { A->presence.reset(); return; }
@@ -2948,6 +3034,7 @@ void init() {
     A->voicePath = lvvoice::Settings::defaultPath();
     if (!A->voice.load(A->voicePath)) A->voice.save(A->voicePath); // cria com os padrões
     charsLoad();
+    A->license = lvnet::loadOrCreateLicense(lv::appDataDir() / L"LeonidaVIOnline" / L"license.key");
     if (!A->cfgError.empty()) A->error = A->cfgError;
     setupStyle();
     std::string cfgErr = A->cfgError;
@@ -3001,6 +3088,7 @@ void frame() {
     updatePresence();
     toastDraw(ImGui::GetForegroundDrawList(), W);
     firstRunModal();
+    passwordModal();
     ImGui::End();
     if (!g_con.onCommand) {
         g_con.onCommand = consoleCommand;

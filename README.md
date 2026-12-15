@@ -64,6 +64,15 @@ Launcher no estilo FiveM, com cores de Vice City, para **ver servidores e entrar
 - `servers` ou `serverListUrl` (JSON em HTTPS): `[{ "name", "host", "port", "description", "tags", "version", "infoUrl" }]`.
 - `infoUrl` (opcional): devolve `{"name","description","players","maxPlayers","tags":[],"version"}`, como o `info.json` do FiveM. É consultado a cada 15 s.
 - `loadingScreen` (opcional, no `info.json` ou na entrada do servidor na lista): tela de carregamento do servidor, como a loadscreen do FiveM. Um objeto `{"image":"https://.../fundo.jpg","title":"Nome","text":"Mensagem","color":"#33ccff","rules":["Regra 1","Regra 2"],"music":"https://.../musica.mp3"}` ou uma URL HTTPS que devolve esse objeto. Todos os campos são opcionais; o que faltar (ou for inválido) usa o visual padrão. Limites: imagem PNG/JPEG até 8 MB e 4096 px de lado; música MP3/WAV até 12 MB; título 80 letras, texto 1200, até 12 regras de 200 letras; cor só no formato `#rrggbb`. Os arquivos ficam em cache em `%APPDATA%\LeonidaVIOnline\cache\loading` (renova depois de 1 dia, apaga depois de 30).
+  - No servidor, basta pôr `"loadingScreen": { ... }` (ou a URL) no `server.json`: ele vai no `info.json`.
+- `launchArgs`: argumentos para o cliente do jogo. Além de `{host}`, `{port}`, `{player}` e `{gamepath}`, aceita
+  `{license}` (licença deste PC, criada pelo launcher em `%APPDATA%\LeonidaVIOnline\license.key`; é segredo),
+  `{password}` (senha do servidor, perguntada quando o `info.json` diz `"password": true`; não é gravada),
+  `{character}` e `{charactername}` (personagem escolhido na aba Personagens). Se um desses ficar vazio, o
+  argumento some junto com a opção antes dele. Exemplo: `"-license", "{license}", "-password", "{password}"`.
+  **O padrão não usa esses quatro**: o `sixm-play.exe` atual recusa argumentos que não conhece; acrescente quando o
+  cliente do jogo aceitar. O cliente de teste (`LeonidaClient.exe`) já lê a mesma licença sozinho e aceita
+  `-password` e `connect ip:porta senha` no F8.
 - `game.path`: pasta do GTA VI. Vazio = detecta sozinho ou pergunta na primeira abertura.
 - `steamFolderName`, `epicDisplayName`, `registryKeys` e `searchPaths`: onde procurar o jogo. **Preencha com os valores reais**; não inventei nomes de pasta nem de arquivos do GTA VI.
 - Só HTTPS (HTTP apenas em `localhost`, para testes).

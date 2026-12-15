@@ -133,6 +133,8 @@ struct ServerInfo {
     std::string description, version, infoUrl;
     int players = 0, maxPlayers = 0;
     std::vector<std::string> tags;
+    bool needsPassword = false;  // info.json "password": true -> o launcher pergunta a senha antes de abrir o jogo
+    bool requireLicense = false; // info.json "requireLicense": true -> só entra quem vem pelo launcher (licença)
     LoadingScreen loading;   // do info.json ("loadingScreen" objeto)
     std::string loadingUrl;  // ou URL HTTPS de um JSON com o mesmo formato
 
@@ -195,12 +197,23 @@ std::optional<fs::path> findGame(const GameConfig& cfg, const std::string& execu
                                  const std::vector<std::string>& preferred);
 
 std::string sanitizePlayer(const std::string& name); // vazio se inválido
+// O que o launcher sabe da conta e passa ao cliente do jogo pelos placeholders de launchArgs:
+//   {license}       licença deste PC (online/net/license.h) — é segredo: só vai no argumento, nunca em log
+//   {password}      senha do servidor digitada agora (não é gravada em disco)
+//   {character}     id do personagem escolhido na aba Personagens
+//   {charactername} nome desse personagem
+// Se um desses ficar vazio, o argumento some junto com a opção logo antes dele ("-password", "{password}").
+struct LaunchExtras {
+    std::string license, password, character, characterName;
+};
+
 std::vector<std::string> buildArgs(const std::vector<std::string>& tmpl, const std::string& host, int port,
-                                   const std::string& player, const std::string& gamePath);
+                                   const std::string& player, const std::string& gamePath, const LaunchExtras& extras = {});
 std::wstring quoteArg(const std::wstring& a);
 // Abre o executável do cliente com os argumentos do modo online (sem shell).
 // Devolve o processo aberto (fecha sozinho quando o último shared_ptr some).
 std::shared_ptr<void> launchGame(const fs::path& installDir, const Manifest& m, const ServerInfo& server,
-                                 const std::vector<std::string>& tmpl, const std::string& player, const fs::path& gamePath);
+                                 const std::vector<std::string>& tmpl, const std::string& player, const fs::path& gamePath,
+                                 const LaunchExtras& extras = {});
 
 } // namespace lv

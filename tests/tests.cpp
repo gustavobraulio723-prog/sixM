@@ -246,6 +246,25 @@ int main(int argc, char** argv) {
         CHECK(s.players == 3 && s.maxPlayers == 10);
     });
 
+    test("argumentos opcionais: licença, senha e personagem", [] {
+        std::vector<std::string> t = {"-online", "-connect", "{host}:{port}", "-name", "{player}", "-license", "{license}",
+                                      "-password", "{password}", "-character", "{character}", "-charname", "{charactername}"};
+        LaunchExtras ex;
+        ex.license = "lv1-abc";
+        ex.character = "c7";
+        ex.characterName = "Ana Silva";
+        auto a = buildArgs(t, "1.2.3.4", 30120, "Brau", "C:\\GTA", ex);
+        CHECK((a == std::vector<std::string>{"-online", "-connect", "1.2.3.4:30120", "-name", "Brau", "-license", "lv1-abc",
+                                             "-character", "c7", "-charname", "Ana Silva"})); // sem senha: "-password" some junto
+        auto b = buildArgs({"-connect", "{host}:{port}"}, "h", 1, "x", "g"); // template antigo continua igual
+        CHECK((b == std::vector<std::string>{"-connect", "h:1"}));
+        ServerInfo s;
+        s.applyLive(R"({"password":true,"requireLicense":true})");
+        CHECK(s.needsPassword && s.requireLicense);
+        s.applyLive(R"({"password":false})");
+        CHECK(!s.needsPassword);
+    });
+
     test("tela de carregamento do servidor", [] {
         ServerInfo s;
         s.applyLive(R"({"loadingScreen":{"image":"https://cdn.x/bg.jpg","title":"Vice RP","text":"Oi","color":"#33ccff",

@@ -18,6 +18,7 @@
 #include "../script/client_resources.h"
 #include "bot.h"
 #include "nui_win.h"
+#include "../net/license.h"
 #include "../voice/voice_audio.h"
 #include "../voice/voice_codec.h"
 #include <objbase.h>
@@ -353,6 +354,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     std::string discordId, discordImage = "logo", discordDownload;
     int port = 30120;
     bool autoConnect = false;
+    std::string cliPassword, cliLicense;
     {
         int argc = 0;
         LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
@@ -366,6 +368,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
             std::string a = u8(argv[i]);
             if (a == "-connect" && i + 1 < argc) autoConnect = parseHostPort(u8(argv[++i]), host, port);
             else if (a == "-name" && i + 1 < argc) name = u8(argv[++i]);
+            else if (a == "-password" && i + 1 < argc) cliPassword = u8(argv[++i]);
+            else if (a == "-license" && i + 1 < argc) cliLicense = u8(argv[++i]);
             else if (a == "-discord" && i + 1 < argc) discordId = u8(argv[++i]);
             else if (a == "-discordImage" && i + 1 < argc) discordImage = u8(argv[++i]);
             else if (a == "-discordDownload" && i + 1 < argc) discordDownload = u8(argv[++i]);
@@ -424,6 +428,13 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     }
 
     lvnet::Client net;
+    // conta: a mesma licença do launcher 6M (arquivo license.key); -license troca, -password = senha do servidor
+    {
+        const wchar_t* la = _wgetenv(L"APPDATA"); // mesma pasta do launcher (FOLDERID_RoamingAppData)
+        std::filesystem::path base = la ? std::filesystem::path(la) : std::filesystem::path(L".");
+        net.license = lvnet::isValidLicense(cliLicense) ? cliLicense : lvnet::loadOrCreateLicense(base / "LeonidaVIOnline" / "license.key");
+        net.password = cliPassword;
+    }
     LocalGame game;
     ViewerHost vhost;
     vhost.net = &net;
@@ -515,7 +526,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         if (cmd == "connect") {
             std::string h;
             int p = 0;
-            if (!parseHostPort(arg, h, p)) return con.print("uso: connect ip[:porta]   (ex.: connect 26.12.34.56:30120)", col::bad);
+            std::string addr = arg.substr(0, arg.find(' '));
+            std::string pw = arg.find(' ') == std::string::npos ? "" : arg.substr(arg.find(' ') + 1);
+            if (!parseHostPort(addr, h, p)) return con.print("uso: connect ip[:porta] [senha]   (ex.: connect 26.12.34.56:30120)", col::bad);
+            net.password = pw;
             if (net.status() != lvnet::Client::Status::Idle) {
                 net.disconnect();
                 for (auto& b : bots) b->net.disconnect();
@@ -567,7 +581,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
             for (auto& n : names) l += (l.empty() ? "" : ", ") + n;
             con.print(names.empty() ? "nenhum recurso carregado" : std::to_string(names.size()) + " recursos: " + l);
         } else if (cmd == "help" || cmd == "ajuda") {
-            con.print("connect <ip:porta>   entra num servidor (porta padrão 30120)", col::text);
+            con.print("connect <ip:porta> [senha]   entra num servidor (porta padrão 30120; senha só se o servidor pedir)", col::text);
             con.print("disconnect           sai do servidor", col::text);
             con.print("name <nome>          muda seu nome (vale na próxima conexão)", col::text);
             con.print("say <texto>          manda mensagem no chat", col::text);

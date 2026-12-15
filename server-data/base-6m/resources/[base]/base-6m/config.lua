@@ -7,6 +7,10 @@ Config = {}
 -- nil = o servidor não teleporta ninguém.
 Config.spawn = { x = -2403.33, y = -3507.56, z = 9.24, heading = 246.0 }
 
+-- Conta do jogador: a licença do launcher 6M (vem sozinha quando ele entra pelo launcher).
+Config.exigirLicenca = false -- true = quem entrar sem licença (cliente antigo/sem launcher) é recusado
+Config.migrarPorNome = true  -- personagem antigo guardado pelo nome passa para a licença na 1ª entrada com licença
+
 Config.dinheiroInicial = { carteira = 500, banco = 5000 }
 Config.salarioMinutos = 15 -- de quanto em quanto tempo cai o salário do grupo
 Config.idadeMin, Config.idadeMax = 18, 90

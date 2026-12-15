@@ -9,14 +9,27 @@ function Base.avisar(alvo, texto, cor)
     TriggerClientEvent('chat:addMessage', alvo, { color = cor or { 255, 95, 162 }, args = { 'Base', texto } })
 end
 
--- Chave da conta. Hoje: nome do jogador (único identificador que o motor dá).
--- PONTO DE LIGAÇÃO (agente/contas): GetPlayerIdentifiers, se passar a existir, é usado sozinho.
+-- Chave da conta: a licença do launcher ("license:<sha256>", vem no Hello e não depende do nome).
+-- Sem licença (cliente antigo ou sem launcher) cai no nome, como antes: 'nome:<nome>'.
+-- Config.exigirLicenca = true recusa quem entrar sem licença (ver entrar()).
 function Base.chaveDe(src)
-    if GetPlayerIdentifiers then
-        local ids = GetPlayerIdentifiers(src)
-        if ids and ids[1] then return ids[1] end
-    end
+    local lic = GetPlayerIdentifierByType and GetPlayerIdentifierByType(src, 'license')
+    if lic then return lic end
     return 'nome:' .. tostring(GetPlayerName(src))
+end
+
+-- Migração: personagem criado antes, guardado pelo nome, passa para a licença na primeira entrada com
+-- licença daquele nome. Só acontece uma vez por personagem (a chave antiga some) e fica no log.
+-- Config.migrarPorNome = false desliga (aí quem tinha personagem pelo nome cria outro).
+local function migrar(src, chave)
+    if Config.migrarPorNome == false or chave:sub(1, 8) ~= 'license:' then return nil end
+    local antiga = 'nome:' .. tostring(GetPlayerName(src))
+    local p = personagens[antiga]
+    if not p then return nil end
+    personagens[chave], personagens[antiga] = p, nil
+    DB.marcar('personagens')
+    print(('personagem #%d %s %s passou da chave %s para a licença do jogador'):format(p.id, p.nome, p.sobrenome, antiga))
+    return p
 end
 
 local function gerarRegistro()
@@ -78,7 +91,13 @@ function Base.criarPersonagem(src, nome, sobrenome, idade)
 end
 
 local function entrar(src)
-    local p = personagens[Base.chaveDe(src)]
+    local chave = Base.chaveDe(src)
+    if Config.exigirLicenca and chave:sub(1, 8) ~= 'license:' then
+        print(('%s entrou sem licença: recusado (Config.exigirLicenca)'):format(GetPlayerName(src)))
+        DropPlayer(src, 'Este servidor exige entrar pelo launcher 6M (licença).')
+        return
+    end
+    local p = personagens[chave] or migrar(src, chave)
     if p then
         Base.online[src] = p
         print(('%s entrou como #%d %s %s'):format(GetPlayerName(src), p.id, p.nome, p.sobrenome))

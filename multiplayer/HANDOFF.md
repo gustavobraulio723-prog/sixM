@@ -244,3 +244,12 @@ Cuidado operacional: `device_commit_files` com o mesmo `stagedPath` reescrito lo
 - Celular: abre na SETA PARA CIMA do controle (dito pelo dono); com leitura em todo tick ainda sobe e desce. Falta o hash da ação de controle dessa tecla para `DISABLE_CONTROL_ACTION` (0x04BC94F0, células `(int, Hash ação, BOOL)`, 1º int não medido).
 - `cru_matar` NÃO encerra nada ainda: `thread+0x348` lê 0; `GET_ID_OF_THIS_THREAD` devolve 0 (filtra por estado/lookup em 0x04F61E80); `[thread+8]+0x348` dá 8/15/18/24, que não aparecem na lista do `SCRIPT_THREAD_ITERATOR_GET_NEXT_THREAD_ID`. Próximo passo: logar os ids da lista ao lado dos hashes e comparar.
 - Scripts sem nome vistos: 0xA84E304A (sempre), 0x6BF9FB5B, 0x8E304CE4, 0xF0E8FC3E, 0xD934E3EC, 0xEA6A7C88, 0x9866AF61.
+
+### 2026-12-15 — ligações do lado de fora do jogo (launcher, servidor, base-6m)
+Feito (nada disto roda dentro do jogo; nada foi visto no jogo):
+- Launcher: cria/lê a licença em `%APPDATA%\LeonidaVIOnline\license.key` (`loadOrCreateLicense`); pergunta a senha quando o `info.json` traz `"password": true` (fica só na memória); conexão direta lê o `info.json` antes. Novos placeholders em `launchArgs`: `{license}`, `{password}`, `{character}`, `{charactername}` (vazio = some com a opção anterior). **O padrão de `launchArgs` não mudou**, porque o `sixm-play` recusa argumentos desconhecidos (teste `-wat`). Para ligar: o `sixm-play`/`lv.rs` precisam aceitar e mandar no Hello/`Msg::Account`; depois acrescentar `"-license","{license}"` etc. no `launcher.config.json`.
+- Servidor: `info.json` ganhou `"password"`, `"requireLicense"` e `"loadingScreen"` (do `server.json`: objeto ou URL https). Natives `GetPlayerIdentifiers`, `GetNumPlayerIdentifiers`, `GetPlayerIdentifier(src, i)` (base 0), `GetPlayerIdentifierByType(src, 'license')`; ordem `license:`, `name:`, `ip:`.
+- base-6m: chave da conta = `license:<sha256>`; sem licença continua `nome:<nome>`. `Config.migrarPorNome` (padrão true) move o personagem antigo do nome para a licença uma vez; `Config.exigirLicenca` (padrão false).
+- `LeonidaClient.exe` (teste): usa a mesma licença sozinho; `-password`, `-license`; F8 `connect ip:porta senha`.
+- Testes: `net_tests` 34/0, `script_tests` 16/0 (+info.json, +identificadores), `voice_tests` 5/0, `base6m_tests` 9/0 (+migração e licença), launcher `tests.exe` 16/0 (wine), `cargo test --release` ok.
+Não feito nesta rodada: 2 (`lv.rs`), 5 (instalador/VODKA), 6 (chat na tela) e os itens de dentro do jogo (`cru_matar`, celular, entrar sem save).

@@ -136,6 +136,14 @@ Config Config::load(const std::string& path, std::string* error) {
     num("maxSpeed", c.maxSpeed, 1, 10000);
     num("timeoutSeconds", c.timeoutSeconds, 3, 600);
     str("resourcesDir", c.resourcesDir);
+    if (j.contains("loadingScreen")) {
+        auto& ls = j["loadingScreen"];
+        if (ls.is_object() && !ls.empty() && ls.dump().size() <= 64 * 1024) c.loadingScreenJson = ls.dump();
+        else if (ls.is_string() && ls.get<std::string>().rfind("https://", 0) == 0 && ls.get<std::string>().size() < 2048)
+            c.loadingScreenJson = ojson(ls.get<std::string>()).dump();
+        else if (!(ls.is_string() && ls.get<std::string>().empty()) && !ls.is_null())
+            fprintf(stderr, "server.json: loadingScreen ignorado (use um objeto ou uma URL https://)\n");
+    }
     if (j.contains("voiceEnabled") && j["voiceEnabled"].is_boolean()) c.voiceEnabled = j["voiceEnabled"].get<bool>();
     if (j.contains("voiceRanges") && j["voiceRanges"].is_array()) {
         std::vector<float> r;
@@ -1229,7 +1237,10 @@ std::string Server::infoJson() {
            "\",\"players\":" + std::to_string(clients_.size()) + ",\"maxPlayers\":" + std::to_string(cfg_.maxPlayers) +
            ",\"tags\":[" + tags + "],\"version\":\"" + jsonEscape(cfg_.version) + "\",\"website\":\"" + jsonEscape(cfg_.website) + "\",\"discord\":\"" + jsonEscape(cfg_.discord) +
            "\",\"protocol\":" + std::to_string(kProtocol) +
-           ",\"tickRate\":" + std::to_string(cfg_.tickRate) + ",\"resources\":" + std::to_string(res_ ? res_->revision() : 0) + "}";
+           ",\"tickRate\":" + std::to_string(cfg_.tickRate) + ",\"resources\":" + std::to_string(res_ ? res_->revision() : 0) +
+           ",\"password\":" + (admin_.config().password.empty() ? "false" : "true") + // o launcher pergunta a senha antes de abrir o jogo
+           ",\"requireLicense\":" + (cfg_.requireLicense ? "true" : "false") +
+           (cfg_.loadingScreenJson.empty() ? std::string() : ",\"loadingScreen\":" + cfg_.loadingScreenJson) + "}";
 }
 
 std::string Server::playersJson() {
@@ -1452,12 +1463,19 @@ void Server::handleAccount(Client& c, uint8_t op, const std::string& body) {
 
 // ------------------------------------------------------------------ administração
 
+std::vector<std::string> Server::identifiersFor(uint16_t id) {
+    std::lock_guard lk(m_);
+    return identifiersOf(id);
+}
+
 std::vector<std::string> Server::identifiersOf(uint16_t id) {
     auto it = clients_.find(id);
     if (it == clients_.end()) return {};
     std::string a = it->second.addr.str();
-    std::vector<std::string> ids{"ip:" + a.substr(0, a.rfind(':')), "name:" + it->second.name};
-    if (!it->second.license.empty()) ids.push_back("license:" + AccountStore::keyOf(it->second.license));
+    std::vector<std::string> ids;
+    if (!it->second.license.empty()) ids.push_back("license:" + AccountStore::keyOf(it->second.license)); // primeiro, como no FiveM
+    ids.push_back("name:" + it->second.name);
+    ids.push_back("ip:" + a.substr(0, a.rfind(':')));
     return ids;
 }
 
