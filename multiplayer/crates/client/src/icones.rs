@@ -438,6 +438,19 @@ pub mod vivo {
                 if v.movidos.contains(h) {
                     voltou += 1;
                     if !v.rapidos.contains(h) {
+                        if v.rapidos.len() < 6 {
+                            // Despejo de quem volta + vtable do objeto de posição (+0xB0) como RVA.
+                            use crate::mem::Mem;
+                            let m = crate::win::SelfMem;
+                            if let Some(it) = itens.iter().find(|i| i.handle == *h) {
+                                let loc = m.u64(it.addr + 0xB0).unwrap_or(0);
+                                let vt = if loc != 0 { m.u64(loc).unwrap_or(0) } else { 0 };
+                                v.log.push(format!(
+                                    "icones: volta {:#x} estilo {:#010x} pos {x:.1},{y:.1} loc {loc:#x} vtable rva {:#x}\n{}",
+                                    h, it.estilo, vt.wrapping_sub(base), despejo(&m, std::slice::from_ref(it), 1).trim_end()
+                                ));
+                            }
+                        }
                         v.rapidos.push(*h);
                         *v.voltas.entry(estilo_de.get(h).copied().unwrap_or(0)).or_default() += 1;
                     }
