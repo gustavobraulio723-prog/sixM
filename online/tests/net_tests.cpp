@@ -517,8 +517,8 @@ int main() {
         t += 200;
         CHECK(cb.shoot(1, shot(777, me, {0, 1, 0}, 2), me, &him, t).verdict == Verdict::NotAiming);
         t += 200;
-        Vec3 far{80, 0, 0};
-        CHECK(cb.shoot(1, shot(777, me, {1, 0, 0}, 2), me, &far, t).verdict == Verdict::OutOfRange);
+        Vec3 longe{80, 0, 0};
+        CHECK(cb.shoot(1, shot(777, me, {1, 0, 0}, 2), me, &longe, t).verdict == Verdict::OutOfRange);
         t += 200;
         // cabeça: 10 × 3 = 30, mas o teto é 25
         r = cb.shoot(1, shot(777, me, {1, 0.05f, 0}, 2, Zone::Head), me, &him, t);
