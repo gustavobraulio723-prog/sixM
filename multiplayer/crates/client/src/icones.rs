@@ -85,6 +85,9 @@ pub enum Modo {
     Longe,
 }
 
+/// [file] GET_BLIP_COORDS 0x044BE560 (int @0) -> 16 bytes no resultado (x|y<<32, z): 0x05E53670 acha
+/// pelo pool (sem handler) e chama a vtable +0x28 do objeto de posição (+0xB0).
+pub const GET_BLIP_COORDS: Nat = Nat { nome: "GET_BLIP_COORDS", hash: 0x6842_59FC_DFE3_CE68, rva: 0x044B_E560 };
 pub const SET_BLIP_COORDS: Nat = Nat { nome: "SET_BLIP_COORDS", hash: 0x1DC2_B631_B009_8B0A, rva: 0x044C_28C0 };
 /// [file] u16 em +0x114: bit 0 liga a atualização por quadro do blip (0x02A57410, chamada no laço
 /// 0x006C63F2 que anda o pool em lotes de 64); no fim ela liga o bit 1 (`lock or word [+0x114],2`).
@@ -285,7 +288,7 @@ pub fn conferir(mem: &dyn crate::mem::Mem, base: u64) -> Result<(), String> {
     if !crate::blip::conferir(mem, base, &crate::blip::REMOVE_BLIP) || !crate::blip::conferir_handler_atual(mem, base) {
         return Err("REMOVE_BLIP ou handler do script atual nao batem com o arquivo".into());
     }
-    if !crate::blip::conferir(mem, base, &SET_BLIP_COORDS) {
+    if !crate::blip::conferir(mem, base, &SET_BLIP_COORDS) || !crate::blip::conferir(mem, base, &GET_BLIP_COORDS) {
         return Err("SET_BLIP_COORDS nao bate com o arquivo".into());
     }
     if mem.bytes(base + ACHAR_RVA as u64, ACHAR_BYTES.len()).is_none_or(|b| b != ACHAR_BYTES) {
@@ -308,12 +311,17 @@ pub mod vivo {
         passadas: u64,
         ultimo_n: usize,
         fila: Vec<i32>,
+        movidos: std::collections::HashSet<i32>,
+        rapidos: Vec<i32>,
+        voltas: std::collections::BTreeMap<u32, usize>,
+        resumo: String,
         tentados: u64,
         removidos: u64,
     }
 
     static LIGADO: AtomicBool = AtomicBool::new(false);
     static ULTIMO_MS: AtomicU64 = AtomicU64::new(0);
+    static RAPIDO_MS: AtomicU64 = AtomicU64::new(0);
     static ESTADO: Mutex<Option<Vivo>> = Mutex::new(None);
 
     pub fn iniciar(cfg: &Config, mem: &dyn crate::mem::Mem, base: u64) -> (bool, Vec<String>) {
@@ -338,7 +346,7 @@ pub mod vivo {
             }
         }
         if let Ok(mut g) = ESTADO.lock() {
-            *g = Some(Vivo { cfg: cfg.clone(), inicio: Instant::now(), log: Vec::new(), passadas: 0, ultimo_n: usize::MAX, fila: Vec::new(), tentados: 0, removidos: 0 });
+            *g = Some(Vivo { cfg: cfg.clone(), inicio: Instant::now(), log: Vec::new(), passadas: 0, ultimo_n: usize::MAX, fila: Vec::new(), tentados: 0, removidos: 0, movidos: Default::default(), rapidos: Vec::new(), voltas: Default::default(), resumo: String::new() });
         }
         (true, linhas)
     }
@@ -373,6 +381,18 @@ pub mod vivo {
                 }
             }
         }
+        if v.cfg.modo == Modo::Longe && !v.rapidos.is_empty() {
+            let ms = v.inicio.elapsed().as_millis() as u64 + 100;
+            if ms >= RAPIDO_MS.load(Ordering::Relaxed) + 50 {
+                RAPIDO_MS.store(ms, Ordering::Relaxed);
+                let l = v.cfg.longe;
+                for h in v.rapidos.iter().take(256) {
+                    let c = [*h as u32 as u64, l[0].to_bits() as u64 | (l[1].to_bits() as u64) << 32, l[2].to_bits() as u64];
+                    // SAFETY: como no laço principal (SET_BLIP_COORDS conferido; pool, sem handler).
+                    unsafe { crate::hook::call_native(base, SET_BLIP_COORDS.rva, &c) };
+                }
+            }
+        }
         let agora = v.inicio.elapsed().as_millis() as u64 + v.cfg.intervalo_ms;
         if agora < ULTIMO_MS.load(Ordering::Relaxed) + v.cfg.intervalo_ms {
             return;
@@ -403,9 +423,27 @@ pub mod vivo {
         let escala = v.cfg.escala.to_bits() as u64;
         let l = v.cfg.longe;
         let por_h: std::collections::HashMap<i32, u64> = itens.iter().map(|i| (i.handle, i.addr)).collect();
+        let estilo_de: std::collections::HashMap<i32, u32> = itens.iter().map(|i| (i.handle, i.estilo)).collect();
+        let (mut ficou, mut moveu, mut voltou) = (0usize, 0usize, 0usize);
         for h in alvo.iter().take(1024) {
             let hc = *h as u32 as u64;
             if v.cfg.modo == Modo::Longe {
+                // SAFETY: GET_BLIP_COORDS conferido; (int @0) -> 16 bytes; pool, sem handler.
+                let r = unsafe { crate::hook::call_native(base, GET_BLIP_COORDS.rva, &[hc]) };
+                let (x, y) = (f32::from_bits(r[0] as u32), f32::from_bits((r[0] >> 32) as u32));
+                if (x - l[0]).abs() < 1.0 && (y - l[1]).abs() < 1.0 {
+                    ficou += 1;
+                    continue;
+                }
+                if v.movidos.contains(h) {
+                    voltou += 1;
+                    if !v.rapidos.contains(h) {
+                        v.rapidos.push(*h);
+                        *v.voltas.entry(estilo_de.get(h).copied().unwrap_or(0)).or_default() += 1;
+                    }
+                }
+                v.movidos.insert(*h);
+                moveu += 1;
                 let c = [hc, l[0].to_bits() as u64 | (l[1].to_bits() as u64) << 32, l[2].to_bits() as u64];
                 // SAFETY: handler conferido; (int @0, Vector3 16 bytes @8) lidos do handler; thread de script.
                 unsafe { crate::hook::call_native(base, SET_BLIP_COORDS.rva, &c) };
@@ -422,6 +460,14 @@ pub mod vivo {
             }
         }
         v.passadas += 1;
+        if v.cfg.modo == Modo::Longe {
+            let vs: Vec<String> = v.voltas.iter().map(|(e, n)| format!("{e:#010x}={n}")).collect();
+            let r = format!("ficaram longe {ficou}, movidos {moveu}, voltaram {voltou}, rapidos {}; estilos que voltam: {}", v.rapidos.len(), vs.join(" "));
+            if r != v.resumo {
+                v.log.push(format!("icones: passada {}: {r}", v.passadas));
+                v.resumo = r;
+            }
+        }
         if alvo.len() != v.ultimo_n {
             v.ultimo_n = alvo.len();
             v.log.push(format!("icones: passada {}: {} blips, modo {:?} sujo {} em {}", v.passadas, itens.len(), v.cfg.modo, v.cfg.sujo as u8, alvo.len()));
