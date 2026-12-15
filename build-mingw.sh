@@ -71,6 +71,6 @@ rm -rf "$OUT/resources" && cp -r online/server/resources "$OUT/resources"
 $CXX $(obj online/sim/viewer.cpp) $(obj online/sim/nui_win.cpp) $(obj src/art.cpp) $IMGUI $NET $CRES $SCRIPT $VOICE "$OUT/obj/app.res.o" -o "$OUT/LeonidaClient.exe" $LDFLAGS -mwindows -municode \
   -ldcomp -lole32 -luuid -lws2_32 -ld3d11 -ldxgi -ld3dcompiler_47 -lgdi32 -limm32 -luser32 -lshell32 -ldwmapi -lwindowscodecs
 $CXX $APP $IMGUI $CORE $(obj online/net/discord.cpp) $VOICEBASE "$OUT/obj/app.res.o" -o "$OUT/6M.exe" $LDFLAGS -mwindows -municode \
-  $LIBS -ld3d11 -ldxgi -ld3dcompiler_47 -ldwmapi -lgdi32 -limm32 -luser32 -lshcore -lwindowscodecs
+  $LIBS -ld3d11 -ldxgi -ld3dcompiler_47 -ldwmapi -lgdi32 -limm32 -luser32 -lshcore -lwindowscodecs -lwinmm
 cp third_party/webview2/x64/WebView2Loader.dll "$OUT/"
 ls -la "$OUT"/*.exe

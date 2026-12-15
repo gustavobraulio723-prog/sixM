@@ -86,7 +86,7 @@ target_compile_definitions(lvcore PUBLIC UNICODE _UNICODE _WIN32_WINNT=0x0A00)
 target_link_libraries(lvcore PUBLIC winhttp bcrypt ws2_32 ole32 shell32 uuid advapi32)
 
 add_executable(LeonidaVI-Online WIN32 src/main.cpp src/ui.cpp src/art.cpp src/platform.cpp res/app.rc)
-target_link_libraries(LeonidaVI-Online PRIVATE lvcore lvvoicebase imgui d3d11 dxgi d3dcompiler dwmapi gdi32 imm32 user32 windowscodecs ole32)
+target_link_libraries(LeonidaVI-Online PRIVATE lvcore lvvoicebase imgui d3d11 dxgi d3dcompiler dwmapi gdi32 imm32 user32 windowscodecs ole32 winmm)
 set_target_properties(LeonidaVI-Online PROPERTIES OUTPUT_NAME 6M)
 
 add_executable(LeonidaClient WIN32 online/sim/viewer.cpp online/sim/nui_win.cpp src/art.cpp res/app.rc)

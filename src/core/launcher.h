@@ -92,12 +92,32 @@ struct GameConfig {
     std::vector<RegistryRef> registryKeys;
 };
 
+// Tela de carregamento do servidor (como a loadscreen do FiveM). Vem no info.json em "loadingScreen":
+// um objeto {"image","title","text","color":"#rrggbb","music","rules":[]} ou uma URL HTTPS para esse JSON.
+// image/music são URLs HTTPS; o launcher baixa, guarda em cache e valida. Campos vazios = visual padrão.
+struct LoadingScreen {
+    static constexpr size_t kMaxImageBytes = 8u << 20, kMaxMusicBytes = 12u << 20, kMaxJsonBytes = 64u << 10;
+    static constexpr int kMaxImageSide = 4096;
+    std::string image, title, text, music;
+    uint32_t color = 0; // 0xRRGGBB | 0xFF000000 quando definida; 0 = cor padrão
+    std::vector<std::string> rules;
+    bool empty() const { return image.empty() && title.empty() && text.empty() && music.empty() && !color && rules.empty(); }
+};
+// Lê o objeto loadingScreen (texto JSON). Corta textos longos, ignora URLs não-HTTPS e cores inválidas.
+LoadingScreen parseLoadingScreen(const std::string& json);
+// Confere se os bytes são PNG ou JPEG e lê largura/altura do cabeçalho. Falso se não for imagem aceita.
+bool sniffImage(const std::string& bytes, int* w = nullptr, int* h = nullptr);
+// Confere se os bytes parecem MP3/WAV (o que o MCI do Windows toca sem codec extra) (música da tela de carregamento).
+bool sniffAudio(const std::string& bytes);
+
 struct ServerInfo {
     std::string name, host = "127.0.0.1";
     int port = 30120;
     std::string description, version, infoUrl;
     int players = 0, maxPlayers = 0;
     std::vector<std::string> tags;
+    LoadingScreen loading;   // do info.json ("loadingScreen" objeto)
+    std::string loadingUrl;  // ou URL HTTPS de um JSON com o mesmo formato
 
     std::string key() const { return host + ":" + std::to_string(port); }
     std::string display() const { return name.empty() ? key() : name; }
