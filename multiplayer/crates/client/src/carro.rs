@@ -279,6 +279,10 @@ pub trait Jogo {
     fn apagar(&mut self, e: Entidade);
     /// Direção para onde o jogador olha (x, y), lida da memória, se der.
     fn frente(&mut self) -> Option<[f32; 2]>;
+    /// Linha de log: quantos programas de script têm o tipo "veículo", estado do TLS.
+    fn diagnostico(&mut self) -> String {
+        String::new()
+    }
     /// (id do jogador, ped do boneco) de cada boneco que existe agora (puppet.rs).
     fn bonecos(&mut self) -> Vec<(u16, Entidade)>;
     /// Diz ao puppet.rs que o boneco deste jogador está num carro (não mover o ped).
@@ -991,7 +995,7 @@ impl Carros {
                     }
                     Criacao::SemToken => {
                         if agora > desde + SEM_TOKEN_MS {
-                            return self.falhar(&t, format!("nenhum script deixou criar veiculo em {} s", SEM_TOKEN_MS / 1000));
+                            return self.falhar(&t, format!("nenhum script deixou criar veiculo em {} s ({})", SEM_TOKEN_MS / 1000, j.diagnostico()));
                         }
                     }
                     Criacao::Recusado(m) => return self.falhar(&t, format!("recusado: {m}")),
@@ -1089,6 +1093,11 @@ impl Carros {
         }
     }
 
+    /// True enquanto um carro espera um script que deixe criar (tentar em todo tick de script).
+    pub fn quer_todo_tick(&self) -> bool {
+        self.trabalho.as_ref().is_some_and(|t| matches!(t.fase, Fase::Criar { .. }))
+    }
+
     pub fn resumo(&self) -> String {
         format!(
             "meu carro {}, {} veiculo(s) do servidor ({} no jogo), {} jogador(es) em carro ({} sentado(s))",
@@ -1147,6 +1156,9 @@ pub mod vivo {
             let mut r = Ref([e.0, e.1]);
             // SAFETY: DELETE_VEHICLE lê um ponteiro para 16 bytes e grava zeros neles; `r` vive até o fim.
             unsafe { hook::call_native(self.base, g::DELETE_VEHICLE.0, &[r.0.as_mut_ptr() as u64]) };
+        }
+        fn diagnostico(&mut self) -> String {
+            crate::spawn::survey_tipo(crate::game::spawn::VEHICLE_TASK_TYPE_HASH)
         }
         fn frente(&mut self) -> Option<[f32; 2]> {
             let ped = crate::game::local_ped(&SelfMem, self.base)?;
@@ -1234,7 +1246,9 @@ pub mod vivo {
         let Some((c, inicio)) = g.as_mut() else { return };
         let agora = inicio.elapsed().as_millis() as u64 + INTERVALO_MS;
         let ultimo = ULTIMO_MS.load(Ordering::Relaxed);
-        if agora < ultimo + INTERVALO_MS {
+        // Na fase de criar tenta em TODO tick: o primeiro thread depois de 50 ms costuma ser sempre o
+        // mesmo, e o programa dele pode não ter o tipo "veículo" (v44 no jogo: 15 s sem token).
+        if agora < ultimo + INTERVALO_MS && !c.quer_todo_tick() {
             return;
         }
         ULTIMO_MS.store(agora, Ordering::Relaxed);

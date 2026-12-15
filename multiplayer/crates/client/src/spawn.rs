@@ -167,6 +167,17 @@ mod live {
         mem.u64(frame + cfg::FRAME_PROGRAM).filter(|p| *p >= 0x10000).unwrap_or(0)
     }
 
+    /// Programs seen / programs that have `type_hash`, plus the TLS counters.
+    pub fn survey_tipo(type_hash: u64) -> String {
+        let (with, total) = TOKENS.lock().map(|c| (c.iter().filter(|(_, h, t)| *h == type_hash && *t != 0).count(), c.iter().filter(|(_, h, _)| *h == type_hash).count())).unwrap_or((0, 0));
+        format!(
+            "{total} programa(s) de script vistos, {with} com o tipo {type_hash:#018x}; TLS igual {} / diferente {} / vazio {}",
+            TLS_SAME.load(Ordering::Relaxed),
+            TLS_DIFF.load(Ordering::Relaxed),
+            TLS_NULL.load(Ordering::Relaxed)
+        )
+    }
+
     /// What the script threads looked like while a request was waiting (for the log).
     pub fn survey() -> String {
         let (with, total) = TOKENS.lock().map(|c| (c.iter().filter(|(_, h, t)| *h == cfg::PED_TASK_TYPE_HASH && *t != 0).count(), c.iter().filter(|(_, h, _)| *h == cfg::PED_TASK_TYPE_HASH).count())).unwrap_or((0, 0));
