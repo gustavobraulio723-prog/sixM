@@ -323,6 +323,21 @@ AddEventHandler('base:interno', function() print('nunca pelo cliente') end)
 print('cliente', Compartilhado)
 RegisterNetEvent('base:pong', function(v) print('pong no cliente', v) end)
 RegisterCommand('local', function(_, args) print('comando local', args[1]) end)
+RegisterCommand('blip', function()
+    local b = AddBlipForCoord(-2395.5, -3500.0, 9.25)
+    SetBlipSprite(b, 73)
+    SetBlipColour(b, 3)
+    SetBlipScale(b, 0.8)
+    SetBlipAsShortRange(b, true)
+    BeginTextCommandSetBlipName('STRING')
+    AddTextComponentString('Loja de roupas')
+    EndTextCommandSetBlipName(b)
+    local v = AddBlipForCoord(vector3(1.0, 2.0, 3.0))
+    print('blips', b, v, DoesBlipExist(v), GetBlipCoords(b).x)
+    RemoveBlip(v)
+    print('depois', DoesBlipExist(v))
+    SetNewWaypoint(10.0, 20.0)
+end)
 )");
     writeFile(dir / "[teste]" / "base" / "html" / "index.html", "<h1>oi</h1>");
     writeFile(dir / "[teste]" / "base" / "html" / "img" / "logo.png", std::string(5000, 'P'));
@@ -586,6 +601,14 @@ RegisterCommand('explode', function() error('bum') end)
             void chatMessage(const std::string& a, const std::string& t, uint32_t) override { chat.push_back(a + ": " + t); }
             void notify(const std::string&) override {}
             void drawText(float, float, const std::string&, float, uint32_t) override {}
+            std::vector<std::string> blipLog;
+            void blipSet(int id, const lvscript::BlipInfo& b) override {
+                char t[160];
+                snprintf(t, sizeof t, "set %d %.2f %.2f %.2f %u %d %.1f %s", id, b.x, b.y, b.z, b.sprite, b.colour, b.scale, b.name.c_str());
+                blipLog.push_back(t);
+            }
+            void blipRemove(int id) override { blipLog.push_back("remove " + std::to_string(id)); }
+            void waypoint(bool on, float x, float y, float) override { blipLog.push_back("gps " + std::to_string(on) + " " + std::to_string((int)x) + " " + std::to_string((int)y)); }
             std::vector<std::string> nuiLog;
             void nuiCreate(const std::string& r, const std::string& folder, const std::string& page) override {
                 nuiLog.push_back("create " + r + " " + page + " " + (fs::exists(fs::path(folder) / page) ? "existe" : "FALTA"));
@@ -634,6 +657,13 @@ RegisterCommand('explode', function() error('bum') end)
         CHECK(cr.runLocalCommand("/local teste"));
         CHECK(logs.has("comando local\tteste"));
         CHECK(!cr.runLocalCommand("/spawn"));
+        // blips: AddBlipForCoord + SetBlip* + nome FiveM vão para o host; RemoveBlip e o GPS também
+        CHECK(cr.runLocalCommand("/blip"));
+        CHECK(logs.has("blips\t1\t2\ttrue\t-2395.5") && logs.has("depois\tfalse"));
+        CHECK(!host.blipLog.empty() && host.blipLog.back() == "gps 1 10 20");
+        CHECK(std::find(host.blipLog.begin(), host.blipLog.end(), "set 1 -2395.50 -3500.00 9.25 73 3 0.8 Loja de roupas") != host.blipLog.end());
+        CHECK(std::find(host.blipLog.begin(), host.blipLog.end(), "remove 2") != host.blipLog.end());
+        CHECK(cr.blipCount() == 1);
         // evento do servidor chega ao script de cliente
         c.sendEvent("base:ping", "[5]");
         CHECK(pumpUntil(c, g, [&] {
@@ -648,6 +678,7 @@ RegisterCommand('explode', function() error('bum') end)
         cr.sync(c.serverAddress());
         CHECK(pumpUntil(c, g, [&] { cr.poll(nowMs()); return !cr.progress().busy && cr.running().size() == 3 && host.nuiHas("destroy nui"); }, 8000));
         CHECK(slurp(cache / key / "base" / "html" / "index.html") == "<h1>oi</h1>");
+        CHECK(cr.blipCount() == 0 && std::find(host.blipLog.begin(), host.blipLog.end(), "remove 1") != host.blipLog.end()); // reinício tira os blips
         c.disconnect();
     });
 }
