@@ -147,6 +147,8 @@ static std::string roupasPuras(const fs::path& base) {
         if (luaL_dofile(L, f.string().c_str()) != LUA_OK) { out = std::string("erro: ") + lua_tostring(L, -1); break; }
         if (lua_isstring(L, -1)) out = lua_tostring(L, -1);
     }
+    // o cliente da loja só precisa compilar (roda no jogo / cliente de teste)
+    if (out.empty() && luaL_loadfile(L, (base / "client_roupas.lua").string().c_str()) != LUA_OK) out = std::string("erro: ") + lua_tostring(L, -1);
     lua_close(L);
     return out;
 }

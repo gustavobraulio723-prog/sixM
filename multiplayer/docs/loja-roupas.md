@@ -22,8 +22,7 @@ distância, menu), `server/roupas.lua` (servidor), `client_roupas.lua` (cliente)
 | Aplicar roupa / acessório | o catálogo do VI NÃO tem SET_PED_COMPONENT_VARIATION / SET_PED_PROP_INDEX (`client/src/appearance.rs`). As roupas parecem ser "outfit collections". |
 | Contar modelos/cores | GET_NUMBER_OF_PED_DRAWABLE_VARIATIONS não existe no catálogo; o menu usa `maxDrawable/maxTexture` do config. |
 | Significado dos slots | os números do config seguem o GTA V só como chute. |
-| Teclas no jogo | a API de cliente atual não lê teclas; o script usa `RegisterKeyMapping` se a nova API trouxer, senão comandos `roupas_*`. |
-| Desenho do menu | `DrawText2D` (existe no cliente de teste). No jogo depende do runtime Lua do cliente + `tela.rs` (outro agente, `docs/scripts-nui.md`). |
+| Teclas/tela no jogo | usa a API de `docs/scripts-nui.md` (`SetUi`, `RegisterKeyMapping` E, `RegisterNuiCallback`) quando existe; senão `DrawText2D` + comandos `roupas_*` (cliente de teste). Não testado no jogo. |
 
 ## Receitas para medir
 1. **Blip**: no catálogo VISE (`profiles/natives.1.0.2.1.json`) procurar natives `MAP::`/`HUD::` com "BLIP" no

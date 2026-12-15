@@ -1,6 +1,6 @@
--- Loja de roupas (cliente). Escrito contra a API de cliente que existe hoje (docs/SCRIPTS.md §5:
--- DrawText2D, RegisterCommand, TriggerServerEvent, GetEntityCoords) e usa o que a nova API de scripts
--- dentro do jogo trouxer (RegisterKeyMapping, Citizen.InvokeNative) só se existir.
+-- Loja de roupas (cliente). Dentro do jogo usa a API de docs/scripts-nui.md (SetUi, SetNuiFocus,
+-- RegisterNuiCallback, RegisterKeyMapping 'E'); no cliente de teste (sem SetUi) cai para DrawText2D + comandos
+-- roupas_*. Citizen.InvokeNative ainda é nil no jogo: as natives ficam desligadas de qualquer jeito.
 -- Natives do jogo (blip, aplicar roupa): só com valor em Config.roupaNatives; nil = parte desligada.
 local menu, lojaMenu = nil, nil
 local roupaDe = {} -- [serverId] = roupa (para os bonecos dos outros jogadores)
@@ -60,20 +60,67 @@ for t, k in pairs(mapa) do
 end
 RegisterCommand('roupas', function() tecla('e') end)
 
+-- ===== tela dentro do jogo (docs/scripts-nui.md) =====
+local TEM_UI = SetUi ~= nil
+local function desenharMenu()
+    if not TEM_UI then return end
+    if not menu then RemoveUi('roupas'); SetNuiFocus(false, false); return end
+    local l = Config.lojasRoupa[lojaMenu]
+    local tela = { tipo = 'coluna', posicao = 'esquerda', x = 60, largura = 520, padding = 22, espaco = 8,
+        fundo = '#100c1ee6', raio = 10, esc = 'roupas_esc',
+        { tipo = 'texto', texto = (l and l.nome or 'Loja de roupas'):upper(), fonte = 'titulo', tamanho = 32, cor = '#ff5fa2' } }
+    for n, pt in ipairs(Config.roupaPartes) do
+        local it = Roupas.pegar(menu.roupa, pt.tipo, pt.slot)
+        tela[#tela + 1] = { tipo = 'linha', espaco = 6,
+            { tipo = 'texto', largura = 230, texto = ('%s  %s  $%d'):format(pt.nome, it and ('%d/%d'):format(it.drawable, it.texture) or 'padrão', pt.preco) },
+            { tipo = 'botao', texto = '<', acao = 'roupas_tecla', dados = { linha = n, tecla = 'esq' } },
+            { tipo = 'botao', texto = '>', acao = 'roupas_tecla', dados = { linha = n, tecla = 'dir' } },
+            { tipo = 'botao', texto = 'cor -', acao = 'roupas_tecla', dados = { linha = n, tecla = 'menos' } },
+            { tipo = 'botao', texto = 'cor +', acao = 'roupas_tecla', dados = { linha = n, tecla = 'mais' } } }
+    end
+    tela[#tela + 1] = { tipo = 'linha', espaco = 10,
+        { tipo = 'botao', texto = ('Comprar ($%d)'):format(Roupas.preco(menu.atual, menu.roupa)), acao = 'roupas_tecla', dados = { linha = #Config.roupaPartes + 1, tecla = 'enter' } },
+        { tipo = 'botao', texto = 'Sair', acao = 'roupas_esc' } }
+    SetUi('roupas', tela)
+    SetNuiFocus(true, true)
+end
+if TEM_UI then
+    RegisterNuiCallback('roupas_tecla', function(d)
+        if not menu or type(d.dados) ~= 'table' then return end
+        menu.linha = d.dados.linha
+        tecla(d.dados.tecla)
+        desenharMenu()
+    end)
+    RegisterNuiCallback('roupas_esc', function() tecla('esc'); desenharMenu() end)
+end
+
 RegisterNetEvent('base6m:roupas:menu', function(i, atual)
     lojaMenu, menu = i, Roupas.menuNovo(atual)
+    desenharMenu()
 end)
-RegisterNetEvent('base6m:roupas:fechou', function() menu = nil end)
+RegisterNetEvent('base6m:roupas:fechou', function() menu = nil; desenharMenu() end)
 RegisterNetEvent('base6m:roupas:aplicar', function(sid, r)
     roupaDe[sid] = r
     aplicarNoPed(pedDoServerId(sid), r)
 end)
 
--- desenho: aviso perto da loja e o menu
+-- desenho: aviso perto da loja e o menu (com SetUi o menu já é a tela acima; aqui só o aviso)
+local avisoNaTela = false
 CreateThread(function()
     while true do
-        Wait(0)
+        Wait(TEM_UI and 250 or 0)
         local c = GetEntityCoords(PlayerPedId())
+        if TEM_UI then
+            local perto = c and not menu and Roupas.lojaPerto(c.x, c.y, c.z) ~= nil
+            if perto ~= avisoNaTela then
+                avisoNaTela = perto
+                if perto then SetUi('roupas_aviso', { tipo = 'coluna', posicao = 'baixo', y = -120, padding = 12, fundo = '#100c1ecc', raio = 8,
+                    { tipo = 'texto', texto = 'Aperte [E] para abrir a loja de roupas', tamanho = 22 } })
+                else RemoveUi('roupas_aviso') end
+            end
+            if menu and c and not Roupas.lojaPerto(c.x, c.y, c.z, 2.0) then menu = nil; TriggerServerEvent('base6m:roupas:fechar'); desenharMenu() end
+            goto continua
+        end
         if menu then
             local l = Config.lojasRoupa[lojaMenu]
             DrawText2D(0.05, 0.25, l and l.nome or 'Loja de roupas', 0.6, 255, 95, 162, 255)
@@ -84,5 +131,6 @@ CreateThread(function()
         elseif c and Roupas.lojaPerto(c.x, c.y, c.z) then
             DrawText2D(0.5, 0.85, 'Aperte [E] para abrir a loja de roupas', 0.5, 255, 255, 255, 255)
         end
+        ::continua::
     end
 end)
