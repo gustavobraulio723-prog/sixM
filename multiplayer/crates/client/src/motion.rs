@@ -18,6 +18,46 @@ pub const ON_FOOT_MAX_MPS: f32 = 9.0;
 /// How far ahead of the remote the walk target is placed, in seconds of its velocity.
 pub const LEAD_S: f32 = 1.0;
 
+/// What the remote player is doing, judged only from the position/velocity we receive.
+/// The protocol's `anim`/`flags` fields carry nothing yet (lv sends anim 0; flags only mark
+/// teleports), so this is the only measured source of "standing / walking / running / jumping".
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Gait {
+    Idle,
+    Walk,
+    Run,
+    Sprint,
+    /// Clearly going up or down faster than a slope allows: a jump or a fall.
+    Airborne,
+}
+
+/// Vertical speed beyond which a body on foot is taken to be in the air (m/s). Walking up the
+/// steepest stairs is about 1 m/s vertical; a GTA-style jump starts near 4-5 m/s (not measured in VI).
+pub const AIRBORNE_VZ_MPS: f32 = 2.0;
+
+pub fn gait(vel: [f32; 3]) -> Gait {
+    let speed = hspeed(vel);
+    if vel[2].is_finite() && vel[2].abs() > AIRBORNE_VZ_MPS && speed <= ON_FOOT_MAX_MPS {
+        return Gait::Airborne;
+    }
+    if !speed.is_finite() || speed < 0.3 {
+        Gait::Idle
+    } else if speed <= 1.8 {
+        Gait::Walk
+    } else if speed <= 3.0 {
+        Gait::Run
+    } else {
+        Gait::Sprint
+    }
+}
+
+/// Jump animation: DESCONHECIDO. No TASK_JUMP / ped-config native is measured for 1.0.2.1, so an
+/// airborne remote is followed by deferred placement (the body traces the arc at 20 Hz, legs still).
+/// Recipe: find TASK_JUMP in the VISE native catalogue for this build, read its handler's
+/// argument reads like `go_straight_args` (RVA of callee, cells used), call it once from the
+/// console on a created ped and watch it in game; only then switch `Gait::Airborne` to it.
+pub const JUMP_TASK_KNOWN: bool = false;
+
 fn hspeed(vel: [f32; 3]) -> f32 {
     (vel[0] * vel[0] + vel[1] * vel[1]).sqrt()
 }
@@ -29,12 +69,20 @@ pub fn decide(actual: Option<[f32; 3]>, target: [f32; 3], vel: [f32; 3]) -> Move
     if !err.is_finite() || !speed.is_finite() || err > TELEPORT_BEYOND_M || speed > ON_FOOT_MAX_MPS {
         return Move::Teleport;
     }
-    if speed < 0.3 && err < 1.0 {
+    let g = gait(vel);
+    if g == Gait::Airborne && !JUMP_TASK_KNOWN {
+        return Move::Teleport;
+    }
+    if g == Gait::Idle && err < 1.0 {
         return Move::Stay;
     }
     // In the first game test (2026-12-14) a puppet at "run" fell 3-7 m behind a remote moving
     // at about 3.5 m/s, so the gait steps up early and again for every few metres of lag.
-    let mut ratio: f32 = if speed <= 1.8 { 1.0 } else if speed <= 3.0 { 2.0 } else { 3.0 };
+    let mut ratio: f32 = match g {
+        Gait::Idle | Gait::Walk => 1.0,
+        Gait::Run => 2.0,
+        _ => 3.0,
+    };
     if err > 2.0 {
         ratio += 1.0;
     }
@@ -55,6 +103,15 @@ pub fn should_retask(last: Option<([f32; 3], f32, f32)>, to: [f32; 3], ratio: f3
     }
     let moved = ((to[0] - last_to[0]).powi(2) + (to[1] - last_to[1]).powi(2) + (to[2] - last_to[2]).powi(2)).sqrt();
     last_ratio != ratio || moved > 1.5 || age_s > 2.0
+}
+
+/// When the remote stopped and the puppet is "close enough", it may still be walking towards
+/// the last goal, which was placed up to `LEAD_S` ahead of a moving remote. Returns true when that
+/// old goal is more than 1 m from where the remote actually stands, so a short walk to the exact
+/// spot is given instead of letting the ped overshoot.
+pub fn needs_settle(last_goal: Option<[f32; 3]>, target: [f32; 3]) -> bool {
+    let Some(g) = last_goal else { return false };
+    ((g[0] - target[0]).powi(2) + (g[1] - target[1]).powi(2) + (g[2] - target[2]).powi(2)).sqrt() > 1.0
 }
 
 /// "No final heading" value; the task function itself uses this constant as its default.
@@ -113,6 +170,24 @@ mod tests {
         assert!(matches!(decide(Some([9.0, 0.0, 0.0]), t, [4.0, 0.0, 0.0]), Move::Walk { ratio, .. } if ratio == 3.0));
         assert!(matches!(decide(Some([7.0, 0.0, 0.0]), t, [1.5, 0.0, 0.0]), Move::Walk { ratio, .. } if ratio == 2.0), "3 m behind: hurry");
         assert_eq!(decide(Some([8.0, 0.0, 0.0]), t, [0.0; 3]), Move::Walk { to: t, ratio: 1.0 }, "remote stopped 2 m away: walk to the exact spot");
+    }
+
+    #[test]
+    fn gait_from_received_velocity() {
+        assert_eq!(gait([0.0; 3]), Gait::Idle);
+        assert_eq!(gait([1.2, 0.0, 0.0]), Gait::Walk);
+        assert_eq!(gait([0.0, 2.5, 0.3]), Gait::Run, "small slope is still running");
+        assert_eq!(gait([4.0, 0.0, 0.0]), Gait::Sprint);
+        assert_eq!(gait([2.0, 0.0, 4.5]), Gait::Airborne, "jump");
+        assert_eq!(gait([0.0, 0.0, -6.0]), Gait::Airborne, "fall");
+        assert_eq!(decide(Some([9.5, 0.0, 0.0]), [10.0, 0.0, 0.0], [1.0, 0.0, 4.5]), Move::Teleport, "jump arc is placed, not walked");
+    }
+
+    #[test]
+    fn stopped_remote_pulls_back_an_overshooting_goal() {
+        assert!(!needs_settle(None, [0.0; 3]));
+        assert!(!needs_settle(Some([0.5, 0.0, 0.0]), [0.0; 3]));
+        assert!(needs_settle(Some([3.0, 0.0, 0.0]), [0.0; 3]));
     }
 
     #[test]

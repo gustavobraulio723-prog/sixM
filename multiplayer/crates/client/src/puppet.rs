@@ -44,6 +44,40 @@ struct Remote {
     spawn: SpawnState,
     /// Console test player: kept alive by the script tick until this time.
     test_until: Option<Instant>,
+    /// Player name from the roster (empty when unknown), for name plates.
+    name: String,
+    /// Character model announced for this player (see `set_appearance`); None = copy the local model.
+    model: Option<u64>,
+    /// What the remote is doing, from the received velocity (for the log and name plates).
+    gait: motion::Gait,
+}
+
+impl Remote {
+    fn new(pos: [f32; 3], vel: [f32; 3], name: String, now: Instant, test_until: Option<Instant>) -> Self {
+        Remote {
+            pos,
+            vel,
+            at: now,
+            entity: None,
+            next_acquire: now,
+            moves: 0,
+            readback: None,
+            heading: 0.0,
+            heading_readback: None,
+            last_task: None,
+            tasks: 0,
+            teleports: 0,
+            spawn_ignore: None,
+            unhide_ticks: 0,
+            failed_attempts: 0,
+            created: false,
+            spawn: SpawnState::Idle,
+            test_until,
+            name,
+            model: None,
+            gait: motion::Gait::Idle,
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -108,29 +142,7 @@ pub fn add_test_remote() -> String {
     }
     let now = Instant::now();
     SPAWN_ENABLED.store(true, Ordering::Release);
-    shared.remotes.insert(
-        TEST_ID,
-        Remote {
-            pos: [f32::NAN; 3],
-            vel: [0.0; 3],
-            at: now,
-            entity: None,
-            next_acquire: now,
-            moves: 0,
-            readback: None,
-            heading: 0.0,
-            heading_readback: None,
-            last_task: None,
-            tasks: 0,
-            teleports: 0,
-            spawn_ignore: None,
-            unhide_ticks: 0,
-            failed_attempts: 0,
-            created: false,
-            spawn: SpawnState::Idle,
-            test_until: Some(now + Duration::from_secs(60)),
-        },
-    );
+    shared.remotes.insert(TEST_ID, Remote::new([f32::NAN; 3], [0.0; 3], "teste".into(), now, Some(now + Duration::from_secs(60))));
     "test player added for 60 s; results go to the log".into()
 }
 
@@ -171,9 +183,88 @@ struct Shared {
     /// hook (that null was the crash of 2026-12-14 13:58 on a freshly created ped).
     retired: Vec<Entity>,
     spare: Vec<Entity>,
+    /// Ambient peds we borrowed for a player who left: handed back to the game on the next tick
+    /// (event blocking switched off again; the only thing we changed on them).
+    released: Vec<Entity>,
+    /// Character model per player id, announced before or after the player appears.
+    appearance: HashMap<u16, u64>,
 }
 
 static SHARED: Mutex<Option<Shared>> = Mutex::new(None);
+/// A remote player is considered gone after this long without a snapshot (far players arrive
+/// only every other snapshot, so a missing entry alone does not mean "left").
+const LEFT_AFTER: Duration = Duration::from_secs(5);
+
+/// Per-player character model for created puppets. OFF by default: DESCONHECIDO.
+/// What is measured: CREATE_PED_OUTFIT_VARIANT created a copy of the LOCAL player's model (already
+/// loaded). Not measured: REQUEST_MODEL (RVA in game.rs, never called), whether a model that is not
+/// loaded can be created, and which model hashes the remote should send (the protocols have no
+/// field for it; sixm `PlayerState.anim`/lv `anim` are 0 today).
+/// Recipe: (1) from the console call REQUEST_MODEL(hash) for a model seen on an ambient ped
+/// (GET_ENTITY_MODEL on a borrowed ped gives one), wait a few seconds, then create with that hash
+/// and check the ped appears with that model; (2) add a model field to the Roster/connect packet
+/// (proto crate + lv server) and call `set_appearance` from link.rs; (3) only then set
+/// `appearance = 1` in sixm.ini.
+static APPEARANCE_ENABLED: AtomicBool = AtomicBool::new(false);
+
+#[allow(dead_code)] // gated: no caller until measured (see recipe above)
+pub fn enable_appearance(on: bool) {
+    APPEARANCE_ENABLED.store(on, Ordering::Release);
+}
+
+/// Worker thread: the character model a remote player chose. Used for the next ped created for
+/// that player (an existing puppet is not swapped). Ignored unless `enable_appearance(true)`.
+#[allow(dead_code)] // gated: no caller until measured (see recipe above)
+pub fn set_appearance(id: u16, model: u64) {
+    let Ok(mut guard) = SHARED.lock() else { return };
+    let shared = guard.get_or_insert_with(Shared::default);
+    shared.appearance.insert(id, model);
+    if let Some(r) = shared.remotes.get_mut(&id) {
+        r.model = Some(model);
+    }
+}
+
+/// One name plate: the player's name and the point 1 m above the puppet's feet position target.
+#[allow(dead_code)] // gated: no caller until measured (see recipe above)
+#[derive(Clone, Debug, PartialEq)]
+pub struct NamePlate {
+    pub id: u16,
+    pub name: String,
+    pub head: [f32; 3],
+    pub gait: motion::Gait,
+}
+
+/// Height above the entity coordinates (ped root, about hip height) where a name goes. Not
+/// measured on VI; GTA V peds are ~1.0 m from root to the top of the head.
+#[allow(dead_code)] // gated: no caller until measured (see recipe above)
+pub const NAME_ABOVE_ROOT_M: f32 = 1.0;
+
+/// Name plates for whoever draws them. DRAWING IS DESCONHECIDO: no text/draw natives
+/// (BEGIN_TEXT_COMMAND_DISPLAY_TEXT, GET_SCREEN_COORD_FROM_WORLD_COORD, ...) and no overlay exist in
+/// this client yet, and there is no camera matrix measured to project world points ourselves.
+/// Recipe: find GET_SCREEN_COORD_FROM_WORLD_COORD and the text-draw natives in the VISE catalogue
+/// for 1.0.2.1, check each handler's argument reads in the executable (like TASK_GO_STRAIGHT_TO_COORD),
+/// call them once from `script_tick` for the console test player and confirm on screen. Until then
+/// this list is only data (used by `status`).
+#[allow(dead_code)] // gated: no caller until measured (see recipe above)
+pub fn name_plates() -> Vec<NamePlate> {
+    let Ok(guard) = SHARED.lock() else { return Vec::new() };
+    let Some(shared) = guard.as_ref() else { return Vec::new() };
+    shared
+        .remotes
+        .iter()
+        .filter(|(_, r)| r.pos.iter().all(|v| v.is_finite()))
+        .map(|(id, r)| {
+            let base = r.readback.unwrap_or(r.pos);
+            NamePlate {
+                id: *id,
+                name: if r.name.is_empty() { format!("#{id}") } else { r.name.clone() },
+                head: [base[0], base[1], base[2] + NAME_ABOVE_ROOT_M],
+                gait: r.gait,
+            }
+        })
+        .collect()
+}
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static LAST_TICK_MS: AtomicU64 = AtomicU64::new(0);
 static START: Mutex<Option<Instant>> = Mutex::new(None);
@@ -229,48 +320,52 @@ pub fn update_remotes(remotes: &[crate::link::Remote]) {
                 r.pos = remote.pos;
                 r.vel = remote.vel;
                 r.at = now;
+                if !remote.name.is_empty() && r.name != remote.name {
+                    r.name = remote.name.clone();
+                }
             }
             None => {
                 shared.events.push(format!(
                     "remote player {} \"{}\" appeared at {:.1},{:.1},{:.1}",
                     remote.id, remote.name, remote.pos[0], remote.pos[1], remote.pos[2]
                 ));
-                shared.remotes.insert(
-                    remote.id,
-                    Remote {
-                        pos: remote.pos,
-                        vel: remote.vel,
-                        at: now,
-                        entity: None,
-                        next_acquire: now,
-                        moves: 0,
-                        readback: None,
-                        heading: 0.0,
-                        heading_readback: None,
-                        last_task: None,
-                        tasks: 0,
-                        teleports: 0,
-                        spawn_ignore: None,
-                        unhide_ticks: 0,
-                        failed_attempts: 0,
-                        created: false,
-                        spawn: SpawnState::Idle,
-                        test_until: None,
-                    },
-                );
+                let model = shared.appearance.get(&remote.id).copied();
+                let mut r = Remote::new(remote.pos, remote.vel, remote.name.clone(), now, None);
+                r.model = model;
+                shared.remotes.insert(remote.id, r);
             }
         }
     }
     let before = shared.remotes.len();
     let mut to_delete = std::mem::take(&mut shared.retired);
-    shared.remotes.retain(|_, r| {
-        let keep = now.duration_since(r.at) < Duration::from_secs(5);
-        if !keep && r.created {
-            to_delete.extend(r.entity);
+    let mut to_release = std::mem::take(&mut shared.released);
+    let mut gone = Vec::new();
+    shared.remotes.retain(|id, r| {
+        let keep = now.duration_since(r.at) < LEFT_AFTER;
+        if !keep {
+            gone.push(*id);
+            match (r.entity, r.created) {
+                (Some(e), true) => to_delete.push(e),
+                (Some(e), false) => to_release.push(e),
+                _ => {}
+            }
         }
         keep
     });
+    for id in gone {
+        shared.appearance.remove(&id);
+        // A creation still in flight for a player who left: drop the request so the new ped is
+        // not created for nobody. (A request already accepted by the game cannot be withdrawn;
+        // that ped stays unclaimed in the world, as before.)
+        if let Ok(mut req) = SPAWN_REQ.try_lock() {
+            if req.as_ref().is_some_and(|q| q.id == id) {
+                *req = None;
+                SPAWN_PENDING.store(false, Ordering::Release);
+            }
+        }
+    }
     shared.retired = to_delete;
+    shared.released = to_release;
     if shared.remotes.len() != before {
         shared.events.push(format!("{} remote player(s) left or timed out", before - shared.remotes.len()));
     }
@@ -293,7 +388,9 @@ pub fn status() -> Option<String> {
     let mut parts = Vec::new();
     for (id, r) in &shared.remotes {
         parts.push(format!(
-            "#{id} target=({:.1},{:.1},{:.1}) puppet={}{} ticks={} jumps={} walk-tasks={} readback={} heading={:.0} read={}",
+            "#{id} \"{}\" {:?} target=({:.1},{:.1},{:.1}) puppet={}{} ticks={} jumps={} walk-tasks={} readback={} heading={:.0} read={}",
+            r.name,
+            r.gait,
             r.pos[0],
             r.pos[1],
             r.pos[2],
@@ -331,7 +428,7 @@ pub fn script_tick(base: u64, thread: u64) {
     }
     let Ok(mut guard) = SHARED.try_lock() else { return };
     let Some(shared) = guard.as_mut() else { return };
-    if shared.remotes.is_empty() && shared.retired.is_empty() {
+    if shared.remotes.is_empty() && shared.retired.is_empty() && shared.released.is_empty() {
         return;
     }
 
@@ -358,6 +455,15 @@ pub fn script_tick(base: u64, thread: u64) {
             shared.spare.push(e);
             shared.events.push(format!("hid the created ped {:#x}:{:#x} of a player who left; kept for the next player", e.0, e.1));
         }
+    }
+    for e in std::mem::take(&mut shared.released) {
+        if unsafe { hook::call_native(base, native::DOES_ENTITY_EXIST, &[e.0, e.1]) }[0] & 1 != 0 {
+            // Same native and cell layout as when it was taken, with 0: the ped reacts to the
+            // world again and its own scripts take over. It is left where it stands.
+            unsafe { hook::call_native(base, native::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS, &[e.0, e.1, 0]) };
+            shared.events.push(format!("gave the borrowed ped {:#x}:{:#x} back to the game", e.0, e.1));
+        }
+        shared.rejected.retain(|x| *x != e);
     }
     let mut spare = std::mem::take(&mut shared.spare);
     let spawn_on = SPAWN_ENABLED.load(Ordering::Acquire);
@@ -419,7 +525,11 @@ pub fn script_tick(base: u64, thread: u64) {
                         r.spawn = SpawnState::GaveUp;
                         events.push(format!("player {id}: cannot create a ped, the session limit of created peds is reached"));
                     } else if !SPAWN_PENDING.load(Ordering::Acquire) {
-                        let model = unsafe { hook::call_native(base, native::GET_ENTITY_MODEL, &[me.0, me.1]) }[0];
+                        let local_model = unsafe { hook::call_native(base, native::GET_ENTITY_MODEL, &[me.0, me.1]) }[0];
+                        let model = match r.model {
+                            Some(m) if APPEARANCE_ENABLED.load(Ordering::Acquire) && m != 0 => m,
+                            _ => local_model,
+                        };
                         if model == 0 || !spawn::position_ok(target) {
                             r.spawn = SpawnState::GaveUp;
                             events.push(format!("player {id}: cannot create a ped (local model {model:#x})"));
@@ -608,6 +718,7 @@ pub fn script_tick(base: u64, thread: u64) {
             if let Some(h) = crate::link::heading_from_velocity(r.vel) {
                 r.heading = h;
             }
+            r.gait = motion::gait(r.vel);
             let walk = WALK_ENABLED.load(Ordering::Acquire);
             let actual = walk.then(|| unpack_vec(&unsafe { hook::call_native(base, native::GET_ENTITY_COORDS, &[e.0, e.1, 1]) }));
             // Without walking every tick is a jump to the (slightly predicted) target, as before.
@@ -634,7 +745,16 @@ pub fn script_tick(base: u64, thread: u64) {
                         r.tasks += 1;
                     }
                 }
-                motion::Move::Stay => {}
+                motion::Move::Stay => {
+                    // The remote stopped; if the ped is still heading for a goal placed ahead of
+                    // the old movement, send it to the exact spot once instead of overshooting.
+                    if motion::needs_settle(r.last_task.map(|(_, goal, _)| goal), r.pos) {
+                        let args = motion::go_straight_args(e, r.pos, 1.0, -1, 0.25, motion::NO_HEADING);
+                        unsafe { hook::call_native(base, native::TASK_GO_STRAIGHT_TO_COORD, &args) };
+                        r.last_task = Some((now, r.pos, 1.0));
+                        r.tasks += 1;
+                    }
+                }
             }
             r.moves += 1;
             if r.moves % 20 == 0 {
