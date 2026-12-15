@@ -26,6 +26,7 @@ pub mod link;
 pub mod look;
 pub mod lv;
 pub mod mem;
+pub mod menu;
 pub mod modelo;
 pub mod pausa;
 pub mod motion;

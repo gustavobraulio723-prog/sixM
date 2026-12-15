@@ -313,6 +313,7 @@ fn read_combat(base: u64, server_max_health: i32) -> Result<(combat::Reading, [u
 /// Reads the local ped position 20 times per second, sends it to the server
 /// when one is configured, and logs what it sees. Read-only towards the game.
 fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, log: &mut Log) {
+    crate::menu::LIGADO.store(cfg.menu_limpo, Ordering::Release);
     let mut session: Option<Box<dyn Link>> = None;
     let mut next_connect = Instant::now();
     let mut prev: Option<([f64; 3], Instant)> = None;
@@ -1677,6 +1678,11 @@ fn execute(mem: &SelfMem, base: u64, seq: u64, command: &Command, dir: &std::pat
                 "carros = 0 no sixm.ini (ou parado): nada feito".to_string()
             }
         }
+        Command::Menu(p) => {
+            let text = menu_cmd(mem, base, p);
+            let _ = write_output(dir, &format!("sixm-out-{seq}.txt"), text.as_bytes());
+            text.lines().next().unwrap_or("").to_string()
+        }
         Command::Write { addr, bytes } => {
             let mut written = 0usize;
             // SAFETY: the kernel validates the destination; a bad address is a failed call, not a crash here.
@@ -1686,6 +1692,51 @@ fn execute(mem: &SelfMem, base: u64, seq: u64, command: &Command, dir: &std::pat
             if ok != 0 && written == bytes.len() { format!("wrote {written} bytes") } else { "write failed".to_string() }
         }
     }
+}
+
+/// Ponteiros originais do uiConditionStore mexidos por `menutroca`/`menucopia` (para `menuvolta`).
+static MENU_ORIGINAIS: std::sync::Mutex<Vec<(u64, u64)>> = std::sync::Mutex::new(Vec::new());
+
+fn menu_cmd(mem: &SelfMem, base: u64, p: &crate::menu::Pedido) -> String {
+    use crate::menu;
+    if !menu::LIGADO.load(Ordering::Acquire) {
+        return "menu: menu_limpo = 0 no sixm.ini: nada feito\n".into();
+    }
+    if let Err(e) = menu::conferir(mem, base) {
+        return format!("menu: PARADO, {e}\n");
+    }
+    let v = match menu::ler(mem, base) {
+        Ok(v) => v,
+        Err(e) => return format!("menu: nao li o store: {e}\n"),
+    };
+    let mut orig = MENU_ORIGINAIS.lock().unwrap_or_else(|e| e.into_inner());
+    let escritas = match menu::plano(&v, p, &orig) {
+        Ok(w) => w,
+        Err(e) => return format!("menu: recusado: {e}\n"),
+    };
+    let mut falhas = 0;
+    for (campo, novo) in &escritas {
+        if *p != menu::Pedido::Volta && !orig.iter().any(|(c, _)| c == campo) {
+            if let Some(atual) = mem.u64(*campo) {
+                orig.push((*campo, atual));
+            }
+        }
+        let b = novo.to_le_bytes();
+        let mut w = 0usize;
+        // SAFETY: WriteProcessMemory valida o destino; o campo acabou de ser lido do vetor do store.
+        let ok = unsafe { WriteProcessMemory(GetCurrentProcess(), *campo as *mut c_void, b.as_ptr().cast(), 8, &mut w) };
+        if ok == 0 || w != 8 {
+            falhas += 1;
+        }
+    }
+    if *p == menu::Pedido::Volta {
+        orig.clear();
+    }
+    let mut t = format!("menu: {:?} ok, {} escritas, {} falhas, {} entradas\n", p, escritas.len(), falhas, v.len());
+    if *p == menu::Pedido::Ler {
+        t.push_str(&menu::texto(mem, base, &v));
+    }
+    t
 }
 
 /// Entry called by the loader (`sixm_client.dll`) on its own thread. Runs until the client

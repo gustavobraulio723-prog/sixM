@@ -52,6 +52,8 @@ pub enum Command {
     Permitir(String),
     /// v49d: despejos da memória (só leitura, `despejo.rs`): `dumpscripts`, `dumpui`, `dumparquivos`.
     Despejo(crate::despejo::Tipo),
+    /// `menuler`, `menutroca a b`, `menucopia a b d`, `menuvolta` (`menu.rs`, só com `menu_limpo = 1`).
+    Menu(crate::menu::Pedido),
     /// Stop this client and let the loader start the newest `sixm-core.bin`.
     Reload,
 }
@@ -150,6 +152,7 @@ pub fn parse(line: &str) -> Option<(u64, Command)> {
         ("scripts", []) => Command::Scripts,
         ("permitir", [v]) => Command::Permitir(v.to_string()),
         ("spawn", []) => Command::Spawn,
+        (n @ ("menuler" | "menutroca" | "menucopia" | "menuvolta"), a) => Command::Menu(crate::menu::parse_cmd(n, a)?),
         ("reload", []) => Command::Reload,
         ("native", [rva, rest @ ..]) => {
             let args = rest.iter().map(|a| hex(a)).collect::<Option<Vec<u64>>>()?;

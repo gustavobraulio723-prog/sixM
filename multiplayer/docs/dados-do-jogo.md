@@ -144,3 +144,23 @@ Magia `RDS5` + bloco `ETPF` em 0x100; a partir de 0x1100 é zlib de **texturas B
   3. Se um item for decidido no próprio filme Scaleform: copiar o mecanismo do `prompts/hook.rs` (movie_address) para servir o filme do menu editado.
   4. Para os nomes de TODOS os scripts: em vez de quebrar a AES, ler o TOC **já aberto na memória** em tempo de execução (o objeto que
      0x00FC2240 monta guarda o TOC decifrado; dump de nomes pelo nosso core com `N` comando) — ou achar a chave pelo chamador da AES a partir de 0x01FB2600.
+
+## 2c. uiConditionStore na memória (15/12, dumpui do jogo rodando + exe) — cliente v55u, `menu.rs`
+
+- **dumpui**: 218 ocorrências, mas **zero** de `uiConditionStore` e `helpDataset` (o store guarda só hashes, não nomes).
+  Achado o **arquivo uiFeedConditions carregado** (multisix-ui-0.bin/20.bin em +0x6E00): formato binário com nomes
+  (`Item`, `key`, `QueueConditions`, `type`, `Conditions`, `Condition`, `Visib...`). Tipos de condição: **uiConditionAnd,
+  uiConditionOr, uiConditionNot, uiConditionAI** (ex.: `CAIConditionPlayerIsFocusModeActive`), slots `UI_VISIBILITY_SLOT_*`.
+  Nomes dos tipos são joaat sensível a maiúscula (uiConditionNot 0xD9871F07, And 0x64BAB889, Or 0x2DB6F7A5, AI 0x7A9366E5).
+  Também carregados: `platform:/data/ui/loose/visibilityConditions`, `compassBarStateDataStore`.
+- **Scaleform**: só 3 filmes reais de ~100 KB (um é `input_icons.gfx`, `generic_movie`), 8 de ~28 KB; os 16 "GFX" em
+  0x202a3842e5c.. / 0x20379fb62ec.. espaçados 0x10 são falso positivo (tabela). Nomes vistos: blip.gfx, input_icons.gfx,
+  scaleform.gfx, gfxfontlib.swf, font_lib_efigs.swf. **Nenhum filme do ESC/mapa** na memória nesse dump (o menu
+  provavelmente estava fechado; carregado só quando abre). Repetir `dumpui` COM o ESC/mapa aberto.
+- **Exe (medido)**: store = gerenciador de UI + 0x851C0; ponteiro no global **RVA 0x074FA5A8** (escrito em 0x05841E8F).
+  Loader 0x05844340 → dados em store+0x28; **dados+0x08 = vetor de 16 bytes {u32 hash, u32, u64 ponteiro condição}**,
+  **dados+0x10 = u16 contagem**; ponteiro pode ser nulo. 0x05844450 monta o mapa hash→índice em store+0x30 (grupos 0xD0,
+  itens 12 bytes {hash, índice, u16 0}) só para condições com `vtable[+0x28]() != 0`.
+- **NÃO medido**: quem avalia (lê o vetor), se aceita nulo, quais hashes são Loja/Ajuda/Estúdio/abas/dinheiro.
+  Por isso não há esconder automático. Experimento (`menu_limpo = 1`): `N menuler` (lista tudo), `N menutroca a b`,
+  `N menucopia a b d` (a..b usam a condição de d — busca por metades), `N menuvolta`. Confere 3 trechos do código antes.
