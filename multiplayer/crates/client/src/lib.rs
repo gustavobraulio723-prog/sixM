@@ -16,6 +16,7 @@ pub mod continuar;
 pub mod cru;
 pub mod dev;
 pub mod entrada;
+pub mod entradas;
 pub mod estado;
 pub mod game;
 pub mod hud;

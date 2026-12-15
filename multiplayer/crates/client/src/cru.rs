@@ -151,6 +151,7 @@ pub const TABELA: &[Nativa] = &[
     Nativa { nome: "PED::_CLEAR_ALL_PED_POPULATION", hash: 0x61911F28A157AEF7, rva: 0x04BC7700, recurso: Recurso::Transito, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "(BOOL, BOOL, BOOL)", nota: "PROIBIDA: apaga todos os peds do pool, inclusive os bonecos dos outros jogadores" },
     Nativa { nome: "MISC::CLEAR_AREA_OF_PEDS", hash: 0x13EF4B1E67AE2185, rva: 0x04BC77D0, recurso: Recurso::Transito, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "(Vector3: 2 células, float raio, BOOL, BOOL, BOOL)", nota: "PROIBIDA: apaga peds por área, inclusive os bonecos dos outros jogadores" },
     Nativa { nome: "POPULATION::_CLEAR_ALL_AMBIENT_POPULATION_OF_TYPE", hash: 0x7AF79158288C46A1, rva: 0x044FCF70, recurso: Recurso::Transito, estado: Estado::Incerto, risco: Risco::Nenhum, celulas: "(int tipo 0..3)", nota: "(tipo) para os tipos 0..3 a cada 2 s; no arquivo (núcleo 0x0451BBF0): só marca 1 byte global de limpeza pendente por tipo; apagaria a população AMBIENTE que já existe (medido no jogo em 2026-12-15 que sem isto ainda passa um carro ou outro); não foi visto se poupa peds criados por script (os bonecos com spawn = 1)" },
+    Nativa { nome: "PAD::IS_CONTROL_JUST_PRESSED", hash: 0xE224B6D0A7FBE8EF, rva: 0x04BCF540, recurso: Recurso::Celular, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "(int pad, Hash ação) -> BOOL", nota: "só com cru_sonda: lê as 858 ações nos pads 0..2 para achar a tecla do celular. No arquivo usa o mesmo mapa hash->ação (0x00B1B050) que DISABLE_CONTROL_ACTION" },
 ];
 
 /// Índices em `TABELA`.
@@ -224,6 +225,7 @@ pub mod id {
     pub const CLEAR_ALL_PED_POPULATION: usize = 66;
     pub const CLEAR_AREA_OF_PEDS: usize = 67;
     pub const CLEAR_ALL_AMBIENT_POPULATION_OF_TYPE: usize = 68;
+    pub const IS_CONTROL_JUST_PRESSED: usize = 69;
 }
 
 /// Script names seen in ragetools/vi-natives' notes (names of the scripts' source files). Used
@@ -284,6 +286,15 @@ pub struct Config {
     /// `cru_controles`: input hashes (rage__InputType) for DISABLE_CONTROL_ACTION every tick,
     /// with the BOOL 3rd argument. Empty (default) = not called.
     pub controles: Vec<(u32, bool)>,
+    /// v48 `cru_controles_pad = 0|1|2`: 1st argument of DISABLE_CONTROL_ACTION. [file] it picks
+    /// the control object (0x00A335D0: 0, 1 and other values go to three different getters).
+    pub controles_pad: u8,
+    /// v48 `cru_celular_fechar = 0`: no _DESTROY_MOBILE_PHONE_FOR_PED (only cru_controles).
+    /// [game 2026-12-15] destroying every tick made the ped pull the phone out and put it away in a loop.
+    pub celular_nao_fechar: bool,
+    /// v48 `cru_sonda = segundos` (0..120, 0 = off): after load/`N reload`, logs every input action
+    /// "just pressed" on pads 0..2 and every change of the phone state, to find the phone key.
+    pub sonda: u8,
     /// `cru_tempo = 0|1|2` (TAB/weapon-wheel slow motion; see `game::tempo`). 0 (default) = off,
     /// 1 = only log when one of the game's time-scale slots goes below 1.0, 2 = also put every slot
     /// and the combined value back to 1.0 (the same values the game's own reset writes).
@@ -365,6 +376,20 @@ impl Config {
             return match valor.parse::<u8>() {
                 Ok(v) if v <= 2 => {
                     self.tempo = v;
+                    true
+                }
+                _ => false,
+            };
+        }
+        if resto == "controles_pad" || resto == "celular_fechar" || resto == "sonda" {
+            let max = if resto == "sonda" { 120 } else if resto == "controles_pad" { 2 } else { 1 };
+            return match valor.parse::<u8>() {
+                Ok(v) if v <= max => {
+                    match resto {
+                        "controles_pad" => self.controles_pad = v,
+                        "celular_fechar" => self.celular_nao_fechar = v == 0,
+                        _ => self.sonda = v,
+                    }
                     true
                 }
                 _ => false,
@@ -813,6 +838,8 @@ const CELULAR_DEPOIS_MS: u64 = 3000;
 /// v42: this many destroys within `CELULAR_JANELA_MS` = the game keeps reopening it; stop destroying.
 const CELULAR_DESISTE: usize = 4;
 const CELULAR_JANELA_MS: u64 = 20_000;
+/// v48: at most this many `cru: sonda:` lines per load.
+const SONDA_MAX_LINHAS: u32 = 400;
 const CELULAR_CADA_MS: u64 = 0; // todo tick: medido no jogo (2026-12-15) que a cada 250 ms o celular chega a aparecer na mao
 const PROCURADO_CADA_MS: u64 = 1000;
 const SCRIPTS_CADA_MS: u64 = 5000;
@@ -850,6 +877,9 @@ pub struct Plano {
     pausa_ult: Option<u8>,
     mortos: u32,
     controles_logado: bool,
+    sonda_fim: Option<u64>,
+    sonda_linhas: u32,
+    sonda_cel: Option<(u64, u64)>,
     tempo_lentos: Vec<usize>,
     tempo_forcado: u32,
     foto_threads: Vec<(u64, u32, u8, u32)>,
@@ -880,6 +910,9 @@ impl Plano {
             pausa_ult: None,
             mortos: 0,
             controles_logado: false,
+            sonda_fim: None,
+            sonda_linhas: 0,
+            sonda_cel: None,
             tempo_lentos: Vec::new(),
             tempo_forcado: 0,
             foto_threads: Vec::new(),
@@ -931,7 +964,13 @@ impl Plano {
                 if *r == Recurso::Celular && !self.cfg.controles.is_empty() {
                     out.push(id::DISABLE_CONTROL_ACTION);
                 }
+                if *r == Recurso::Celular && self.cfg.celular_nao_fechar {
+                    out.retain(|i| *i != id::DESTROY_MOBILE_PHONE_FOR_PED);
+                }
             }
+        }
+        if self.cfg.cru && self.cfg.sonda > 0 {
+            out.extend([id::IS_CONTROL_JUST_PRESSED, id::IS_PED_MOBILE_PHONE_ACTIVE, id::GET_MOBILE_PHONE_STATE_FOR_PED]);
         }
         if !out.is_empty() {
             out.push(id::PLAYER_PED_ID);
@@ -1127,7 +1166,7 @@ impl Plano {
             None => false,
         };
 
-        if self.passo(Recurso::Celular) && !self.celular_desistiu && agora_ms >= self.prox_celular {
+        if self.passo(Recurso::Celular) && !self.cfg.celular_nao_fechar && !self.celular_desistiu && agora_ms >= self.prox_celular {
             self.prox_celular = agora_ms + CELULAR_CADA_MS;
             if let Some(j) = pegar(self, jogo) {
                 match self.chamar(jogo, id::IS_PED_MOBILE_PHONE_ACTIVE, &[j.0, j.1])[0] {
@@ -1159,11 +1198,60 @@ impl Plano {
         if self.passo(Recurso::Celular) && !pausado && !self.cfg.controles.is_empty() {
             for k in 0..self.cfg.controles.len() {
                 let (h, b) = self.cfg.controles[k];
-                self.chamar(jogo, id::DISABLE_CONTROL_ACTION, &[0, h as u64, b as u64]);
+                self.chamar(jogo, id::DISABLE_CONTROL_ACTION, &[self.cfg.controles_pad as u64, h as u64, b as u64]);
             }
             if !self.controles_logado {
                 self.controles_logado = true;
-                log.push(format!("cru: celular: DISABLE_CONTROL_ACTION(0, hash, bool) todo tick para {:x?}", self.cfg.controles));
+                log.push(format!(
+                    "cru: celular: DISABLE_CONTROL_ACTION({}, hash, bool) todo tick para {:x?}; fechar = {}",
+                    self.cfg.controles_pad,
+                    self.cfg.controles,
+                    !self.cfg.celular_nao_fechar
+                ));
+            }
+        }
+
+        // v48 sonda: which action does the phone key fire, on which pad (measured in game, not guessed).
+        if self.cfg.sonda > 0 {
+            let fim = *self.sonda_fim.get_or_insert_with(|| {
+                log.push(format!(
+                    "cru: sonda: {} s lendo {} acoes x pads 0..2 (IS_CONTROL_JUST_PRESSED) e o estado do celular",
+                    self.cfg.sonda,
+                    crate::entradas::ENTRADAS.len()
+                ));
+                agora_ms + self.cfg.sonda as u64 * 1000
+            });
+            if agora_ms < fim {
+                for pad in 0..3u64 {
+                    for (v, h) in crate::entradas::ENTRADAS.iter().enumerate() {
+                        let r = self.chamar(jogo, id::IS_CONTROL_JUST_PRESSED, &[pad, *h as u64])[0];
+                        if r & 0xff != 0 && self.sonda_linhas < SONDA_MAX_LINHAS {
+                            self.sonda_linhas += 1;
+                            log.push(format!(
+                                "cru: sonda: {:.2}s pad {pad} apertou {:#010x} (#{v} {})",
+                                agora_ms as f64 / 1000.0,
+                                h,
+                                crate::entradas::nome(*h).unwrap_or("?")
+                            ));
+                        }
+                    }
+                }
+                if let Some(j) = pegar(self, jogo) {
+                    let a = self.chamar(jogo, id::IS_PED_MOBILE_PHONE_ACTIVE, &[j.0, j.1])[0] & 0xff;
+                    let e = self.chamar(jogo, id::GET_MOBILE_PHONE_STATE_FOR_PED, &[j.0, j.1])[0] as u32 as i32 as i64 as u64;
+                    if self.sonda_cel != Some((a, e)) && self.sonda_linhas < SONDA_MAX_LINHAS {
+                        self.sonda_linhas += 1;
+                        log.push(format!(
+                            "cru: sonda: {:.2}s celular ativo={a} estado={}",
+                            agora_ms as f64 / 1000.0,
+                            e as i64
+                        ));
+                        self.sonda_cel = Some((a, e));
+                    }
+                }
+            } else if self.sonda_linhas != u32::MAX {
+                log.push(format!("cru: sonda: acabou ({} linhas)", self.sonda_linhas));
+                self.sonda_linhas = u32::MAX;
             }
         }
 
@@ -1312,6 +1400,8 @@ mod tests {
         tempo: Option<[f32; 8]>,
         forcados: u32,
         flag: Option<u8>,
+        /// (pad, hash) that IS_CONTROL_JUST_PRESSED reports as pressed.
+        apertado: Option<(u64, u64)>,
     }
 
     impl Jogo for Falso {
@@ -1321,6 +1411,7 @@ mod tests {
             match n.nome.split("::").nth(1).unwrap() {
                 "PLAYER_PED_ID" => [self.jogador.0, self.jogador.1, 0, 0],
                 "_IS_PED_MOBILE_PHONE_ACTIVE" => um(self.celular),
+                "IS_CONTROL_JUST_PRESSED" => um((self.apertado == Some((celulas[0], celulas[1]))) as u64),
                 "GET_PLAYER_WANTED_LEVEL" => um(self.procurado),
                 "GET_MAX_WANTED_LEVEL" => um(self.maximo),
                 "SCRIPT_THREAD_ITERATOR_RESET" => {
@@ -1437,6 +1528,40 @@ mod tests {
         let mut c = Config::default();
         assert!(c.set("cru_controles", "INPUT_PHONE"));
         assert!(Plano::novo(c).usadas().is_empty());
+    }
+
+    #[test]
+    fn celular_v48_pad_sem_fechar_e_sonda() {
+        let mut c = so("celular", "1");
+        for (k, v) in [("cru_controles", "INPUT_PHONE/1"), ("cru_controles_pad", "2"), ("cru_celular_fechar", "0")] {
+            assert!(c.set(k, v), "{k}");
+        }
+        for (k, v) in [("cru_controles_pad", "3"), ("cru_celular_fechar", "2"), ("cru_sonda", "121"), ("cru_sonda", "x")] {
+            assert!(!c.set(k, v), "{k} = {v}");
+        }
+        let mut p = Plano::novo(c.clone());
+        assert!(!p.usadas().contains(&id::DESTROY_MOBILE_PHONE_FOR_PED));
+        assert!(!p.usadas().contains(&id::IS_CONTROL_JUST_PRESSED), "sonda desligada");
+        let mut j = jogo();
+        j.celular = 1;
+        p.tick(0, &mut j);
+        assert!(!j.chamadas.iter().any(|c| c.0.contains("DESTROY")), "fechar = 0");
+        assert!(j.chamadas.iter().any(|c| c.0 == "PAD::DISABLE_CONTROL_ACTION" && c.1 == [2, 0x2541_8315, 1]));
+        // sonda: 2 s, reports the press with the name, the phone state, and stops
+        assert!(c.set("cru_sonda", "2"));
+        let mut p = Plano::novo(c);
+        assert!(p.usadas().contains(&id::IS_CONTROL_JUST_PRESSED));
+        let mut j = jogo();
+        j.apertado = Some((0, 0x2541_8315));
+        let log = p.tick(0, &mut j);
+        assert!(log.iter().any(|l| l.contains("pad 0 apertou 0x25418315 (#56 INPUT_PHONE)")), "{log:?}");
+        assert!(log.iter().any(|l| l.contains("celular ativo=0")), "{log:?}");
+        let n = j.chamadas.iter().filter(|c| c.0 == "PAD::IS_CONTROL_JUST_PRESSED").count();
+        assert_eq!(n, 3 * crate::entradas::ENTRADAS.len());
+        j.chamadas.clear();
+        let log = p.tick(2000, &mut j);
+        assert!(log.iter().any(|l| l.contains("sonda: acabou")));
+        assert!(!j.chamadas.iter().any(|c| c.0 == "PAD::IS_CONTROL_JUST_PRESSED"));
     }
 
     #[test]
