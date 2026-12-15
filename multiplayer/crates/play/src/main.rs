@@ -22,9 +22,10 @@
 //!    overwrites anything. See `docs/entrar-sem-save.md`.
 //!
 //! 6. VODKA's `bindings.ini` (in the `-gamepath` folder, and in VODKA's data folder if one is
-//!    there) gets `DpadUp = none`: VODKA maps arrow-up to the pad's d-pad up, which opens the GTA VI
-//!    phone, and blocking the control inside the game does not stop it (measured). Only that line
-//!    changes; a one-time copy `bindings-backup-multisix.ini` is kept. No file: nothing (VODKA
+//!    there) gets `DpadUp = none` (arrow-up = d-pad up opens the GTA VI phone) and `Right` removed from
+//!    `DpadRight` (arrow-right switches to Lucia); blocking inside the game does not work (measured:
+//!    phone not seen by IS_CONTROL_JUST_PRESSED, STOP_PLAYER_SWITCH freezes ~30 s). Only those lines
+//!    change; a one-time copy `bindings-backup-multisix.ini` is kept. No file: nothing (VODKA
 //!    writes its defaults on the first run; the next start patches them).
 //!
 //! The argument names are the ones the repository's launcher passes (`launchArgs` in
@@ -216,21 +217,38 @@ fn run(args: &[String]) -> Result<String, String> {
     Ok(format!("started VODKA quick play from {}; {save_line}; server {}; {chat}", vodka.display(), args.server.as_deref().unwrap_or("(as in sixm.ini)")))
 }
 
-/// `DpadUp = <anything>` -> `DpadUp = none`, every other byte kept (CRLF too). `None` = nothing to change.
+/// New value for one `bindings.ini` line, or `None` = keep it. `DpadUp` -> `none` (arrow-up opens the
+/// phone); `DpadRight` loses `Right` (arrow-right switches to Lucia; `E` stays, it is used elsewhere).
+fn fixed_value(key: &str, value: &str) -> Option<String> {
+    let keys: Vec<&str> = value.split(',').map(str::trim).filter(|k| !k.is_empty()).collect();
+    let drop: &[&str] = if key.eq_ignore_ascii_case("DpadUp") {
+        &["*"]
+    } else if key.eq_ignore_ascii_case("DpadRight") {
+        &["right"]
+    } else {
+        return None;
+    };
+    let kept: Vec<&str> = keys.iter().copied().filter(|k| !k.eq_ignore_ascii_case("none") && !drop.iter().any(|d| *d == "*" || k.eq_ignore_ascii_case(d))).collect();
+    let new = if kept.is_empty() { "none".to_string() } else { kept.join(", ") };
+    (new != value.trim()).then_some(new)
+}
+
+/// Applies `fixed_value` to every line, every other byte kept (CRLF too). `None` = nothing to change.
 fn fix_bindings(text: &str) -> Option<String> {
     let mut out = String::with_capacity(text.len());
     let mut changed = false;
     for line in text.split_inclusive('\n') {
         let body = line.trim_end_matches(['\r', '\n']);
         let end = &line[body.len()..];
-        match body.split_once('=') {
-            Some((k, v)) if !body.trim_start().starts_with('#') && k.trim().eq_ignore_ascii_case("DpadUp") && !v.trim().eq_ignore_ascii_case("none") => {
+        match body.split_once('=').filter(|_| !body.trim_start().starts_with('#')).and_then(|(k, v)| Some((k, fixed_value(k.trim(), v)?))) {
+            Some((k, new)) => {
                 out.push_str(k);
-                out.push_str("= none");
+                out.push_str("= ");
+                out.push_str(&new);
                 out.push_str(end);
                 changed = true;
             }
-            _ => out.push_str(line),
+            None => out.push_str(line),
         }
     }
     changed.then_some(out)
@@ -247,7 +265,7 @@ fn fix_bindings_file(dir: &Path) -> String {
         let _ = std::fs::write(&backup, &bytes);
     }
     match std::fs::write(&file, new) {
-        Ok(()) => format!("bindings: {} DpadUp = none", file.display()),
+        Ok(()) => format!("bindings: {} fixed (DpadUp = none, DpadRight without Right)", file.display()),
         Err(e) => format!("bindings: cannot write {}: {e}", file.display()),
     }
 }
@@ -381,6 +399,9 @@ mod tests {
         assert_eq!(fix_bindings(&f), None, "second run changes nothing");
         assert_eq!(fix_bindings("DpadUp=Up, W"), Some("DpadUp= none".into()));
         assert_eq!(fix_bindings("A = Shift\n"), None);
+        assert_eq!(fix_bindings("DpadRight = E, Right\r\n").as_deref(), Some("DpadRight = E\r\n"));
+        assert_eq!(fix_bindings("DpadRight = E\r\n"), None);
+        assert_eq!(fix_bindings("DpadRight = Right").as_deref(), Some("DpadRight = none"));
         let d = std::env::temp_dir().join(format!("sixm-bind-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         assert!(fix_bindings_file(&d).starts_with("bindings: no"));

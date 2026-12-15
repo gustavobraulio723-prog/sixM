@@ -382,6 +382,8 @@ int main(int argc, char** argv) {
         CHECK(bo == "# DpadUp = Up\r\nHorn = N\r\nDpadUp = none\r\nX = 1\r\n");
         { std::string b2; CHECK(!setup::fixBindings(bo, b2)); }
         CHECK(!setup::fixBindings("A = Shift\n", bo));
+        CHECK(setup::fixBindings("DpadRight = E, Right\r\n", bo) && bo == "DpadRight = E\r\n");
+        { std::string b3; CHECK(!setup::fixBindings("DpadRight = E\r\n", b3)); }
         CHECK(setup::decide(m.files[1], -1, bad) == setup::Action::Download);
         auto with = [&](const char* from, const char* to) { std::string t = ok; t.replace(t.find(from), strlen(from), to); return t; };
         CHECK(throwsWith([&] { setup::parseManifest(with("vodka.exe", "../vodka.exe")); }, "fora"));
