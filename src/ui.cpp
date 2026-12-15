@@ -2,6 +2,7 @@
 #include "ui.h"
 
 #include "art.h"
+#include "characters.h"
 #include "f8console.h"
 #include "core/launcher.h"
 #include "core/net.h"
@@ -39,7 +40,7 @@ constexpr const char* kVersion = "1.0.0";
 constexpr float kHeader = 64, kStatus = 34, kPad = 28;
 
 enum class St { Loading, Error, GameMissing, GameInvalid, NotInstalled, Update, Repair, Ready, Busy };
-enum class Page { Home, Servers, Settings, Loading };
+enum class Page { Home, Servers, Characters, Settings, Loading };
 enum class Sub { All, Favorites, Recent };
 
 struct Row {
@@ -121,6 +122,13 @@ struct App {
     void* loadTex = nullptr;
     int loadTexW = 0, loadTexH = 0;
     bool loadMusic = false;
+
+    // personagens (JSON local por enquanto; ver characters.h)
+    chars::Store chars;
+    bool charEditing = false;
+    chars::Character charDraft;
+    char charName[49]{};
+    std::string charConfirmDel; // id aguardando o segundo clique em "Apagar"
 };
 
 App* A = nullptr;
@@ -584,12 +592,30 @@ void chooseClientDir() {
     startJob([] { doRefresh(false); });
 }
 
+fs::path charsFile() { return lv::appDataDir() / L"LeonidaVIOnline" / L"characters.json"; }
+void charsLoad() {
+    try {
+        A->chars.fromJson(nlohmann::json::parse(lv::readFileText(charsFile()), nullptr, false));
+    } catch (...) { /* arquivo ainda não existe */ }
+    A->chars.account = A->set.player;
+}
+void charsSave() {
+    A->chars.account = A->set.player;
+    try { lv::writeFileText(charsFile(), A->chars.toJson().dump(2)); } catch (...) { /* sem permissão */ }
+}
+
 void play(const lv::ServerInfo& target) {
     A->error.clear();
     if (lv::sanitizePlayer(A->set.player).empty()) {
         A->page = Page::Settings;
         A->focusPlayer = true;
         A->error = "Defina seu nome de jogador (3 a 20 caracteres) antes de entrar.";
+        return;
+    }
+    if (!A->chars.find(A->chars.selected)) {
+        A->page = Page::Characters;
+        A->charEditing = A->chars.list.empty();
+        A->error = A->chars.list.empty() ? "Crie um personagem antes de entrar." : "Escolha um personagem antes de entrar.";
         return;
     }
     if (A->st != St::Ready || A->launching) return;
@@ -839,7 +865,7 @@ void header(ImDrawList* dl, ImVec2 W) {
 
     // abas
     struct Nav { Page p; const char* label; };
-    static const Nav navs[] = {{Page::Home, "JOGAR"}, {Page::Servers, "SERVIDORES"}, {Page::Settings, "CONFIGURAÇÕES"}};
+    static const Nav navs[] = {{Page::Home, "JOGAR"}, {Page::Servers, "SERVIDORES"}, {Page::Characters, "PERSONAGENS"}, {Page::Settings, "CONFIGURAÇÕES"}};
     float x = lx + logoWidth() + s(34);
     for (auto& n : navs) {
         float w = textSize(F.cond, n.label).x + s(28);
@@ -1804,6 +1830,206 @@ void pageServers(ImDrawList* dl, ImVec2 a, ImVec2 b) {
     detailsPanel(dl, ImVec2(lx1 + gap, a.y), b, selRow);
 }
 
+// ================================================================== personagens
+
+bool charSlider(ImDrawList* dl, const char* id, const char* label, float* v, ImVec2 a, float w) {
+    text(dl, F.sm, a, kSoft, label);
+    char pct[8];
+    snprintf(pct, sizeof pct, "%d", (int)lroundf(*v * 100));
+    text(dl, F.sm, ImVec2(a.x + w - textSize(F.sm, pct).x, a.y), col::text, pct);
+    float ty = a.y + s(30);
+    ImVec2 ha(a.x, ty - s(10)), hb(a.x + w, ty + s(10));
+    ImGui::PushID(id);
+    bool hov;
+    hit("##s", ha, hb, &hov);
+    bool changed = false;
+    if (ImGui::IsItemActive()) {
+        float nv = std::clamp((ImGui::GetIO().MousePos.x - a.x) / w, 0.f, 1.f);
+        changed = nv != *v;
+        *v = nv;
+    }
+    float h = anim(ImGui::GetID("hv"), hov || ImGui::IsItemActive() ? 1.f : 0.f);
+    ImGui::PopID();
+    dl->AddRectFilled(ImVec2(a.x, ty - s(2)), ImVec2(a.x + w, ty + s(2)), IM_COL32(255, 255, 255, 40), s(2));
+    dl->AddRectFilled(ImVec2(a.x, ty - s(2)), ImVec2(a.x + w * *v, ty + s(2)), kAccent, s(2));
+    dl->AddCircleFilled(ImVec2(a.x + w * *v, ty), s(7) + s(2) * h, IM_COL32_WHITE);
+    return changed;
+}
+
+// "<  Estilo 3  >" — escolhe um índice entre 0 e n-1
+void charStepper(ImDrawList* dl, const char* id, const char* label, int* v, int n, ImVec2 a, float w) {
+    text(dl, F.sm, a, kSoft, label);
+    float y = a.y + s(22), bh = s(36);
+    ImGui::PushID(id);
+    if (button(dl, "prev", "<", ImVec2(a.x, y), ImVec2(bh, bh), Btn::Secondary)) *v = (*v + n - 1) % n;
+    if (button(dl, "next", ">", ImVec2(a.x + w - bh, y), ImVec2(bh, bh), Btn::Secondary)) *v = (*v + 1) % n;
+    ImGui::PopID();
+    char buf[32];
+    snprintf(buf, sizeof buf, "%d / %d", *v + 1, n);
+    textCentered(dl, F.semiSmall, ImVec2(a.x + bh, y), ImVec2(a.x + w - bh, y + bh), col::text, buf);
+}
+
+void charEditor(ImDrawList* dl, ImVec2 a, ImVec2 b) {
+    panel(dl, a, b);
+    auto& d = A->charDraft;
+    float x = a.x + s(28), w = b.x - a.x - s(56), y = a.y + s(24);
+    textSpaced(dl, F.condLg, ImVec2(x, y), col::text, "NOVO PERSONAGEM", s(1));
+    y += F.condLg->FontSize + s(20);
+
+    text(dl, F.semiSmall, ImVec2(x, y), col::text, "Nome");
+    input("##charname", "Nome do personagem", A->charName, sizeof A->charName, ImVec2(x, y + s(24)), std::min(s(360), w));
+    float sx = x + std::min(s(360), w) + s(24);
+    if (sx + s(220) <= x + w) {
+        text(dl, F.semiSmall, ImVec2(sx, y), col::text, "Sexo");
+        if (pill(dl, "male", "Masculino", -1, ImVec2(sx, y + s(26)), d.sex == 0)) d.sex = 0;
+        if (pill(dl, "female", "Feminino", -1, ImVec2(sx + textSize(F.semiSmall, "Masculino").x + s(40), y + s(26)), d.sex == 1)) d.sex = 1;
+        y += s(84);
+    } else {
+        y += s(76);
+        if (pill(dl, "male", "Masculino", -1, ImVec2(x, y), d.sex == 0)) d.sex = 0;
+        if (pill(dl, "female", "Feminino", -1, ImVec2(x + textSize(F.semiSmall, "Masculino").x + s(40), y), d.sex == 1)) d.sex = 1;
+        y += s(50);
+    }
+
+    bool two = w > s(560);
+    float gap = s(32), cw = two ? (w - gap) * 0.5f : w;
+    textSpaced(dl, F.cond, ImVec2(x, y), kAccent, "ROSTO", s(1));
+    y += F.cond->FontSize + s(12);
+    for (int i = 0; i < chars::kFaceCount; ++i) {
+        int c = two ? i % 2 : 0;
+        float yy = y + (two ? i / 2 : i) * s(54);
+        charSlider(dl, chars::kFaceKeys[i], chars::kFaceLabels[i], &d.face[i], ImVec2(x + c * (cw + gap), yy), cw);
+    }
+    y += (two ? (chars::kFaceCount + 1) / 2 : chars::kFaceCount) * s(54) + s(10);
+
+    struct Step { const char* id; const char* label; int* v; int n; };
+    Step hair[] = {{"hs", "Estilo", &d.hairStyle, chars::kHairStyles}, {"hc", "Cor", &d.hairColor, chars::kHairColors}};
+    Step outfit[] = {{"top", "Parte de cima", &d.top, chars::kTops}, {"legs", "Calça", &d.legs, chars::kLegs}, {"shoes", "Calçado", &d.shoes, chars::kShoes}};
+    auto group = [&](const char* title, Step* it, int n) {
+        textSpaced(dl, F.cond, ImVec2(x, y), kAccent, title, s(1));
+        y += F.cond->FontSize + s(12);
+        int per = two ? 3 : 1;
+        float iw = (w - gap * (per - 1)) / per;
+        for (int i = 0; i < n; ++i)
+            charStepper(dl, it[i].id, it[i].label, it[i].v, it[i].n, ImVec2(x + (i % per) * (iw + gap), y + (i / per) * s(70)), iw);
+        y += ((n + per - 1) / per) * s(70) + s(6);
+    };
+    group("CABELO", hair, 2);
+    group("ROUPAS", outfit, 3);
+    text(dl, F.sm, ImVec2(x, y), col::dim, "A aparência dentro do jogo ainda não é aplicada: por enquanto só fica salva aqui.");
+    y += s(30);
+
+    std::string nm = chars::sanitizeName(A->charName);
+    bool full = (int)A->chars.list.size() >= chars::kMaxCharacters;
+    if (flatButton(dl, "charsave", "Criar personagem", ImVec2(x, y), ImVec2(s(220), s(46)), !nm.empty() && !full)) {
+        d.name = nm;
+        if (A->chars.create(d)) {
+            charsSave();
+            A->charEditing = false;
+            showToast("Personagem criado: " + nm);
+        }
+    }
+    if (button(dl, "charcancel", "Cancelar", ImVec2(x + s(236), y), ImVec2(s(140), s(46)), Btn::Ghost)) A->charEditing = false;
+    if (full) text(dl, F.sm, ImVec2(x + s(392), y + s(14)), col::yellow, "Limite de personagens atingido.");
+    else if (nm.empty() && A->charName[0]) text(dl, F.sm, ImVec2(x + s(392), y + s(14)), col::yellow, "Nome: 2 a 24 letras.");
+    ImGui::SetCursorScreenPos(ImVec2(a.x, y + s(70)));
+    ImGui::Dummy(ImVec2(1, 1));
+}
+
+void charDetails(ImDrawList* dl, ImVec2 a, ImVec2 b, const chars::Character& c) {
+    panel(dl, a, b);
+    float x = a.x + s(28), y = a.y + s(24), w = b.x - a.x - s(56);
+    textSpaced(dl, F.condXl, ImVec2(x, y), col::text, ellipsize(F.condXl, upper(c.name), w).c_str(), s(1));
+    y += F.condXl->FontSize + s(8);
+    bool sel = A->chars.selected == c.id;
+    chip(dl, ImVec2(x, y), c.sex == 1 ? "FEMININO" : "MASCULINO", col::text, IM_COL32(255, 255, 255, 30));
+    if (sel) chip(dl, ImVec2(x + s(100), y), "SELECIONADO", kInk, kAccent);
+    y += s(44);
+    for (int i = 0; i < chars::kFaceCount; ++i) {
+        float yy = y + i * s(28), lw = std::min(s(200), w * 0.4f), bw = std::min(s(260), w - lw);
+        text(dl, F.sm, ImVec2(x, yy), kSoft, chars::kFaceLabels[i]);
+        dl->AddRectFilled(ImVec2(x + lw, yy + s(8)), ImVec2(x + lw + bw, yy + s(12)), IM_COL32(255, 255, 255, 34), s(2));
+        dl->AddRectFilled(ImVec2(x + lw, yy + s(8)), ImVec2(x + lw + bw * c.face[i], yy + s(12)), kAccent, s(2));
+    }
+    y += chars::kFaceCount * s(28) + s(14);
+    char buf[128];
+    snprintf(buf, sizeof buf, "Cabelo %d, cor %d   |   Roupa: cima %d, calça %d, calçado %d", c.hairStyle + 1, c.hairColor + 1, c.top + 1,
+             c.legs + 1, c.shoes + 1);
+    text(dl, F.sm, ImVec2(x, y), kSoft, ellipsize(F.sm, buf, w).c_str());
+
+    float by = b.y - s(24) - s(46);
+    if (flatButton(dl, "charuse", sel ? "Selecionado" : "Usar este personagem", ImVec2(x, by), ImVec2(s(250), s(46)), !sel)) {
+        A->chars.selected = c.id;
+        charsSave();
+        A->error.clear();
+    }
+    bool confirm = A->charConfirmDel == c.id;
+    std::string id = c.id; // c pode sumir ao apagar
+    if (button(dl, "chardel", confirm ? "Confirmar: apagar" : "Apagar", ImVec2(x + s(266), by), ImVec2(s(170), s(46)), Btn::Secondary)) {
+        if (confirm) {
+            A->chars.remove(id);
+            A->charConfirmDel.clear();
+            charsSave();
+            showToast("Personagem apagado.");
+        } else A->charConfirmDel = id;
+    }
+}
+
+void pageCharacters(ImVec2 a, ImVec2 b) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    float lw = std::clamp((b.x - a.x) * 0.3f, s(280), s(380)), gap = s(18);
+    ImVec2 la = a, lb(a.x + lw, b.y);
+    panel(dl, la, lb);
+    float x = la.x + s(20), y = la.y + s(20);
+    textSpaced(dl, F.condLg, ImVec2(x, y), col::text, "PERSONAGENS", s(1));
+    char cnt[16];
+    snprintf(cnt, sizeof cnt, "%d/%d", (int)A->chars.list.size(), chars::kMaxCharacters);
+    text(dl, F.sm, ImVec2(lb.x - s(20) - textSize(F.sm, cnt).x, y + s(8)), kSofter, cnt);
+    y += F.condLg->FontSize + s(16);
+    if (A->chars.list.empty())
+        text(dl, F.sm, ImVec2(x, y), kSoft, "Nenhum personagem nesta conta.");
+    static std::string viewing;
+    if (!A->chars.find(viewing)) viewing = A->chars.selected;
+    for (auto& c : A->chars.list) {
+        ImVec2 ca(x, y), cb(lb.x - s(20), y + s(62));
+        ImGui::PushID(c.id.c_str());
+        bool hov;
+        if (hit("row", ca, cb, &hov)) { viewing = c.id; A->charEditing = false; A->charConfirmDel.clear(); }
+        float h = anim(ImGui::GetID("hv"), hov || viewing == c.id ? 1.f : 0.f);
+        ImGui::PopID();
+        dl->AddRectFilled(ca, cb, IM_COL32(255, 255, 255, (int)(10 + 26 * h)), s(4));
+        if (A->chars.selected == c.id) dl->AddRectFilled(ca, ImVec2(ca.x + s(4), cb.y), kAccent, s(2));
+        text(dl, F.condMd, ImVec2(ca.x + s(16), ca.y + s(8)), col::text, ellipsize(F.condMd, upper(c.name), cb.x - ca.x - s(32)).c_str());
+        text(dl, F.sm, ImVec2(ca.x + s(16), ca.y + s(36)), kSofter,
+             A->chars.selected == c.id ? (c.sex ? "Feminino  |  selecionado" : "Masculino  |  selecionado") : (c.sex ? "Feminino" : "Masculino"));
+        y += s(70);
+    }
+    bool full = (int)A->chars.list.size() >= chars::kMaxCharacters;
+    if (flatButton(dl, "charnew", "Novo personagem", ImVec2(x, lb.y - s(20) - s(46)), ImVec2(lb.x - x - s(20), s(46)), !full)) {
+        A->charEditing = true;
+        A->charDraft = {};
+        A->charName[0] = 0;
+        A->charConfirmDel.clear();
+    }
+
+    ImVec2 ra(lb.x + gap, a.y), rb = b;
+    if (A->charEditing) {
+        ImGui::SetCursorScreenPos(ra);
+        ImGui::BeginChild("chareditor", ImVec2(rb.x - ra.x, rb.y - ra.y), 0, ImGuiWindowFlags_NoBackground);
+        ImVec2 o = ImGui::GetCursorScreenPos();
+        float w = ImGui::GetContentRegionAvail().x;
+        // altura aproximada do editor para o painel cobrir tudo (rola se a janela for baixa)
+        float need = s(900);
+        charEditor(ImGui::GetWindowDrawList(), o, ImVec2(o.x + w, o.y + std::max(need, rb.y - ra.y)));
+        ImGui::EndChild();
+    } else if (auto c = A->chars.find(viewing)) {
+        charDetails(dl, ra, rb, *c);
+    } else {
+        panel(dl, ra, rb);
+        textCentered(dl, F.body, ra, rb, kSoft, "Crie um personagem para jogar.");
+    }
+}
+
 float settingsCard(ImDrawList* dl, ImVec2 a, float w, float h, IconFn icon, ImU32 accent, const char* title, const char* sub) {
     ImVec2 b(a.x + w, a.y + h);
     panel(dl, a, b);
@@ -2196,6 +2422,7 @@ void updatePresence() {
     a.details = "No launcher";
     a.state = A->busy ? (A->progLabel.find("Baixando") != std::string::npos ? "Baixando o cliente" : "Verificando o GTA VI")
             : A->page == Page::Servers ? "Escolhendo servidor"
+            : A->page == Page::Characters ? "Escolhendo personagem"
             : A->page == Page::Settings ? "Nas configurações" : "Na tela inicial";
     a.startTime = A->menuSince;
     if (!A->cfg.discord.downloadUrl.empty()) a.buttons.push_back({"Baixar o 6M", A->cfg.discord.downloadUrl});
@@ -2314,6 +2541,7 @@ void init() {
     snprintf(A->player, sizeof A->player, "%s", A->set.player.c_str());
     A->voicePath = lvvoice::Settings::defaultPath();
     if (!A->voice.load(A->voicePath)) A->voice.save(A->voicePath); // cria com os padrões
+    charsLoad();
     if (!A->cfgError.empty()) A->error = A->cfgError;
     setupStyle();
     std::string cfgErr = A->cfgError;
@@ -2356,6 +2584,7 @@ void frame() {
     switch (A->page) {
     case Page::Home: pageHome(ca, cb); break;
     case Page::Servers: pageServers(dl, ca, cb); break;
+    case Page::Characters: pageCharacters(ca, cb); break;
     case Page::Settings: pageSettings(ca, cb); break;
     case Page::Loading: break;
     }
