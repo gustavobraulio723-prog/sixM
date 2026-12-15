@@ -119,7 +119,7 @@ pub fn parse(line: &str) -> Option<(u64, Command)> {
             };
             Command::Clima(crate::clima::Pedido::Clima(Some(crate::clima::Clima { hash: crate::clima::hash_de(nome)?, transicao })))
         }
-        (n @ ("noclip" | "god" | "invis" | "invisivel" | "freeze" | "congelar" | "heal" | "curar" | "tpm" | "dev"), a) => {
+        (n @ ("noclip" | "god" | "invis" | "invisivel" | "freeze" | "congelar" | "heal" | "curar" | "tpm" | "dev" | "soltar" | "unstuck"), a) => {
             Command::Dev(crate::dev::parse_cmd(n, a)?)
         }
         ("carro", [m]) => Command::Carro(crate::carro::Pedido::Criar { model: crate::carro::modelo(m)? }),

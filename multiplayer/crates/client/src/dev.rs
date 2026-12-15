@@ -153,6 +153,8 @@ pub enum Pedido {
     Curar,
     Tpm,
     Estado,
+    /// `N soltar`: desliga noclip/freeze e manda descongelar + colisão em TODOS os scripts por 10 s, e põe no chão.
+    Soltar,
 }
 
 /// `noclip`, `god`, `invis`, `freeze` aceitam `on|off|1|0` (sem nada = trocar); `heal`, `tpm`, `dev`.
@@ -174,6 +176,7 @@ pub fn parse_cmd(nome: &str, args: &[&str]) -> Option<Pedido> {
         "heal" | "curar" if args.is_empty() => Some(Pedido::Curar),
         "tpm" if args.is_empty() => Some(Pedido::Tpm),
         "dev" if args.is_empty() => Some(Pedido::Estado),
+        "soltar" | "unstuck" if args.is_empty() => Some(Pedido::Soltar),
         _ => None,
     }
 }
@@ -281,6 +284,9 @@ pub struct Dev {
     proximo_alpha: u64,
     proximo_log: u64,
     alpha_resets: u8,
+    /// Até quando o "soltar" roda em TODA chamada do gancho (todos os scripts, sem o limite de 15 ms).
+    soltar_todos_ate: u64,
+    chao_pedido: bool,
     pub log: Vec<String>,
 }
 
@@ -307,8 +313,12 @@ impl Dev {
     pub fn pedir(&mut self, p: Pedido) {
         match p {
             Pedido::Noclip(v) => {
+                let antes = self.noclip;
                 self.noclip = liga(self.noclip, v);
                 self.pos = None;
+                if antes && !self.noclip {
+                    self.soltar_todos_ate = self.ultimo.unwrap_or(0) + SOLTAR_MS;
+                }
                 self.log.push(format!("dev: noclip {}", if self.noclip { "LIGADO (WASD anda, E sobe, Q desce, SHIFT rapido)" } else { "desligado" }));
             }
             Pedido::God(v) => {
@@ -324,11 +334,25 @@ impl Dev {
                 self.log.push(format!("dev: invisivel {}", if on { "LIGADO" } else { "desligado" }));
             }
             Pedido::Congelar(v) => {
+                let antes = self.congelar;
                 self.congelar = liga(self.congelar, v);
+                if antes && !self.congelar {
+                    self.soltar_todos_ate = self.ultimo.unwrap_or(0) + SOLTAR_MS;
+                }
                 self.log.push(format!("dev: congelar {}", if self.congelar { "LIGADO" } else { "desligado" }));
             }
             Pedido::Curar => self.curar = true,
             Pedido::Tpm => self.tpm_pedido = true,
+            Pedido::Soltar => {
+                self.noclip = false;
+                self.congelar = false;
+                self.tpm = None;
+                self.tpm_pedido = false;
+                self.pos = None;
+                self.chao_pedido = true;
+                self.soltar_todos_ate = self.ultimo.unwrap_or(0) + SOLTAR_MS;
+                self.log.push("dev: soltar: descongelando e ligando colisao em todos os scripts por 10 s; pondo no chao".into());
+            }
             Pedido::Estado => {
                 let e = self.estado();
                 self.log.push(e);
@@ -472,6 +496,39 @@ impl Dev {
         }
     }
 
+    /// Precisa soltar em toda chamada do gancho agora?
+    pub fn soltando(&self, agora: u64) -> bool {
+        !self.noclip && !self.congelar && self.tpm.is_none() && agora < self.soltar_todos_ate
+    }
+
+    /// Roda em TODA chamada do gancho (cada script) enquanto `soltando`: o FREEZE/COLLISION guardam o pedido
+    /// por script (ver o topo); o tick normal (limitado a 15 ms) pode nunca cair em alguns scripts.
+    pub fn soltar_aqui(&mut self, j: &mut dyn Jogo) {
+        let me = j.chamar(PLAYER_PED_ID, &[]);
+        if me[0] == 0 && me[1] == 0 {
+            return;
+        }
+        let e = [me[0], me[1]];
+        j.chamar(FREEZE_ENTITY_POSITION, &[e[0], e[1], 0]);
+        j.chamar(SET_ENTITY_COLLISION, &[e[0], e[1], 1, 0, 0]);
+        if self.chao_pedido {
+            self.chao_pedido = false;
+            let p = vec(&j.chamar(GET_ENTITY_COORDS, &[e[0], e[1], 1]));
+            if p.iter().all(|c| c.is_finite()) && p != [0.0; 3] {
+                let mut z = 0f32;
+                let mut normal = [0f32; 8];
+                let q = v3([p[0], p[1], p[2] + 2.0]);
+                let r = j.chamar(GET_GROUND_Z, &[q[0], q[1], &mut z as *mut f32 as u64, normal.as_mut_ptr() as u64]);
+                if r[0] & 0xFF != 0 && z.is_finite() && z > -200.0 && z <= p[2] + 2.0 {
+                    self.mover(j, e, [p[0], p[1], z + 1.0]);
+                    self.log.push(format!("dev: soltar: chao em z {z:.1}"));
+                } else {
+                    self.log.push("dev: soltar: chao nao achado embaixo; so descongelei".into());
+                }
+            }
+        }
+    }
+
     fn mover(&mut self, j: &mut dyn Jogo, e: [u64; 2], p: [f32; 3]) {
         let c = v3(p);
         j.chamar(SET_COORDS_DEFERRED, &[e[0], e[1], c[0], c[1], 0, 1, 1, f(-1.0)]);
@@ -574,6 +631,9 @@ pub mod vivo {
         let Ok(mut g) = ESTADO.try_lock() else { return };
         let Some(v) = g.as_mut() else { return };
         let agora = v.inicio.elapsed().as_millis() as u64 + INTERVALO_MS;
+        if v.dev.soltando(agora) {
+            v.dev.soltar_aqui(&mut Real { base });
+        }
         if agora < ULTIMO_MS.load(Ordering::Relaxed) + INTERVALO_MS {
             return;
         }
