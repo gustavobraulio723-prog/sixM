@@ -2,6 +2,7 @@
 // Servidor de sincronização do Leonida VI Online.
 // Autoritativo sobre quem está conectado e o que cada um vê: recebe o estado dos jogadores,
 // valida, e envia a cada tick só o que mudou (delta) e só quem está perto (culling por raio).
+#include "admin.h"
 #include "../net/protocol.h"
 #include "../net/socket.h"
 
@@ -12,6 +13,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -47,7 +49,8 @@ struct Config {
     // recursos (estilo FiveM): pasta com os recursos, quais iniciar, quem pode usar comandos restritos
     std::string resourcesDir = "resources";
     std::vector<std::string> resources;          // "ensure" na ordem, ao iniciar
-    std::vector<std::string> admins;             // nomes de jogador que podem usar comandos restritos
+    std::vector<std::string> admins;             // (antigo) nomes que viram grupo "admin" — prefira admin.principals
+    AdminConfig admin = AdminConfig::defaults(); // senha, whitelist, grupos, logins, bans, auditoria
     std::map<std::string, std::string> convars;  // GetConvar("nome", "padrão")
     // chat de voz 3D (proximidade)
     bool voiceEnabled = true;
@@ -92,6 +95,14 @@ public:
     bool isTalking(uint16_t id);
     uint64_t voiceRelayed() const { return voiceRelayed_; }
 
+    // administração (ver admin.h). source 0 = console (pode tudo).
+    Admin& admin() { return admin_; }
+    bool can(uint16_t source, const std::string& perm);
+    std::vector<std::string> identifiersOf(uint16_t id);
+    // comandos de admin (kick, ban, unban, bans, whitelist, password, setgroup, perms, audit, players, login…).
+    // handled=false se a linha não é um deles. Usado pelo console e pelo chat ("/kick 3").
+    std::string adminCommand(uint16_t source, const std::string& line, bool* handled);
+
     // para testes: executa um passo (recebe pacotes e, se for a hora, um tick)
     void step(int waitMs);
 
@@ -131,6 +142,8 @@ private:
         int voiceThisSecond = 0;
         int64_t voiceWindow = 0;
         uint8_t voiceRange = 0;
+        std::set<std::string> loginGroups; // grupos ganhos com /login nesta sessão
+        int loginFails = 0;                // /login errados seguidos (5 = expulso)
     };
 
     void receive();
@@ -165,6 +178,9 @@ private:
     std::atomic<int> httpThreads_{0};
     uint64_t voiceRelayed_ = 0;
     void relayVoice(Client& from, uint16_t seq, uint8_t range, const uint8_t* data, int n);
+    Admin admin_;
+    std::map<uint32_t, std::pair<int, int64_t>> badPassword_; // ip -> (falhas, início da janela)
+    std::string actorName(uint16_t source);
 };
 
 std::string sanitizeName(const std::string& in); // vazio se inválido (3 a 20 caracteres)

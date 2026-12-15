@@ -141,6 +141,7 @@ void Client::update(IGameAdapter* game) {
             w.u32(nonce_);
             w.str8(wantedName_);
             w.str8(kVersion);
+            if (!password.empty()) w.str8(password.substr(0, 255)); // campo opcional: servidores antigos ignoram
             endMsg(w, at);
             sendPacket(w);
             lastHello_ = now;

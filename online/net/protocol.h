@@ -21,7 +21,7 @@ constexpr size_t kMaxPacket = 1200; // abaixo do MTU típico da internet
 constexpr const char* kVersion = "1.0.0";
 
 enum class Msg : uint8_t {
-    Hello = 1,    // C->S  nonce u32, nome str8, versão str8
+    Hello = 1,    // C->S  nonce u32, nome str8, versão str8 [, senha str8 (opcional)]
     Welcome = 2,  // S->C  nonce u32, id u16, token u32, tickRate u8, cullRadius f32, maxPlayers u16, nome str8, motd str16
     Reject = 3,   // S->C  nonce u32, motivo str8
     State = 4,    // C->S  clientTime u32, ackTick u32, PlayerState

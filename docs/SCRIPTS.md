@@ -63,7 +63,7 @@ baixarem. Quem já fez script de FiveM vai reconhecer quase tudo: `RegisterComma
 4. O amigo abre o `LeonidaClient.exe`, aperta F8 e digita `connect 26.x.x.x:30120` (o seu IP do Radmin).
 5. Quem hospeda também entra, pelo `connect 127.0.0.1:30120`.
 
-Os comandos restritos (como `/anunciar`) só funcionam para os nomes da lista `"admins"` do `server.json`.
+Os comandos restritos (como `/anunciar`) só funcionam para quem tem permissão (veja "Administração" abaixo).
 
 ---
 
@@ -106,10 +106,60 @@ No `server.json`:
 | `start <nome>` / `stop <nome>` / `restart <nome>` | igual ao FiveM |
 | `refresh` | procura recursos novos ou com `fxmanifest.lua` alterado |
 | `entities` | quantos veículos, props e peds existem |
-| `status`, `say <texto>`, `kick <id> [motivo]`, `quit` | administração |
+| `status`, `say <texto>`, `quit` | básico |
+| `players`, `kick`, `ban`, `unban`, `bans`, `whitelist`, `password`, `setgroup`, `perms`, `audit` | administração (abaixo) |
 | qualquer outro | comando criado com `RegisterCommand` (sem a barra), com `source = 0` |
 
 Editou um script? Salve e digite `restart <nome>`. Os jogadores conectados baixam a versão nova sozinhos.
+
+### Administração (grupos, ban, whitelist, senha)
+
+Tudo no `server.json` (exemplo completo em `online/server/server.example.json`):
+
+```json
+"password": "",
+"whitelist": { "enabled": false, "identifiers": ["name:Brau", "ip:26.10.20.30"] },
+"admin": {
+  "groups": {
+    "user":      { "inherits": [], "permissions": [] },
+    "moderator": { "inherits": ["user"], "permissions": ["command.kick", "command.ban", "command.unban", "command.bans", "command.players", "command.say", "command.perms"] },
+    "admin":     { "inherits": ["moderator"], "permissions": ["*"] }
+  },
+  "principals": { "ip:26.10.20.30": "admin", "name:Ana": "moderator" },
+  "logins": [ { "group": "admin", "secretSha256": "<sha256 do segredo>" } ],
+  "bansFile": "bans.json",
+  "auditFile": "audit.log"
+}
+```
+
+- **Identificadores**: `ip:1.2.3.4` (de onde o jogador conectou) e `name:Nome`. O nome qualquer um escolhe,
+  então `name:` serve para ban/whitelist de gente comum, mas **não** para dar poder. Para admin use `ip:` (ex.: IP
+  do Radmin) ou `logins`: o admin digita `/login <segredo>` no chat e ganha o grupo até sair. Gere o hash com
+  `printf '%s' 'meu segredo' | sha256sum`.
+- **Permissões**: `command.<comando>` para cada comando (de admin ou `RegisterCommand(..., true)`), `*` = tudo,
+  `command.*` = prefixo, `-command.ban` = nega (a negação vence). Todos estão no grupo `user`.
+  `admin.immune`: não pode ser expulso/banido por quem não é o console (o grupo `admin` tem por causa do `*`).
+- No exemplo `principals` vem vazio de propósito: não coloque `ip:127.0.0.1` como admin se o servidor fica atrás
+  de túnel/proxy (playit, ngrok…), porque aí todo mundo chega com esse IP.
+- A lista antiga `"admins": ["Nome"]` ainda funciona: vira `name:Nome` -> `admin`.
+- **Senha**: o cliente manda no Hello (campo `password` do `lvnet::Client`). 5 senhas erradas do mesmo IP em 1 minuto
+  bloqueiam esse IP por 1 minuto.
+
+| Comando (console, ou `/comando` no chat com permissão) | O que faz |
+|---|---|
+| `players` | lista ids, nomes e identificadores |
+| `kick <id> [motivo]` | expulsa |
+| `ban <id\|ip:…\|name:…> <30m\|2h\|7d\|1w\|perm> [motivo]` | bane (pelo id bane o IP e o nome; offline pelo identificador) |
+| `unban <#n\|identificador>` / `bans` | remove / lista bans ativos (gravados em `bansFile`) |
+| `whitelist on\|off\|add <ident>\|remove <ident>\|list` | whitelist (mudanças valem até reiniciar; para ficar, edite o json) |
+| `password <nova>\|off` | troca/desliga a senha até reiniciar |
+| `setgroup <ident> <grupo\|none>` | dá um grupo até reiniciar (ninguém dá grupo com mais poder que o seu) |
+| `perms [id]` / `audit [n]` | grupos de um jogador / últimas ações |
+| `say <mensagem>` | aviso do servidor para todos |
+| `login <segredo>` / `logout` | só no chat (5 segredos errados seguidos = expulso) |
+
+Toda ação de admin (e cada tentativa negada) vai para o `audit.log`: data, quem, ação, detalhes. Senhas e
+segredos nunca são gravados.
 
 ---
 
@@ -174,7 +224,7 @@ Variável global `source`: id do jogador que causou o evento/comando (0 = consol
 | `GetPlayerName(id)`, `GetPlayerPing(id)`, `GetPlayerEndpoint(id)` | |
 | `GetPlayerPed(id)` | o "ped" do jogador (mesmo número do id) |
 | `DropPlayer(id, motivo)` | expulsa |
-| `IsPlayerAceAllowed(id, qualquer)` | `true` se o nome estiver em `"admins"` |
+| `IsPlayerAceAllowed(id, permissao)` | `true` se os grupos do jogador dão a permissão (padrão `"command"`) |
 | `SetPlayerVoiceMuted(id, true/false)` (ou `MumbleSetPlayerMuted`) | ninguém ouve esse jogador no chat de voz |
 | `IsPlayerTalking(id)` | `true` se o jogador está falando agora |
 
@@ -187,7 +237,7 @@ TriggerClientEvent('evento', alvo, ...)   -- alvo = id do jogador ou -1 (todos)
 
 - `/nome` no chat ou `nome` no F8 do jogador chamam o comando com `source` = id do jogador.
 - No console do servidor, `source` = 0.
-- `restrito = true`: só o console e os nomes em `"admins"`.
+- `restrito = true`: só o console e quem tem a permissão `command.<nome>`.
 - `TriggerClientEvent('chat:addMessage', alvo, { color = {r,g,b}, args = {'Autor', 'texto'} })` escreve no chat.
 
 ### Entidades (veículos, props, peds)
@@ -341,14 +391,14 @@ do GTA VI ainda não são públicos).
 - Eventos vindos de jogadores só chegam se o recurso fez `RegisterNetEvent`.
   Os argumentos são JSON (até 4 KB) e há limite de 60 eventos por segundo por jogador.
   **Nunca confie no cliente**: confira tudo no servidor (dinheiro, permissões, posições).
-- A lista `"admins"` confere o **nome** do jogador, e qualquer um pode escolher qualquer nome. Use só para
-  testes, até existir login com conta.
+- `name:` confere o **nome** do jogador, e qualquer um escolhe qualquer nome: para dar poder use `ip:` ou
+  `/login`. Ainda não existe conta/licença por jogador.
 - `/files/` só serve o que o `fxmanifest` publicou.
 
 ## 10. Diferenças em relação ao FiveM
 
 - Não há `server.cfg`: a configuração é o `server.json`.
-- Não há ACE/principals: `restricted` e `IsPlayerAceAllowed` usam a lista `"admins"`.
+- ACE/principals simplificados no `server.json` (`admin.groups`/`admin.principals`), sem `add_ace` no console.
 - Mapas em JSON (o FiveM usa `.lua`/`.ymap`).
 - NUI: uma página por recurso (o FiveM usa iframes numa página só); `SendNUIMessage`, `RegisterNUICallback`,
   `SetNuiFocus`, `fetch`/`$.post` funcionam igual. `SetNuiFocusKeepInput` e `nui://` ainda não existem.

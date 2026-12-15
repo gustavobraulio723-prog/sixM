@@ -74,6 +74,7 @@ public:
     const std::map<uint16_t, Remote>& players() const { return remotes_; }
     std::string nameOf(uint16_t id) const;
 
+    std::string password;    // senha do servidor (vai no Hello; vazio = não manda)
     int interpDelayMs = 100; // atraso de interpolação (absorve jitter e perda)
     int stateHz = 20;        // envios do estado local por segundo
 
