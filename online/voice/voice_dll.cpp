@@ -251,3 +251,16 @@ EXPORT int sixm_voice_note(char* out, int max) {
 EXPORT int sixm_voice_talking() {
     return E && E->tx.talking() ? 1 : 0;
 }
+
+// Estado para o HUD dos scripts: alcance atual (índice e metros), falando agora (o microfone está
+// mandando voz) e bits: 1 = voz ligada (launcher + servidor), 2 = microfone mudo, 4 = som mudo.
+// Devolve 0 se a voz não abriu. Opcional para o cliente: DLL antigo não tem esta função.
+EXPORT int sixm_voice_state(int* rangeIndex, float* rangeM, int* talking, int* flags) {
+    if (!E) return 0;
+    int i = std::clamp(E->set.rangeIndex, 0, (int)E->ranges.size() - 1);
+    if (rangeIndex) *rangeIndex = i;
+    if (rangeM) *rangeM = E->ranges.empty() ? 0.f : E->ranges[i];
+    if (talking) *talking = E->tx.talking() ? 1 : 0;
+    if (flags) *flags = ((E->set.enabled && E->serverVoice) ? 1 : 0) | (E->set.micMuted ? 2 : 0) | (E->set.deafened ? 4 : 0);
+    return 1;
+}

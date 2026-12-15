@@ -374,6 +374,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
         }
     };
     let mut voz_compass = 0.0f32;
+    let mut voz_estado: Option<voz::Estado> = None;
     let mut local_combat = combat::Local::default();
     let mut server_tp: Option<([f32; 3], u8)> = None;
     let mut next_tp = Instant::now();
@@ -610,6 +611,15 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 v.listener([p[0] as f32, p[1] as f32, p[2] as f32], voz_compass);
             }
             v.update(session.is_some());
+            // HUD: estado da voz vira o evento local `6m:voz` dos scripts quando muda
+            let e = v.estado();
+            if e != voz_estado {
+                voz_estado = e;
+                if let Some(e) = e {
+                    // TODO(HUD): entregar aos scripts como TriggerEvent('6m:voz', ...) quando o runtime Lua existir
+                    log.line(&format!("voz: estado 6m:voz {}", e.evento_json()));
+                }
+            }
             let mut notes = false;
             while let Some(n) = v.note() {
                 log.line(&n);

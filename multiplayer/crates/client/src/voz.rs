@@ -35,6 +35,37 @@ pub fn parse_server_voice(args: &str) -> Option<(bool, Vec<f32>)> {
 #[cfg(windows)]
 pub use imp::Voz;
 
+/// Estado da voz para o HUD dos scripts (`sixm_voice_state`). Vira o evento local `6m:voz`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Estado {
+    pub alcance: i32,
+    pub metros: f32,
+    pub falando: bool,
+    pub ligada: bool,
+    pub mudo: bool,
+}
+
+const NOMES: [&str; 3] = ["Sussurrar", "Normal", "Gritar"];
+
+impl Estado {
+    pub fn de(alcance: i32, metros: f32, falando: i32, bits: i32) -> Estado {
+        Estado { alcance, metros, falando: falando != 0, ligada: bits & 1 != 0, mudo: bits & 2 != 0 }
+    }
+    /// Argumentos do evento `6m:voz` (alcance começa em 1, como no Lua).
+    pub fn evento_json(&self) -> String {
+        let nome = NOMES.get(self.alcance as usize).copied().unwrap_or("Alcance");
+        format!(
+            r#"[{{"alcance":{},"nome":"{}","metros":{},"falando":{},"ligada":{},"mudo":{}}}]"#,
+            self.alcance + 1,
+            nome,
+            self.metros.round() as i32,
+            self.falando,
+            self.ligada,
+            self.mudo
+        )
+    }
+}
+
 #[cfg(windows)]
 mod imp {
     use std::ffi::c_void;
@@ -55,6 +86,7 @@ mod imp {
     type Update = unsafe extern "C" fn(i32);
     type Take = unsafe extern "C" fn(*mut u8, i32, *mut u16, *mut u8) -> i32;
     type Note = unsafe extern "C" fn(*mut u8, i32) -> i32;
+    type State = unsafe extern "C" fn(*mut i32, *mut f32, *mut i32, *mut i32) -> i32;
 
     /// As funções do `sixm_voice.dll` (`online/voice/voice_dll.cpp`).
     pub struct Voz {
@@ -66,6 +98,7 @@ mod imp {
         update: Update,
         take: Take,
         note: Note,
+        state: Option<State>,
     }
 
     impl Voz {
@@ -96,6 +129,8 @@ mod imp {
                     update: std::mem::transmute::<*mut c_void, Update>(sym("sixm_voice_update")?),
                     take: std::mem::transmute::<*mut c_void, Take>(sym("sixm_voice_take")?),
                     note: std::mem::transmute::<*mut c_void, Note>(sym("sixm_voice_note")?),
+                    // opcional: DLL antigo não tem (HUD fica sem a voz)
+                    state: sym("sixm_voice_state").ok().map(|p| std::mem::transmute::<*mut c_void, State>(p)),
                 }
             };
             let open = unsafe { std::mem::transmute::<*mut c_void, Open>(sym("sixm_voice_open")?) };
@@ -131,6 +166,13 @@ mod imp {
             let n = unsafe { (self.take)(buf.as_mut_ptr(), buf.len() as i32, &mut seq, &mut range) };
             (n > 0).then(|| (seq, range, buf[..n as usize].to_vec()))
         }
+        /// Estado para o HUD; `None` com DLL antigo ou voz fechada.
+        pub fn estado(&self) -> Option<super::Estado> {
+            let f = self.state?;
+            let (mut i, mut m, mut t, mut b) = (0i32, 0f32, 0i32, 0i32);
+            // SAFETY: quatro saídas válidas.
+            (unsafe { f(&mut i, &mut m, &mut t, &mut b) } != 0).then(|| super::Estado::de(i, m, t, b))
+        }
         /// Próxima mensagem para o log e o chat.
         pub fn note(&self) -> Option<String> {
             let mut buf = [0u8; 600];
@@ -150,6 +192,15 @@ mod imp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn estado_vira_evento() {
+        let e = Estado::de(1, 8.0, 1, 1);
+        assert_eq!(e.evento_json(), r#"[{"alcance":2,"nome":"Normal","metros":8,"falando":true,"ligada":true,"mudo":false}]"#);
+        let e = Estado::de(4, 40.4, 0, 2);
+        assert!(e.evento_json().contains(r#""nome":"Alcance","metros":40,"falando":false,"ligada":false,"mudo":true"#));
+        assert_ne!(Estado::de(0, 3.0, 0, 1), Estado::de(0, 3.0, 1, 1));
+    }
 
     #[test]
     fn heading_to_compass() {
