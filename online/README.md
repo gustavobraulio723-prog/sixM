@@ -27,7 +27,7 @@ Pacote: `magic u16 ("LV") | protocolo u8 | reservado u8 | token u32 | mensagens�
 
 | Tipo | Direção | Conteúdo |
 |---|---|---|
-| Hello | C→S | nonce, nome, versão |
+| Hello | C→S | nonce, nome, versão, licença (opcional) |
 | Welcome | S→C | nonce, id, token, tickRate, cullRadius, maxPlayers, nome final, nome do servidor, motd |
 | Reject | S→C | nonce, motivo |
 | State | C→S | tempo do cliente, último tick recebido, ping, estado do jogador |
@@ -35,8 +35,20 @@ Pacote: `magic u16 ("LV") | protocolo u8 | reservado u8 | token u32 | mensagens�
 | Chat | ambos | id da mensagem, remetente, texto (confiável) |
 | RelAck | ambos | confirmação do chat |
 | Bye | ambos | motivo |
+| Account | ambos | id da mensagem, operação, JSON (confiável) — contas e personagens |
 
 O servidor também responde HTTP na mesma porta, em TCP: `/info.json` (nome, descrição, jogadores, tags, versão) e `/players.json` (id, nome, ping). O launcher usa os dois.
+
+## Contas e personagens (sem save do jogo)
+
+O servidor guarda conta, personagens, última posição, dinheiro e inventário num banco local (`accounts.json`, na pasta onde o servidor roda). Assim o jogador entra sem depender do save do jogo.
+
+- **Licença**: o launcher gera uma vez (`net/license.h`, `loadOrCreateLicense(arquivo)`) e o cliente manda no Hello (`Client::license`). É a chave da conta. O banco guarda só o SHA-256 dela. Sem licença o jogador entra como visitante (sem conta), a não ser que `requireLicense` esteja ligado. A mesma licença não entra duas vezes ao mesmo tempo.
+- **Mensagem Account** (`Client::sendAccount(op, json)`, resposta em `IGameAdapter::onAccount`): `List` (lista os personagens), `Create {name, model?}`, `Load {id}` (devolve o personagem completo e teleporta para a última posição, ou para um spawnpoint se for novo), `Save {}` (grava a posição atual), `Delete {id}`. Toda resposta tem `ok` e, em erro, `error`.
+- **Dinheiro e inventário são do servidor**: o cliente não consegue mudar. Console: `money <id> <+/-valor>`, `give <id> <item> <+/-qtd>`, `save`, `accounts`.
+- **Quando salva**: a cada `saveIntervalSeconds` (padrão 60), quando o jogador sai (ou cai) e quando o servidor fecha. A gravação é atômica (`.tmp` + troca) e a versão anterior fica em `accounts.json.bak`; se o arquivo principal estragar, o servidor abre pelo `.bak`, e se os dois estiverem ruins ele não inicia (para não apagar o banco).
+- **server.json**: `accountsFile` (`""` = só em memória), `saveIntervalSeconds`, `requireLicense`, `maxCharacters`, `startMoney`.
+- Evento de script no servidor: `characterLoaded` (id do jogador, id do personagem, nome).
 
 ## Integração com um jogo (`IGameAdapter`)
 
