@@ -74,6 +74,9 @@ struct Config {
     // tela de carregamento enviada no info.json (formato em src/core/launcher.h, LoadingScreen):
     // objeto {"image","title","text","color","music","rules":[]} ou URL HTTPS de um JSON assim. Vazio = não manda.
     std::string loadingScreenJson;
+    // arquivos locais citados no loadingScreen ("image"/"music": "loading/fundo.jpg", relativo à pasta do
+    // server.json): endereço servido em HTTP simples ("/server-files/loading/fundo.jpg") -> caminho no disco
+    std::map<std::string, std::string> loadingFiles;
     int maxCharacters = 5;
     int64_t startMoney = 500;
     combat::Settings combat;                     // "combat": {...} no server.json (vida, colete, respawn, armas)
@@ -82,6 +85,9 @@ struct Config {
     // Lê o arquivo; se não existir, cria com os padrões. error recebe a mensagem se o JSON for inválido.
     static Config load(const std::string& path, std::string* error);
 };
+
+// "loading/fundo.jpg": caminho relativo seguro (sem .., sem barra inicial, sem esquema)
+bool isLocalLoadingPath(const std::string& p);
 
 class Server {
 public:

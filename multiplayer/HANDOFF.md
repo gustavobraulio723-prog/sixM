@@ -379,3 +379,12 @@ Missões: `story000` NÃO está no padrão. Ele é o modo de jogo (deeplink `ame
 2. Seta para cima abre o celular? Trocar para `cru_controles = INPUT_PHONE/1`, `N reload`. Ainda abre? Jeito garantido: no `bindings.ini` do VODKA trocar `DpadUp = Up` por `DpadUp = none` (com o jogo fechado).
 3. Missões, no fim da sessão (pode derrubar o jogo): acrescentar `story000` no fim do `cru_matar`, `N reload`, esperar 10 s. Andar, atirar, entrar num carro. Mandar o log e dizer se o boneco continua mexendo. Se cair: tirar `story000` de novo.
 4. Se o passo 3 deu certo, para tirar tudo de missão: `cru_matar = drivethrumeltdown, nieauthored, coppatdown, vehicleracing, worldevents, story000, storyhubs`.
+## WIP (pausado): tela de carregamento com arquivos locais, música e dicas
+- FEITO (servidor): `loadingScreen.image`/`music` no server.json podem ser caminhos relativos à pasta do server.json
+  (ex. `"loading/fundo.jpg"`). `Config::load` confere (`isLocalLoadingPath`: sem `..`, sem barra inicial, sem esquema),
+  troca no info.json por `/server-files/<caminho>` e o servidor serve SÓ esses arquivos em HTTP simples (Content-Type
+  por extensão, máx. 32 MB). Arquivo que falta vira "" com aviso. Teste em `online/tests/script_tests.cpp`.
+  O cliente já baixa imagem com caminho `/...` (carregando.rs `image_location`), então a imagem local já funciona.
+- FALTA: imagem de exemplo em `server-data/base-6m/loading/`; cliente tocar `music` (ideia: symphonia mp3/ogg/wav +
+  winmm waveOut, volume `carregando_volume` no sixm.ini, fade junto com `opacity()`); carrossel de `loadingScreen.tips[]`.
+  O launcher (`src/core/launcher.h`) ainda espera https em image/music.

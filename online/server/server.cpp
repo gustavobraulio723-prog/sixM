@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <ctime>
 #include <fstream>
 #include <random>
@@ -79,6 +80,29 @@ std::string Config::defaultJson() {
     return j.dump(2) + "\n";
 }
 
+// Caminho relativo seguro para arquivo da tela de carregamento ("loading/fundo.jpg"): sem esquema, sem barra no
+// começo, sem "..", sem "\\" nem ":" (unidade do Windows), só letras/números e - _ . /
+bool isLocalLoadingPath(const std::string& p) {
+    if (p.empty() || p.size() > 200 || p[0] == '/' || p.find("://") != std::string::npos) return false;
+    for (unsigned char ch : p)
+        if (!(isalnum(ch) || ch == '-' || ch == '_' || ch == '.' || ch == '/')) return false;
+    std::stringstream ss(p);
+    std::string seg;
+    while (std::getline(ss, seg, '/'))
+        if (seg.empty() || seg == "." || seg == "..") return false;
+    return p.back() != '/';
+}
+
+static const char* contentTypeFor(const std::string& p) {
+    auto ends = [&](const char* e) { size_t n = strlen(e); return p.size() >= n && p.compare(p.size() - n, n, e) == 0; };
+    if (ends(".jpg") || ends(".jpeg")) return "image/jpeg";
+    if (ends(".png")) return "image/png";
+    if (ends(".mp3")) return "audio/mpeg";
+    if (ends(".ogg")) return "audio/ogg";
+    if (ends(".wav")) return "audio/wav";
+    return "application/octet-stream";
+}
+
 Config Config::load(const std::string& path, std::string* error) {
     Config c;
     std::string text;
@@ -138,7 +162,28 @@ Config Config::load(const std::string& path, std::string* error) {
     str("resourcesDir", c.resourcesDir);
     if (j.contains("loadingScreen")) {
         auto& ls = j["loadingScreen"];
-        if (ls.is_object() && !ls.empty() && ls.dump().size() <= 64 * 1024) c.loadingScreenJson = ls.dump();
+        if (ls.is_object() && !ls.empty() && ls.dump().size() <= 64 * 1024) {
+            // "image"/"music" podem ser arquivos da pasta do servidor: viram /server-files/<caminho> (HTTP simples)
+            ojson lsc = ls;
+            std::filesystem::path base = std::filesystem::u8path(path).parent_path();
+            for (const char* k : {"image", "music"}) {
+                if (!lsc.contains(k) || !lsc[k].is_string()) continue;
+                std::string rel = lsc[k].get<std::string>();
+                if (!isLocalLoadingPath(rel)) continue;
+                std::filesystem::path abs = base / std::filesystem::u8path(rel);
+                std::error_code ec;
+                auto size = std::filesystem::file_size(abs, ec);
+                if (ec || !std::filesystem::is_regular_file(abs, ec) || size > 32u * 1024 * 1024) {
+                    fprintf(stderr, "server.json: loadingScreen.%s \"%s\" não encontrado (ou maior que 32 MB) na pasta do servidor\n", k, rel.c_str());
+                    lsc[k] = "";
+                    continue;
+                }
+                std::string url = "/server-files/" + rel;
+                { auto u = abs.u8string(); c.loadingFiles[url] = std::string(u.begin(), u.end()); }
+                lsc[k] = url;
+            }
+            c.loadingScreenJson = lsc.dump();
+        }
         else if (ls.is_string() && ls.get<std::string>().rfind("https://", 0) == 0 && ls.get<std::string>().size() < 2048)
             c.loadingScreenJson = ojson(ls.get<std::string>()).dump();
         else if (!(ls.is_string() && ls.get<std::string>().empty()) && !ls.is_null())
@@ -1349,7 +1394,14 @@ void Server::serveHttp(intptr_t c) {
     if (path == "/info.json") body = infoJson();
     else if (path == "/players.json") body = playersJson();
     else if (path == "/resources.json") body = resourcesJson();
-    else if (path.rfind("/files/", 0) == 0) {
+    else if (auto lf = cfg_.loadingFiles.find(path); lf != cfg_.loadingFiles.end()) {
+        // arquivo da tela de carregamento citado no server.json (só os citados; nada mais da pasta)
+        std::ifstream in(std::filesystem::u8path(lf->second), std::ios::binary);
+        std::stringstream ss;
+        ss << in.rdbuf();
+        body = ss.str();
+        type = contentTypeFor(path);
+    } else if (path.rfind("/files/", 0) == 0) {
         // /files/<recurso>/<caminho> — só arquivos que o recurso publicou (client_script, shared_script, files, stream/)
         std::string rest = urlDecode(path.substr(7));
         size_t slash = rest.find('/');

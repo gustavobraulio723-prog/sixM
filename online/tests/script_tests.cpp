@@ -386,6 +386,34 @@ static void serverTests() {
         CHECK(open.contains("resources"));
     });
 
+    test("loadingScreen: imagem e música da pasta do servidor em HTTP simples", [&] {
+        CHECK(lvserver::isLocalLoadingPath("loading/fundo.jpg"));
+        CHECK(!lvserver::isLocalLoadingPath("../segredo.txt"));
+        CHECK(!lvserver::isLocalLoadingPath("loading/../../x"));
+        CHECK(!lvserver::isLocalLoadingPath("/etc/passwd"));
+        CHECK(!lvserver::isLocalLoadingPath("https://ex.com/a.jpg"));
+        CHECK(!lvserver::isLocalLoadingPath("C:\\x.jpg"));
+        auto d = std::filesystem::temp_directory_path() / "lv-loading-local";
+        std::filesystem::remove_all(d);
+        std::filesystem::create_directories(d / "loading");
+        { std::ofstream(d / "loading" / "fundo.jpg", std::ios::binary) << "JPEGDATA"; }
+        { std::ofstream(d / "segredo.txt") << "nao"; }
+        { std::ofstream(d / "server.json") << R"({"loadingScreen":{"title":"T","image":"loading/fundo.jpg","music":"loading/falta.mp3","tips":["a"]}})"; }
+        std::string err;
+        lvserver::Config c2 = lvserver::Config::load((d / "server.json").string(), &err);
+        CHECK(err.empty());
+        c2.resourcesDir = cfg.resourcesDir;
+        c2.resources = cfg.resources;
+        c2.port = cfg.port;
+        Harness h(c2);
+        json info = json::parse(httpGet(h.port, "/info.json"));
+        CHECK(info["loadingScreen"]["image"] == "/server-files/loading/fundo.jpg");
+        CHECK(info["loadingScreen"]["music"] == "");
+        CHECK(info["loadingScreen"]["tips"][0] == "a");
+        CHECK(httpGet(h.port, "/server-files/loading/fundo.jpg") == "JPEGDATA");
+        CHECK(httpGet(h.port, "/server-files/segredo.txt").find("nao") == std::string::npos);
+    });
+
     test("GetPlayerIdentifiers: license primeiro, depois name e ip", [&] {
         Harness h(cfg);
         Client c;
