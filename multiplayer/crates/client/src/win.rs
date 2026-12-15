@@ -298,7 +298,8 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                     if let Command::Say { text } = &command {
                         let sent = session.as_mut().is_some_and(|s| s.send_chat(text));
                         log.line(&format!("cmd {seq} say: {}", if sent { "sent" } else { "not sent (not connected or protocol without chat)" }));
-                        if sent {
+                        if sent && text.starts_with('/') {
+                            // plain lines come back from the server with our name; commands do not
                             chat.push(format!("> {text}"));
                             let _ = write_output(dir, "sixm-chat.txt", chat.render().as_bytes());
                         }

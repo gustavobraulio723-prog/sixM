@@ -350,6 +350,8 @@ pub struct Session {
     sock: UdpSocket,
     pub id: u16,
     token: u32,
+    /// Our name as the server registered it (it may add " (2)" to a repeated name).
+    pub my_name: String,
     pub server_name: String,
     pub tick_rate: u8,
     snaps: Snapshots,
@@ -404,6 +406,7 @@ impl Session {
                             sock,
                             id: w.id,
                             token: w.token,
+                            my_name: w.my_name,
                             server_name: w.server_name,
                             tick_rate: w.tick_rate.max(1),
                             snaps: Snapshots::default(),
@@ -478,6 +481,8 @@ impl Link for Session {
                             }
                             let who = if from == crate::chat::SERVER_ID {
                                 "Servidor".to_string()
+                            } else if from == self.id {
+                                self.my_name.clone() // snapshots never list ourselves
                             } else {
                                 self.snaps.name_of(from).unwrap_or_else(|| format!("#{from}"))
                             };
