@@ -140,6 +140,169 @@ pub mod entry {
     pub const STOP_PLAYER_SWITCH: u32 = 0x0446_4E70; // 0xF96536DD12A0B022
 }
 
+/// How the game starts a session (module `entrada`, key `entrada_sessao`).
+/// [file] every item below was read from the disassembly of the user's executable on 2026-12-14
+/// (capstone, file SHA-256 e95020b2...8993). NOTHING here has been read or called in the running
+/// game. Details and addresses of the evidence: `multiplayer/docs/entrada-direta.md`.
+pub mod session {
+    use crate::mem::Mem;
+
+    /// Global holding the pointer to the game-mode manager (0x1E8 bytes, allocated at RVA
+    /// 0x01DB28AC). [file] `_GET_CURRENT_GAME_MODE_HASH` (impl 0x03C313E0) returns `[mgr + 0x40]`.
+    pub const GAME_MODE_MANAGER: u32 = 0x0AAE_3B70;
+    /// Mode table: u32 group count at +0x30 (power of two), group array pointer at +0x38.
+    /// A group is 0x290 bytes: 16 control bytes (bit 7 set = empty slot, else hash & 0x7F), then
+    /// 16 slots of 0x28 bytes; slot i has the mode hash at 0x10 + i * 0x28. [file] lookup at 0x02AFCA30.
+    pub const GMM_TABLE_GROUPS: u64 = 0x30;
+    pub const GMM_TABLE_PTR: u64 = 0x38;
+    pub const GMM_GROUP_SIZE: u64 = 0x290;
+    pub const GMM_SLOT_SIZE: u64 = 0x28;
+    pub const GMM_SLOT_KEY: u64 = 0x10;
+    /// Current / previous mode hash. [file] 0x02AFCAE0 copies +0x40 to +0x44, then stores the new one.
+    pub const GMM_CURRENT: u64 = 0x40;
+    pub const GMM_PREVIOUS: u64 = 0x44;
+    /// Mode chosen at start-up by 0x01B6B6B0 (in this build always the one parsed from the boot URI).
+    pub const GMM_BOOT: u64 = 0x48;
+    /// Four u32 of the request state machine written by 0x02AFC890. Meaning of the values NOT known.
+    pub const GMM_STATE: u64 = 0x70;
+    /// Byte set to 1 at start-up when the save-slot count is above 0. [file] 0x01B6B700..0x01B6B70B.
+    pub const GMM_HAD_SAVE_AT_BOOT: u64 = 0x1B1;
+
+    /// Global holding the pointer to the deeplink manager. [file] getter at 0x0154C9A0.
+    /// +0x00 active request (`_IS_PENDING_DEEPLINK`), +0x08 queued request (`_HAS_QUEUED_DEEPLINK`),
+    /// +0x10 byte read by `_IS_AWAITING_DEEPLINK` / written by `_SET_AWAITING_DEEPLINK`; while it
+    /// is 1 a new request is refused (0x02931870).
+    pub const DEEPLINK_MANAGER: u32 = 0x07BB_4F18;
+    pub const DL_ACTIVE: u64 = 0x00;
+    pub const DL_QUEUED: u64 = 0x08;
+    pub const DL_AWAITING: u64 = 0x10;
+    /// Request (0x28 bytes): u32 context at +0, u32 content hash at +4. [file] `_GET_DEEPLINK_CONTEXT` (0x03CE2CF0).
+    pub const DL_REQ_CONTEXT: u64 = 0x00;
+    pub const DL_REQ_CONTENT: u64 = 0x04;
+
+    /// u32: number of save slots (files `SARC%04d`). [file] 0x02894BB0 hands its address to the
+    /// storage enumeration (the code accepts up to 32 there); 0x02895818 then stores the popcount
+    /// of the 16 valid slots; the start-up code at 0x01B6B700 only tests "above 0".
+    pub const SAVE_SLOT_COUNT: u32 = 0x09DF_77D0;
+
+    /// `void _START_NEW_STORY_MODE()` 0x0AA7656EB23C0C68: 0 argument cells, 0 result cells.
+    /// [file] the handler reads no argument and writes no result; its body (0x03CDC210) builds the
+    /// arguments {mode = "Story000", newgame = ""} and posts a deeplink for content `story000`
+    /// through 0x02931C20. It does not read the script thread from TLS (call tree checked 5 deep).
+    pub const START_NEW_STORY_MODE: u32 = 0x03CD_9150;
+    /// `void _CONTINUE_STORY_MODE()` 0x5A927AB28C7653A7: same, without `newgame`. Not used by the client.
+    pub const CONTINUE_STORY_MODE: u32 = 0x03CC_F820;
+
+    /// joaat (lower case) of names found in the executable.
+    pub const HASH_STORY000: u32 = 0x5B5E_EFFE;
+    pub const HASH_BASIC: u32 = 0xFF2E_93E0;
+    pub const HASH_TOOLS: u32 = 0x609A_E393;
+    pub const HASH_DEFAULT_GAME_MODE: u32 = 0x31B2_2B23;
+    pub const HASH_CURRENT: u32 = 0xA297_6DEC;
+
+    /// At most this many groups are walked (16 modes each).
+    const MAX_GROUPS: u32 = 64;
+
+    #[derive(Clone, Debug, PartialEq, Eq, Default)]
+    pub struct State {
+        pub current: u32,
+        pub previous: u32,
+        pub boot: u32,
+        pub state: [u32; 4],
+        pub had_save_at_boot: bool,
+        pub save_slots: u32,
+        /// (context, content hash) of the active and of the queued deeplink.
+        pub active: Option<(u32, u32)>,
+        pub queued: Option<(u32, u32)>,
+        pub awaiting: bool,
+        /// Hashes of the modes the game has in its table, sorted.
+        pub modes: Vec<u32>,
+    }
+
+    fn request(mem: &dyn Mem, mgr: u64, off: u64) -> Option<Option<(u32, u32)>> {
+        let p = mem.u64(mgr + off)?;
+        if p == 0 {
+            return Some(None);
+        }
+        if !super::ptr_ok(p) {
+            return None;
+        }
+        Some(Some((mem.u32(p + DL_REQ_CONTEXT)?, mem.u32(p + DL_REQ_CONTENT)?)))
+    }
+
+    /// Mode hashes in the manager's table. `None` when the table does not look like one.
+    pub fn mode_hashes(mem: &dyn Mem, gmm: u64) -> Option<Vec<u32>> {
+        let groups = mem.u32(gmm + GMM_TABLE_GROUPS)?;
+        if groups == 0 {
+            return Some(Vec::new());
+        }
+        let table = mem.u64(gmm + GMM_TABLE_PTR)?;
+        if !groups.is_power_of_two() || groups > MAX_GROUPS || !super::ptr_ok(table) {
+            return None;
+        }
+        let mut out = Vec::new();
+        for g in 0..groups as u64 {
+            let group = mem.bytes(table + g * GMM_GROUP_SIZE, GMM_GROUP_SIZE as usize)?;
+            for i in 0..16usize {
+                if group[i] & 0x80 != 0 {
+                    continue;
+                }
+                let o = GMM_SLOT_KEY as usize + i * GMM_SLOT_SIZE as usize;
+                let key = u32::from_le_bytes([group[o], group[o + 1], group[o + 2], group[o + 3]]);
+                // The control byte is the low 7 bits of the hash; anything else is not this table.
+                if (key & 0x7F) as u8 != group[i] {
+                    return None;
+                }
+                out.push(key);
+            }
+        }
+        out.sort_unstable();
+        Some(out)
+    }
+
+    /// `None` until both managers exist and every read succeeds.
+    pub fn read_state(mem: &dyn Mem, base: u64) -> Option<State> {
+        let gmm = mem.u64(base + GAME_MODE_MANAGER as u64)?;
+        let dl = mem.u64(base + DEEPLINK_MANAGER as u64)?;
+        if !super::ptr_ok(gmm) || !super::ptr_ok(dl) {
+            return None;
+        }
+        let save_slots = mem.u32(base + SAVE_SLOT_COUNT as u64)?;
+        if save_slots > 64 {
+            return None;
+        }
+        let mut state = [0u32; 4];
+        for (i, s) in state.iter_mut().enumerate() {
+            *s = mem.u32(gmm + GMM_STATE + 4 * i as u64)?;
+        }
+        Some(State {
+            current: mem.u32(gmm + GMM_CURRENT)?,
+            previous: mem.u32(gmm + GMM_PREVIOUS)?,
+            boot: mem.u32(gmm + GMM_BOOT)?,
+            state,
+            had_save_at_boot: mem.u8(gmm + GMM_HAD_SAVE_AT_BOOT)? != 0,
+            save_slots,
+            active: request(mem, dl, DL_ACTIVE)?,
+            queued: request(mem, dl, DL_QUEUED)?,
+            awaiting: mem.u8(dl + DL_AWAITING)? != 0,
+            modes: mode_hashes(mem, gmm)?,
+        })
+    }
+
+    /// Name of a hash when the executable has it in clear text.
+    pub fn hash_name(h: u32) -> &'static str {
+        match h {
+            HASH_STORY000 => "story000",
+            HASH_BASIC => "basic",
+            HASH_TOOLS => "tools",
+            HASH_DEFAULT_GAME_MODE => "defaultgamemode",
+            HASH_CURRENT => "current",
+            0 => "none",
+            _ => "?",
+        }
+    }
+}
+
 /// Values needed to create a ped. Source: VISE `core/src/core_dll.cpp` and `profiles/1.0.2.1.json`
 /// (same executable hash). What was checked on the user's executable is marked [file]; the rest
 /// is taken from the VISE source and has not been measured by us. Nothing here has run in the game yet.
@@ -397,6 +560,62 @@ pub fn all_peds(mem: &dyn Mem, base: u64, max_slots: u32) -> Vec<(u32, LocalPed)
 mod tests {
     use super::*;
     use crate::mem::FakeMem;
+
+    #[test]
+    fn session_state_is_read_and_validated() {
+        use session::*;
+        let base = 0x1_4000_0000u64;
+        let (gmm, dl, table, req) = (0x2000_0000u64, 0x2100_0000u64, 0x2200_0000u64, 0x2300_0000u64);
+        let build = |groups: u32, ctrl0: u8| {
+            let mut m = FakeMem::default();
+            m.put_u64(base + GAME_MODE_MANAGER as u64, gmm);
+            m.put_u64(base + DEEPLINK_MANAGER as u64, dl);
+            m.put(base + SAVE_SLOT_COUNT as u64, 2u32.to_le_bytes().to_vec());
+            let mut g = vec![0u8; 0x1E8];
+            g[0x30..0x34].copy_from_slice(&groups.to_le_bytes());
+            g[0x38..0x40].copy_from_slice(&table.to_le_bytes());
+            g[0x40..0x44].copy_from_slice(&HASH_STORY000.to_le_bytes());
+            g[0x48..0x4C].copy_from_slice(&HASH_STORY000.to_le_bytes());
+            g[0x74..0x78].copy_from_slice(&3u32.to_le_bytes());
+            g[0x1B1] = 1;
+            m.put(gmm, g);
+            let mut d = vec![0u8; 0x18];
+            d[8..16].copy_from_slice(&req.to_le_bytes());
+            d[0x10] = 1;
+            m.put(dl, d);
+            let mut r = vec![0u8; 0x28];
+            r[4..8].copy_from_slice(&HASH_STORY000.to_le_bytes());
+            m.put(req, r);
+            let mut t = vec![0x80u8; 0x290];
+            t[0] = ctrl0;
+            t[0x10..0x14].copy_from_slice(&HASH_STORY000.to_le_bytes());
+            t[3] = (HASH_BASIC & 0x7F) as u8;
+            t[0x10 + 3 * 0x28..0x14 + 3 * 0x28].copy_from_slice(&HASH_BASIC.to_le_bytes());
+            m.put(table, t);
+            m
+        };
+        let s = read_state(&build(1, (HASH_STORY000 & 0x7F) as u8), base).unwrap();
+        assert_eq!((s.current, s.boot, s.save_slots, s.had_save_at_boot), (HASH_STORY000, HASH_STORY000, 2, true));
+        assert_eq!((s.active, s.queued, s.awaiting), (None, Some((0, HASH_STORY000)), true));
+        assert_eq!(s.state, [0, 3, 0, 0]);
+        assert_eq!(s.modes, vec![HASH_STORY000, HASH_BASIC]);
+        // control byte that does not match the key, a group count that is not a power of two,
+        // and no memory at all: no state.
+        assert_eq!(read_state(&build(1, 0x11), base), None);
+        assert_eq!(read_state(&build(3, (HASH_STORY000 & 0x7F) as u8), base), None);
+        assert_eq!(read_state(&FakeMem::default(), base), None);
+        assert_eq!(hash_name(HASH_BASIC), "basic");
+    }
+
+    #[test]
+    fn session_globals_are_inside_the_data_section() {
+        for rva in [session::GAME_MODE_MANAGER, session::DEEPLINK_MANAGER, session::SAVE_SLOT_COUNT] {
+            assert!(rva >= BUILD.data_rva.0 && rva + 8 <= BUILD.data_rva.1);
+        }
+        for rva in [session::START_NEW_STORY_MODE, session::CONTINUE_STORY_MODE] {
+            assert!(rva >= BUILD.text_rva.0 && rva < BUILD.text_rva.1);
+        }
+    }
 
     #[test]
     fn all_peds_validates_each_slot() {

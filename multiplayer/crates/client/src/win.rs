@@ -185,6 +185,9 @@ fn run(generation: u32) -> bool {
     if cfg.entrada != entrada::Mode::Off {
         log.line(&format!("config: entrada {:?}, entrada_pos {:?} (experimental, never run in the game)", cfg.entrada, cfg.entrada_pos));
     }
+    if cfg.entrada_sessao != entrada::SessionMode::Off {
+        log.line(&format!("config: entrada_sessao {:?} (measured in the file, not tested in the game)", cfg.entrada_sessao));
+    }
     if cfg.probe {
         run_probe(&mem, base, &dir, &mut log);
     }
@@ -283,6 +286,9 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     let mut entry = entrada::Plan::new(cfg.entrada, cfg.entrada_pos);
     let mut next_entry = Instant::now();
     let mut entry_failed = false;
+    let mut session_plan = entrada::SessionPlan::new(cfg.entrada_sessao);
+    let mut next_session = Instant::now();
+    let mut session_seen = false;
     loop {
         std::thread::sleep(TICK);
         let now = Instant::now();
@@ -336,6 +342,11 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 entry_failed = true;
                 log.line(&format!("entrada: stopped ({e})"));
             }
+        }
+
+        if session_plan.mode != entrada::SessionMode::Off && now >= next_session {
+            next_session = now + Duration::from_millis(500);
+            session_tick(mem, base, &mut session_plan, pos.is_some(), &mut session_seen, log);
         }
 
         let Some(server) = cfg.server else { continue };
@@ -452,6 +463,31 @@ fn entry_tick(base: u64, plan: &mut entrada::Plan, player: bool, log: &mut Log) 
         r?;
     }
     Ok(())
+}
+
+/// `entrada_sessao`: reads the session state from memory (`game::session`), logs changes, and in
+/// modes 2/3 calls `_START_NEW_STORY_MODE` once when `entrada::SessionPlan` allows it.
+/// Measured in the file, not tested in the game.
+fn session_tick(mem: &SelfMem, base: u64, plan: &mut entrada::SessionPlan, player: bool, seen: &mut bool, log: &mut Log) {
+    let Some(state) = game::session::read_state(mem, base) else {
+        if *seen {
+            *seen = false;
+            log.line("sessao: state not readable (managers gone or a value out of range)");
+        }
+        return;
+    };
+    *seen = true;
+    if let Some(line) = plan.changed(&state) {
+        log.line(&line);
+    }
+    let (call, note) = plan.step(&state, player);
+    if let Some(note) = note {
+        log.line(&note);
+    }
+    if call {
+        let r = hook::run_native(base, game::session::START_NEW_STORY_MODE, &[], 1, 1, Duration::from_millis(2000));
+        log.line(&format!("sessao: _START_NEW_STORY_MODE -> {}", r.map_or_else(|e| format!("not run ({e})"), |_| "called".into())));
+    }
 }
 
 /// Writes `data` to `<name>` through a temporary file, so a reader never sees half a file.

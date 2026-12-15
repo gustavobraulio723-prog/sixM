@@ -37,6 +37,7 @@ It fills `bin/`. Copy into `<VODKA folder>\mods\`:
   `<number> reload` in `sixm-cmd.txt` and the loader starts the new one (old copies stay in memory, idle).
 - `sixm.ini` (`server = ip:port`, `name = ...`, `protocol`, `puppets`, `spawn`, `probe`, `entrada`), read again on every reload.
   `entrada = 0|1|2` (default 0) is the direct map entry module; plan and measuring recipe in `docs/entrada-direta.md`.
+  `entrada_sessao = 0|1|2|3` (default 0) reads how the game starts its session and can ask for a new story once; measured in the executable, not tested in the game.
 
 Logs: `sixm-client.log` (client), `sixm-loader.log` (loader). The loader leaves `sixm-core-run-*.bin` copies and
 removes old ones at the next game start. To remove 6M, delete the DLL and the `.bin` files.

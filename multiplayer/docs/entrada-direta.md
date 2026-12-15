@@ -4,6 +4,7 @@ Objetivo: abrir o 6M e cair direto no mapa, como no FiveM: sem menu de save, sem
 sem cutscene, com o jogador num ponto escolhido pelo servidor.
 
 Estado em 2026-12-14: **nada disto foi rodado no jogo.** O código existe, compila, e está desligado.
+A rodada 2 (análise do executável, fim deste documento) é "medido no arquivo, não testado no jogo".
 
 ## O que já está no client (módulo `entrada`)
 
@@ -56,7 +57,7 @@ chama", que é nulo no nosso hook. Qualquer nativa acima pode ter o mesmo proble
 
 | Peça | Situação |
 |---|---|
-| Começar sem carregar save / sem menu | Não investigado no binário. Pista (vi-natives, não medido por nós): `_CONTINUE_STORY_MODE` (RVA 0x03CCF820) e `_START_NEW_STORY_MODE` (0x03CD9150) montam um mapa de argumentos `{Mode="Story000"}` (+ `newgame`) e lançam `story000` por uma função em 0x142931C20 (RVA 0x02931C20) sobre um "deeplink manager" em 0x147BB4F18 (RVA 0x07BB4F18); chamadas pelos scripts `story000` e `gamemodes`. |
+| Começar sem carregar save / sem menu | **Analisado no arquivo (rodada 2, abaixo).** O pedido de "novo jogo" está implementado em `entrada_sessao` (desligado). O que os scripts do jogo fazem depois do pedido continua DESCONHECIDO: os scripts não estão no executável. |
 | Parar cutscene que está tocando | Não existe nativa tipo STOP_CUTSCENE no catálogo (6829 entradas). Só há `_IS_CUTSCENE_PLAYING`. |
 | Fade in | Não há nativa nomeada de fade in. `_INITIATE_SCREEN_FADE_OUT` (0x03CD38F0, 8 args) e `_REVOKE_SCREEN_FADE_OUT` (0x03CD6350, `(Hash, int, int)`) existem, mas o hash do efeito é desconhecido. |
 | Devolver o controle | `SET_PLAYER_CONTROL` (0x04507D60) tem 3 ints sem significado conhecido; não é chamada. |
@@ -109,3 +110,141 @@ Imagem base 0x140000000 (VA = base + RVA).
 ### Passo 4 — cutscene
 Com breakpoint em 0x04BF56C0 (`_IS_CUTSCENE_PLAYING`), achar o objeto/flag que ela lê; depois achar
 quem escreve nele (breakpoint de hardware de escrita) durante uma cutscene: essa é a função de parar.
+
+---
+
+# Rodada 2 — como o jogo começa a sessão (análise estática do executável)
+
+**Medido no arquivo, não testado no jogo.** Tudo abaixo saiu do disassembly (capstone 5) do
+`game_scarlett_master.exe` que está neste computador em
+`/mnt/user-data/uploads/GTA VI +Executavel by The Fox/` (120 181 760 bytes, SHA-256
+`e95020b2...5a08993`, o mesmo do `hosting/gamecheck.json`). Base 0x140000000; os números são RVAs.
+Os scripts do jogo (`story000`, `gamemodes`, a tela inicial) e os arquivos de dados NÃO estão neste
+computador: só o executável.
+
+## O que ficou comprovado
+
+### 1. O jogo começa conteúdo por "deeplink"
+Strings no executável (seis URIs completas, comparadas uma a uma em 0x02930C9D..0x02930D1B; quando o tipo
+da ação não é 3, 5, 6 ou 7, a URI recebida tem de ser igual a uma delas; a tabela nome -> tipo é montada
+com o jogo rodando, em 0x07BB4F28, e não foi lida):
+
+```
+americas://Story000/startContent?MODE=Story000#Code           continuar
+americas://Story000/startContent?MODE=Story000&NEWGAME#Code   jogo novo
+americas://Story000/startContent?MODE=Current#Code
+americas://Story000/startContent?MODE=Current&NEWGAME#Code
+americas://Current/startContent?MODE=Current#Code
+americas://Current/startContent?MODE=Current&NEWGAME#Code
+```
+
+- 0x02AFD3E0 monta `americas://%s/startContent?MODE=%s` + `&NEWGAME` (se pedido) + `#Code`.
+- 0x02930890 lê a URI: esquema `americas`, 1º pedaço = conteúdo (hash joaat), 2º = ação
+  (`startContent`), argumentos `CHAVE=VALOR` viram um mapa por hash.
+- Hashes (joaat em minúsculas, função 0x04FC2180, conferidos): `story000` 0x5B5EEFFE, `mode`
+  0x68155C83, `newgame` 0x2B57C86D, `current` 0xA2976DEC, `startcontent` 0x9B0A2850.
+
+### 2. Gerenciador de deeplink (ponteiro global em 0x07BB4F18)
+| Campo | O que é | Prova |
+|---|---|---|
+| +0x00 | pedido ativo | `_IS_PENDING_DEEPLINK` (0x0154C980) testa `!= 0` |
+| +0x08 | pedido na fila | `_HAS_QUEUED_DEEPLINK` (0x03CE16A0) |
+| +0x10 | byte "aguardando"; com 1, pedido novo é recusado | `_IS_AWAITING_DEEPLINK` / `_SET_AWAITING_DEEPLINK`; recusa em 0x02931870 |
+| pedido (0x28 bytes) | +0 contexto (u32), +4 hash do conteúdo, +8 mapa de argumentos, +0x18 texto | 0x02931C20, `_GET_DEEPLINK_CONTEXT` (0x03CE2CF0) |
+
+Envio: 0x02931C20(gerenciador, &hash, &texto, &mapa) -> 0x02931860 -> 0x0292FE50. O envio confere se o
+hash do conteúdo existe na tabela de modos de jogo (0x0292FEF0 -> 0x02AFCA30), torna o pedido "ativo",
+põe +0x10 = 1 e avisa um ouvinte (0x02930010). **Quem lê o pedido e carrega o mundo são os scripts**,
+pelas nativas `_GET_DEEPLINK_CONTEXT`, `_GET_DEEPLINK_ARG_*`, `_RELEASE_DEEPLINK`. Isso não está no executável.
+
+### 3. As duas nativas da pista
+| Nativa | RVA | Protótipo comprovado | O que faz |
+|---|---|---|---|
+| `_START_NEW_STORY_MODE` 0x0AA7656EB23C0C68 | 0x03CD9150 (corpo 0x03CDC210) | `void f()`: não lê argumento, não escreve resultado | envia deeplink `story000` com `{mode="Story000", newgame=""}` |
+| `_CONTINUE_STORY_MODE` 0x5A927AB28C7653A7 | 0x03CCF820 (corpo 0x03CE9BA0) | `void f()` | igual, sem `newgame` |
+| `_LAUNCH_GAME_MODE` 0xEC53DB2D723600CC | 0x03C0F4D0 (corpo 0x02AFE990) | `f(Hash)` | só age se o hash for `STORY000_RESUME` (0x1DE05EB0): envia a URI "continuar" |
+| `_PROCESS_GAME_MODE_REQUEST` 0x505C1435D0F8B556 | 0x03C0FE80 | `int f(Hash modo, BOOL)` | chama 0x02AFC890 no gerenciador de modos. Valores de estado não entendidos; NÃO usada |
+
+- 0x02931C20 só tem esses dois chamadores no executável inteiro (busca por `call`/`jmp` diretos).
+- As duas nativas não leem o "script que chama" (TLS +0x1478): árvore de chamadas conferida 5 níveis.
+  O único TLS usado é o do alocador (+0x13A8). É o motivo de ser aceitável chamar pelo nosso hook; o
+  crash do `SET_ENTITY_AS_MISSION_ENTITY` veio justamente desse ponteiro.
+- A string `Story000` do argumento é a de RVA 0x067896CC.
+
+### 4. Gerenciador de modos de jogo (ponteiro global em 0x0AAE3B70, objeto de 0x1E8 bytes)
+| Campo | O que é | Prova |
+|---|---|---|
+| +0x30 / +0x38 | tabela de modos: nº de grupos / ponteiro. Grupo = 0x290 bytes: 16 bytes de controle + 16 vagas de 0x28; hash do modo em 0x10 + i*0x28 | busca em 0x02AFCA30 |
+| +0x40 / +0x44 | modo atual / anterior (hash) | `_GET_CURRENT_GAME_MODE_HASH` (0x03C313E0); troca em 0x02AFCAE0 |
+| +0x48 | modo escolhido na partida do jogo | 0x01B6B790 |
+| +0x50 | texto da URI de partida | 0x01B6B6DD |
+| +0x70..+0x7C | 4 inteiros da máquina de estados do pedido | 0x02AFC890 (significado dos valores NÃO entendido) |
+| +0x1B1 | 1 se havia save quando o jogo partiu | 0x01B6B700 |
+
+### 5. O que o jogo faz sozinho ao partir (0x01B6B6B0, chamada por 0x0586E500)
+1. Lê o nº de saves em 0x09DF77D0 (arquivos `SARC%04d`, contados em 0x028954E0).
+2. Se for > 0: marca +0x1B1 = 1 e monta a URI **continuar**. Se for 0: monta a URI com **`&NEWGAME`**.
+3. Lê a URI (modo = `story000`) e chama o pedido de modo 0x02AFC890(gerenciador, story000, tem_save, 0).
+
+Ou seja: **sem nenhum save, o próprio jogo já parte pedindo "jogo novo"**. O que aparece na tela nesse
+caso (menu, intro, cutscene) depende dos scripts: não dá para afirmar daqui.
+
+Neste executável a constante de build em 0x0694A030 vale 1. Com outro valor o código aceitaria seis
+outros modos de partida e cairia em `Basic` (0xFF2E93E0) quando o modo não fosse um deles; dois nomes
+foram achados por hash: `basic` e `tools` (0x609AE393). Os outros quatro (0x8D3A6A32, 0xA4F76795,
+0xC4986FCD, 0x62C09CC6) não têm nome conhecido. **Não se sabe se os dados do jogo trazem um modo
+`basic`**; o modo 1 abaixo responde isso (lista `modes=[...]` no log).
+
+## O que foi implementado (`entrada_sessao`, desligado por padrão)
+
+`sixm.ini`:
+```
+# 0 desligado (padrão) | 1 só lê e escreve no log | 2 pede "jogo novo" uma vez, só sem save | 3 igual ao 2 mesmo com save
+entrada_sessao = 0
+```
+
+- **1**: a cada 500 ms lê da memória (sem chamar nada do jogo) os dois gerenciadores e o nº de saves, e
+  escreve quando muda:
+  `sessao: mode=5b5eeffe(story000) prev=.. boot=.. state=[a, b, c, d] saves=N save_at_boot=0|1 deeplink active=.. queued=.. awaiting=0|1 modes=[...]`
+- **2**: além disso chama `_START_NEW_STORY_MODE` **uma vez**, e só se tudo isto for verdade: o jogador
+  ainda não existe no mundo; não há save; `story000` está na tabela de modos; não há deeplink ativo nem
+  na fila; o byte "aguardando" é 0. Enquanto algo impedir, o log diz o motivo (`sessao: waiting, ...`).
+- **3**: igual, mas também com save. Um jogo novo pode gravar autosave por cima: **copiar a pasta de
+  saves antes**.
+- Validações de leitura: ponteiros plausíveis, nº de grupos potência de 2 e <= 64, byte de controle
+  igual aos 7 bits baixos do hash, nº de saves <= 64. Se algo não bater, nada é lido nem chamado.
+
+Arquivos: `game.rs` (`mod session`: RVAs, offsets, `read_state`), `entrada.rs` (`SessionMode`,
+`SessionPlan`), `win.rs` (`session_tick`), `net.rs` (chave do ini).
+
+## O que continua DESCONHECIDO
+| Peça | Por quê |
+|---|---|
+| O que acontece depois do deeplink `NEWGAME` (intro? cutscene? missão inicial?) | decidido pelos scripts `story000`/`gamemodes`, que não estão aqui |
+| Pular a tela inicial (landing) | não achei nada no executável que a nomeie; os nomes são hashes e a tela é script/dados |
+| Jogador controlável no mapa sem a missão inicial | idem; `SET_PLAYER_CONTROL` continua sem argumentos conhecidos |
+| Existe modo sem história (`basic`)? | a tabela vem dos dados do jogo; o modo 1 lista os hashes |
+| Significado de +0x70..+0x7C | só anotado, não entendido |
+
+## Receita de teste (na ordem)
+1. **Só ler, com o save de sempre**: `entrada_sessao = 1` (e `entrada = 1`). Abrir o jogo, ir até o
+   mapa, mandar o `sixm-client.log`. Dá: os valores de `mode`/`state` em cada tela, a lista `modes=[...]`,
+   e se `saves` e `save_at_boot` batem com a realidade (confere os offsets).
+2. **Só ler, sem save**: copiar a pasta de saves para outro lugar, deixar o jogo sem save, mesmo ini.
+   Anotar o que aparece na tela (menu? intro? cutscene?) e mandar o log. Responde se "sem save" já entra
+   direto em jogo novo.
+3. **Pedir jogo novo**: só se no passo 2 o jogo parar num menu: `entrada_sessao = 2`. Log esperado pela análise (não visto ainda):
+   `sessao: _START_NEW_STORY_MODE -> called`, depois `deeplink active=ctx0:5b5eeffe(story000)`.
+   Se o jogo fechar, mandar também o `crashes.log`.
+4. Com o jogador no mapa, o `entrada = 2` + `entrada_pos` (rodada 1) leva para o ponto escolhido.
+
+## O que o dono precisa fornecer para ir além (lista exata)
+1. Os `sixm-client.log` dos passos 1, 2 e 3 (e `crashes.log` se houver).
+2. Os scripts compilados do jogo, tirados dos arquivos de dados: os de nome `story000`, `gamemodes` e
+   o da tela inicial. É neles que está o caminho menu -> mundo e a chamada das nativas de deeplink.
+   Alternativa: a pasta com os scripts já decompilados (`story000.cs`, `gamemodes.cs`) que o projeto
+   vi-natives cita; aqui só veio a pasta `natives/` dele.
+3. O arquivo de dados com a definição dos modos de jogo (a tabela de +0x30/+0x38), se o passo 1 mostrar
+   mais de um modo.
+4. Um dump da memória do processo (minidump completo) com o jogo parado na tela inicial e outro já no
+   mapa: permite ler os scripts carregados e os 4 inteiros de estado sem o item 2.
