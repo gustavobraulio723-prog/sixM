@@ -19,11 +19,14 @@ pub struct Config {
     pub walk: bool,
     /// Which server protocol to speak: `lv` (the repository's `online/` server) or `sixm`.
     pub protocol: crate::link::Protocol,
+    /// Report the local player's death to the server and obey the server's respawn position
+    /// (experimental; uses only natives that were called live, see `game::combat`).
+    pub combat: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, walk: false, protocol: crate::link::Protocol::Lv }
+        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, walk: false, protocol: crate::link::Protocol::Lv, combat: false }
     }
 }
 
@@ -41,6 +44,7 @@ pub fn parse_ini(text: &str) -> Config {
             "puppets" => cfg.puppets = v == "1",
             "spawn" => cfg.spawn = v == "1",
             "walk" => cfg.walk = v == "1",
+            "combat" => cfg.combat = v == "1",
             "protocol" => match v.to_ascii_lowercase().as_str() {
                 "lv" => cfg.protocol = crate::link::Protocol::Lv,
                 "sixm" => cfg.protocol = crate::link::Protocol::Sixm,

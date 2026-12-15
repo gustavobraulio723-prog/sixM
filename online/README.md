@@ -35,6 +35,11 @@ Pacote: `magic u16 ("LV") | protocolo u8 | reservado u8 | token u32 | mensagens�
 | Chat | ambos | id da mensagem, remetente, texto (confiável) |
 | RelAck | ambos | confirmação do chat |
 | Bye | ambos | motivo |
+| Vitals | S→C | n × {id, vida, colete, arma, flags (morto, protegido)}: o que o servidor tem; mudou = no próximo tick, senão a cada 1 s |
+| Loadout | C→S | arma na mão + vida/colete que o jogo mostra (−1 = não sei ler); o servidor só aceita queda |
+| Shot | C→S | seq, arma, origem, direção, alvo, zona; o servidor confere arma, cadência, origem, alcance, mira e teto de dano |
+
+Dano, morte e respawn chegam como `Event` confiável (`__lv:damage`, `__lv:death`, `__lv:respawn`); regras em `server/combat.h`.
 
 O servidor também responde HTTP na mesma porta, em TCP: `/info.json` (nome, descrição, jogadores, tags, versão) e `/players.json` (id, nome, ping). O launcher usa os dois.
 

@@ -5,6 +5,7 @@
 //! remote players in the game is not implemented yet.
 
 pub mod cmd;
+pub mod combat;
 pub mod game;
 pub mod link;
 pub mod lv;

@@ -506,3 +506,132 @@ mod tests {
         assert!(ped_components(&m, base, 0x0004_0005).is_empty(), "vehicle handle is not a ped");
     }
 }
+
+/// Combat natives (health, armour, weapon in hand, shooting, revive).
+///
+/// `catalogue` holds what the VISE native catalogue (`profiles/natives.1.0.2.1.json`, kept outside this
+/// repository) says for this build: handler RVA and hash. [file] the hash embedded in every catalogue
+/// handler was checked against the user's executable (see `native` above). What is NOT known for any of
+/// them: the argument cells and the meaning of the result on this build. None was called by us.
+/// So every switch below is `None` = DESCONHECIDO, the client does not call them, and it sends
+/// "unknown" (-1 / `WEAPON_UNKNOWN`); the server stays authoritative with its own numbers.
+///
+/// What the client does use for combat today, both called live (see `native`):
+/// `IS_ENTITY_DEAD` (local death -> server) and `SET_ENTITY_COORDS_NO_OFFSET_DEFERRED` (server respawn
+/// position -> local ped). [runtime] IS_ENTITY_DEAD has only ever been seen returning 0 (live ped);
+/// that it returns 1 for the dead local player is expected, not seen.
+///
+/// Recipe to turn one on (console commands go in `sixm-cmd.txt`, numbers in hex, see `cmd.rs`):
+///  1. [file] disassemble the handler at the catalogue RVA (`<seq> rva <rva> 200` dumps its bytes) and
+///     write down which argument cells it reads (`[rcx]` is the cell array: +0, +8, ...) and what it
+///     stores to the result (`[rcx+8]`): width, int or float. Compare with ragetools/vi-natives
+///     (an Entity is two cells). If they disagree, the disassembly wins.
+///  2. [runtime] in free roam: `<seq> native 4504480` (PLAYER_PED_ID) gives the two Entity cells in
+///     `sixm-out-<seq>.txt`. Then `<seq> native <rva> <cell0> <cell1>` for each getter:
+///       - health: at full health, after a fall (must go down), and right after dying. The value right
+///         after dying is `HEALTH_DEAD_AT`; `GET_ENTITY_MAX_HEALTH` at full health gives the top of the scale.
+///       - armour: without and with body armour on (`_GET_PED_TOTAL_ARMOUR`; the catalogue has no plain
+///         GET_PED_ARMOUR for this game, armour is per body part).
+///       - weapon: unarmed and with two different weapons; the value must change and be stable for the
+///         same weapon across a game restart. Note whether the upper 32 bits are used.
+///       - IS_PED_SHOOTING: call it 20 times per second while holding fire and while not.
+///  3. Setters (SET_ENTITY_HEALTH, SET_PED_ARMOUR, a resurrect native): one call, then read back with
+///     the getter. For resurrect: die, call it, check IS_ENTITY_DEAD goes back to 0 and the game's own
+///     death screen/respawn does not also run.
+///  4. Only then put `Some(catalogue::X.0)` in the switch with the date and what was seen, like `native`.
+///  5. Weapon values seen in step 2 go into the server's `server.json` -> `combat.weapons` (damage/rpm/range).
+///     A shot also needs the aimed-at entity mapped to a remote player: `puppet.rs` knows which ped
+///     stands for which player id.
+pub mod combat {
+    /// (handler RVA, native hash) from the VISE catalogue for build 1.0.2.1. Not called by us.
+    pub mod catalogue {
+        pub const GET_ENTITY_HEALTH: (u32, u64) = (0x03C0_9F50, 0x158C_3F08_7DC9_7878);
+        pub const GET_ENTITY_MAX_HEALTH: (u32, u64) = (0x03C0_A3E0, 0x92E8_F3C3_EA28_A89F);
+        pub const SET_ENTITY_HEALTH: (u32, u64) = (0x03C1_3BE0, 0x7420_54EA_53D8_9812);
+        pub const GET_PED_TOTAL_ARMOUR: (u32, u64) = (0x04BC_DA20, 0x6FC6_758E_4241_EB7C);
+        pub const SET_PED_ARMOUR: (u32, u64) = (0x04BD_7A70, 0x3447_39AA_F8F2_9535);
+        pub const GET_SELECTED_PED_WEAPON: (u32, u64) = (0x04A8_5C40, 0xA8FE_D254_7BDA_3A0F);
+        pub const GET_CURRENT_PED_WEAPON: (u32, u64) = (0x04A8_2950, 0x465F_E2AB_C578_1BB4);
+        pub const IS_PED_SHOOTING: (u32, u64) = (0x04BD_1930, 0x32F8_0E5E_CB9E_97D7);
+        pub const GET_ENTITY_PLAYER_IS_FREE_AIMING_AT: (u32, u64) = (0x044F_F1E0, 0xF47C_F152_597E_83EE);
+        pub const GET_PED_LAST_WEAPON_IMPACT_COORD: (u32, u64) = (0x04A8_5180, 0x6C87_037D_8038_A882);
+        pub const GET_PED_LAST_DAMAGE_BONE: (u32, u64) = (0x04BD_CFE0, 0x4261_5B63_28A6_9F09);
+        pub const APPLY_DAMAGE_TO_PED: (u32, u64) = (0x04BD_88B0, 0x29C0_E72B_968E_A831);
+        pub const RESURRECT_PED: (u32, u64) = (0x04BD_5550, 0x7463_9FCA_8E43_717C);
+        pub const NETWORK_RESURRECT_LOCAL_PLAYER: (u32, u64) = (0x04C1_5360, 0x557C_5304_15DC_3B61);
+        pub const SET_ENTITY_INVINCIBLE: (u32, u64) = (0x03C1_4370, 0x3BD9_0347_5A3C_78C9);
+    }
+
+    /// Assumed (Entity) -> int. DESCONHECIDO until measured; candidate `catalogue::GET_ENTITY_HEALTH`.
+    pub const GET_ENTITY_HEALTH: Option<u32> = None;
+    /// Assumed (Entity) -> int. DESCONHECIDO; candidate `catalogue::GET_ENTITY_MAX_HEALTH`.
+    pub const GET_ENTITY_MAX_HEALTH: Option<u32> = None;
+    /// Raw health value at which the game considers the ped dead. DESCONHECIDO (step 2 of the recipe).
+    pub const HEALTH_DEAD_AT: Option<i32> = None;
+    /// Would apply the server's health to the local ped (and kill it when the server says dead).
+    /// Arguments DESCONHECIDOS; candidate `catalogue::SET_ENTITY_HEALTH`. No code calls it.
+    pub const SET_ENTITY_HEALTH: Option<u32> = None;
+    /// Assumed (Ped) -> int, 0..=server `maxArmor` scale not known. DESCONHECIDO; candidate `catalogue::GET_PED_TOTAL_ARMOUR`.
+    pub const GET_PED_ARMOUR: Option<u32> = None;
+    /// Arguments DESCONHECIDOS; candidate `catalogue::SET_PED_ARMOUR`. No code calls it.
+    pub const SET_PED_ARMOUR: Option<u32> = None;
+    /// Weapon in hand. DESCONHECIDO: arguments, and whether the value is 32 or 64 bits (the wire has 32).
+    /// Candidates `catalogue::GET_SELECTED_PED_WEAPON` / `GET_CURRENT_PED_WEAPON`. No code calls it.
+    pub const GET_SELECTED_PED_WEAPON: Option<u32> = None;
+    /// Shot detection. DESCONHECIDO; candidate `catalogue::IS_PED_SHOOTING`. No code calls it.
+    pub const IS_PED_SHOOTING: Option<u32> = None;
+    /// Which entity the player aims at. DESCONHECIDO; without it a shot cannot name a target. No code calls it.
+    pub const GET_ENTITY_PLAYER_IS_FREE_AIMING_AT: Option<u32> = None;
+    /// Revive the local ped on the server's respawn. DESCONHECIDO; candidates `catalogue::RESURRECT_PED` /
+    /// `NETWORK_RESURRECT_LOCAL_PLAYER`. Until then the game's own respawn brings the ped back. No code calls it.
+    pub const RESURRECT_LOCAL: Option<u32> = None;
+
+    /// True when the client can read health in the server's scale.
+    pub const fn health_readable() -> bool {
+        GET_ENTITY_HEALTH.is_some() && GET_ENTITY_MAX_HEALTH.is_some() && HEALTH_DEAD_AT.is_some()
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::game::BUILD;
+
+        #[test]
+        fn catalogue_rvas_are_in_the_code_section_and_nothing_unmeasured_is_on() {
+            let all = [
+                catalogue::GET_ENTITY_HEALTH,
+                catalogue::GET_ENTITY_MAX_HEALTH,
+                catalogue::SET_ENTITY_HEALTH,
+                catalogue::GET_PED_TOTAL_ARMOUR,
+                catalogue::SET_PED_ARMOUR,
+                catalogue::GET_SELECTED_PED_WEAPON,
+                catalogue::GET_CURRENT_PED_WEAPON,
+                catalogue::IS_PED_SHOOTING,
+                catalogue::GET_ENTITY_PLAYER_IS_FREE_AIMING_AT,
+                catalogue::GET_PED_LAST_WEAPON_IMPACT_COORD,
+                catalogue::GET_PED_LAST_DAMAGE_BONE,
+                catalogue::APPLY_DAMAGE_TO_PED,
+                catalogue::RESURRECT_PED,
+                catalogue::NETWORK_RESURRECT_LOCAL_PLAYER,
+                catalogue::SET_ENTITY_INVINCIBLE,
+            ];
+            for (i, (rva, hash)) in all.iter().enumerate() {
+                assert!(*rva >= BUILD.text_rva.0 && *rva < BUILD.text_rva.1, "entry {i}");
+                assert!(*hash != 0 && all.iter().filter(|(r, h)| r == rva || h == hash).count() == 1, "entry {i} repeated");
+            }
+            // Flip these only together with a dated [runtime] note on the constant (see the recipe).
+            let switches = [
+                GET_ENTITY_HEALTH,
+                GET_ENTITY_MAX_HEALTH,
+                SET_ENTITY_HEALTH,
+                GET_PED_ARMOUR,
+                SET_PED_ARMOUR,
+                GET_SELECTED_PED_WEAPON,
+                IS_PED_SHOOTING,
+                GET_ENTITY_PLAYER_IS_FREE_AIMING_AT,
+                RESURRECT_LOCAL,
+            ];
+            assert!(switches.iter().all(Option::is_none) && HEALTH_DEAD_AT.is_none() && !health_readable());
+        }
+    }
+}

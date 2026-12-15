@@ -34,6 +34,14 @@ public:
     virtual void onServerEvent(const std::string& name, const std::string& argsJson) {}
     // voz de outro jogador (pacote Opus de 20 ms); o servidor só manda de quem está no alcance
     virtual void onVoice(uint16_t speaker, uint16_t seq, uint8_t range, const uint8_t* opus, int size) {}
+    // Msg::Vitals: vida/colete/arma que o servidor (autoritativo) tem para um jogador (inclui o local).
+    virtual void onVitals(uint16_t id, int health, int armor, uint32_t weapon, uint8_t flags) {}
+};
+
+struct RemoteVitals {
+    int health = 0, armor = 0;
+    uint32_t weapon = 0;
+    uint8_t flags = 0; // kVitalsDead | kVitalsProtected
 };
 
 class Client {
@@ -59,6 +67,11 @@ public:
     bool sendEvent(const std::string& name, const std::string& argsJson); // TriggerServerEvent
     bool sendVoice(uint16_t seq, uint8_t rangeMeters, const uint8_t* opus, int size); // 20 ms de voz
     void disconnect(const std::string& reason = "saiu");
+    // combate: arma na mão + vida/colete lidos do jogo (-1 = não sei ler). Envio imediato (não confiável).
+    void sendLoadout(uint32_t weapon, int health = -1, int armor = -1);
+    // tiro: target 0xFFFF = errou; zone 0 corpo, 1 cabeça, 2 membro. Devolve o seq usado.
+    uint16_t sendShot(uint32_t weapon, const float origin[3], const float dir[3], uint16_t target, uint8_t zone);
+    const std::map<uint16_t, RemoteVitals>& vitals() const { return vitals_; }
 
     Status status() const { return status_; }
     const std::string& statusText() const { return statusText_; }
@@ -118,6 +131,8 @@ private:
     std::deque<RelOut> relOut_;
     std::deque<uint16_t> relSeen_;
     uint16_t nextRid_ = 1;
+    uint16_t shotSeq_ = 0;
+    std::map<uint16_t, RemoteVitals> vitals_;
     float rtt_ = 0;
     Stats stats_;
     // janela de estatísticas

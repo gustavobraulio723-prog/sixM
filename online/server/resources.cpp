@@ -730,6 +730,51 @@ void ResourceManager::registerNatives(Runtime& rt) {
         return 0;
     });
 
+    // ---- combate (o servidor é o dono da vida e do colete; ver server/combat.h)
+    rt.reg("GetEntityHealth", [](lua_State* L) -> int {
+        auto* v = RM(L).srv_.combat_.get((uint16_t)idArg(L, 1));
+        lua_pushinteger(L, v ? v->health : 0);
+        return 1;
+    });
+    rt.reg("GetEntityMaxHealth", [](lua_State* L) -> int {
+        lua_pushinteger(L, RM(L).srv_.combat_.settings().maxHealth);
+        return 1;
+    });
+    rt.reg("GetPedArmour", [](lua_State* L) -> int {
+        auto* v = RM(L).srv_.combat_.get((uint16_t)idArg(L, 1));
+        lua_pushinteger(L, v ? v->armor : 0);
+        return 1;
+    });
+    rt.reg("IsEntityDead", [](lua_State* L) -> int {
+        auto* v = RM(L).srv_.combat_.get((uint16_t)idArg(L, 1));
+        lua_pushboolean(L, v && v->dead);
+        return 1;
+    });
+    rt.reg("GetSelectedPedWeapon", [](lua_State* L) -> int { // 4294967295 = o cliente não sabe ler a arma
+        auto* v = RM(L).srv_.combat_.get((uint16_t)idArg(L, 1));
+        lua_pushinteger(L, v ? (lua_Integer)v->weapon : 0);
+        return 1;
+    });
+    rt.reg("SetEntityHealth", [](lua_State* L) -> int { // 0 ou menos mata (dispara lv:playerDied depois do handler)
+        int id = idArg(L, 1), hp = (int)luaL_checkinteger(L, 2);
+        auto& rm = RM(L);
+        if (hp > 0) rm.srv_.combat_.setHealth((uint16_t)id, hp);
+        else rm.defer([&rm, id] { rm.srv_.killPlayer((uint16_t)id); });
+        return 0;
+    });
+    rt.reg("SetPedArmour", [](lua_State* L) -> int {
+        RM(L).srv_.combat_.setArmor((uint16_t)idArg(L, 1), (int)luaL_checkinteger(L, 2));
+        return 0;
+    });
+    rt.reg("ApplyDamageToPed", [](lua_State* L) -> int { // ApplyDamageToPed(ped, dano[, atacante]) — colete absorve primeiro
+        int id = idArg(L, 1);
+        float dmg = (float)luaL_checknumber(L, 2);
+        int from = lua_isnoneornil(L, 3) ? 0xFFFF : idArg(L, 3);
+        auto& rm = RM(L);
+        rm.defer([&rm, id, dmg, from] { rm.srv_.damagePlayer((uint16_t)id, (uint16_t)from, dmg); });
+        return 0;
+    });
+
     // ---- entidades (jogadores têm o mesmo id como "ped")
     rt.reg("DoesEntityExist", [](lua_State* L) -> int {
         int id = idArg(L, 1);

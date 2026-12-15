@@ -208,6 +208,48 @@ TriggerClientEvent('evento', alvo, ...)   -- alvo = id do jogador ou -1 (todos)
 As entidades são do servidor: aparecem para todos os jogadores num raio de `cullRadius` (424 m) e somem
 sozinhas quando o recurso que as criou para.
 
+### Combate (vida, colete, tiro, morte)
+
+O servidor é o dono da vida e do colete de cada jogador. O cliente só avisa "atirei em fulano" e o servidor
+confere antes de tirar vida: arma na mão, cadência (tiros por minuto), distância, se o alvo está na linha do tiro
+e o dano máximo por tiro. Quem manda tiro inválido demais é removido. O cliente nunca consegue se curar sozinho.
+O servidor não conhece as paredes do mapa, então tiro através de parede não é barrado.
+
+| Função | |
+|---|---|
+| `GetEntityHealth(ped)`, `GetEntityMaxHealth(ped)` | vida que o servidor tem |
+| `SetEntityHealth(ped, vida)` | cura/tira vida; `0` mata |
+| `GetPedArmour(ped)`, `SetPedArmour(ped, colete)` | colete absorve o dano antes da vida |
+| `ApplyDamageToPed(ped, dano, atacante)` | dano por script (atacante é opcional) |
+| `IsEntityDead(ped)` | |
+| `GetSelectedPedWeapon(ped)` | hash da arma na mão; `4294967295` = o cliente ainda não sabe ler |
+
+| Evento | Argumentos |
+|---|---|
+| `lv:playerDamaged` | vítima, atacante, arma, dano, vida, colete, zona (0 corpo, 1 cabeça, 2 membro) |
+| `lv:playerDied` | vítima, assassino (`65535` = ninguém: queda, carro...), arma, ms até renascer |
+| `lv:playerRespawned` | jogador |
+
+Ajustes no `server.json`:
+
+```json
+"combat": {
+  "enabled": true,
+  "maxHealth": 200, "maxArmor": 100,
+  "respawnSeconds": 5, "spawnProtectionSeconds": 3,
+  "maxDamagePerShot": 150,
+  "fallback": { "damage": 25, "rpm": 600, "range": 150, "headMult": 2, "limbMult": 0.75 },
+  "weapons": { "0x1B06D571": { "damage": 40, "rpm": 300, "range": 60 } }
+}
+```
+
+`weapons` usa o hash da arma como chave; arma fora da lista usa `fallback`. Os hashes das armas do jogo ainda
+não foram medidos, então por enquanto todas as armas usam `fallback`.
+
+**No jogo, hoje:** o cliente (com `combat = 1` no `sixm.ini`) só avisa o servidor quando você morre e te leva ao
+ponto de renascer. Ler vida/colete/arma e detectar tiro dentro do jogo ainda depende de medições
+(lista em `multiplayer/crates/client/src/game.rs`, módulo `combat`).
+
 ### Configuração e recursos
 
 `GetConvar(nome, padrão)`, `GetConvarInt(nome, padrão)` (lista `"convars"` do `server.json`),

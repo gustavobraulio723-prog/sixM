@@ -4,6 +4,7 @@
 // valida, e envia a cada tick só o que mudou (delta) e só quem está perto (culling por raio).
 #include "../net/protocol.h"
 #include "../net/socket.h"
+#include "combat.h"
 
 #include <array>
 #include <atomic>
@@ -52,6 +53,7 @@ struct Config {
     // chat de voz 3D (proximidade)
     bool voiceEnabled = true;
     std::vector<float> voiceRanges{3.f, 8.f, 20.f}; // sussurrar, normal, gritar (metros)
+    combat::Settings combat;                     // "combat": {...} no server.json (vida, colete, respawn, armas)
 
     static std::string defaultJson();
     // Lê o arquivo; se não existir, cria com os padrões. error recebe a mensagem se o JSON for inválido.
@@ -91,6 +93,9 @@ public:
     bool setVoiceMuted(uint16_t id, bool muted);
     bool isTalking(uint16_t id);
     uint64_t voiceRelayed() const { return voiceRelayed_; }
+    combat::Combat& combat() { return combat_; }
+    void damagePlayer(uint16_t victim, uint16_t attacker, float amount); // dano por script (mesmas regras de colete/morte)
+    void killPlayer(uint16_t victim);                                    // mata por script (assassino = ninguém)
 
     // para testes: executa um passo (recebe pacotes e, se for a hora, um tick)
     void step(int waitMs);
@@ -131,6 +136,7 @@ private:
         int voiceThisSecond = 0;
         int64_t voiceWindow = 0;
         uint8_t voiceRange = 0;
+        int64_t vitalsSentAt = 0;
     };
 
     void receive();
@@ -147,6 +153,10 @@ private:
     void httpLoop();
     void serveHttp(intptr_t c);
     void log(const std::string& s);
+    void handleShot(Client& c, lvnet::Reader& b, int64_t now);
+    void announceDeath(uint16_t victim, uint32_t weapon);
+    void combatTick(int64_t now);
+    void sendVitals(Client& c, int64_t now);
 
     Config cfg_;
     LogFn log_;
@@ -165,6 +175,7 @@ private:
     std::atomic<int> httpThreads_{0};
     uint64_t voiceRelayed_ = 0;
     void relayVoice(Client& from, uint16_t seq, uint8_t range, const uint8_t* data, int n);
+    combat::Combat combat_;
 };
 
 std::string sanitizeName(const std::string& in); // vazio se inválido (3 a 20 caracteres)
