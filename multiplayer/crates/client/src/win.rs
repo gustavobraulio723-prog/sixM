@@ -233,6 +233,7 @@ fn run(generation: u32) -> bool {
         log.line(&l);
     }
     blip::vivo::ligar(false);
+    crate::icones::vivo::ligar(false);
     dev::vivo::ligar(false);
     crate::clima::vivo::ligar(false);
     crate::hud::vivo::ligar(false);
@@ -372,6 +373,15 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     if cfg.blip.ligado {
         let (ok, linhas) = blip::vivo::iniciar(&cfg.blip, mem, base);
         blip_pronto = ok;
+        for l in linhas {
+            log.line(&l);
+        }
+    }
+    // Ícones da história (icones.rs): conferidos aqui, escondidos do gancho de scripts.
+    let mut icones_pronto = false;
+    if cfg.icones.ligado {
+        let (ok, linhas) = crate::icones::vivo::iniciar(&cfg.icones, mem, base);
+        icones_pronto = ok;
         for l in linhas {
             log.line(&l);
         }
@@ -733,6 +743,19 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             }
             blip::vivo::ligar(blip_pronto && pos.is_some() && hook::installed());
             for l in blip::vivo::drenar() {
+                log.line(&l);
+            }
+        }
+
+        if icones_pronto {
+            if pos.is_some() && !hook::installed() {
+                if let Err(e) = hook::install(base) {
+                    icones_pronto = false;
+                    log.line(&format!("icones: PARADO (script hook failed: {e})"));
+                }
+            }
+            crate::icones::vivo::ligar(icones_pronto && pos.is_some() && hook::installed());
+            for l in crate::icones::vivo::drenar() {
                 log.line(&l);
             }
         }
@@ -1457,6 +1480,14 @@ fn execute(mem: &SelfMem, base: u64, seq: u64, command: &Command, dir: &std::pat
             Ok(()) => crate::modelo::vivo::pedir(p.clone()),
             Err(e) => format!("script hook failed: {e}"),
         },
+        Command::Blips => {
+            let text = match crate::icones::conferir(mem, base).and_then(|_| crate::icones::ler(mem, base)) {
+                Ok(v) => crate::icones::listar(&v, &blip::vivo::handles()),
+                Err(e) => format!("icones: nao li o pool: {e}\n"),
+            };
+            let _ = write_output(dir, &format!("sixm-out-{seq}.txt"), text.as_bytes());
+            text.trim_end().to_string()
+        }
         Command::Blip(p) => {
             if blip::vivo::pronto() {
                 blip::vivo::pedir(p.clone());

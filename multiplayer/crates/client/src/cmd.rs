@@ -30,6 +30,8 @@ pub enum Command {
     /// `blip <id> <x> <y> <z> [estilo hex]`, `blipoff <id>`, `gps <x> <y> <z>`, `gps off`. Números decimais
     /// (o estilo em hex).
     Blip(crate::blip::Pedido),
+    /// `blips`: lista todos os blips do pool (`icones.rs`) no sixm-out e no log.
+    Blips,
     /// Hora / clima pelo console, igual aos eventos `__lv:clock` / `__lv:weather` (`clima.rs`):
     /// `hora <h> <m> [s]` (hora parada), `hora off`, `clima <NOME|0xHASH> [segundos]`, `clima off`.
     Clima(crate::clima::Pedido),
@@ -99,6 +101,7 @@ pub fn parse(line: &str) -> Option<(u64, Command)> {
             let b = crate::blip::Blip { pos: [n(x)?, n(y)?, n(z)?], sprite: 0, cor: None, escala: None, estilo };
             Command::Blip(crate::blip::Pedido::Por(id.parse().ok()?, b))
         }
+        ("blips", []) => Command::Blips,
         ("blipoff", [id]) => Command::Blip(crate::blip::Pedido::Tirar(id.parse().ok()?)),
         ("gps", [off]) if off.eq_ignore_ascii_case("off") => Command::Blip(crate::blip::Pedido::Gps(None)),
         ("gps", [x, y, z]) => {

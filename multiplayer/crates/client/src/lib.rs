@@ -6,6 +6,7 @@
 
 pub mod appearance;
 pub mod blip;
+pub mod icones;
 pub mod chat;
 pub mod clima;
 pub mod cmd;

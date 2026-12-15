@@ -1,0 +1,372 @@
+//! Tirar os ícones da história do mapa/minimapa. DESLIGADO por padrão (`icones = 0`).
+//!
+//! Estado 2026-12-15: NADA disto rodou no jogo. Medido no arquivo `game_scarlett_master.exe`
+//! (SHA-256 e95020b2...8993) com objdump.
+//!
+//! [file] Pool de blips (de `0x00C1A900`, que acha um blip pelo handle; usado por SET_BLIP_SCALE,
+//! DOES_BLIP_EXIST e _CLEAR_BLIP via `0x015446D0` -> `0x00C1A840` (gerente) -> `0x00C1A850`):
+//! - ponteiro do pool em RVA `0x07BC6828`.
+//! - pool +0x00 base dos itens, +0x08 u32 tamanho do item, +0x0C u32 número de vagas,
+//!   +0x28 ponteiro para u32 por vaga (bandeiras), +0x30 u32 máscara.
+//! - vaga ocupada: `andn(bandeira, máscara) == 0` (todos os bits da máscara ligados na bandeira).
+//! - handle = `(vaga << 8) | geração`, geração = `(bandeira >> 24) & 0x7f`; handle <= 0 nunca acha.
+//! - item +0x14A != 0 = sendo apagado (a busca devolve nada).
+//! [file] Blip (de `0x00C1BA00` SetSprite e `0x02A57580` SetStyle):
+//! - +0x88 u32 hash de estilo, +0x128 ponteiro p/ sprite (u32 hash em +0x08), +0x140 u32 handle,
+//!   +0x14B u8 == 1 iniciado.
+//! [file] SET_BLIP_SCALE 0x044BCE30 (int @0, f32 @8): trava global, acha o blip pelo pool (sem handler
+//! do script, sem conferir dono) e chama o SetScale do objeto de posição (+0xB0, vtable +0x68).
+//! Por isso dá para mexer em blip de outro script.
+//! [file] Estilos da bússola (N/S/L/O), criados em 0x05845DB0: 0xA41C8E01 e 0xD9819535 — mantidos sempre.
+//!
+//! NÃO medido: se escala 0 some com o ícone (no mapa e no mundo); se o script da história devolve a
+//! escala (por isso repetimos a cada `icones_intervalo`); qual estilo é o do jogador / do GPS (o log
+//! do `N blips` mostra os estilos; use `icones_manter`). O marcador rosa no mundo ("AG" na porta):
+//! não se sabe se é desenhado pelo blip. Se não sumir com `icones = 1`, não é.
+
+use crate::blip::Nat;
+
+pub const POOL_PTR: u32 = 0x07BC_6828;
+pub const P_BASE: u64 = 0x00;
+pub const P_TAMANHO: u64 = 0x08;
+pub const P_VAGAS: u64 = 0x0C;
+pub const P_BANDEIRAS: u64 = 0x28;
+pub const P_MASCARA: u64 = 0x30;
+pub const B_ESTILO: u64 = 0x88;
+pub const B_SPRITE: u64 = 0x128;
+pub const B_HANDLE: u64 = 0x140;
+pub const B_APAGANDO: u64 = 0x14A;
+pub const B_INICIADO: u64 = 0x14B;
+
+pub const SET_BLIP_SCALE: Nat = crate::blip::SET_BLIP_SCALE;
+pub const BUSSOLA: [u32; 2] = [0xA41C_8E01, 0xD981_9535];
+
+/// Bytes de `0x00C1A900..` até `cmp byte [rdx+0x14a],0` (conferidos na imagem viva antes de ler).
+pub const ACHAR_BYTES: [u8; 0x76] = [
+    0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x01, 0x4C, 0x89, 0xC6, 0x89, 0xD7, 0xFF, 0x50, 0x40, 0x48, 0xC7, 0x06,
+    0x00, 0x00, 0x00, 0x00, 0x85, 0xFF, 0x7E, 0x5F, 0x48, 0x8B, 0x0D, 0x05, 0xBF, 0xFA, 0x06, 0x89, 0xF8, 0xC1, 0xE8, 0x08,
+    0x3B, 0x41, 0x0C, 0x73, 0x4E, 0x48, 0x8B, 0x51, 0x28, 0x41, 0x89, 0xC0, 0x41, 0x89, 0xF9, 0x41, 0x83, 0xE1, 0x7F, 0x42,
+    0x8B, 0x14, 0x82, 0x41, 0x89, 0xD0, 0x41, 0xC1, 0xE8, 0x18, 0x45, 0x39, 0xC8, 0x75, 0x30, 0xC4, 0x62, 0x68, 0xF2, 0x41,
+    0x30, 0x75, 0x28, 0xC1, 0xE7, 0x18, 0x31, 0xFA, 0xF7, 0xC2, 0x00, 0x00, 0x00, 0x7F, 0x75, 0x1B, 0x48, 0x8B, 0x11, 0x48,
+    0x85, 0xD2, 0x74, 0x13, 0x0F, 0xAF, 0x41, 0x08, 0x48, 0x01, 0xC2, 0x80, 0xBA, 0x4A, 0x01, 0x00, 0x00, 0x00,
+];
+pub const ACHAR_RVA: u32 = 0x00C1_A900;
+
+const MAX_VAGAS: u32 = 8192;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Config {
+    /// `icones = 0|1`: 1 = escala 0 em todo blip que não é nosso nem da bússola, a cada intervalo.
+    pub ligado: bool,
+    /// `icones_manter = 0xHASH, ...`: estilos que ficam (além da bússola e dos blips do 6M).
+    pub manter: Vec<u32>,
+    /// `icones_escala = 0.0`: escala aplicada.
+    pub escala: f32,
+    /// `icones_intervalo = 3000` (ms).
+    pub intervalo_ms: u64,
+}
+
+impl Config {
+    pub fn padrao() -> Config {
+        Config { ligado: false, manter: Vec::new(), escala: 0.0, intervalo_ms: 3000 }
+    }
+    pub fn set(&mut self, k: &str, v: &str) -> bool {
+        let v = v.trim();
+        match k {
+            "icones" => self.ligado = v == "1",
+            "icones_manter" => {
+                let l: Option<Vec<u32>> = v
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(|s| u32::from_str_radix(s.trim_start_matches("0x").trim_start_matches("0X"), 16).ok())
+                    .collect();
+                match l {
+                    Some(l) => self.manter = l,
+                    None => return false,
+                }
+            }
+            "icones_escala" => match v.parse::<f32>() {
+                Ok(e) if e.is_finite() && (0.0..=10.0).contains(&e) => self.escala = e,
+                _ => return false,
+            },
+            "icones_intervalo" => match v.parse::<u64>() {
+                Ok(ms) if (250..=60_000).contains(&ms) => self.intervalo_ms = ms,
+                _ => return false,
+            },
+            _ => return false,
+        }
+        true
+    }
+    pub fn descrever(&self) -> String {
+        let m: Vec<String> = self.manter.iter().map(|h| format!("{h:#010x}")).collect();
+        format!("icones={} icones_manter=[{}] icones_escala={} icones_intervalo={}", self.ligado as u8, m.join(","), self.escala, self.intervalo_ms)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Item {
+    pub vaga: u32,
+    pub handle: i32,
+    pub estilo: u32,
+    /// 0 = sem sprite próprio.
+    pub sprite: u32,
+    pub addr: u64,
+}
+
+/// Lê todos os blips vivos do pool. Err = layout não bate (não mexer em nada).
+pub fn ler(mem: &dyn crate::mem::Mem, base: u64) -> Result<Vec<Item>, String> {
+    let pool = mem.u64(base + POOL_PTR as u64).ok_or("ponteiro do pool ilegivel")?;
+    if pool == 0 {
+        return Ok(Vec::new());
+    }
+    let itens = mem.u64(pool + P_BASE).ok_or("pool ilegivel")?;
+    let tam = mem.u32(pool + P_TAMANHO).ok_or("pool ilegivel")? as u64;
+    let vagas = mem.u32(pool + P_VAGAS).ok_or("pool ilegivel")?;
+    let band = mem.u64(pool + P_BANDEIRAS).ok_or("pool ilegivel")?;
+    let mascara = mem.u32(pool + P_MASCARA).ok_or("pool ilegivel")?;
+    if vagas > MAX_VAGAS || tam < B_INICIADO + 1 || tam > 0x1000 {
+        return Err(format!("pool estranho: {vagas} vagas, item {tam:#x}"));
+    }
+    if itens == 0 || band == 0 || vagas == 0 {
+        return Ok(Vec::new());
+    }
+    let b = mem.bytes(band, vagas as usize * 4).ok_or("bandeiras ilegiveis")?;
+    let mut v = Vec::new();
+    for i in 0..vagas {
+        let f = u32::from_le_bytes(b[i as usize * 4..i as usize * 4 + 4].try_into().unwrap());
+        if !f & mascara != 0 {
+            continue;
+        }
+        let handle = ((i << 8) | ((f >> 24) & 0x7f)) as i32;
+        if handle <= 0 {
+            continue;
+        }
+        let a = itens + i as u64 * tam;
+        let Some(cab) = mem.bytes(a + B_HANDLE, 0x0C) else { continue };
+        if cab[0x0A] != 0 || cab[0x0B] != 1 {
+            continue;
+        }
+        if u32::from_le_bytes(cab[0..4].try_into().unwrap()) as i32 != handle {
+            continue;
+        }
+        let estilo = mem.u32(a + B_ESTILO).unwrap_or(0);
+        let sprite = match mem.u64(a + B_SPRITE) {
+            Some(p) if p != 0 => mem.u32(p + 8).unwrap_or(0),
+            _ => 0,
+        };
+        v.push(Item { vaga: i, handle, estilo, sprite, addr: a });
+    }
+    Ok(v)
+}
+
+/// Quais handles esconder.
+pub fn escolher(itens: &[Item], cfg: &Config, nossos: &[i32]) -> Vec<i32> {
+    itens
+        .iter()
+        .filter(|i| !BUSSOLA.contains(&i.estilo) && !cfg.manter.contains(&i.estilo) && !nossos.contains(&i.handle))
+        .map(|i| i.handle)
+        .collect()
+}
+
+/// Texto do `N blips`.
+pub fn listar(itens: &[Item], nossos: &[i32]) -> String {
+    let mut s = format!("{} blips\n", itens.len());
+    let mut por_estilo: std::collections::BTreeMap<u32, usize> = Default::default();
+    for i in itens {
+        *por_estilo.entry(i.estilo).or_default() += 1;
+        let marca = if nossos.contains(&i.handle) {
+            " (6M)"
+        } else if BUSSOLA.contains(&i.estilo) {
+            " (bussola)"
+        } else {
+            ""
+        };
+        s.push_str(&format!("vaga {} handle {:#x} estilo {:#010x} sprite {:#010x} addr {:#x}{marca}\n", i.vaga, i.handle, i.estilo, i.sprite, i.addr));
+    }
+    s.push_str("por estilo:");
+    for (e, n) in por_estilo {
+        s.push_str(&format!(" {e:#010x}={n}"));
+    }
+    s.push('\n');
+    s
+}
+
+pub fn conferir(mem: &dyn crate::mem::Mem, base: u64) -> Result<(), String> {
+    if !crate::blip::conferir(mem, base, &SET_BLIP_SCALE) {
+        return Err(format!("o codigo em {:#010x} nao tem o hash de SET_BLIP_SCALE", SET_BLIP_SCALE.rva));
+    }
+    if mem.bytes(base + ACHAR_RVA as u64, ACHAR_BYTES.len()).is_none_or(|b| b != ACHAR_BYTES) {
+        return Err(format!("os bytes em {ACHAR_RVA:#010x} (busca no pool) nao sao os do arquivo"));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+pub mod vivo {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::Mutex;
+    use std::time::Instant;
+
+    struct Vivo {
+        cfg: Config,
+        inicio: Instant,
+        log: Vec<String>,
+        passadas: u64,
+        ultimo_n: usize,
+    }
+
+    static LIGADO: AtomicBool = AtomicBool::new(false);
+    static ULTIMO_MS: AtomicU64 = AtomicU64::new(0);
+    static ESTADO: Mutex<Option<Vivo>> = Mutex::new(None);
+
+    pub fn iniciar(cfg: &Config, mem: &dyn crate::mem::Mem, base: u64) -> (bool, Vec<String>) {
+        LIGADO.store(false, Ordering::Release);
+        ULTIMO_MS.store(0, Ordering::Relaxed);
+        let mut linhas = vec![format!("icones: {} (experimental, nunca rodou no jogo)", cfg.descrever())];
+        if let Err(e) = conferir(mem, base) {
+            linhas.push(format!("icones: PARADO: {e}"));
+            if let Ok(mut g) = ESTADO.lock() {
+                *g = None;
+            }
+            return (false, linhas);
+        }
+        match ler(mem, base) {
+            Ok(v) => linhas.push(format!("icones: pool ok, {} blips agora", v.len())),
+            Err(e) => {
+                linhas.push(format!("icones: PARADO: {e}"));
+                return (false, linhas);
+            }
+        }
+        if let Ok(mut g) = ESTADO.lock() {
+            *g = Some(Vivo { cfg: cfg.clone(), inicio: Instant::now(), log: Vec::new(), passadas: 0, ultimo_n: usize::MAX });
+        }
+        (true, linhas)
+    }
+
+    pub fn ligar(sim: bool) {
+        LIGADO.store(sim, Ordering::Release);
+    }
+
+    pub fn drenar() -> Vec<String> {
+        ESTADO.try_lock().ok().and_then(|mut e| e.as_mut().map(|v| std::mem::take(&mut v.log))).unwrap_or_default()
+    }
+
+    pub fn script_tick(base: u64) {
+        if !LIGADO.load(Ordering::Acquire) {
+            return;
+        }
+        let Ok(mut g) = ESTADO.try_lock() else { return };
+        let Some(v) = g.as_mut() else { return };
+        let agora = v.inicio.elapsed().as_millis() as u64 + v.cfg.intervalo_ms;
+        if agora < ULTIMO_MS.load(Ordering::Relaxed) + v.cfg.intervalo_ms {
+            return;
+        }
+        ULTIMO_MS.store(agora, Ordering::Relaxed);
+        let itens = match ler(&crate::win::SelfMem, base) {
+            Ok(i) => i,
+            Err(e) => {
+                v.log.push(format!("icones: PARADO: {e}"));
+                LIGADO.store(false, Ordering::Release);
+                return;
+            }
+        };
+        let nossos = crate::blip::vivo::handles();
+        let alvo = escolher(&itens, &v.cfg, &nossos);
+        let escala = v.cfg.escala.to_bits() as u64;
+        for h in alvo.iter().take(1024) {
+            // SAFETY: handler conferido em `iniciar`; (int @0, f32 @8) lidos do handler; thread de script.
+            unsafe { crate::hook::call_native(base, SET_BLIP_SCALE.rva, &[*h as u32 as u64, escala]) };
+        }
+        v.passadas += 1;
+        if alvo.len() != v.ultimo_n {
+            v.ultimo_n = alvo.len();
+            v.log.push(format!("icones: passada {}: {} blips, escala {} em {}", v.passadas, itens.len(), v.cfg.escala, alvo.len()));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mem::FakeMem;
+
+    const BASE: u64 = 0x1_4000_0000;
+
+    fn pool(vagas: &[(u32, Option<(u32, u32, u8, u8)>)]) -> FakeMem {
+        // (bandeira, Some((estilo, handle, apagando, iniciado)))
+        let mut m = FakeMem::default();
+        let p = 0x10_0000u64;
+        let itens = 0x20_0000u64;
+        let band = 0x30_0000u64;
+        let tam = 0x150u64;
+        m.put_u64(BASE + POOL_PTR as u64, p);
+        let mut cab = vec![0u8; 0x40];
+        cab[0..8].copy_from_slice(&itens.to_le_bytes());
+        cab[8..12].copy_from_slice(&(tam as u32).to_le_bytes());
+        cab[0xC..0x10].copy_from_slice(&(vagas.len() as u32).to_le_bytes());
+        cab[0x28..0x30].copy_from_slice(&band.to_le_bytes());
+        cab[0x30..0x34].copy_from_slice(&0x0000_0001u32.to_le_bytes());
+        m.put(p, cab);
+        let mut b = Vec::new();
+        let mut area = vec![0u8; tam as usize * vagas.len()];
+        for (i, (f, it)) in vagas.iter().enumerate() {
+            b.extend_from_slice(&f.to_le_bytes());
+            if let Some((e, h, ap, ini)) = it {
+                let o = i * tam as usize;
+                area[o + 0x88..o + 0x8C].copy_from_slice(&e.to_le_bytes());
+                area[o + 0x140..o + 0x144].copy_from_slice(&h.to_le_bytes());
+                area[o + 0x14A] = *ap;
+                area[o + 0x14B] = *ini;
+            }
+        }
+        m.put(band, b);
+        m.put(itens, area);
+        m
+    }
+
+    #[test]
+    fn le_o_pool_e_escolhe() {
+        let m = pool(&[
+            (0x0500_0001, Some((0x1111, 0x05, 0, 1))),       // vaga 0 handle 5 -> ok
+            (0x0300_0001, Some((BUSSOLA[0], 0x103, 0, 1))),  // vaga 1, bússola
+            (0x0200_0000, Some((0x2222, 0x202, 0, 1))),      // livre (máscara)
+            (0x0400_0001, Some((0x3333, 0x304, 1, 1))),      // apagando
+            (0x0600_0001, Some((0x4444, 0x999, 0, 1))),      // handle não bate
+            (0x0700_0001, Some((0x5555, 0x507, 0, 1))),      // nosso
+            (0x0100_0001, Some((0x6666, 0x601, 0, 0))),      // não iniciado
+        ]);
+        let v = ler(&m, BASE).unwrap();
+        let hs: Vec<i32> = v.iter().map(|i| i.handle).collect();
+        assert_eq!(hs, vec![0x05, 0x103, 0x507]);
+        let cfg = Config::padrao();
+        assert_eq!(escolher(&v, &cfg, &[0x507]), vec![0x05]);
+        let mut c2 = cfg.clone();
+        assert!(c2.set("icones_manter", "0x1111"));
+        assert!(escolher(&v, &c2, &[0x507]).is_empty());
+        assert!(listar(&v, &[0x507]).starts_with("3 blips\n"));
+    }
+
+    #[test]
+    fn pool_estranho_nao_mexe() {
+        let mut m = FakeMem::default();
+        m.put_u64(BASE + POOL_PTR as u64, 0x10_0000);
+        let mut cab = vec![0u8; 0x40];
+        cab[8..12].copy_from_slice(&0x10u32.to_le_bytes());
+        cab[0xC..0x10].copy_from_slice(&5u32.to_le_bytes());
+        m.put(0x10_0000, cab);
+        assert!(ler(&m, BASE).is_err());
+    }
+
+    #[test]
+    fn ini() {
+        let mut c = Config::padrao();
+        assert!(c.set("icones", "1") && c.ligado);
+        assert!(c.set("icones_manter", "0xA, b"));
+        assert_eq!(c.manter, vec![0xA, 0xB]);
+        assert!(!c.set("icones_escala", "-1"));
+        assert!(!c.set("icones_intervalo", "10"));
+        assert!(!c.set("outra", "1"));
+    }
+}

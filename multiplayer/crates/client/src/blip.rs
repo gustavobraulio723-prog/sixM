@@ -341,6 +341,10 @@ impl Fila {
         })
     }
 
+    pub fn handles(&self) -> Vec<i32> {
+        self.criados.values().map(|(h, _)| *h).collect()
+    }
+
     pub fn criados(&self) -> usize {
         self.criados.len()
     }
@@ -504,6 +508,11 @@ pub mod vivo {
                 }
             }
         }
+    }
+
+    /// Handles dos blips do 6M (para `icones.rs` não esconder).
+    pub fn handles() -> Vec<i32> {
+        ESTADO.try_lock().ok().and_then(|e| e.as_ref().map(|v| v.fila.handles())).unwrap_or_default()
     }
 
     pub fn drenar() -> Vec<String> {

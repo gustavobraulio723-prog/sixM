@@ -79,3 +79,21 @@ o hash é tratado por `0x02A57580`; os nomes reais vêm dos arquivos de dados do
 (`platform:/data/ui/loose/map/data/fwuiAreaBlipStyle`). Com esses arquivos do PC do dono, os nomes dão os
 hashes (joaat). Sem eles, outro caminho: ler um blip que a história já criou (`_GET_RADAR_BLIPS_BY_CATEGORY`,
 formato de array não medido) — mais caro.
+
+## Tirar os ícones da história (`icones.rs`, `icones = 0` por padrão) — medido no arquivo, NÃO rodou
+
+- Pool de blips lido direto da memória (RVA `0x07BC6828`; layout tirado da busca `0x00C1A900`, bytes conferidos
+  na imagem viva). Pega TODO blip vivo, de qualquer script ou sistema (não precisa saber o tipo).
+- Cada `icones_intervalo` ms: `SET_BLIP_SCALE(handle, icones_escala)` (padrão 0) em todo blip que não é do 6M,
+  nem da bússola (estilos 0xA41C8E01 / 0xD9819535), nem de `icones_manter`. SET_BLIP_SCALE acha o blip pelo pool,
+  sem handler de script e sem conferir dono.
+- `N blips`: lista vaga, handle, estilo, sprite, endereço e contagem por estilo.
+- NÃO medido: se escala 0 some com o ícone; se o marcador rosa no mundo ("AG") é do blip; se ícones que não
+  estão neste pool (ex.: dados do mapa por outro sistema) existem.
+
+```
+icones = 1
+# icones_manter = 0x...,0x...   # estilos que ficam (ver N blips)
+# icones_escala = 0
+# icones_intervalo = 3000
+```

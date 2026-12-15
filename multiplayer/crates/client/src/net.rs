@@ -45,6 +45,8 @@ pub struct Config {
     pub look: LookConfig,
     /// `blips = 0|1` and the `blip_*` keys: map icons and GPS asked by the server (see `blip.rs`). Off by default.
     pub blip: crate::blip::Config,
+    /// `icones` and `icones_*`: hide story blips (see `icones.rs`). Off by default.
+    pub icones: crate::icones::Config,
     /// `clima = 0|1`, `hora_fixa`, `clima_fixo`: hora e clima do servidor (see `clima.rs`). Off by default.
     pub clima: crate::clima::Config,
     /// `hud = 0|1` + `hud_*`: HUD limpo de RP (see `hud.rs`). Off by default.
@@ -77,7 +79,7 @@ impl Default for LookConfig {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, walk: false, protocol: crate::link::Protocol::Lv, entrada: crate::entrada::Mode::Off, entrada_pos: None, entrada_sessao: crate::entrada::SessionMode::Off, cru: crate::cru::Config::default(), combat: false, pvp: crate::pvp::Config::default(), personagem: None, auto_continuar: false, look: LookConfig::default(), blip: crate::blip::Config::default(), clima: crate::clima::Config::default(), hud: crate::hud::Config::default(), pausa: crate::pausa::Config::default(), dev: crate::dev::Config::default(), carro: crate::carro::Config::default(), modelo: crate::modelo::Config::default() }
+        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, walk: false, protocol: crate::link::Protocol::Lv, entrada: crate::entrada::Mode::Off, entrada_pos: None, entrada_sessao: crate::entrada::SessionMode::Off, cru: crate::cru::Config::default(), combat: false, pvp: crate::pvp::Config::default(), personagem: None, auto_continuar: false, look: LookConfig::default(), blip: crate::blip::Config::default(), icones: crate::icones::Config::padrao(), clima: crate::clima::Config::default(), hud: crate::hud::Config::default(), pausa: crate::pausa::Config::default(), dev: crate::dev::Config::default(), carro: crate::carro::Config::default(), modelo: crate::modelo::Config::default() }
     }
 }
 
@@ -127,6 +129,9 @@ pub fn parse_ini(text: &str) -> Config {
             k @ ("carros" | "carros_remotos" | "carro_trancar" | "carros_jogadores" | "corpo" | "boneco_pulo" | "carro_rot" | "carro_vel"
             | "carro_atraso") => {
                 cfg.carro.set(k, v);
+            }
+            k if k == "icones" || k.starts_with("icones_") => {
+                cfg.icones.set(k, v);
             }
             k if k == "blips" || k.starts_with("blip_") => {
                 cfg.blip.set(k, v);
