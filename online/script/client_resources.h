@@ -42,7 +42,7 @@ struct ClientHost {
 struct ClientResource {
     std::string name, version, description, uiPage;
     std::map<std::string, int> nuiCallbacks; // RegisterNUICallback: nome -> função
-    std::vector<std::string> shared, client;
+    std::vector<std::string> shared, client, exports; // exports: declarados no fxmanifest
     std::unique_ptr<Runtime> rt;
 };
 

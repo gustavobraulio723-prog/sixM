@@ -729,6 +729,9 @@ std::string Server::console(const std::string& line) {
         bool ok = cmd == "ensure" ? res_->ensure(arg, &err) : cmd == "start" ? res_->start(arg, &err) : cmd == "stop" ? res_->stop(arg, &err) : res_->restart(arg, &err);
         return ok ? cmd + " " + arg + ": ok" : "erro: " + err;
     }
+    if (cmd == "help" || cmd == "ajuda")
+        return "comandos do console:\n  start/stop/restart/ensure <recurso>\n  refresh (procura recursos novos)\n  resources (lista)\n  entities\n"
+               "  e qualquer comando registrado por recursos (RegisterCommand)";
     if (cmd == "refresh") return res_->refresh();
     if (cmd == "resources") return "recursos em " + cfg_.resourcesDir + ":\n" + res_->list();
     if (cmd == "entities") {

@@ -53,6 +53,16 @@ public:
     void* host = nullptr;
     std::function<void(const std::string& name, const json& args)> onTriggerLocal; // TriggerEvent
     int64_t nowMs = 0;
+    // exports['recurso']:funcao(...): o hospedeiro acha o recurso e chama callExport nele.
+    // Argumentos e retornos atravessam como JSON (funções viram nil). false + err se falhar.
+    std::function<bool(const std::string& res, const std::string& name, const json& args, json& out, std::string& err)> onCallExport;
+
+    // exports deste recurso
+    bool callExport(const std::string& name, const json& args, json& out, std::string& err);
+    bool hasExport(const std::string& name) const { return exports_.count(name) > 0; }
+    std::vector<std::string> exportNames() const;
+    bool exportGlobal(const std::string& name); // export declarado no fxmanifest: usa a função global de mesmo nome
+    void setExport(const std::string& name, int ref);
 
     // usados pelos natives internos
     int addHandler(const std::string& name, int ref);
@@ -82,6 +92,7 @@ private:
     std::set<std::string> netEvents_;
     int nextHandlerId_ = 1;
     std::map<lua_State*, std::string> what_;
+    std::map<std::string, int> exports_; // nome -> ref da função
 };
 
 } // namespace lvscript

@@ -225,6 +225,8 @@ void ClientResources::startScripts() {
         for (auto& s : r.value("sharedScripts", json::array())) cr.shared.push_back(s.get<std::string>());
         for (auto& s : r.value("clientScripts", json::array())) cr.client.push_back(s.get<std::string>());
         cr.uiPage = r.value("uiPage", "");
+        for (auto& s : r.value("clientExports", json::array()))
+            if (s.is_string()) cr.exports.push_back(s.get<std::string>());
         if (!cr.uiPage.empty() && !safeRel(cr.uiPage)) cr.uiPage.clear();
         res_.push_back(std::move(cr));
     }
@@ -233,6 +235,14 @@ void ClientResources::startScripts() {
         cr.rt->host = this;
         cr.rt->nowMs = now_;
         cr.rt->onTriggerLocal = [this](const std::string& n, const json& a) { triggerLocal(n, a); };
+        cr.rt->onCallExport = [this](const std::string& res, const std::string& fn, const json& args, json& out, std::string& e) {
+            ClientResource* t = find(res);
+            if (!t || !t->rt) {
+                e = "o recurso " + res + " não está carregado";
+                return false;
+            }
+            return t->rt->callExport(fn, args, out, e);
+        };
         registerNatives(*cr.rt);
         cr.rt->finishSetup();
         luaL_dostring(cr.rt->L(), "function __lv_nuicall(fn, cb, d) fn(json.decode(d), cb) end");
@@ -246,6 +256,8 @@ void ClientResources::startScripts() {
             ss << in.rdbuf();
             cr.rt->runChunk(ss.str(), cr.name + "/" + f);
         }
+        for (auto& e : cr.exports)
+            if (!cr.rt->exportGlobal(e)) log_("[" + cr.name + "] aviso: export '" + e + "' não é uma função global");
     }
     for (auto& cr : res_) triggerLocal("onClientResourceStart", json::array({cr.name}));
     if (!res_.empty()) log_("recursos do servidor carregados: " + std::to_string(res_.size()));

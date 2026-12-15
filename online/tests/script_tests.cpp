@@ -150,6 +150,56 @@ static void runtimeTests() {
         CHECK(logs.has("depois\t2"));
     });
 
+    test("exports entre recursos: registrar, chamar, erro, recursão, Wait proibido", [] {
+        Logs logs;
+        auto L = [&](const std::string& s) { logs.add(s); };
+        lvscript::Runtime a("a", L), b("b", L);
+        std::map<std::string, lvscript::Runtime*> all{{"a", &a}, {"b", &b}};
+        for (auto* r : {&a, &b})
+            r->onCallExport = [&](const std::string& res, const std::string& fn, const json& args, json& out, std::string& err) {
+                if (!all.count(res)) { err = "o recurso " + res + " não está rodando"; return false; }
+                return all[res]->callExport(fn, args, out, err);
+            };
+        a.finishSetup();
+        b.finishSetup();
+        b.runChunk(R"(
+exports('Soma', function(x, y) return x + y, 'ok' end)
+exports.Tabela = function(t) return { n = #t.lista, nome = t.nome } end
+exports('Quebra', function() error('de propósito') end)
+exports('Volta', function(n) if n <= 0 then return 0 end return exports.a:Ida(n - 1) + 1 end)
+exports('Infinito', function() return exports.b:Infinito() end)
+exports('Espera', function() Wait(10) return 1 end)
+function Antigo() return 'global' end
+)", "b.lua");
+        CHECK(b.exportGlobal("Antigo") && !b.exportGlobal("NaoExiste"));
+        a.runChunk(R"(
+exports('Ida', function(n) return exports.b:Volta(n) end)
+print('soma', exports.b:Soma(2, 3))
+print('ponto', exports['b'].Soma(10, 1))
+local t = exports.b:Tabela({ lista = { 1, 2, 3 }, nome = 'x' })
+print('tabela', t.n, t.nome)
+print('antigo', exports.b:Antigo())
+print('pcall', pcall(function() return exports.b:Quebra() end))
+print('falta', pcall(function() return exports.b:Nada() end))
+print('parado', pcall(function() return exports.c:Algo() end))
+print('volta', exports.b:Volta(6))
+print('inf', pcall(function() return exports.b:Infinito() end))
+print('espera', pcall(function() return exports.b:Espera() end))
+print('vivo')
+)", "a.lua");
+        CHECK(logs.has("soma\t5\tok"));
+        CHECK(logs.has("ponto\t11"));
+        CHECK(logs.has("tabela\t3\tx"));
+        CHECK(logs.has("antigo\tglobal"));
+        CHECK(logs.has("pcall\tfalse") && logs.has("de propósito"));
+        CHECK(logs.has("falta\tfalse") && logs.has("não tem o export 'Nada'"));
+        CHECK(logs.has("parado\tfalse") && logs.has("c não está rodando"));
+        CHECK(logs.has("volta\t6"));
+        CHECK(logs.has("inf\tfalse") && logs.has("encadeados demais"));
+        CHECK(logs.has("espera\tfalse"));
+        CHECK(logs.has("vivo"));
+    });
+
     test("erro de script mostra arquivo e linha", [] {
         Logs logs;
         lvscript::Runtime rt("t", [&](const std::string& s) { logs.add(s); });
@@ -406,6 +456,61 @@ static void serverTests() {
         c.sendChat("/spawn");
         CHECK(pumpUntil(c, g, [&] { return g.hasChat("Comando desconhecido: /spawn"); }));
         CHECK(h.server->console("stop base").find("não está rodando") != std::string::npos);
+        c.disconnect();
+    });
+
+    test("exemplos banco + loja: dependency, exports, eventos, stop/restart sem derrubar", [&] {
+        fs::path ex = fs::path(__FILE__).parent_path().parent_path() / "server" / "resources" / "[exemplos]";
+        fs::path d2 = tmpRoot() / "res-banco";
+        fs::remove_all(d2);
+        fs::create_directories(d2);
+        fs::copy(ex / "banco", d2 / "banco", fs::copy_options::recursive);
+        fs::copy(ex / "loja", d2 / "loja", fs::copy_options::recursive);
+        writeFile(d2 / "checa" / "fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n");
+        writeFile(d2 / "checa" / "s.lua", R"(
+RegisterCommand('checa', function(src, args)
+    print('saldo', exports.banco:GetSaldo(tonumber(args[1])))
+end)
+RegisterCommand('explode', function() error('bum') end)
+)");
+        lvserver::Config c2;
+        c2.resourcesDir = d2.string();
+        c2.resources = {"loja", "checa"};
+        Harness h(c2);
+        CHECK(h.server->console("resources").find("[rodando] banco") != std::string::npos); // veio pela dependency
+        Client c;
+        TestGame g;
+        std::string err;
+        CHECK(c.connect("127.0.0.1", h.port, "Compradora", &err));
+        CHECK(pumpUntil(c, g, [&] { return c.status() == Client::Status::Connected; }));
+        int id = c.myId();
+        c.sendChat("/comprar carro");
+        CHECK(pumpUntil(c, g, [&] { return g.count(EntityKind::Vehicle, "adder") == 1 && !g.eventArgs("loja:resultado").empty(); }));
+        CHECK(g.eventArgs("loja:resultado").find("Sobrou $100") != std::string::npos);
+        h.server->console("checa " + std::to_string(id));
+        CHECK(h.logs.has("saldo\t100"));
+        // evento cliente -> servidor -> cliente
+        CHECK(c.sendEvent("loja:comprar", "[\"carro\"]"));
+        CHECK(pumpUntil(c, g, [&] {
+            for (auto& [n, a] : g.events) if (n == "loja:resultado" && a.find("insuficiente") != std::string::npos) return true;
+            return false;
+        }));
+        // erro num comando não derruba nada
+        h.server->console("explode");
+        CHECK(h.logs.has("bum"));
+        // banco parado: a loja continua e responde
+        CHECK(h.server->console("stop banco").find("ok") != std::string::npos);
+        c.sendChat("/comprar cone");
+        CHECK(pumpUntil(c, g, [&] {
+            for (auto& [n, a] : g.events) if (n == "loja:resultado" && a.find("fora do ar") != std::string::npos) return true;
+            return false;
+        }));
+        // restart: estado em memória volta ao inicial, loja percebe pelo onResourceStart
+        CHECK(h.server->console("restart banco").find("ok") != std::string::npos);
+        CHECK(h.logs.has("banco voltou"));
+        h.server->console("checa " + std::to_string(id));
+        CHECK(h.logs.has("saldo\t500"));
+        CHECK(h.server->console("help").find("restart") != std::string::npos);
         c.disconnect();
     });
 
