@@ -398,3 +398,101 @@ mod tests {
         assert_eq!(d.bins.len(), 1);
     }
 }
+
+/// v53d: registro de scripts do jogo, medido no exe (0x029DE990, a função real atrás do ponteiro 0x06C32278):
+/// `idx = hash % [RVA 0x09DD7C60]`; `e = [[RVA 0x09DD7C58] + idx*4]` (u32, -1 = vazio);
+/// entrada = `[RVA 0x09DD7C48] + e*12` = { u32 hash, u32 valor, u32 próxima (-1 = fim) }.
+/// `valor & 0x3FFFFF` = índice no streaming (0x3FFFFF ou -1 = não carregável). O jogo só guarda HASH aqui, sem nome.
+pub mod registro {
+    use crate::mem::Mem;
+
+    pub const RVA_BALDES: u64 = 0x09DD_7C58;
+    pub const RVA_QTD: u64 = 0x09DD_7C60;
+    pub const RVA_ENTRADAS: u64 = 0x09DD_7C48;
+    const MAX_BALDES: u32 = 1 << 20;
+    const MAX_ENTRADAS: usize = 200_000;
+
+    #[derive(Debug, PartialEq)]
+    pub struct Script {
+        pub hash: u32,
+        pub valor: u32,
+        pub entrada: u32,
+    }
+
+    pub fn ler(mem: &dyn Mem, base: u64) -> Result<Vec<Script>, String> {
+        let qtd = mem.u32(base + RVA_QTD).ok_or("contagem de baldes ilegivel")?;
+        if qtd == 0 || qtd > MAX_BALDES {
+            return Err(format!("contagem de baldes estranha: {qtd}"));
+        }
+        let baldes = mem.u64(base + RVA_BALDES).ok_or("ponteiro dos baldes ilegivel")?;
+        let entradas = mem.u64(base + RVA_ENTRADAS).ok_or("ponteiro das entradas ilegivel")?;
+        let b = mem.bytes(baldes, qtd as usize * 4).ok_or_else(|| format!("baldes {baldes:#x} ilegiveis"))?;
+        let mut vistos = std::collections::BTreeSet::new();
+        let mut v = Vec::new();
+        for i in 0..qtd as usize {
+            let mut e = u32::from_le_bytes(b[i * 4..i * 4 + 4].try_into().unwrap());
+            while e != u32::MAX {
+                if !vistos.insert(e) || v.len() >= MAX_ENTRADAS {
+                    return Err(format!("corrente com laco ou grande demais (entrada {e})"));
+                }
+                let x = mem.bytes(entradas + e as u64 * 12, 12).ok_or_else(|| format!("entrada {e} ilegivel"))?;
+                let hash = u32::from_le_bytes(x[0..4].try_into().unwrap());
+                if hash % qtd != i as u32 {
+                    return Err(format!("entrada {e} hash {hash:#x} no balde errado {i}"));
+                }
+                v.push(Script { hash, valor: u32::from_le_bytes(x[4..8].try_into().unwrap()), entrada: e });
+                e = u32::from_le_bytes(x[8..12].try_into().unwrap());
+            }
+        }
+        if v.is_empty() {
+            return Err("registro vazio".into());
+        }
+        Ok(v)
+    }
+
+    pub fn texto(v: &[Script]) -> String {
+        let mut t = format!(
+            "# multiSIX dumpscripts — registro de scripts do jogo (RVA 0x09DD7C48/58/60), so leitura\n# {} scripts. So hash: o jogo nao guarda o nome.\n# hash  carregavel  indice  nome(se conhecido)\n",
+            v.len()
+        );
+        let mut s: Vec<&Script> = v.iter().collect();
+        s.sort_by_key(|x| x.hash);
+        let mut conhecidos = 0;
+        for x in s {
+            let idx = x.valor & 0x3F_FFFF;
+            let ok = x.valor != u32::MAX && idx != 0x3F_FFFF;
+            let nome = crate::cru::NOMES_DE_SCRIPT.iter().find(|n| crate::cru::joaat(n) == x.hash);
+            conhecidos += nome.is_some() as usize;
+            t.push_str(&format!("{:#010x} {} {:#x} {}\n", x.hash, if ok { "sim" } else { "nao" }, idx, nome.unwrap_or(&"?")));
+        }
+        t.push_str(&format!("# nomes conhecidos {conhecidos}\n"));
+        t
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::mem::FakeMem;
+
+        #[test]
+        fn le_registro() {
+            let base = 0x1_4000_0000u64;
+            let mut m = FakeMem::default();
+            m.put(base + RVA_QTD, 2u32.to_le_bytes().to_vec());
+            m.put_u64(base + RVA_BALDES, 0x5000);
+            m.put_u64(base + RVA_ENTRADAS, 0x6000);
+            m.put(0x5000, [0u32, u32::MAX].iter().flat_map(|x| x.to_le_bytes()).collect());
+            let h = crate::cru::joaat("story000");
+            assert_eq!(h % 2, 0);
+            let e: Vec<u32> = vec![h, 5, 1, 4, 0x3F_FFFF, u32::MAX];
+            m.put(0x6000, e.iter().flat_map(|x| x.to_le_bytes()).collect());
+            let v = ler(&m, base).unwrap();
+            assert_eq!(v.len(), 2);
+            let t = texto(&v);
+            assert!(t.contains("0x5b5eeffe sim 0x5 story000"), "{t}");
+            // laço
+            m.put_front(0x6000 + 12, [4u32, 0, 1].iter().flat_map(|x| x.to_le_bytes()).collect());
+            assert!(ler(&m, base).is_err());
+        }
+    }
+}

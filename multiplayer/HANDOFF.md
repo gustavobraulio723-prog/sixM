@@ -651,3 +651,12 @@ Receita (uma sessão): `cru_sonda = 30`, `cru_celular_fechar = 0`, `cru_controle
 - NÃO medido: se a arma vai para a mão, limites de porte (VISE: 2 longas/2 curtas/1), significado de `arma_modo`.
 - Teste (uma sessão): `armas = 1`, copiar `sixm-core.bin`, `N reload`; `N armas todas` (manda as linhas `armas:`); `N arma minigun 500`;
   `N armas`; `N tirararmas`; `N armas`. Se `RECUSADO` sem espaço: `arma_sem_espaco = 1` + reload. Se cair: `crashes.log`, `armas = 0`.
+
+## 2026-12-15 — v53d: `N dumpscripts` lê o REGISTRO de scripts do jogo (medido no exe, só leitura)
+- v49d (varredura de textos) foi RECUSADO no jogo: 31098 tabelas, 20,9 GB lidos, nenhuma com nomes de script. Os nomes não ficam na memória.
+- Medido em 0x029DE990 (função real atrás do ponteiro de largada 0x06C32278): tabela hash. `qtd = u32 [RVA 0x09DD7C60]`,
+  `baldes = [RVA 0x09DD7C58]` (u32 por balde, -1 = vazio), `entradas = [RVA 0x09DD7C48]`, entrada 12 bytes {hash, valor, próxima}.
+  `valor & 0x3FFFFF` = índice no streaming (0x3FFFFF = não carregável); o jogo pega o programa com 0x04DA24A0(RVA 0x09DD7BC8, (u32[0x09DD7BD4]&0x3F)<<22 | índice).
+- `N dumpscripts` agora: lista TODOS os hashes registrados -> `mods\multisix-scripts.txt` (hash, carregável, índice, nome se for dos 75 conhecidos).
+  Valida: qtd 1..1M, cada hash no balde certo, sem laço. Senão `RECUSADO` em `mods\multisix-dump-status.txt`.
+- Só hash: para nomes, testar listas de palavras contra os hashes fora do jogo (joaat). NÃO feito: gancho na largada (escreveria no jogo) e TOC de 0x00FC2240.

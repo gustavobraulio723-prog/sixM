@@ -1592,6 +1592,18 @@ fn execute(mem: &SelfMem, base: u64, seq: u64, command: &Command, dir: &std::pat
         Command::Reload | Command::Say { .. } => "handled by the main loop".to_string(),
         Command::Scripts => cru::vivo::listar(base),
         Command::Permitir(v) => cru::vivo::permitir(v),
+        Command::Despejo(crate::despejo::Tipo::Scripts) => {
+            let (txt, res) = match crate::despejo::registro::ler(mem, base) {
+                Ok(v) => {
+                    let t = crate::despejo::registro::texto(&v);
+                    let r = done("multisix-scripts.txt".to_string(), t.as_bytes());
+                    (format!("ok: {} scripts no registro; {r}\n", v.len()), r)
+                }
+                Err(e) => (format!("RECUSADO: registro de scripts: {e}\n"), e),
+            };
+            let _ = write_output(dir, "multisix-dump-status.txt", txt.as_bytes());
+            format!("dumpscripts: {res}")
+        }
         Command::Despejo(tipo) => despejar(*tipo, dir),
         Command::Ticks => format!("{} script ticks seen", hook::TICKS.load(std::sync::atomic::Ordering::Relaxed)),
         Command::Native { rva, runs, hz, args } => {
