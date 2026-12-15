@@ -541,7 +541,7 @@ std::string LauncherConfig::defaultJson() {
         {"manifestUrl", "https://SEU-DOMINIO.com/leonida/manifest.json"},
         {"serverListUrl", ""},
         {"servers", ojson::array({ojson{{"name", "Leonida Online #1"}, {"host", "127.0.0.1"}, {"port", 30120}}})},
-        {"launchArgs", {"-online", "-connect", "{host}:{port}", "-name", "{player}", "-gamepath", "{gamepath}", "-password", "{password}", "-charname", "{charactername}"}},
+        {"launchArgs", {"-online", "-connect", "{host}:{port}", "-name", "{player}", "-gamepath", "{gamepath}", "-password", "{password}", "-charname", "{charactername}", "-vodka", "{launcherdir}\\jogo"}},
         {"game", ojson{{"name", "Grand Theft Auto VI"},
                        {"path", ""},
                        {"checkUrl", "https://SEU-DOMINIO.com/leonida/gamecheck.json"},
@@ -791,6 +791,7 @@ std::vector<std::string> buildArgs(const std::vector<std::string>& tmpl, const s
         a = rep(a, "{port}", std::to_string(port));
         a = rep(a, "{player}", player);
         a = rep(a, "{gamepath}", gamePath);
+        a = rep(a, "{launcherdir}", ex.launcherDir); // pasta do 6M.exe (o instalador põe o jogo em {launcherdir}\jogo)
         // opcionais: vazio = some o argumento e a opção antes dele
         bool optional = false;
         for (auto& [ph, val] : {std::pair<const char*, const std::string*>{"{license}", &ex.license}, {"{password}", &ex.password},

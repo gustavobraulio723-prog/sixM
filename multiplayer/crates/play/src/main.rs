@@ -110,12 +110,14 @@ fn is_vodka_dir(dir: &Path) -> bool {
 }
 
 /// Where VODKA is: the folder given, else beside this program, else one level up (this program
-/// sitting in `mods`), else the default install folder.
+/// sitting in `mods`), else the 6M installer's folder (`{app}\jogo`, `installer/6M.iss`, default
+/// `%LOCALAPPDATA%\Programs\6M\jogo`), else VODKA's own default install folder.
 fn find_vodka(given: Option<&Path>, exe_dir: &Path, local_app_data: Option<&Path>) -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
     candidates.extend(given.map(Path::to_path_buf));
     candidates.push(exe_dir.to_path_buf());
     candidates.extend(exe_dir.parent().map(Path::to_path_buf));
+    candidates.extend(local_app_data.map(|l| l.join("Programs").join("6M").join("jogo")));
     candidates.extend(local_app_data.map(|l| l.join("VODKA")));
     candidates.into_iter().find(|c| is_vodka_dir(c))
 }
@@ -261,6 +263,13 @@ mod tests {
         assert_eq!(find_vodka(None, &a.join("mods"), None), Some(a.clone()), "program placed in mods");
         assert_eq!(find_vodka(None, &nowhere, Some(&root.join("b"))), Some(b.clone()), "default install folder");
         assert_eq!(find_vodka(Some(&nowhere), &nowhere, None), None);
+        // 6M installer layout: {localappdata}\Programs\6M\jogo wins over VODKA's own folder
+        let inst = root.join("b").join("Programs").join("6M").join("jogo");
+        std::fs::create_dir_all(inst.join("mods")).unwrap();
+        std::fs::write(inst.join("vodka-launcher.exe"), b"x").unwrap();
+        std::fs::write(inst.join("vodka.exe"), b"x").unwrap();
+        assert_eq!(find_vodka(None, &nowhere, Some(&root.join("b"))), Some(inst.clone()), "installer folder");
+        assert_eq!(find_vodka(Some(&nowhere), &nowhere, Some(&root.join("b"))), Some(inst), "a wrong -vodka falls through");
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

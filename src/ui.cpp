@@ -417,6 +417,7 @@ void doPlay(lv::ServerInfo target) {
         player = A->set.player;
         args = A->cfg.launchArgs;
         extras.license = A->license;
+        extras.launcherDir = lv::pathStr(lv::exeDir());
         if (auto it = A->passwords.find(target.key()); it != A->passwords.end()) extras.password = it->second;
         if (auto* c = A->chars.find(A->chars.selected)) extras.character = c->id, extras.characterName = c->name;
         if (A->set.showDiscord && !A->cfg.discord.applicationId.empty()) {
@@ -3027,7 +3028,7 @@ void init() {
     A->cfg = lv::LauncherConfig::load(A->cfgPath, &A->cfgError);
     A->set = lv::UserSettings::load();
     if (A->cfg.launchArgs.empty())
-        A->cfg.launchArgs = {"-online", "-connect", "{host}:{port}", "-name", "{player}", "-gamepath", "{gamepath}", "-password", "{password}", "-charname", "{charactername}"};
+        A->cfg.launchArgs = {"-online", "-connect", "{host}:{port}", "-name", "{player}", "-gamepath", "{gamepath}", "-password", "{password}", "-charname", "{charactername}", "-vodka", "{launcherdir}\\jogo"};
     for (auto& s : A->cfg.servers) A->rows.push_back({s});
     A->selKey = A->set.lastServer;
     snprintf(A->player, sizeof A->player, "%s", A->set.player.c_str());

@@ -256,6 +256,10 @@ int main(int argc, char** argv) {
         auto a = buildArgs(t, "1.2.3.4", 30120, "Brau", "C:\\GTA", ex);
         CHECK((a == std::vector<std::string>{"-online", "-connect", "1.2.3.4:30120", "-name", "Brau", "-license", "lv1-abc",
                                              "-character", "c7", "-charname", "Ana Silva"})); // sem senha: "-password" some junto
+        LaunchExtras ex2;
+        ex2.launcherDir = "C:\\Users\\Ian\\AppData\\Local\\Programs\\6M";
+        auto v = buildArgs({"-vodka", "{launcherdir}\\jogo"}, "h", 1, "x", "g", ex2);
+        CHECK((v == std::vector<std::string>{"-vodka", "C:\\Users\\Ian\\AppData\\Local\\Programs\\6M\\jogo"}));
         auto b = buildArgs({"-connect", "{host}:{port}"}, "h", 1, "x", "g"); // template antigo continua igual
         CHECK((b == std::vector<std::string>{"-connect", "h:1"}));
         ServerInfo s;
@@ -302,7 +306,7 @@ int main(int argc, char** argv) {
         auto f = tmpDir() / L"launcher.config.json";
         std::string err;
         auto c = LauncherConfig::load(f, &err);
-        CHECK(err.empty() && fileSize(f) > 0 && c.servers.size() == 1 && c.launchArgs.size() == 11);
+        CHECK(err.empty() && fileSize(f) > 0 && c.servers.size() == 1 && c.launchArgs.size() == 13);
         auto txt = get(f);
         txt.insert(1, "\n  \"extra\": 123,");
         put(f, txt);

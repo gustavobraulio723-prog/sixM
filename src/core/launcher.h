@@ -203,8 +203,9 @@ std::string sanitizePlayer(const std::string& name); // vazio se inválido
 //   {character}     id do personagem escolhido na aba Personagens
 //   {charactername} nome desse personagem
 // Se um desses ficar vazio, o argumento some junto com a opção logo antes dele ("-password", "{password}").
+//   {launcherdir}   pasta do 6M.exe (o instalador põe o VODKA do 6M em {launcherdir}\jogo)
 struct LaunchExtras {
-    std::string license, password, character, characterName;
+    std::string license, password, character, characterName, launcherDir;
 };
 
 std::vector<std::string> buildArgs(const std::vector<std::string>& tmpl, const std::string& host, int port,

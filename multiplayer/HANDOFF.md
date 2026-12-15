@@ -261,3 +261,15 @@ Não feito nesta rodada: 2 (`lv.rs`), 5 (instalador/VODKA), 6 (chat na tela) e o
 - `sixm-play` aceita `-password` (vai para `mods\sixm-senha.txt`; sem senha apaga um arquivo antigo), `-charname` (vira `personagem` no ini), `-license` e `-character` (aceitos e não usados). `launchArgs` padrão do launcher agora inclui `-password {password} -charname {charactername}` (some quando vazio). `hosting/cliente/sixm-play.exe` e `hosting/manifest.json` atualizados pelo `build-windows.sh v27`.
 - Testes: `cargo test --release` ok (lv: Hello opcional e Account; conta: 6; play: 4; `tests/lv_server.rs` contra o servidor C++ de verdade: licença+conta cria na 1ª e carrega na 2ª, sem licença dá erro, senha certa/errada/nenhuma). C++: net 34, script 16, voice 5, base6m 9, launcher 16 (wine).
 - Para conferir no jogo: abrir pelo launcher com um personagem escolhido e ver no `sixm-client.log` as linhas `conta:`. Se a licença aparecer como "não encontrada", o jogo está rodando com outro `%APPDATA%` que o launcher.
+
+## Item 5 — instalador acha o VODKA (15/12, cliente v28)
+
+- O instalador (installer/6M.iss) põe o launcher em `{app}` e o VODKA do 6M + sixm-play em `{app}\jogo`
+  (padrão `%LOCALAPPDATA%\Programs\6M`). O sixm-play que o launcher baixa (hosting/cliente) fica na pasta
+  de instalação do launcher, não em `jogo`, e antes só procurava o VODKA ao lado dele, uma pasta acima e em
+  `%LOCALAPPDATA%\VODKA` — não achava.
+- Agora: o launcher manda `-vodka {launcherdir}\jogo` (novo placeholder `{launcherdir}` = pasta do 6M.exe;
+  está nos launchArgs padrão e no launcher.config.json), e o `find_vodka` do sixm-play também tenta
+  `%LOCALAPPDATA%\Programs\6M\jogo` antes de `%LOCALAPPDATA%\VODKA`. `-vodka` apontando para pasta sem VODKA
+  cai para os outros candidatos (teste `find_vodka`).
+- Testado: testes unitários (sixm-play e launcher). NÃO testado num Windows com o instalador rodado.
