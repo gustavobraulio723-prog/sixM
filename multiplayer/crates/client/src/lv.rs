@@ -15,6 +15,22 @@ use std::time::{Duration, Instant};
 pub const MAGIC: u16 = 0x564C;
 pub const PROTOCOL: u8 = 1;
 pub const VERSION: &str = "1.0.0";
+
+static BUILD_OFICIAL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Guarda o SHA-256 do `sixm-core` em execução (conferido pela versão obrigatória): vai no Hello depois do `+`,
+/// o servidor mostra no log de entrada ("cliente 1.0.0+<12 hex>") e pode recusar build diferente.
+pub fn definir_build(sha256: &str) {
+    let _ = BUILD_OFICIAL.set(sha256.to_string());
+}
+
+/// Texto de versão do Hello: `1.0.0` ou `1.0.0+<12 primeiros hex do SHA-256 do cliente>`.
+pub fn versao_do_hello(build: Option<&str>) -> String {
+    match build {
+        Some(sha) if sha.len() >= 12 && sha.bytes().all(|b| b.is_ascii_hexdigit()) => format!("{VERSION}+{}", &sha[..12].to_ascii_lowercase()),
+        _ => VERSION.to_string(),
+    }
+}
 pub const MAX_PACKET: usize = 1200;
 
 const MSG_HELLO: u8 = 1;
@@ -189,7 +205,7 @@ pub fn is_valid_license(s: &str) -> bool {
 pub fn encode_hello(nonce: u32, name: &str, creds: &Credentials) -> Vec<u8> {
     let mut body = nonce.to_le_bytes().to_vec();
     put_str8(&mut body, name);
-    put_str8(&mut body, VERSION);
+    put_str8(&mut body, &versao_do_hello(BUILD_OFICIAL.get().map(String::as_str)));
     let license = if is_valid_license(&creds.license) { creds.license.as_str() } else { "" };
     if !license.is_empty() || !creds.password.is_empty() {
         put_str8(&mut body, license);
@@ -945,6 +961,13 @@ mod tests {
         let len = u16::from_le_bytes([body[4], body[5]]) as usize;
         assert_eq!(len, 199);
         assert_eq!(body.len(), 6 + len);
+    }
+
+    #[test]
+    fn versao_do_hello_leva_o_build() {
+        assert_eq!(versao_do_hello(None), "1.0.0");
+        assert_eq!(versao_do_hello(Some("zz")), "1.0.0");
+        assert_eq!(versao_do_hello(Some("5F20C664DFD420AB52D5FDC0B7E1ADAA9C30F68A74EDBE0BF90D84B919DA1946")), "1.0.0+5f20c664dfd4");
     }
 
     #[test]

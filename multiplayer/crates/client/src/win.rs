@@ -78,6 +78,9 @@ fn portao_versao(cfg: &sixm_update::Config, dir: &std::path::Path, log: &mut Log
         return None;
     }
     let rodando = sixm_update::sha_do_arquivo(&dll_path());
+    if let Some(sha) = &rodando {
+        crate::lv::definir_build(sha);
+    }
     let espera = |i: u32| std::thread::sleep(Duration::from_secs(2 << i.min(2)));
     let marca = dir.join("sixm-gate.txt");
     let pid = std::process::id();
