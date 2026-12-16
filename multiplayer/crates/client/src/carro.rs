@@ -334,6 +334,8 @@ const CARREGAR_MS: u64 = 20_000;
 const SEM_TOKEN_MS: u64 = 15_000;
 const ESPERA_MS: u64 = 12_000;
 const DISTANCIA_FRENTE: f32 = 5.0;
+/// Distância quando o jogador já está num veículo (v74c: criar em cima do veículo atual derrubou o jogo).
+const DISTANCIA_FRENTE_NO_CARRO: f32 = 9.0;
 pub const MAX_REMOTOS: usize = 16;
 const MAX_LOG: usize = 256;
 
@@ -824,6 +826,19 @@ impl Carros {
             self.sentar = None;
             return;
         }
+        if (dentro[0], dentro[1]) != (0, 0) {
+            // v74c: ainda em outro veiculo. Tira uma vez (_WARP_PED_OUT_OF_VEHICLE, o mesmo do apagar) e
+            // tenta de novo depois; se continuar dentro, NAO senta (SET_PED_INTO_VEHICLE assim derrubou o jogo).
+            if tentativas == 0 {
+                j.chamar(g::WARP_PED_OUT_OF_VEHICLE, &[me.0, me.1]);
+                self.l("carro: jogador em outro veiculo; _WARP_PED_OUT_OF_VEHICLE antes de sentar".into());
+                self.sentar = Some((v, agora + 700, 1));
+            } else {
+                self.l("carro: jogador continua em outro veiculo; NAO sentei (o carro novo fica parado ao lado)".into());
+                self.sentar = None;
+            }
+            return;
+        }
         let assento = j.chamar(g::GET_DRIVER_SEAT_INDEX, &[v.0, v.1])[0] as i32;
         j.chamar(g::SET_PED_INTO_VEHICLE, &[me.0, me.1, v.0, v.1, assento as u32 as u64]);
         self.l(format!("carro: SET_PED_INTO_VEHICLE assento {assento} (motorista segundo _GET_DRIVER_SEAT_INDEX)"));
@@ -985,7 +1000,10 @@ impl Carros {
                         }
                         // frente lida da memória; senão pelo rumo (0 = +y, anti-horário como no GTA V)
                         let f = j.frente().unwrap_or([-h.sin(), h.cos()]);
-                        ([p[0] + f[0] * DISTANCIA_FRENTE, p[1] + f[1] * DISTANCIA_FRENTE, p[2]], h)
+                        // v74c: num veiculo, mais longe (nao nascer em cima do veiculo atual)
+                        let usando = j.chamar(g::GET_VEHICLE_PED_IS_USING, &[me.0, me.1, 0]);
+                        let d = if (usando[0], usando[1]) != (0, 0) { DISTANCIA_FRENTE_NO_CARRO } else { DISTANCIA_FRENTE };
+                        ([p[0] + f[0] * d, p[1] + f[1] * d, p[2]], h)
                     }
                 };
                 match j.criar(t.model, pos, heading) {
@@ -1020,7 +1038,9 @@ impl Carros {
                     let (c0, c1) = (f32b(pos[0]) | (f32b(pos[1]) << 32), f32b(pos[2]));
                     let r = j.chamar(g::GET_CLOSEST_VEHICLE, &[c0, c1, f32b(8.0), t.model, 0]);
                     let e = (r[0], r[1]);
-                    let ja = self.meu.is_some_and(|(m, _)| m == e)
+                    let usando = j.chamar(g::GET_VEHICLE_PED_IS_USING, &[me.0, me.1, 0]);
+                    let ja = (usando[0], usando[1]) == e
+                        || self.meu.is_some_and(|(m, _)| m == e)
                         || self.remotos.values().any(|r| r.ent == Some(e))
                         || self.jogadores.values().any(|r| r.ent == Some(e));
                     if !ja && existe(j, e) && modelo_de(j, e) == t.model {
@@ -1322,6 +1342,7 @@ mod tests {
 
     const ME: Entidade = (0xAAAA, 0x1);
     const CARRO: Entidade = (0xCCCC, 0x2);
+    const OUTRO: Entidade = (0xDDDD, 0x3);
 
     #[derive(Default)]
     struct Falso {
@@ -1329,6 +1350,9 @@ mod tests {
         token: bool,
         criado: bool,
         dentro: bool,
+        /// v74c: jogador num veiculo que nao e o nosso (moto da rua); `sair` = o warp tira.
+        outro: bool,
+        sair: bool,
         existe: bool,
         apagou: u32,
         chamadas: Vec<u32>,
@@ -1355,7 +1379,14 @@ mod tests {
                 g::GET_VEHICLE_PED_IS_USING if (cel[0], cel[1]) == BONECO => {
                     if self.boneco_dentro.is_some() { [CARRO.0, CARRO.1, 0, 0] } else { [0; 4] }
                 }
+                g::GET_VEHICLE_PED_IS_USING if self.outro => [OUTRO.0, OUTRO.1, 0, 0],
                 g::GET_VEHICLE_PED_IS_USING => if self.dentro { [CARRO.0, CARRO.1, 0, 0] } else { [0; 4] },
+                g::WARP_PED_OUT_OF_VEHICLE if self.outro => {
+                    if self.sair {
+                        self.outro = false;
+                    }
+                    [0; 4]
+                }
                 g::SET_PED_INTO_VEHICLE if (cel[0], cel[1]) == BONECO => {
                     assert_eq!(&cel[2..4], &[CARRO.0, CARRO.1]);
                     self.boneco_dentro = Some(cel[4]);
@@ -1462,6 +1493,27 @@ mod tests {
         assert!(!j.dentro && !j.existe);
         assert!(c.log.iter().any(|l| l.contains("sumiu")), "{:?}", c.log);
         assert!(c.resumo().contains("nenhum"));
+    }
+
+    #[test]
+    fn ja_num_veiculo_tira_antes_ou_nao_senta() {
+        for sair in [true, false] {
+            let mut c = Carros::novo(Config { ligado: true, ..Default::default() });
+            let mut j = Falso { carregado: true, token: true, outro: true, sair, ..Default::default() };
+            c.pedir(Pedido::Criar { model: model_hash("akane") });
+            rodar(&mut c, &mut j, 0, 6000);
+            assert!(j.criado);
+            let p = j.pos_criada.unwrap();
+            assert!((p[0] - 10.0).hypot(p[1] - 20.0) > 8.0, "longe do veiculo atual: {p:?}");
+            assert!(c.log.iter().any(|l| l.contains("_WARP_PED_OUT_OF_VEHICLE antes de sentar")), "{:?}", c.log);
+            if sair {
+                assert!(j.dentro, "saiu e sentou: {:?}", c.log);
+            } else {
+                assert!(!j.dentro);
+                assert!(!j.chamadas.contains(&g::SET_PED_INTO_VEHICLE.0), "nunca senta estando em outro veiculo");
+                assert!(c.log.iter().any(|l| l.contains("NAO sentei")));
+            }
+        }
     }
 
     #[test]
