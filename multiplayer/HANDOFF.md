@@ -730,3 +730,10 @@ Receita (uma sessão): `cru_sonda = 30`, `cru_celular_fechar = 0`, `cru_controle
 - Arquivos mexidos fora do tema: `lib.rs` (1 linha), `cmd.rs` (variante `PvpTeste` + 2 linhas), `win.rs` (bloco de `__lv:damage` trocado por `pvp::vivo::evento`, `vitals`, ignorar
   tiro em si mesmo, comando `PvpTeste`). Nenhum slot novo de perf: o `pvp` continua no slot 3 (agora com um tique rápido de 10 ms só com `combate_tiro`/`pvpteste`).
 
+
+## 2026-12-16 — menu ESC só com Mapa + Configurações (`esc.rs`, `menu_esc_so_mapa_config = 0` por padrão) — medido NO ARQUIVO, NADA rodou no jogo
+- Detalhe completo: `docs/menu-esc.md`. Itens do ESC (6 linhas da lista de pausa) != abas do mapa (Jason/Lucia/Registro/Progresso, app `map` = joaat("map") 0x8646B488): só as linhas são tratadas.
+- [file] Sem natives de menu de pausa no catálogo VISE. A lista de pausa é um nó-fonte de layout com 7 filhos (6 linhas + `rage__fwuiStackPanel`) lido pelo parser genérico 0x04062610 (VISE usa isto para inserir linhas; os 7 símbolos e 4 vtables dele batem com este exe). Fonte: 1º filho +0x48, irmão +0x30, flag +0x1A&0x20 = array cru; atributos [nó+8] (u16 em +0x10, entradas 0x18); widgets: u32 +0x16C, vetor +0x170.
+- Código: gancho de 14 bytes no prólogo de 0x04062610 (trampolim, threads suspensas, 7 trechos + 4 vtables conferidos). `menu_esc_medir = 1` só despeja a fonte (`sixm-out-esc-fonte-N.txt`); `menu_esc_so_mapa_config = 1` reescreve só ponteiros de irmão para pular as linhas que não são Mapa (nome/hash `map`) e Configurações (linha 5); recusa se não achar exatamente essas duas. Reload devolve os ponteiros e tira o gancho.
+- Console: `N esc` (ESC aberto, parado) despeja widgets-linha vivos e rótulos; `N esc estado`; `N esc volta`. Ferramenta `tools/rpf_ui_scan.py` (somente leitura) varre RPF atrás de streams zlib com marcas de UI (data.rpf tem 481 MB: a ferramenta de leitura do ambiente só entrega até 400 MB, então NÃO foi lido).
+- Receita de teste: ver `docs/menu-esc.md` §5. Quem lê o log: procurar `esc:` (lista VISTA? RECUSADO? reduzida?) e o arquivo `sixm-out-esc-fonte-1.txt`.

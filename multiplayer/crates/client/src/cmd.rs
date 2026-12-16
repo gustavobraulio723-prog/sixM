@@ -66,6 +66,8 @@ pub enum Command {
     Menu(crate::menu::Pedido),
     /// `pvpteste [vida|morte|mira|raio]`: mede no jogo o que falta do PvP e despeja no log (`pvp.rs`, só com `combate_teste = 1`).
     PvpTeste(crate::pvp::ModoTeste),
+    /// `esc` (com o ESC aberto): despeja as linhas-widget vivas; `esc volta` devolve os ponteiros (`esc.rs`).
+    Esc(crate::esc::Pedido),
     /// Stop this client and let the loader start the newest `sixm-core.bin`.
     Reload,
     /// `textoachar <texto>`: procura o texto (UTF-8 e UTF-16) na memória do jogo, em segundo plano.
@@ -254,6 +256,7 @@ pub fn parse(line: &str) -> Option<(u64, Command)> {
         ("pvpteste", []) => Command::PvpTeste(crate::pvp::ModoTeste::Vida),
         ("pvpteste", [m]) => Command::PvpTeste(crate::pvp::ModoTeste::parse(m)?),
         (n @ ("menuler" | "menutroca" | "menucopia" | "menuvolta"), a) => Command::Menu(crate::menu::parse_cmd(n, a)?),
+        ("esc", a) => Command::Esc(crate::esc::parse_cmd(a)?),
         ("reload", []) => Command::Reload,
         ("native", [rva, rest @ ..]) => {
             let args = rest.iter().map(|a| hex(a)).collect::<Option<Vec<u64>>>()?;

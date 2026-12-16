@@ -22,6 +22,7 @@ pub mod despejo;
 pub mod dev;
 pub mod entrada;
 pub mod entradas;
+pub mod esc;
 pub mod estado;
 pub mod game;
 pub mod hud;
