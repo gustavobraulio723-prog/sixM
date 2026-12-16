@@ -78,6 +78,13 @@ pub enum Command {
     TextoHashVolta(u32),
     /// `blipcor <handle hex> <rgba icone> <rgba fundo>`: cores (RRGGBBAA) de um blip NOSSO (+0xF0 / +0xF4).
     BlipCor { handle: i32, icone: u32, fundo: u32 },
+    /// `blipmundo [raio_m]`: com o jogador parado perto de um blip, despeja (log) o resumo do pool por canal de exibição
+    /// (+0xA9), os blips mais próximos e os bytes completos do nosso e dos 3 mais próximos do jogo (`canais.rs`, só leitura).
+    BlipMundo { raio: f32 },
+    /// `blipcanal <handle hex|todos> <canais hex 0..1f>`: troca os bits 0..4 de +0xA9 de um blip NOSSO (`canais.rs`).
+    BlipCanal { handle: Option<i32>, canais: u8 },
+    /// `blipcanalteste [segundos]`: teste automático, um canal por vez nos blips NOSSOS, com devolução (`canais.rs`).
+    BlipCanalTeste { seg: u32 },
     /// `textotroca <addr hex> <texto novo>`: troca um texto ACHADO pelo último `textoachar` (mesmo tamanho ou menor).
     TextoTroca { addr: u64, novo: String },
 }
@@ -186,6 +193,14 @@ pub fn parse(line: &str) -> Option<(u64, Command)> {
             off: u32::try_from(hex(o)?).ok().filter(|o| crate::icones::campo_permitido(*o))?,
             valor: u32::try_from(hex(v)?).ok()?,
         },
+        ("blipmundo", []) => Command::BlipMundo { raio: 80.0 },
+        ("blipmundo", [r]) => Command::BlipMundo { raio: r.parse::<f32>().ok().filter(|r| (5.0..=2000.0).contains(r))? },
+        ("blipcanal", [h, c]) => Command::BlipCanal {
+            handle: if h.eq_ignore_ascii_case("todos") { None } else { Some(i32::try_from(hex(h)?).ok()?) },
+            canais: u8::try_from(hex(c)?).ok().filter(|c| *c <= crate::canais::MASCARA_CANAIS)?,
+        },
+        ("blipcanalteste", []) => Command::BlipCanalTeste { seg: 12 },
+        ("blipcanalteste", [s]) => Command::BlipCanalTeste { seg: s.parse::<u32>().ok().filter(|s| (4..=60).contains(s))? },
         ("blipdump", hs) if (1..=2).contains(&hs.len()) => Command::BlipDump(hs.iter().map(|h| hex(h).and_then(|v| i32::try_from(v).ok())).collect::<Option<Vec<i32>>>()?),
         ("estilo", [h]) => Command::Estilo(u32::try_from(hex(h)?).ok()?),
         ("blipoff", [id]) => Command::Blip(crate::blip::Pedido::Tirar(id.parse().ok()?)),
@@ -291,6 +306,15 @@ mod tests {
         assert_eq!(parse("17 textohashtroca 077428a0 Garagem"), Some((17, Command::TextoHashTroca { hash: 0x077428a0, novo: "Garagem".into() })));
         assert_eq!(parse("18 blipcor 1a ff0000ff 00ff00ff"), Some((18, Command::BlipCor { handle: 0x1a, icone: 0xff0000ff, fundo: 0x00ff00ff })));
         assert_eq!(parse("19 blipcampo 1a b0 0"), None);
+        assert_eq!(parse("40 blipmundo"), Some((40, Command::BlipMundo { raio: 80.0 })));
+        assert_eq!(parse("40 blipmundo 150"), Some((40, Command::BlipMundo { raio: 150.0 })));
+        assert_eq!(parse("40 blipmundo 1"), None);
+        assert_eq!(parse("41 blipcanal todos 13"), Some((41, Command::BlipCanal { handle: None, canais: 0x13 })));
+        assert_eq!(parse("41 blipcanal 1a 1b"), Some((41, Command::BlipCanal { handle: Some(0x1a), canais: 0x1b })));
+        assert_eq!(parse("41 blipcanal todos ff"), None);
+        assert_eq!(parse("42 blipcanalteste"), Some((42, Command::BlipCanalTeste { seg: 12 })));
+        assert_eq!(parse("42 blipcanalteste 20"), Some((42, Command::BlipCanalTeste { seg: 20 })));
+        assert_eq!(parse("42 blipcanalteste 1"), None);
         assert!(parse("19 blipcampo 1a 90 0").is_some());
         assert_eq!(parse("14 blipoff 1"), Some((14, Command::Blip(Pedido::Tirar(1)))));
         assert_eq!(parse("20 hora 12 0"), Some((20, Command::Clima(crate::clima::Pedido::Hora(crate::clima::Hora::nova(12, 0, 0, 0))))));

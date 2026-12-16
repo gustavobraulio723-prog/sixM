@@ -9,6 +9,7 @@ pub mod armas;
 pub mod atualizar;
 pub mod autosave;
 pub mod blip;
+pub mod canais;
 pub mod icones;
 pub mod chat;
 pub mod clima;

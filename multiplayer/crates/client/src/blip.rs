@@ -98,6 +98,12 @@ pub struct Config {
     pub esconder: Vec<u32>,
     /// `blip_minimapa = 0|1`: _SET_SHOW_MINIMAP_OVERRIDE(valor) uma vez. Vazio = não chama.
     pub minimapa: Option<bool>,
+    /// `blip_so_mapa = 0|1` (padrão 0): tira dos blips do 6M os canais de exibição que não são mapa/minimapa
+    /// (byte +0xA9, ver `canais.rs`). ASSUMIDO que isso tira o ícone 3D do mundo; não visto no jogo.
+    pub so_mapa: bool,
+    /// `blip_mascara = 0x13`: canais (bits 0..4 de +0xA9: radar, pausemap, canal2, compass, legend) que o blip
+    /// mantém quando `blip_so_mapa = 1`. Sem valor: `canais::MASCARA_SO_MAPA`.
+    pub mascara: Option<u8>,
 }
 
 fn hash_ou_nome(v: &str) -> Option<u32> {
@@ -129,19 +135,30 @@ impl Config {
                     _ => None,
                 }
             }
+            "blip_so_mapa" => self.so_mapa = v.trim() == "1",
+            "blip_mascara" => match u8::from_str_radix(v.trim().trim_start_matches("0x").trim_start_matches("0X"), 16) {
+                Ok(m) if m & !crate::canais::MASCARA_CANAIS == 0 => self.mascara = Some(m),
+                _ => return false,
+            },
             _ => return false,
         }
         true
     }
 
+    /// Canais que `blip_so_mapa` deixa ligados (None = opção desligada).
+    pub fn canais_so_mapa(&self) -> Option<u8> {
+        self.so_mapa.then(|| self.mascara.unwrap_or(crate::canais::MASCARA_SO_MAPA))
+    }
+
     pub fn descrever(&self) -> String {
         format!(
-            "blips={} blip_estilo={} blip_gps={} blip_esconder={} blip_minimapa={}",
+            "blips={} blip_estilo={} blip_gps={} blip_esconder={} blip_minimapa={} blip_so_mapa={}",
             self.ligado as u8,
             self.estilo.map_or("(nenhum)".into(), |h| format!("{h:#010x}")),
             self.gps as u8,
             self.esconder.len(),
-            self.minimapa.map_or("-".into(), |b| (b as u8).to_string())
+            self.minimapa.map_or("-".into(), |b| (b as u8).to_string()),
+            self.canais_so_mapa().map_or("0".into(), |m| format!("1(canais {m:#04x})"))
         )
     }
 }
@@ -502,6 +519,7 @@ pub mod vivo {
         }
         let nomes: Vec<&str> = TODAS.iter().map(|n| n.nome).collect();
         linhas.push(format!("blip: pode chamar: {}", nomes.join(", ")));
+        linhas.extend(crate::canais::vivo::configurar(cfg.canais_so_mapa(), mem, base));
         match ESTADO.lock() {
             Ok(mut e) => *e = Some(Vivo { fila: Fila::nova(cfg.clone()), inicio: Instant::now(), log: Vec::new(), esperas: 0 }),
             Err(_) => return (false, linhas),
@@ -558,6 +576,11 @@ pub mod vivo {
         }
         let Ok(mut g) = ESTADO.try_lock() else { return };
         let Some(v) = g.as_mut() else { return };
+        // canais.rs: medição `blipmundo`/`blipcanal`/`blipcanalteste` e `blip_so_mapa` (só atômicos quando não há nada a fazer).
+        if crate::canais::vivo::precisa() {
+            let nossos = v.fila.handles();
+            v.log.extend(crate::canais::vivo::script_tick(base, &nossos));
+        }
         let agora = v.inicio.elapsed().as_millis() as u64 + INTERVALO_MS;
         if agora < ULTIMO_MS.load(Ordering::Relaxed) + INTERVALO_MS {
             return;
@@ -616,6 +639,13 @@ mod tests {
         assert!(c.set("blip_minimapa", "0") && c.minimapa == Some(false));
         assert!(c.set("blip_minimapa", "") && c.minimapa.is_none());
         assert!(!c.set("outra", "1"));
+        // so_mapa: desligado por padrao; ligado sem mascara = canais::MASCARA_SO_MAPA; mascara so com bits 0..4
+        assert_eq!(c.canais_so_mapa(), None);
+        assert!(c.set("blip_so_mapa", "1") && c.canais_so_mapa() == Some(crate::canais::MASCARA_SO_MAPA));
+        assert!(c.set("blip_mascara", "0x0B") && c.canais_so_mapa() == Some(0x0B));
+        assert!(!c.set("blip_mascara", "0x20") && !c.set("blip_mascara", "zz"));
+        assert!(c.set("blip_so_mapa", "0") && c.canais_so_mapa().is_none());
+        assert!(c.descrever().contains("blip_so_mapa=0"));
     }
 
     #[test]
@@ -694,7 +724,7 @@ mod tests {
 
     #[test]
     fn criar_mudar_tirar_e_gps() {
-        let cfg = Config { ligado: true, estilo: Some(0xAB), gps: true, esconder: vec![0x77], minimapa: Some(false) };
+        let cfg = Config { ligado: true, estilo: Some(0xAB), gps: true, esconder: vec![0x77], minimapa: Some(false), ..Config::default() };
         let mut fila = Fila::nova(cfg);
         let b = Blip { pos: [1.5, -2.0, 3.0], sprite: 0x99, cor: Some(4), escala: Some(0.8), estilo: None, nome: 0, cores: None };
         fila.pedir(Pedido::Por(1, b));
