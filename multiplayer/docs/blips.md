@@ -223,3 +223,55 @@ ou reservar hashes de textos que ninguém usa como "vagas" de nome.
    aparece? está cortado/quebrado? o jogo caiu? Depois `N textohashvolta 077428a0` e conferir que o nome original voltou.
 5. Texto acima de 256: mandar um com 300 caracteres e conferir a linha `CORTADO de 300 para 256`.
 6. Se cair: `crashes.log` + última linha do `sixm-client.log`; voltar `blip_nome_longo = 0`.
+
+## Ícone só no mapa (2026-12-16, `canais.rs`) — medido no arquivo; NADA rodou no jogo
+
+Pedido: o blip do 6M aparecer só no mapa/minimapa, sem o ícone 3D flutuando no mundo. **Ainda não se sabe qual campo
+liga o ícone 3D.** O que foi medido (e é novo) é o campo que decide em QUAIS vistas um blip entra.
+
+### MEDIDO no arquivo (capstone; bytes conferidos pelo cliente na imagem viva antes de escrever)
+- Byte **+0xA9** do blip = máscara de "canais de exibição" (bits 0..4). O jogo grava uma vez ao aplicar o estilo
+  (`0x01558FC0`; cada bit = padrão do estilo XOR "o hash do canal está no conjunto do estilo", `0x001D6340`):
+  bit 0 radar `0xB8F9BAF0`=joaat("radar"), bit 1 pausemap `0x0D90A8D1`=joaat("pausemap"), bit 2 `0xC06E0B70` (nome
+  desconhecido), bit 3 compass `0xDECFFE48`=joaat("compass"), bit 4 `0xA69555D4`=joaat("legend"). Blip novo nasce 0xFF.
+- Por quadro, o classificador `0x006C6350` (trecho `0x006C64B4`) põe o blip em até 4 listas (uma por canal, bits 0..3) se
+  `(u16 [+0x114] & 0x2023) == 3`; cada vista só percorre a lista do seu canal (`0x00A1B0D0`); o hash do canal de cada
+  vista vem de dados (RPF), não do exe. Prioridade por canal: +0x8C radar, +0x90 pausemap, +0x94 canal2, +0x98 compass.
+- No despejo do jogo (log v73c): estilos de bússola d9819535 = só bit 3 (0xE8); a norte a41c8e01, 3ea0a440, 50a12a3a =
+  0xFF; 25ed0947 = 0xF7 (sem bit 3). Os blips do jogo têm canal 2 em quase todos; isso NÃO prova nada sobre o 3D.
+
+### ASSUMIDO / DESCONHECIDO
+- ASSUMIDO: o ícone 3D vem de um destes canais (candidato: bit 2, depois bit 3). Pode não depender de +0xA9.
+- DESCONHECIDO: nome do canal 0xC06E0B70; que vista usa cada canal; outro campo/nativa que ligue o 3D (as nativas
+  `SET_BLIP_DISPLAY/ALPHA/HIDDEN_ON_LEGEND/AS_SHORT_RANGE` não existem neste exe, ver acima; `_SET_VERTICAL_INDICATOR_ON_BLIP`,
+  `_BLIP_ADD_MODIFIER`, `_SET_BLIP_STATE_FOR_REGION` existem no catálogo e NÃO foram desmontadas aqui).
+- VISE (docs/game-ui-framework.md): só o estilo `BLIP_STYLE_WAYPOINT` 0x85C4987B está "provado" a desenhar marcador no mundo;
+  estilos próprios com pai `BLIP_STYLE_SAFEHOUSE` 0xFA79D23F "desenham no mapa de pausa e no radar" (sem relato de 3D) →
+  alternativa a testar sem escrever memória: `N blip aqui fa79d23f 900` (ver se vem sem o 3D).
+
+### Comandos de medição (só com `blips = 1`; saída nas linhas `blipmundo:`/`blipcanal:`/`blipcanalteste:` do log)
+- `N blipmundo [raio_m]` (padrão 80): resumo do pool por máscara de canais (+ estilos), os blips do jogo mais próximos
+  (distância por GET_BLIP_COORDS) com estilo/sprite/canais/flags/prioridades/cores, os nossos, e o despejo completo de
+  0x150 bytes do nosso e de cada um dos 3 mais próximos do jogo, com as diferenças byte a byte. Só leitura.
+- `N blipcanal <handle hex|todos> <hex 0..1f>`: troca os bits 0..4 de +0xA9 dos blips NOSSOS (bits 5..7 ficam).
+- `N blipcanalteste [seg]` (padrão 12): nos blips nossos, 5 s de preparo, depois 6 passos com UM canal ligado cada
+  (0x00 controle, 0x01 radar, 0x02 pausemap, 0x04 canal2, 0x08 compass, 0x10 legend), `seg` s cada, com 5 s de pausa
+  (canais como antes) entre eles; no fim devolve. O log marca `PASSO k/6 AGORA` com a hora.
+
+### Opção (desligada por padrão)
+```
+blip_so_mapa = 1       # refaz a cada 1 s os canais dos blips do 6M para blip_mascara (confere os bytes antes)
+blip_mascara = 0x13    # canais mantidos (bits 0..4); padrão 0x13 = radar + pausemap + legend (tira canal2 e compass)
+```
+
+### Receita (uma sessão, jogador na rua, `blips = 1` no ini)
+1. `1 blip aqui c43f3a7c 900` (o ícone de teste que já deu "ponto preto no mapa e no mundo"). Confirmar: aparece no mundo (3D), no
+   minimapa e no mapa.
+2. `2 blipmundo 150` → mandar o `sixm-client.log` (linhas `blipmundo:`). Dá a máscara do nosso blip e de quem está perto.
+   Se o blip do jogo mais próximo tem ícone 3D e o nosso também, dizer quais handles têm 3D e quais não.
+3. `3 blipcanalteste 12` e ficar olhando ~100 s: em CADA passo anotar (a) o 3D está lá? (b) o ponto no minimapa? Passos
+   sempre na ordem: 1 nada, 2 radar, 3 pausemap, 4 canal2, 5 compass, 6 legend; entre eles tudo volta (pausa de 5 s).
+   Resultados: 3D presente só no passo 4 → o bit 2 é o do 3D (usar `blip_mascara = 0x1B`); 3D presente no passo 1 (nenhum canal)
+   → o 3D NÃO depende de +0xA9 (mandar o `blipmundo` e seguir por outro campo); 3D em nenhum passo e presente na pausa → depende de
+   mais de um canal (testar `N blipcanal todos 03`, `07`, `0b`... à mão).
+4. Se achou: `blip_so_mapa = 1` e `blip_mascara = 0x..` no ini, `N reload`, criar o blip de novo.

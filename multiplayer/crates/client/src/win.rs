@@ -2118,6 +2118,33 @@ fn execute(mem: &SelfMem, base: u64, seq: u64, command: &Command, dir: &std::pat
             text.lines().next().unwrap_or("").to_string()
         }
         Command::BlipCampo { handle, off, valor } => blip_escrever(mem, base, *handle, *off, *valor),
+        Command::BlipMundo { raio } => {
+            let pos = game::local_ped(mem, base).and_then(|p| game::read_position(mem, base, &p));
+            match pos {
+                Some(p) if blip::vivo::pronto() => {
+                    crate::canais::vivo::pedir_medir([p[0] as f32, p[1] as f32, p[2] as f32], *raio);
+                    "blipmundo: pedido na fila (ver linhas blipmundo: no log)".to_string()
+                }
+                Some(_) => "blips = 0 ou parado: nada feito".to_string(),
+                None => "posicao do jogador ilegivel".to_string(),
+            }
+        }
+        Command::BlipCanal { handle, canais } => {
+            if blip::vivo::pronto() {
+                crate::canais::vivo::pedir_canal(*handle, *canais);
+                "blipcanal: pedido na fila (ver linhas blipcanal: no log)".to_string()
+            } else {
+                "blips = 0 ou parado: nada feito".to_string()
+            }
+        }
+        Command::BlipCanalTeste { seg } => {
+            if blip::vivo::pronto() {
+                crate::canais::vivo::pedir_teste(*seg);
+                "blipcanalteste: comecou (ver linhas blipcanalteste: no log)".to_string()
+            } else {
+                "blips = 0 ou parado: nada feito".to_string()
+            }
+        }
         Command::BlipCor { handle, icone, fundo } => {
             let a = blip_escrever(mem, base, *handle, 0xF0, crate::icones::rgba_para_u32(*icone));
             let b = blip_escrever(mem, base, *handle, 0xF4, crate::icones::rgba_para_u32(*fundo));

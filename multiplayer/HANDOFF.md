@@ -710,3 +710,13 @@ Receita (uma sessão): `cru_sonda = 30`, `cru_celular_fechar = 0`, `cru_controle
   (`TextoLayout`, limite do `textohashtroca` 200 -> 1024), `win.rs` (~15 linhas: troca/volta/dispatch/reload).
 - NÃO medido: qual classe o hash de blip usa; se a UI do mapa tem buffer de tamanho fixo; o que acontece se o jogo destruir o objeto com o ponteiro nosso.
   A troca vale para o HASH (todos os blips com esse hash); nome por blip precisaria de inserção na tabela (não feita).
+
+
+## 2026-12-16 — ícone só no mapa (`canais.rs`, agente-icone) — medido NO ARQUIVO, NADA rodou no jogo
+- [file] +0xA9 do blip = máscara de canais de exibição (bit0 radar, bit1 pausemap, bit2 hash 0xC06E0B70 sem nome, bit3 compass,
+  bit4 legend); escritor `0x01558FC0`, classificador por quadro `0x006C64B4` (exige `[+0x114] & 0x2023 == 3`), listas por canal
+  em `gerente+0x998/0xB38/0xCD8/0xE78`, hash do canal de cada vista vem dos dados (RPF). Detalhes e RVAs: `docs/blips.md` ("Ícone só no mapa").
+- NÃO achado: qual campo/nativa liga o ícone 3D no mundo. ASSUMIDO (não medido): é um destes canais (bit 2 ou 3). `N blipcanalteste`
+  mostra qual no jogo; `N blipmundo` despeja os 0x150 bytes de um blip com e sem 3D.
+- Código: `crates/client/src/canais.rs` (novo), chaves `blip_so_mapa`/`blip_mascara` em `blip.rs` (`blip_so_mapa = 0` padrão), comandos
+  `blipmundo`/`blipcanal`/`blipcanalteste` em `cmd.rs` + 3 braços em `win.rs`; a chamada fica no `blip::vivo::script_tick` (sem slot novo de perf).
