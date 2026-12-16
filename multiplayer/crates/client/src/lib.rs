@@ -40,6 +40,7 @@ pub mod onesync;
 pub mod pe;
 pub mod probe;
 pub mod pvp;
+pub mod pvpraio;
 pub mod scripts;
 pub mod spawn;
 pub mod tela;

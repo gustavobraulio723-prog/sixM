@@ -18,7 +18,7 @@ Células lidas no handler de cada nativa; árvore de chamadas (4 níveis) sem 0x
 | SET_ENTITY_HEALTH | 0x03C13BE0 | (Entity, int vida, Entity quem matou, BOOL, BOOL) — 7 células; BOOLs sem significado medido (mandamos 0) |
 | CLEAR_ENTITY_LAST_DAMAGE_ENTITY | 0x03C063A0 | (Entity) |
 | HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY | 0x03C0D1A0 | (Entity, Entity, BOOL, BOOL) -> BOOL |
-| _SET_ENTITY_TARGETTABLE | 0x03C14EB0 | (Entity, BOOL, int ?) |
+| _SET_ENTITY_TARGETTABLE | 0x03C14EB0 | (Entity, BOOL, int **máscara de bits**, v75) — `combate_alvo = 0` NÃO faz nada |
 | GET_PED_RELATIONSHIP_GROUP_HASH | 0x04BCD6A0 | (Ped) -> Hash |
 | SET_RELATIONSHIP_BETWEEN_GROUPS | 0x04BDB410 | (int, Hash, Hash) |
 
@@ -70,3 +70,64 @@ Receita para achar o disparo do motor (se o nível 2 não bastar):
 3. No exe: procurar a string `SARC%04d` (contagem de saves na RVA 0x09DF77D0, já medida) e quem escreve o arquivo;
    pôr ponto de parada/despejo nas chamadas e ver qual nativa (catálogo VISE) chega lá.
 Enquanto isso: o amigo deve usar o próprio save (ou copiar também a pasta do perfil), nunca só as pastas SARC.
+
+## v75 — PvP "por raio": dano sem o jogo deixar mirar no boneco — NADA disto rodou no jogo
+Código: `crates/client/src/pvpraio.rs` (matemática pura, testada), `pvp.rs` (nativas, `Plano`, `pvpteste`), `cmd.rs`/`win.rs` (poucas linhas).
+Protocolo: NENHUMA mensagem nova. O tiro vai como o `Msg::Shot` que já existe (`lv.rs`, `online/server/combat.cpp` decide arma, cadência, origem
+a 4 m, alcance e mira a 2,5 m do centro do alvo) e o dano volta como `__lv:damage`/`__lv:death` para os dois. Com `protocol = sixm` (servidor Rust) não há
+dano (o servidor Rust diz "authority (damage) not implemented"): `link.rs::send_shot` devolve `None`. `crates/server` e `crates/proto` NÃO foram tocados.
+
+### Como funciona (tudo com `combate_* = 0` por padrão)
+1. Quem atira (`combate_tiro = 1`, precisa `combat = 1`, `puppets = 1`): a cada ~10 ms lê `IS_PED_SHOOTING`; com o tiro ligado lê a câmera
+   (`GET_GAMEPLAY_CAM_COORD` + `GET_GAMEPLAY_CAM_ROT(2)`) e a posição de cada boneco, e testa o RAIO da câmera contra a CÁPSULA do boneco
+   (`pvpraio::escolher`: morto/protegido fora, alcance, meio campo de visão, margem). Acertou -> `Msg::Shot` com origem = posição do atirador
+   (a câmera em terceira pessoa pode estar a mais de 4 m e o servidor recusaria) e direção = do atirador ao ponto de impacto.
+2. Limites do lado do cliente: no mínimo `combate_taxa_ms` (150) entre envios, no máximo `combate_max_s` (8) por segundo, alcance
+   `combate_alcance` (100 m), nunca em si mesmo (`win.rs`), nunca em quem o servidor diz morto/protegido (`pvp::vivo::vitals`), `u16::MAX`
+   (boneco de teste) nunca vai ao servidor. O servidor continua conferindo tudo (e expulsa depois de 30 tiros inválidos: por isso a taxa é conservadora).
+3. A vítima (`combate_dano = 1`): `__lv:damage` -> `APPLY_DAMAGE_TO_PED(ped local, dano_bruto, -1, 0 0, 0, -1)`; `__lv:death` -> dano
+   maior que a vida (o jogo mata de verdade e cuida do "morto"); nunca age em ped que `IS_ENTITY_DEAD` já mostra morto. `dano_bruto` =
+   dano do servidor × vida_max_lida / vida_max_do_servidor (arredonda para cima, no mínimo 1). `combate_colete = 1` também faz `SET_PED_ARMOUR`
+   com o colete do servidor (escala 1:1 ASSUMIDA). Respawn: o que já existe em `combat.rs` (teleporte para o ponto do servidor).
+   O caminho antigo (`combate_aplicar` + `combate_morto_em`, `SET_ENTITY_HEALTH`) continua igual.
+
+### MEDIDO NO ARQUIVO (v75, capstone, exe e95020b2...8993; árvore de chamadas diretas de 4 níveis das novas NÃO chega a 0x00A54D90 nem ao thread atual 0x04F61E80; só chamadas diretas: virtuais não entram)
+| Item | O que o exe mostra |
+|---|---|
+| Vida é int ou float? | **float** guardado no registro de saúde da entidade (`[reg+0x40]` atual, `[reg+0x38]` máximo; `0x002BA4E0`). `GET_ENTITY_HEALTH` = `vcvttss2si` (trunca) e **devolve 1 se a vida está em (0, 1)** (`0x05DAB190`). Sem escala fixa 100/200: o máximo é por entidade (se não há registro: 1000.0 por padrão, `0x002BA570`). |
+| Valor de "morto" | `IS_ENTITY_DEAD` de ped no caminho comum (bit 0x10 de `[ent+0xB0]` desligado; o que esse bit significa NÃO foi medido): morto quando a vida (float) **< 0,001** (`0x00437550`, constante em `0x06159EC4`). Com o truncamento acima, `GET_ENTITY_HEALTH` lê **0** morto e **>= 1** vivo: `combate_morto_em = 0` (e as escalas ficam `vida / max`). `IS_PED_DEAD_OR_DYING` NÃO usa vida: usa um byte de estado de vida por entidade (`0x04E23920`) em {5, 6}. Falta ver no jogo (`pvpteste morte`). |
+| `SET_ENTITY_HEALTH` BOOLs | Para ped o jogo **ignora c3..c6** (quem matou e os dois BOOLs só são usados no caminho de VEÍCULO, `0x03C273D0`). Vida negativa é recusada em silêncio. O ped usa só (Entity, int). |
+| `SET_ENTITY_HEALTH` absoluto ou soma? | **Indício forte de absoluto, NÃO conclusivo**: o código zera o acumulador de cada camada de saúde e depois distribui o valor a partir da camada 0 (`0x0186A850` -> `0x008DC650`); camadas são ofuscadas (xor/rotações). `pvpteste` mede (`RESUMO SET_ENTITY_HEALTH ... ABSOLUTO/SOMA`). |
+| `_SET_ENTITY_TARGETTABLE` 3º arg | **máscara de bits** (bits 0..11 ligam as "classes de quem pode mirar" 5..12, 0x16, 0x17, 0x1B, 0x1D; bit 12 faz outra coisa; `0x01DBF920`). Com BOOL = 0 a máscara diz de quais alvos travados se solta. `0` não liga NADA: use `combate_alvo = 4095`. O nome de cada classe NÃO é conhecido. |
+| `SET_RELATIONSHIP_BETWEEN_GROUPS` | `(relação c0, grupo1 c1, grupo2 c2)` (`0x05E8EC60`): relação **> 5 é recusada** (valores 0..5, como no GTA V; que 5 = ódio é CONVENÇÃO, não medida). Grupo `0x252FF97D` e grupos com o bit 0x40 em `+0x148` são recusados. |
+| `APPLY_DAMAGE_TO_PED` (NOVA no uso) | 8 células: `(Ped c0 c1, int dano c2, int c3, Entity atacante c4 c5, BOOL c6, int arma c7)` -> `0x04BE15B0`: o dano vai como float, `c3 == -1` pula uma busca, atacante 0 0 = ninguém, `c7 < 0` usa a arma 0x4C9EF866, e depois cria o evento de dano do jogo. Significado de `c3` e `c6`: NÃO medido (mandamos -1 e 0). Não passa por `SET_ENTITY_HEALTH`, então não depende de "absoluto ou soma" nem de "morto_em". |
+| `SET_PED_ARMOUR` | `(Ped c0 c1, int c2)` -> `0x04BE2430`; unidade do colete NÃO medida (`_GET_PED_TOTAL_ARMOUR` devolve f32). |
+| `IS_PED_SHOOTING` | lê o bit 1 do byte `+0xE58` do registro de estado do ped (`0x02144960`). Se o bit fica ligado 1 quadro ou durante a rajada: NÃO medido (`pvpteste mira` mede). Lemos a cada ~10 ms; o gancho roda 1300-2400 vezes/s. |
+| Câmera | `GET_GAMEPLAY_CAM_COORD` () -> Vector3 (16 bytes nas células de resultado, de um bloco da câmera em `0x05073C10 + 0x1B0`); `GET_GAMEPLAY_CAM_FOV` () -> f32 (`+0x1D0`); `GET_GAMEPLAY_CAM_ROT(ordem)` -> Vector3 (radianos com ordem 2). **Qual componente da rotação é o giro: NÃO medido** (a conversão `0x01B4F1D0` é vetorizada; `pvpteste mira` escolhe entre as 24 leituras e o resultado vai em `combate_cam`). |
+| `GET_PED_LAST_WEAPON_IMPACT_COORD` | `(Ped c0 c1, int c2 de 32 bits)` -> BOOL (`0x014F1FB0`): o 3º argumento NÃO é um ponteiro de 64 bits como no GTA V; nada chama. Ficou de fora: sem isso não há teste de parede entre atirador e alvo. |
+
+### DESCONHECIDO (precisa do jogo)
+Escala/limite do colete; se `APPLY_DAMAGE_TO_PED` mexe na vida 1:1 com o pedido e se o colete absorve; o que são `c3`/`c6` dele;
+medidas reais da cápsula (padrão 0,35 m de raio, 1,0 m abaixo e 0,8 m acima da origem do ped: ASSUMIDO); eixo da câmera (acima);
+duração do bit de tiro; osso de cabeça/membros (`combate_cabeca` é só altura); parede/obstáculo entre atirador e alvo (nenhuma sonda de
+colisão medida); se o boneco morto (`pvpteste morte`) volta a viver; nomes das classes de `_SET_ENTITY_TARGETTABLE`.
+
+### Receita de teste v75 (uma sessão, usuário PARADO ou andando pouco)
+`sixm.ini`: `combat = 1`, `puppets = 1`, `spawn = 1`, `combate_teste = 1`, `combate_ler = 1` (todo o resto de `combate_*` em 0). Copiar o `sixm-core.bin`, `N reload`.
+1. **`N pvpteste`** (20 s, parado). Cria o boneco de teste sozinho (65535, 2 m de você). Só ESCREVE no boneco, nunca em você. Ler as linhas `pvpteste:` do log:
+   - `jogador local: vida A / max B ... IS_ENTITY_DEAD 0 ... IS_PED_DEAD_OR_DYING 0`: confirma int/escala (A e B são a vida do JOGO: se B = 1000 a escala é 1000).
+   - `camera rot ordem 0/1/2 ... heading H`: ver qual número bate com o heading (em radianos ou graus).
+   - `[set 3/4 do max] ... pedido P, antes X, depois Y` e `RESUMO SET_ENTITY_HEALTH no boneco: ABSOLUTO|SOMA|INDEFINIDO`.
+   - `RESUMO APPLY_DAMAGE_TO_PED dano 10: vida 1000 -> 990 (tirou 10, 1.00x ...)`: se "tirou" = pedido, a conversão do servidor é só a regra de três; se 2.00x, dobrar.
+   - `[colete 50]` e `[dano 30 com colete]`: o colete do boneco (f32) e se absorveu parte do dano.
+2. **`N pvpteste mira`** (25 s): segure a mira (botão direito), gire a câmera devagar (esquerda, direita, cima, baixo) mirando num carro/pedestre/objeto
+   (isso dá a verdade 3D) e atire umas 5 vezes. Linhas: `CAMERA melhor leitura da rotacao (ordem 2): combate_cam = 2,0,1,1 (erro medio X graus; melhor com outro yaw Y)`.
+   Erro baixo (< 5 graus) e o "outro yaw" bem maior = confiável: copie para `combate_cam`. `IS_PED_SHOOTING: N subidas, duracao ligado min/media/max ms`.
+3. **`N pvpteste raio`** (25 s): mire a câmera no boneco de teste e atire; erre de propósito 2 vezes. `tiro por raio acertou o jogador 65535 a X m da camera` nos acertos;
+   nos erros `sem acerto ... 65535: Errou(0.8)` (quantos metros faltaram: se acerta "a olho" e o log diz que errou, aumente `combate_margem`/`combate_capsula`).
+4. **`N pvpteste morte`** (estraga o boneco: depois `N reload`): linhas `[set 0]` e `[1 s depois do set 0]` dão a vida lida morta e se `IS_ENTITY_DEAD` virou 1
+   (esperado: vida lida 0). Anote para `combate_morto_em`.
+5. Dois jogadores, servidor `lv`: atirador `combate_tiro = 1`, `combate_ler = 1` (manda a arma na mão; sem ela o servidor usa a arma "desconhecida" com o dano padrão), `combate_cam = <passo 2>`,
+   opcional `combate_tiro_log = 1`. Vítima `combate_dano = 1` (`combate_colete = 1` só depois de ver o passo 1). Esperado: atirador `tiro por raio acertou o jogador B`,
+   `combate: tiro ao servidor: alvo B (raio)`, `combat: we hit player B for 25; their health 175`; vítima `combat: player A hit us for 25`, `servidor -> dano N`,
+   `vida local X -> Y (lida na hora)`; na morte, `__lv:death` -> `Morte` e o jogo mostra o jogador morto; o servidor faz o respawn (já existente).

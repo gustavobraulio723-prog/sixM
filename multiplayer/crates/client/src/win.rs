@@ -1396,11 +1396,15 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                     server_max_health = server_max_health.max(v.health as i32);
                 }
                 if pvp_pronto {
+                    crate::pvp::vivo::vitals(me, &events.vitals);
                     let (linhas, acertos, leitura) = crate::pvp::vivo::drenar();
                     for l in linhas {
                         log.line(&l);
                     }
                     for a in acertos {
+                        if a.alvo == me {
+                            continue; // nunca dano em si mesmo
+                        }
                         if a.alvo == u16::MAX {
                             log.line(&format!("combate: acerto no boneco de teste ({}); nao vai ao servidor", a.como));
                             continue;
@@ -1417,17 +1421,9 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                     if let Some(line) = local_combat.on_event(me, &ev) {
                         log.line(&line);
                     }
-                    if let (true, true, Some(morto), Some(l)) = (pvp_pronto, cfg.pvp.aplicar, cfg.pvp.morto_em, pvp_leitura) {
-                        let bruto = match ev {
-                            combat::ServerEvent::Damage { victim, health, .. } if victim == me => {
-                                crate::pvp::para_bruto(health, server_max_health, morto, l.vida_max)
-                            }
-                            combat::ServerEvent::Death { victim, .. } if victim == me => Some(morto),
-                            _ => None,
-                        };
-                        if let Some(b) = bruto {
-                            crate::pvp::vivo::aplicar(b);
-                        }
+                    if pvp_pronto {
+                        // old path (combate_aplicar) and new path (combate_dano): decided in pvp.rs
+                        crate::pvp::vivo::evento(&ev, me, server_max_health);
                     }
                 }
                 if !hook::installed() && pos.is_some() && !hook_failed {
@@ -2060,6 +2056,20 @@ fn execute(mem: &SelfMem, base: u64, seq: u64, command: &Command, dir: &std::pat
             }
             Err(e) => format!("script hook failed: {e}"),
         },
+        Command::PvpTeste(modo) => {
+            let r = crate::pvp::vivo::teste(*modo);
+            if r.starts_with("pvpteste") && !matches!(modo, crate::pvp::ModoTeste::Mira) && puppet::entidades().is_empty() {
+                match hook::install(base) {
+                    Ok(()) => {
+                        puppet::enable(true);
+                        format!("{r}; {}", puppet::add_test_remote())
+                    }
+                    Err(e) => format!("{r}; script hook failed: {e}"),
+                }
+            } else {
+                r
+            }
+        }
         Command::Reload | Command::Say { .. } => "handled by the main loop".to_string(),
         Command::Scripts => cru::vivo::listar(base),
         Command::Permitir(v) => cru::vivo::permitir(v),

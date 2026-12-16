@@ -17,13 +17,25 @@
 //!                          The groups are read with GET_PED_RELATIONSHIP_GROUP_HASH and logged. N: UNKNOWN.
 //! - `combate_aplicar = 1` server damage/death -> SET_ENTITY_HEALTH(local ped) (needs `combate_morto_em`).
 //!
+//! v75 (tiro por raio, dano pela nativa de dano, `pvpteste`) — ver `pvpraio.rs` e `docs/combate-pvp.md`:
+//! - `combate_tiro = 1`    IS_PED_SHOOTING(local) -> raio da câmera contra a cápsula de cada boneco (matemática em
+//!                          `pvpraio.rs`) -> `Msg::Shot` ao servidor. Não depende do jogo deixar mirar no boneco.
+//!                          Afinação: `combate_alcance` (m, 100), `combate_taxa_ms` (150), `combate_max_s` (8),
+//!                          `combate_capsula = raio,abaixo,acima`, `combate_margem` (0.15), `combate_fov` (45),
+//!                          `combate_cam = yaw,pitch,sinal_yaw,sinal_pitch` (2,0,1,1), `combate_cabeca = h` (0 = off),
+//!                          `combate_tiro_log = 1` (loga também os tiros que erram).
+//! - `combate_dano = 1`    vítima: dano do servidor -> APPLY_DAMAGE_TO_PED(jogador local) (o jogo faz a morte);
+//!                          `combate_colete = 1` também SET_PED_ARMOUR com o colete do servidor (escala ASSUMIDA 1:1).
+//! - `combate_teste = 1`   liga o módulo para o console: `N pvpteste [vida|morte|mira|raio]`.
+//!
 //! Every native below: hash + RVA from the VISE catalogue; argument and result cells READ FROM THE HANDLER
 //! in the user's executable (SHA-256 e95020b2...8993) on 2026-12-15 with capstone; call tree searched 4
 //! levels deep for 0x00A54D90 (calling-script handler, crash), 0x04F61E80/0x04F61F00 (current thread):
 //! none reached by the natives listed here. Before the first call the live handler must contain
 //! `48 B9 <hash>` (same check as `cru`), otherwise the module stops.
 
-use std::collections::HashMap;
+use crate::pvpraio::{self, Alvo, Amostra, Convencao, Geometria, Limitador, Mira, Verdade};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 pub type Entity = (u64, u64);
 
@@ -51,6 +63,15 @@ pub const SET_ENTITY_TARGETTABLE: usize = 11;
 pub const GET_PED_RELATIONSHIP_GROUP_HASH: usize = 12;
 pub const SET_RELATIONSHIP_BETWEEN_GROUPS: usize = 13;
 pub const GET_ENTITY_COORDS: usize = 14;
+pub const IS_PED_DEAD_OR_DYING: usize = 15;
+pub const IS_ENTITY_DEAD: usize = 16;
+pub const APPLY_DAMAGE_TO_PED: usize = 17;
+pub const SET_PED_ARMOUR: usize = 18;
+pub const GET_GAMEPLAY_CAM_COORD: usize = 19;
+pub const GET_GAMEPLAY_CAM_ROT: usize = 20;
+pub const GET_GAMEPLAY_CAM_FOV: usize = 21;
+pub const GET_ENTITY_FORWARD_VECTOR: usize = 22;
+pub const GET_ENTITY_HEADING: usize = 23;
 
 pub const NATIVAS: &[Nat] = &[
     Nat { nome: "PLAYER::PLAYER_PED_ID", hash: 0x6471F11FF69D8A77, rva: 0x04504480, celulas: "() -> Ped (2 células); chamada no jogo" },
@@ -68,6 +89,15 @@ pub const NATIVAS: &[Nat] = &[
     Nat { nome: "PED::GET_PED_RELATIONSHIP_GROUP_HASH", hash: 0x9D26A0FB82422FB7, rva: 0x04BCD6A0, celulas: "(Ped c0 c1) -> Hash 32 bits (cdqe)" },
     Nat { nome: "PED::SET_RELATIONSHIP_BETWEEN_GROUPS", hash: 0xC8A5C85240DA1476, rva: 0x04BDB410, celulas: "(int c0, Hash c1, Hash c2) (3 dwords)" },
     Nat { nome: "ENTITY::GET_ENTITY_COORDS", hash: 0, rva: 0, celulas: "game::native::GET_ENTITY_COORDS (chamada no jogo); hash não conferido aqui" },
+    Nat { nome: "PED::IS_PED_DEAD_OR_DYING", hash: 0x7736AFC7CCE82124, rva: 0x04BD0030, celulas: "(Ped c0 c1) -> BOOL (movzx al); o handler lê só a entidade (o 2o BOOL do GTA V não existe); 0x02144F30: estado de vida (byte por entidade, 0x04E23920) em {5,6}" },
+    Nat { nome: "ENTITY::IS_ENTITY_DEAD", hash: 0x18AFB44582A4E077, rva: 0x03C0DDB0, celulas: "(Entity c0 c1) -> BOOL; ped no caminho comum (bit 0x10 de [ent+0xB0] desligado): morto se a vida (float) < 0.001 (0x00437550)" },
+    Nat { nome: "PED::APPLY_DAMAGE_TO_PED", hash: 0x29C0E72B968EA831, rva: 0x04BD88B0, celulas: "(Ped c0 c1, int dano c2, int c3 (-1 = nenhum), Entity atacante c4 c5 (0 0 = ninguém), BOOL c6, int arma c7 (<0 = padrão 0x4C9EF866)); significado de c3/c6 NÃO medido, mandamos -1/0" },
+    Nat { nome: "PED::SET_PED_ARMOUR", hash: 0x344739AAF8F29535, rva: 0x04BD7A70, celulas: "(Ped c0 c1, int c2) -> 0x04BE2430; unidade do colete NÃO medida" },
+    Nat { nome: "CAMERA::GET_GAMEPLAY_CAM_COORD", hash: 0xF467A691A6ACDFDF, rva: 0x03CD1E40, celulas: "() -> Vector3 (16 bytes nas células de resultado: x | y<<32, z)" },
+    Nat { nome: "CAMERA::GET_GAMEPLAY_CAM_ROT", hash: 0xA7D6A859FDAD2D4A, rva: 0x03CD1FC0, celulas: "(int ordem c0) -> Vector3 em RADIANOS com ordem 2 (ver dev.rs); qual componente é o giro NÃO medido" },
+    Nat { nome: "CAMERA::GET_GAMEPLAY_CAM_FOV", hash: 0x311391AF095691A5, rva: 0x03CD1EA0, celulas: "() -> f32 (resultado c0, 32 bits baixos); lê 0x1D0 do bloco da câmera (0x05073C10)" },
+    Nat { nome: "ENTITY::GET_ENTITY_FORWARD_VECTOR", hash: 0xA44F6468DBED263F, rva: 0x03C09E60, celulas: "(Entity c0 c1) -> Vector3 (16 bytes)" },
+    Nat { nome: "ENTITY::GET_ENTITY_HEADING", hash: 0x91D0AAF83DCF226A, rva: 0x03C09ED0, celulas: "(Entity c0 c1) -> f32 (resultado c0 zerado + vmovss); unidade NÃO medida" },
 ];
 
 /// Measured in the file, NOT used by code (gated): giving/removing weapons from the server.
@@ -80,7 +110,7 @@ pub const ARMAS_DESLIGADAS: &[(&str, u64, u32)] = &[
     ("WEAPON::_REMOVE_PED_WEAPONS_OF_TYPE", 0xEA2BB98924C11E6C, 0x04A8C060),
 ];
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     pub ler: bool,
     pub morto_em: Option<i32>,
@@ -89,12 +119,57 @@ pub struct Config {
     pub alvo: Option<i32>,
     pub relacao: Option<i32>,
     pub aplicar: bool,
+    /// `combate_tiro`: raio da câmera contra a cápsula dos bonecos quando o jogador atira.
+    pub tiro: bool,
+    pub alcance: f32,
+    pub taxa_ms: u32,
+    pub max_s: u32,
+    pub capsula: Geometria,
+    pub margem: f32,
+    pub fov: f32,
+    pub cam: Convencao,
+    /// `combate_cabeca = h`: impacto a h m ou mais acima da origem do ped vira tiro na cabeça.
+    pub cabeca: Option<f32>,
+    pub tiro_log: bool,
+    /// `combate_dano`: vítima aplica o dano do servidor com APPLY_DAMAGE_TO_PED.
+    pub dano: bool,
+    pub colete: bool,
+    /// `combate_teste`: liga o módulo para o console (`pvpteste`).
+    pub teste: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config {
+            ler: false,
+            morto_em: None,
+            pvp: 0,
+            mira: false,
+            alvo: None,
+            relacao: None,
+            aplicar: false,
+            tiro: false,
+            alcance: 100.0,
+            taxa_ms: 150,
+            max_s: 8,
+            capsula: Geometria::default(),
+            margem: 0.15,
+            fov: 45.0,
+            cam: Convencao::default(),
+            cabeca: None,
+            tiro_log: false,
+            dano: false,
+            colete: false,
+            teste: false,
+        }
+    }
 }
 
 impl Config {
     /// One `sixm.ini` key. Returns false when the key is not ours.
     pub fn set(&mut self, k: &str, v: &str) -> bool {
         let int = || v.trim().parse::<i32>().ok();
+        let num = |lo: f32, hi: f32| v.trim().parse::<f32>().ok().filter(|x| x.is_finite() && (lo..=hi).contains(x));
         match k {
             "combate_ler" => self.ler = v == "1",
             "combate_morto_em" => self.morto_em = int(),
@@ -103,19 +178,32 @@ impl Config {
             "combate_alvo" => self.alvo = int(),
             "combate_relacao" => self.relacao = int(),
             "combate_aplicar" => self.aplicar = v == "1",
+            "combate_tiro" => self.tiro = v.trim() == "1",
+            "combate_alcance" => self.alcance = num(5.0, 300.0).unwrap_or(self.alcance),
+            "combate_taxa_ms" => self.taxa_ms = int().map_or(self.taxa_ms, |x| x.clamp(50, 5000) as u32),
+            "combate_max_s" => self.max_s = int().map_or(self.max_s, |x| x.clamp(1, 30) as u32),
+            "combate_capsula" => self.capsula = Geometria::parse(v).unwrap_or(self.capsula),
+            "combate_margem" => self.margem = num(0.0, 2.0).unwrap_or(self.margem),
+            "combate_fov" => self.fov = num(1.0, 180.0).unwrap_or(self.fov),
+            "combate_cam" => self.cam = Convencao::parse(v).unwrap_or(self.cam),
+            "combate_cabeca" => self.cabeca = num(0.0, 3.0).filter(|h| *h > 0.0),
+            "combate_tiro_log" => self.tiro_log = v.trim() == "1",
+            "combate_dano" => self.dano = v.trim() == "1",
+            "combate_colete" => self.colete = v.trim() == "1",
+            "combate_teste" => self.teste = v.trim() == "1",
             _ => return false,
         }
         true
     }
 
     pub fn ligado(&self) -> bool {
-        self.ler || self.pvp > 0 || self.mira || self.aplicar
+        self.ler || self.pvp > 0 || self.mira || self.aplicar || self.tiro || self.dano || self.teste
     }
 
     /// Natives this configuration may call (indices into `NATIVAS`).
     pub fn usadas(&self) -> Vec<usize> {
         let mut v = vec![PLAYER_PED_ID];
-        if self.ler || self.aplicar {
+        if self.ler || self.aplicar || self.dano {
             v.extend([GET_ENTITY_HEALTH, GET_ENTITY_MAX_HEALTH, GET_PED_TOTAL_ARMOUR, GET_SELECTED_PED_WEAPON]);
         }
         if self.pvp > 0 {
@@ -127,6 +215,36 @@ impl Config {
         if self.mira {
             v.extend([IS_PED_SHOOTING, FREE_AIMING_AT, GET_ENTITY_COORDS]);
         }
+        if self.tiro {
+            v.extend([IS_PED_SHOOTING, GET_ENTITY_COORDS, GET_GAMEPLAY_CAM_COORD, GET_GAMEPLAY_CAM_ROT]);
+        }
+        if self.dano {
+            v.extend([IS_ENTITY_DEAD, APPLY_DAMAGE_TO_PED]);
+            if self.colete {
+                v.push(SET_PED_ARMOUR);
+            }
+        }
+        if self.teste {
+            v.extend([
+                GET_ENTITY_HEALTH,
+                GET_ENTITY_MAX_HEALTH,
+                GET_PED_TOTAL_ARMOUR,
+                GET_SELECTED_PED_WEAPON,
+                IS_PED_SHOOTING,
+                FREE_AIMING_AT,
+                SET_ENTITY_HEALTH,
+                GET_ENTITY_COORDS,
+                IS_PED_DEAD_OR_DYING,
+                IS_ENTITY_DEAD,
+                APPLY_DAMAGE_TO_PED,
+                SET_PED_ARMOUR,
+                GET_GAMEPLAY_CAM_COORD,
+                GET_GAMEPLAY_CAM_ROT,
+                GET_GAMEPLAY_CAM_FOV,
+                GET_ENTITY_FORWARD_VECTOR,
+                GET_ENTITY_HEADING,
+            ]);
+        }
         if self.alvo.is_some() {
             v.push(SET_ENTITY_TARGETTABLE);
         }
@@ -136,6 +254,10 @@ impl Config {
         v.sort();
         v.dedup();
         v
+    }
+
+    fn mira_do_tiro(&self) -> Mira {
+        Mira { alcance: self.alcance, margem: self.margem, fov_graus: self.fov, geo: self.capsula, cabeca: self.cabeca }
     }
 }
 
@@ -155,8 +277,10 @@ pub struct Acerto {
     pub arma: Option<u32>,
     pub origem: [f32; 3],
     pub destino: [f32; 3],
-    /// "vida" (the puppet lost health) or "mira" (shooting while aiming at it).
+    /// "vida" (the puppet lost health), "mira" (shooting while aiming at it) or "raio" (camera ray vs capsule).
     pub como: &'static str,
+    /// 0 corpo, 1 cabeça (só `combate_cabeca`).
+    pub zona: u8,
 }
 
 impl Acerto {
@@ -167,7 +291,7 @@ impl Acerto {
             origin: self.origem,
             dir: d,
             target: self.alvo,
-            zone: 0, // bone ids of this game UNKNOWN: always "body"
+            zone: self.zona, // other bone ids of this game UNKNOWN
         }
     }
 }
@@ -184,6 +308,46 @@ pub fn para_bruto(vida: i32, server_max: i32, morto_em: i32, bruto_max: i32) -> 
     Some(morto_em + ((bruto_max - morto_em) as f64 * parte).ceil() as i32)
 }
 
+/// Server damage (server scale) to the game's raw scale: proportional to the raw maximum, at least 1.
+pub fn dano_bruto(dano: i32, server_max: i32, bruto_max: i32) -> Option<i32> {
+    if dano <= 0 || server_max <= 0 || bruto_max <= 0 {
+        return None;
+    }
+    Some((((dano.min(server_max) as f64) * bruto_max as f64 / server_max as f64).ceil() as i32).max(1))
+}
+
+/// What to do to the local ped for an event of the server.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Efeito {
+    /// `combate_dano`: APPLY_DAMAGE_TO_PED with this raw damage; `colete` = server armour to set (`combate_colete`).
+    Dano { bruto: i32, colete: Option<i32> },
+    /// `combate_dano`: the server says we died: damage that is surely lethal.
+    Morte,
+}
+
+/// `combate_aplicar` (old path): raw health to write with SET_ENTITY_HEALTH.
+pub fn bruto_do_evento(ev: &crate::combat::ServerEvent, me: u16, server_max: i32, morto_em: i32, vida_max: i32) -> Option<i32> {
+    use crate::combat::ServerEvent as E;
+    match *ev {
+        E::Damage { victim, health, .. } if victim == me => para_bruto(health, server_max, morto_em, vida_max),
+        E::Death { victim, .. } if victim == me => Some(morto_em),
+        _ => None,
+    }
+}
+
+/// `combate_dano` (new path).
+pub fn efeito_do_evento(ev: &crate::combat::ServerEvent, me: u16, server_max: i32, vida_max: i32, colete: bool) -> Option<Efeito> {
+    use crate::combat::ServerEvent as E;
+    match *ev {
+        E::Damage { victim, damage, armor, .. } if victim == me => {
+            let bruto = dano_bruto(damage, server_max, vida_max)?;
+            Some(Efeito::Dano { bruto, colete: colete.then_some(armor.clamp(0, 100)) })
+        }
+        E::Death { victim, .. } if victim == me => Some(Efeito::Morte),
+        _ => None,
+    }
+}
+
 /// The game, as seen by `Plano` (tests use a fake).
 pub trait Jogo {
     fn chamar(&mut self, n: usize, celulas: &[u64]) -> [u64; 4];
@@ -197,6 +361,166 @@ struct Boneco {
     preparado: bool,
 }
 
+/// `N pvpteste [vida|morte|mira|raio]`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModoTeste {
+    /// Lê o jogador e o boneco de teste, escreve vida/dano/colete NO BONECO e mede o que volta (parado).
+    Vida,
+    /// Igual, mas também põe a vida do boneco em 0 (o boneco FICA morto: `N reload` depois).
+    Morte,
+    /// 25 s: mede qual componente da rotação da câmera é o giro, e quanto tempo IS_PED_SHOOTING fica ligado.
+    Mira,
+    /// 25 s: só loga o raio de cada tiro contra os bonecos (nada vai ao servidor).
+    Raio,
+}
+
+impl ModoTeste {
+    pub fn parse(s: &str) -> Option<ModoTeste> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "" | "vida" => Some(ModoTeste::Vida),
+            "morte" => Some(ModoTeste::Morte),
+            "mira" => Some(ModoTeste::Mira),
+            "raio" => Some(ModoTeste::Raio),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Valor {
+    Abs(i32),
+    Fracao(i32, i32),
+    Max,
+}
+
+impl Valor {
+    fn resolver(self, max: i32) -> i32 {
+        match self {
+            Valor::Abs(v) => v,
+            Valor::Fracao(a, b) => (max as i64 * a as i64 / b.max(1) as i64).max(1) as i32,
+            Valor::Max => max,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Passo {
+    LerLocal,
+    LerBoneco(&'static str),
+    SetVida(Valor),
+    Dano(i32),
+    Colete(i32),
+    Resumo,
+}
+
+/// A measured pair: asked for `pedido`, the health was `antes` and then `depois` (raw, as GET_ENTITY_HEALTH).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Medida {
+    pub rotulo: &'static str,
+    pub dano: bool,
+    pub pedido: i32,
+    pub antes: i32,
+    pub depois: i32,
+    pub max: i32,
+}
+
+fn roteiro(modo: ModoTeste) -> VecDeque<Passo> {
+    use Passo::*;
+    use Valor::*;
+    let v: Vec<Passo> = match modo {
+        ModoTeste::Vida => vec![
+            LerLocal,
+            LerBoneco("inicial"),
+            SetVida(Fracao(3, 4)),
+            LerBoneco("set 3/4 do max"),
+            SetVida(Fracao(1, 2)),
+            LerBoneco("set 1/2 do max"),
+            SetVida(Fracao(1, 4)),
+            LerBoneco("set 1/4 do max"),
+            SetVida(Abs(1)),
+            LerBoneco("set 1"),
+            SetVida(Max),
+            LerBoneco("set max"),
+            Dano(10),
+            LerBoneco("dano 10"),
+            Dano(25),
+            LerBoneco("dano 25"),
+            SetVida(Max),
+            LerBoneco("restaura"),
+            Colete(50),
+            LerBoneco("colete 50"),
+            Dano(30),
+            LerBoneco("dano 30 com colete"),
+            Colete(0),
+            LerBoneco("colete 0"),
+            SetVida(Max),
+            LerBoneco("fim"),
+            Resumo,
+        ],
+        ModoTeste::Morte => vec![
+            LerLocal,
+            LerBoneco("inicial"),
+            SetVida(Abs(1)),
+            LerBoneco("set 1"),
+            SetVida(Abs(0)),
+            LerBoneco("set 0"),
+            LerBoneco("1 s depois do set 0"),
+            LerBoneco("2 s depois do set 0"),
+            Resumo,
+        ],
+        ModoTeste::Mira | ModoTeste::Raio => vec![],
+    };
+    v.into()
+}
+
+/// What the measurements say, in plain words (for the log). Pure: tested.
+pub fn resumir(medidas: &[Medida]) -> Vec<String> {
+    let mut out = Vec::new();
+    let sets: Vec<&Medida> = medidas.iter().filter(|m| !m.dano && m.pedido >= 1 && m.pedido <= m.max.max(1)).collect();
+    if !sets.is_empty() {
+        let abs = sets.iter().filter(|m| m.depois == m.pedido).count();
+        let soma = sets.iter().filter(|m| m.pedido > 0 && m.depois == m.antes + m.pedido && m.depois != m.pedido).count();
+        let veredito = if abs == sets.len() {
+            "ABSOLUTO (a vida lida fica igual ao pedido)"
+        } else if soma == sets.len() {
+            "SOMA (a vida lida = antes + pedido)"
+        } else {
+            "INDEFINIDO (veja as linhas `set`)"
+        };
+        out.push(format!("SET_ENTITY_HEALTH no boneco: {veredito}; {abs} de {} iguais ao pedido", sets.len()));
+    }
+    for m in medidas.iter().filter(|m| m.dano) {
+        let tirou = m.antes - m.depois;
+        let razao = if m.pedido > 0 { tirou as f64 / m.pedido as f64 } else { 0.0 };
+        out.push(format!("APPLY_DAMAGE_TO_PED dano {}: vida {} -> {} (tirou {tirou}, {razao:.2}x o pedido; max do boneco {})", m.pedido, m.antes, m.depois, m.max));
+    }
+    if let Some(m) = medidas.iter().find(|m| m.rotulo == "set 0") {
+        out.push(format!("set 0: a vida lida depois foi {} (use isso como combate_morto_em se IS_ENTITY_DEAD ficou 1)", m.depois));
+    }
+    out
+}
+
+/// Measurement run state (`pvpteste`).
+struct Teste {
+    modo: ModoTeste,
+    passos: VecDeque<Passo>,
+    proximo: u64,
+    /// Waiting for a puppet until this time / the measurement window ends at this time.
+    prazo: u64,
+    boneco: Option<(u16, Entity)>,
+    max: i32,
+    /// (is damage, asked, health before) of the last write, waiting for the next read.
+    pendente: Option<(bool, i32, i32)>,
+    medidas: Vec<Medida>,
+    amostras: Vec<Amostra>,
+    ult_amostra: u64,
+    pulso_ini: Option<u64>,
+    pulsos: Vec<u64>,
+    polls: u32,
+    sumido: Option<u64>,
+}
+
+/// Pure geometry of the shot is in `pvpraio.rs`.
 #[derive(Default)]
 pub struct Plano {
     pub cfg: Config,
@@ -208,6 +532,18 @@ pub struct Plano {
     pub aplicar_bruto: Option<i32>,
     pub acertos: Vec<Acerto>,
     pub log: Vec<String>,
+    /// Milliseconds since the module started (set by `vivo::script_tick`; tests set it by hand).
+    pub agora_ms: u64,
+    /// Players the server says are dead or protected: never shot at.
+    pub mortos: HashSet<u16>,
+    limite: Option<Limitador>,
+    tiro_atirando: bool,
+    ult_aval: u64,
+    ult_cam_erro: Option<u64>,
+    /// Effects of server events on the local ped, applied on the next tick.
+    pub pendentes: Vec<Efeito>,
+    pub pedido_teste: Option<ModoTeste>,
+    teste: Option<Teste>,
 }
 
 fn int(r: [u64; 4]) -> i32 {
@@ -218,9 +554,61 @@ fn xyz(r: [u64; 4]) -> [f32; 3] {
     [f32::from_bits(r[0] as u32), f32::from_bits((r[0] >> 32) as u32), f32::from_bits(r[1] as u32)]
 }
 
+fn f32_de(r: [u64; 4]) -> f32 {
+    f32::from_bits(r[0] as u32)
+}
+
+fn coords(jogo: &mut dyn Jogo, e: Entity) -> [f32; 3] {
+    xyz(jogo.chamar(GET_ENTITY_COORDS, &[e.0, e.1, 1]))
+}
+
+fn cel(v: i32) -> u64 {
+    v as u32 as u64
+}
+
 impl Plano {
     pub fn novo(cfg: Config) -> Plano {
-        Plano { cfg, ..Plano::default() }
+        let limite = Limitador::novo(cfg.taxa_ms as u64, cfg.max_s as usize);
+        Plano { cfg, limite: Some(limite), ..Plano::default() }
+    }
+
+    /// Takes the next `pvpteste` request (console), if the module was switched on for it.
+    fn aceitar_pedido(&mut self) {
+        let Some(modo) = self.pedido_teste.take() else { return };
+        if !self.cfg.teste {
+            self.log.push("pvpteste: combate_teste = 0 no sixm.ini: nada feito".into());
+            return;
+        }
+        if self.teste.is_some() {
+            self.log.push("pvpteste: ja ha um teste rodando".into());
+            return;
+        }
+        let agora = self.agora_ms;
+        let janela = match modo {
+            ModoTeste::Mira | ModoTeste::Raio => 25_000,
+            _ => 20_000,
+        };
+        self.log.push(format!("pvpteste: === inicio ({modo:?}) === {}", match modo {
+            ModoTeste::Vida | ModoTeste::Morte => "fique PARADO; o boneco de teste (N spawn) e usado, o seu personagem nao e alterado",
+            ModoTeste::Mira => "25 s: segure a mira (botao direito), gire a camera devagar, mire em carro/pedestre/objeto e atire algumas vezes",
+            ModoTeste::Raio => "25 s: mire a camera no boneco de teste e atire; erre de proposito 2 vezes; nada vai ao servidor",
+        }));
+        self.teste = Some(Teste {
+            modo,
+            passos: roteiro(modo),
+            proximo: agora,
+            prazo: agora + janela,
+            boneco: None,
+            max: 0,
+            pendente: None,
+            medidas: Vec::new(),
+            amostras: Vec::new(),
+            ult_amostra: 0,
+            pulso_ini: None,
+            pulsos: Vec::new(),
+            polls: 0,
+            sumido: None,
+        });
     }
 
     /// One step on a script thread. `bonecos` = (player id, puppet ped) from `puppet.rs`.
@@ -230,7 +618,8 @@ impl Plano {
             return;
         }
         let eu = [me[0], me[1]];
-        let precisa_ler = self.cfg.ler || self.cfg.aplicar;
+        self.aceitar_pedido();
+        let precisa_ler = self.cfg.ler || self.cfg.aplicar || self.cfg.dano;
         if precisa_ler {
             let l = Leitura {
                 vida: int(jogo.chamar(GET_ENTITY_HEALTH, &eu)),
@@ -238,7 +627,7 @@ impl Plano {
                 colete: f32::from_bits(jogo.chamar(GET_PED_TOTAL_ARMOUR, &eu)[0] as u32),
                 arma: jogo.chamar(GET_SELECTED_PED_WEAPON, &eu)[0] as u32,
             };
-            if self.ultima != Some(l) {
+            if self.ultima != Some(l) && self.cfg.ler {
                 self.log.push(format!(
                     "combate: local vida {} / max {}, colete {:.1}, arma {:#010x}",
                     l.vida, l.vida_max, l.colete, l.arma
@@ -253,8 +642,8 @@ impl Plano {
                 self.log.push(format!("combate: servidor -> vida local {bruto}; lida depois {lido}"));
             }
         }
+        self.aplicar_efeitos(jogo, eu);
         let arma = self.ultima.filter(|_| self.cfg.ler).map(|l| l.arma);
-        let pos = |jogo: &mut dyn Jogo, e: Entity| xyz(jogo.chamar(GET_ENTITY_COORDS, &[e.0, e.1, 1]));
 
         // puppets that left
         self.bonecos.retain(|id, b| bonecos.iter().any(|(i, e)| i == id && *e == b.ent));
@@ -273,6 +662,7 @@ impl Plano {
                         self.relacao_feita = true;
                         let gb = jogo.chamar(GET_PED_RELATIONSHIP_GROUP_HASH, &[e.0, e.1])[0] as u32;
                         let gm = jogo.chamar(GET_PED_RELATIONSHIP_GROUP_HASH, &eu)[0] as u32;
+                        // MEDIDO (0x05E8EC60): (relação, grupo 1, grupo 2); relação > 5 é recusada pelo jogo.
                         jogo.chamar(SET_RELATIONSHIP_BETWEEN_GROUPS, &[r as u32 as u64, gb as u64, gm as u64]);
                         jogo.chamar(SET_RELATIONSHIP_BETWEEN_GROUPS, &[r as u32 as u64, gm as u64, gb as u64]);
                         self.log.push(format!("combate: grupos boneco {gb:#010x} jogador {gm:#010x}; relacao {r} nos dois sentidos"));
@@ -288,9 +678,9 @@ impl Plano {
                 let antes = b.vida.replace(vida);
                 if let Some(antes) = antes.filter(|a| vida < *a) {
                     let por_mim = jogo.chamar(HAS_BEEN_DAMAGED_BY_ENTITY, &[e.0, e.1, eu[0], eu[1], 1, 1])[0] & 1 != 0;
-                    let origem = pos(jogo, (eu[0], eu[1]));
-                    let destino = pos(jogo, e);
-                    self.acertos.push(Acerto { alvo: id, arma, origem, destino, como: "vida" });
+                    let origem = coords(jogo, (eu[0], eu[1]));
+                    let destino = coords(jogo, e);
+                    self.acertos.push(Acerto { alvo: id, arma, origem, destino, como: "vida", zona: 0 });
                     self.log.push(format!("combate: boneco {id} perdeu vida {antes} -> {vida} (dano por nos segundo o jogo: {por_mim})"));
                     jogo.chamar(CLEAR_ENTITY_LAST_DAMAGE_ENTITY, &[e.0, e.1]);
                     if self.cfg.pvp > 1 {
@@ -310,15 +700,328 @@ impl Plano {
                     if let Some(&(id, e)) = bonecos.iter().find(|(_, e)| *e == alvo) {
                         // one hit per shot: a health drop seen in the same tick already reported it
                         if !self.acertos.iter().any(|a| a.alvo == id) {
-                            let origem = pos(jogo, (eu[0], eu[1]));
-                            let destino = pos(jogo, e);
-                            self.acertos.push(Acerto { alvo: id, arma, origem, destino, como: "mira" });
+                            let origem = coords(jogo, (eu[0], eu[1]));
+                            let destino = coords(jogo, e);
+                            self.acertos.push(Acerto { alvo: id, arma, origem, destino, como: "mira", zona: 0 });
                             self.log.push(format!("combate: tiro mirando no boneco {id}"));
                         }
                     }
                 }
             }
             self.atirando = atira;
+        }
+        self.passo_teste(jogo, eu, bonecos);
+    }
+
+    /// `combate_dano`: events of the server -> the local ped. Never touches a ped the game already shows dead.
+    fn aplicar_efeitos(&mut self, jogo: &mut dyn Jogo, eu: [u64; 2]) {
+        let efeitos = std::mem::take(&mut self.pendentes);
+        if efeitos.is_empty() || !self.cfg.dano {
+            return;
+        }
+        for ef in efeitos {
+            let morto = jogo.chamar(IS_ENTITY_DEAD, &eu)[0] & 1 != 0;
+            if morto {
+                self.log.push(format!("combate: {ef:?} ignorado: o jogo ja mostra o jogador morto"));
+                continue;
+            }
+            let antes = int(jogo.chamar(GET_ENTITY_HEALTH, &eu));
+            let max = self.ultima.map_or(0, |l| l.vida_max);
+            let bruto = match ef {
+                Efeito::Dano { bruto, .. } => bruto,
+                Efeito::Morte => max.max(antes).saturating_add(1),
+            };
+            // MEDIDO (0x04BD88B0): c0c1 ped, c2 dano, c3 -1 = nenhum, c4c5 atacante (0 0 = ninguém), c6 BOOL, c7 arma (<0 = padrão)
+            jogo.chamar(APPLY_DAMAGE_TO_PED, &[eu[0], eu[1], cel(bruto), cel(-1), 0, 0, 0, cel(-1)]);
+            let depois = int(jogo.chamar(GET_ENTITY_HEALTH, &eu));
+            self.log.push(format!("combate: servidor -> dano {bruto} ({ef:?}); vida local {antes} -> {depois} (lida na hora)"));
+            if let Efeito::Dano { colete: Some(c), .. } = ef {
+                jogo.chamar(SET_PED_ARMOUR, &[eu[0], eu[1], cel(c)]);
+                let lido = f32_de(jogo.chamar(GET_PED_TOTAL_ARMOUR, &eu));
+                self.log.push(format!("combate: servidor -> colete {c}; lido depois {lido:.1}"));
+            }
+        }
+    }
+
+    /// Fast poll (about every 10 ms): the shot of the local player -> ray -> `Acerto`, and the `mira` measurement.
+    pub fn tick_rapido(&mut self, jogo: &mut dyn Jogo, bonecos: &[(u16, Entity)]) {
+        let verboso = self.teste.as_ref().is_some_and(|t| t.modo == ModoTeste::Raio);
+        let medindo = self.teste.as_ref().is_some_and(|t| t.modo == ModoTeste::Mira);
+        if !(self.cfg.tiro || verboso || medindo) {
+            return;
+        }
+        let me = jogo.chamar(PLAYER_PED_ID, &[]);
+        if me[0] == 0 && me[1] == 0 {
+            return;
+        }
+        let eu = [me[0], me[1]];
+        let atira = jogo.chamar(IS_PED_SHOOTING, &eu)[0] & 1 != 0;
+        let agora = self.agora_ms;
+        if medindo {
+            self.medir_mira(jogo, eu, atira);
+        }
+        let comecou = atira && !self.tiro_atirando;
+        self.tiro_atirando = atira;
+        if !atira || !(self.cfg.tiro || verboso) {
+            return;
+        }
+        // at most one evaluation per 50 ms while the flag stays on (the camera natives are not free)
+        if !comecou && agora < self.ult_aval + 50 {
+            return;
+        }
+        self.ult_aval = agora;
+        if self.limite.is_none() {
+            self.limite = Some(Limitador::novo(self.cfg.taxa_ms as u64, self.cfg.max_s as usize));
+        }
+        if !verboso && !self.limite.as_ref().is_some_and(|l| l.permite(agora)) {
+            return;
+        }
+        let cam = xyz(jogo.chamar(GET_GAMEPLAY_CAM_COORD, &[]));
+        let rot = xyz(jogo.chamar(GET_GAMEPLAY_CAM_ROT, &[2]));
+        let Some(dir) = pvpraio::direcao(rot, &self.cfg.cam).filter(|_| pvpraio::finito(cam) && cam != [0.0; 3]) else {
+            if self.ult_cam_erro.map_or(true, |u| agora >= u + 5000) {
+                self.ult_cam_erro = Some(agora);
+                self.log.push(format!("combate: tiro sem camera valida (coord {cam:?}, rot {rot:?}); ignorado"));
+            }
+            return;
+        };
+        let meu = coords(jogo, (eu[0], eu[1]));
+        let mut alvos = Vec::new();
+        for &(id, e) in bonecos {
+            let p = coords(jogo, e);
+            if pvpraio::finito(p) && p != [0.0; 3] {
+                alvos.push(Alvo { id, pos: p, bloqueado: self.mortos.contains(&id) });
+            }
+        }
+        let mira = self.cfg.mira_do_tiro();
+        let (hit, motivos) = pvpraio::escolher(cam, dir, &alvos, &mira);
+        let arma = self.ultima.filter(|_| self.cfg.ler).map(|l| l.arma);
+        match hit {
+            Some(h) => {
+                let (origem, d) = pvpraio::tiro_para_servidor(meu, h.ponto, dir);
+                let destino = pvpraio::add(origem, d);
+                self.log.push(format!(
+                    "combate: tiro por raio acertou o jogador {} a {:.1} m da camera (zona {}){}",
+                    h.id,
+                    h.t,
+                    h.zona,
+                    if verboso { "; teste: nao vai ao servidor" } else { "" }
+                ));
+                if !verboso {
+                    if let Some(l) = self.limite.as_mut() {
+                        l.registrar(agora);
+                    }
+                    self.acertos.push(Acerto { alvo: h.id, arma, origem, destino, como: "raio", zona: h.zona });
+                }
+            }
+            None if self.cfg.tiro_log || verboso => {
+                let txt: Vec<String> = motivos.iter().map(|(id, m)| format!("{id}: {m:?}")).collect();
+                self.log.push(format!(
+                    "combate: tiro por raio sem acerto; camera {cam:.2?} direcao {dir:.3?}; eu {meu:.2?}; bonecos {}: [{}]",
+                    alvos.len(),
+                    txt.join("; ")
+                ));
+            }
+            None => {}
+        }
+    }
+
+    /// `pvpteste mira`: samples the camera against what the game says we aim at, and times the shooting flag.
+    fn medir_mira(&mut self, jogo: &mut dyn Jogo, eu: [u64; 2], atira: bool) {
+        let agora = self.agora_ms;
+        let Some(t) = self.teste.as_mut() else { return };
+        t.polls += 1;
+        match (atira, t.pulso_ini) {
+            (true, None) => t.pulso_ini = Some(agora),
+            (false, Some(ini)) => {
+                t.pulsos.push(agora.saturating_sub(ini));
+                t.pulso_ini = None;
+            }
+            _ => {}
+        }
+        if agora < t.ult_amostra + 100 || t.amostras.len() >= 300 {
+            return;
+        }
+        let aiming = jogo.mirando();
+        if !atira && aiming.is_none() {
+            return;
+        }
+        t.ult_amostra = agora;
+        let cam = xyz(jogo.chamar(GET_GAMEPLAY_CAM_COORD, &[]));
+        let rot = xyz(jogo.chamar(GET_GAMEPLAY_CAM_ROT, &[2]));
+        if !pvpraio::finito(cam) || !pvpraio::finito(rot) || cam == [0.0; 3] {
+            return;
+        }
+        let verdade = match aiming {
+            Some(e) => {
+                let p = xyz(jogo.chamar(GET_ENTITY_COORDS, &[e.0, e.1, 1]));
+                (pvpraio::finito(p) && p != [0.0; 3] && pvpraio::len(pvpraio::sub(p, cam)) > 3.0).then(|| Verdade::Completa(pvpraio::sub(p, cam)))
+            }
+            None => None,
+        };
+        let verdade = verdade.or_else(|| {
+            let f = xyz(jogo.chamar(GET_ENTITY_FORWARD_VECTOR, &[eu[0], eu[1]]));
+            (atira && pvpraio::finito(f) && f[0].abs() + f[1].abs() > 0.1).then_some(Verdade::Horizontal([f[0], f[1]]))
+        });
+        if let Some(v) = verdade {
+            t.amostras.push(Amostra { rot, verdade: v });
+        }
+    }
+
+    /// The measurement script of `pvpteste`, one action each ~350 ms.
+    fn passo_teste(&mut self, jogo: &mut dyn Jogo, eu: [u64; 2], bonecos: &[(u16, Entity)]) {
+        let agora = self.agora_ms;
+        let Some(mut t) = self.teste.take() else { return };
+        let mut fim = false;
+        match t.modo {
+            ModoTeste::Mira | ModoTeste::Raio => {
+                if agora >= t.prazo {
+                    fim = true;
+                    if t.modo == ModoTeste::Mira {
+                        self.resumo_mira(&mut t);
+                    }
+                }
+            }
+            ModoTeste::Vida | ModoTeste::Morte => {
+                if t.boneco.is_none() {
+                    t.boneco = bonecos.iter().find(|(i, _)| *i == u16::MAX).or_else(|| bonecos.first()).copied();
+                    if t.boneco.is_none() && agora >= t.prazo {
+                        self.log.push("pvpteste: nenhum boneco apareceu em 20 s (puppets = 1 e spawn = 1? rode `N spawn`); teste cancelado".into());
+                        return;
+                    }
+                }
+                if let Some(b) = t.boneco {
+                    // `puppet::entidades()` devolve vazio quando o trava esta ocupado: so cancela se ficar sumido 2 s
+                    if bonecos.iter().any(|(i, e)| (*i, *e) == b) {
+                        t.sumido = None;
+                    } else if *t.sumido.get_or_insert(agora) + 2000 <= agora {
+                        self.log.push("pvpteste: o boneco sumiu no meio do teste; cancelado".into());
+                        return;
+                    } else {
+                        self.teste = Some(t);
+                        return;
+                    }
+                }
+                if t.boneco.is_some() && agora >= t.proximo {
+                    t.proximo = agora + 350;
+                    match t.passos.pop_front() {
+                        Some(p) => self.executar(&mut t, p, jogo, eu),
+                        None => fim = true,
+                    }
+                    if t.passos.is_empty() {
+                        fim = true;
+                    }
+                }
+            }
+        }
+        if fim {
+            self.log.push(format!("pvpteste: === fim ({:?}) ===", t.modo));
+        } else {
+            self.teste = Some(t);
+        }
+    }
+
+    fn executar(&mut self, t: &mut Teste, passo: Passo, jogo: &mut dyn Jogo, eu: [u64; 2]) {
+        let Some((id, b)) = t.boneco else { return };
+        let vida = |jogo: &mut dyn Jogo| int(jogo.chamar(GET_ENTITY_HEALTH, &[b.0, b.1]));
+        match passo {
+            Passo::LerLocal => {
+                let e = eu;
+                let vida_l = int(jogo.chamar(GET_ENTITY_HEALTH, &e));
+                let max = int(jogo.chamar(GET_ENTITY_MAX_HEALTH, &e));
+                let colete = f32_de(jogo.chamar(GET_PED_TOTAL_ARMOUR, &e));
+                let arma = jogo.chamar(GET_SELECTED_PED_WEAPON, &e)[0] as u32;
+                let morto = jogo.chamar(IS_ENTITY_DEAD, &e)[0] & 1;
+                let morrendo = jogo.chamar(IS_PED_DEAD_OR_DYING, &e)[0] & 1;
+                let atira = jogo.chamar(IS_PED_SHOOTING, &e)[0] & 1;
+                let pos = coords(jogo, (e[0], e[1]));
+                let rumo = f32_de(jogo.chamar(GET_ENTITY_HEADING, &e));
+                let frente = xyz(jogo.chamar(GET_ENTITY_FORWARD_VECTOR, &e));
+                let cam = xyz(jogo.chamar(GET_GAMEPLAY_CAM_COORD, &[]));
+                let fov = f32_de(jogo.chamar(GET_GAMEPLAY_CAM_FOV, &[]));
+                let rots: Vec<[f32; 3]> = (0..3u64).map(|o| xyz(jogo.chamar(GET_GAMEPLAY_CAM_ROT, &[o]))).collect();
+                self.log.push(format!(
+                    "pvpteste: jogador local: vida {vida_l} / max {max}, colete {colete:.1}, arma {arma:#010x}, IS_ENTITY_DEAD {morto}, IS_PED_DEAD_OR_DYING {morrendo}, IS_PED_SHOOTING {atira}"
+                ));
+                self.log.push(format!(
+                    "pvpteste: jogador local: pos {pos:.2?}, heading {rumo:.2}, frente {frente:.3?}; camera {cam:.2?} (a {:.2} m do ped), fov {fov:.1}",
+                    pvpraio::len(pvpraio::sub(cam, pos))
+                ));
+                self.log.push(format!("pvpteste: camera rot ordem 0 {:.4?} | ordem 1 {:.4?} | ordem 2 {:.4?} (radianos? o yaw deve bater com heading {rumo:.1})", rots[0], rots[1], rots[2]));
+            }
+            Passo::LerBoneco(rotulo) => {
+                let v = vida(jogo);
+                let max = int(jogo.chamar(GET_ENTITY_MAX_HEALTH, &[b.0, b.1]));
+                let colete = f32_de(jogo.chamar(GET_PED_TOTAL_ARMOUR, &[b.0, b.1]));
+                let morto = jogo.chamar(IS_ENTITY_DEAD, &[b.0, b.1])[0] & 1;
+                let morrendo = jogo.chamar(IS_PED_DEAD_OR_DYING, &[b.0, b.1])[0] & 1;
+                if t.max <= 0 && max > 0 {
+                    t.max = max;
+                }
+                let extra = match t.pendente.take() {
+                    Some((dano, pedido, antes)) => {
+                        t.medidas.push(Medida { rotulo, dano, pedido, antes, depois: v, max });
+                        format!(" | pedido {pedido}, antes {antes}, depois {v}, delta {}", v - antes)
+                    }
+                    None => String::new(),
+                };
+                self.log.push(format!(
+                    "pvpteste: [{rotulo}] boneco {id}: vida {v} / max {max}, colete {colete:.1}, IS_ENTITY_DEAD {morto}, IS_PED_DEAD_OR_DYING {morrendo}{extra}"
+                ));
+            }
+            Passo::SetVida(val) => {
+                let alvo = val.resolver(t.max.max(0));
+                if alvo < 0 || (t.max <= 0 && !matches!(val, Valor::Abs(_))) {
+                    self.log.push("pvpteste: vida maxima do boneco ilegivel; passo ignorado".into());
+                    return;
+                }
+                let antes = vida(jogo);
+                jogo.chamar(SET_ENTITY_HEALTH, &[b.0, b.1, cel(alvo), 0, 0, 0, 0]);
+                self.log.push(format!("pvpteste: SET_ENTITY_HEALTH(boneco, {alvo}) (vida antes {antes})"));
+                t.pendente = Some((false, alvo, antes));
+            }
+            Passo::Dano(n) => {
+                let antes = vida(jogo);
+                jogo.chamar(APPLY_DAMAGE_TO_PED, &[b.0, b.1, cel(n), cel(-1), 0, 0, 0, cel(-1)]);
+                self.log.push(format!("pvpteste: APPLY_DAMAGE_TO_PED(boneco, {n}) (vida antes {antes})"));
+                t.pendente = Some((true, n, antes));
+            }
+            Passo::Colete(n) => {
+                jogo.chamar(SET_PED_ARMOUR, &[b.0, b.1, cel(n)]);
+                self.log.push(format!("pvpteste: SET_PED_ARMOUR(boneco, {n})"));
+            }
+            Passo::Resumo => {
+                for l in resumir(&t.medidas) {
+                    self.log.push(format!("pvpteste: RESUMO {l}"));
+                }
+            }
+        }
+    }
+
+    fn resumo_mira(&mut self, t: &mut Teste) {
+        let n = t.pulsos.len();
+        if n == 0 {
+            self.log.push(format!("pvpteste: IS_PED_SHOOTING nao ligou nenhuma vez em {} leituras (atirou?)", t.polls));
+        } else {
+            let soma: u64 = t.pulsos.iter().sum();
+            let (mn, mx) = (t.pulsos.iter().min().copied().unwrap_or(0), t.pulsos.iter().max().copied().unwrap_or(0));
+            self.log.push(format!(
+                "pvpteste: IS_PED_SHOOTING: {n} subidas, duracao ligado min {mn} / media {} / max {mx} ms; {} leituras em 25 s (~{} ms entre leituras)",
+                soma / n as u64,
+                t.polls,
+                25_000 / t.polls.max(1)
+            ));
+        }
+        let completas = t.amostras.iter().filter(|a| matches!(a.verdade, Verdade::Completa(_))).count();
+        match pvpraio::melhor_convencao(&t.amostras) {
+            Some(e) => self.log.push(format!(
+                "pvpteste: CAMERA melhor leitura da rotacao (ordem 2): combate_cam = {} (erro medio {:.1} graus; melhor com outro yaw {:.1}; {} amostras, {completas} em 3D)",
+                e.conv.texto(),
+                e.erro_graus,
+                e.erro_outro_yaw,
+                e.amostras
+            )),
+            None => self.log.push(format!("pvpteste: CAMERA so {} amostras (precisa de 3); mire em algo e atire mais vezes", t.amostras.len())),
         }
     }
 }
@@ -334,8 +1037,10 @@ pub mod vivo {
 
     static LIGADO: AtomicBool = AtomicBool::new(false);
     static ULTIMO: AtomicU64 = AtomicU64::new(0);
+    static ULTIMO_RAPIDO: AtomicU64 = AtomicU64::new(0);
     static ESTADO: Mutex<Option<(Plano, Instant)>> = Mutex::new(None);
     const A_CADA_MS: u64 = 100;
+    const RAPIDO_MS: u64 = 10;
 
     fn rva(n: usize) -> u32 {
         if n == GET_ENTITY_COORDS { crate::game::native::GET_ENTITY_COORDS } else { NATIVAS[n].rva }
@@ -375,6 +1080,8 @@ pub mod vivo {
         if let Ok(mut e) = ESTADO.lock() {
             *e = Some((Plano::novo(cfg.clone()), Instant::now()));
         }
+        ULTIMO.store(0, Ordering::Relaxed);
+        ULTIMO_RAPIDO.store(0, Ordering::Relaxed);
         (true, linhas)
     }
 
@@ -400,13 +1107,69 @@ pub mod vivo {
         }
     }
 
+    /// Worker: a combat event of the server about us (`me` = our id). Old path (`combate_aplicar`) and new path (`combate_dano`).
+    pub fn evento(ev: &crate::combat::ServerEvent, me: u16, server_max: i32) {
+        let Ok(mut g) = ESTADO.lock() else { return };
+        let Some((p, _)) = g.as_mut() else { return };
+        let vida_max = p.ultima.map_or(0, |l| l.vida_max);
+        if let (true, Some(morto), true) = (p.cfg.aplicar, p.cfg.morto_em, p.ultima.is_some()) {
+            if let Some(b) = bruto_do_evento(ev, me, server_max, morto, vida_max) {
+                p.aplicar_bruto = Some(b);
+            }
+        }
+        if p.cfg.dano {
+            if let Some(ef) = efeito_do_evento(ev, me, server_max, vida_max, p.cfg.colete) {
+                if p.pendentes.len() < 16 {
+                    p.pendentes.push(ef);
+                }
+            }
+        }
+    }
+
+    /// Worker: what the server holds for the players near us. Dead or protected players are never shot at.
+    pub fn vitals(me: u16, lista: &[(u16, crate::combat::Vitals)]) {
+        let Ok(mut g) = ESTADO.lock() else { return };
+        let Some((p, _)) = g.as_mut() else { return };
+        for (id, v) in lista {
+            if *id == me {
+                continue;
+            }
+            if v.dead() || v.flags & crate::combat::VITALS_PROTECTED != 0 {
+                p.mortos.insert(*id);
+            } else {
+                p.mortos.remove(id);
+            }
+        }
+    }
+
+    /// Console `pvpteste`: queues the request for the next script tick. Needs `combate_teste = 1`.
+    pub fn teste(modo: ModoTeste) -> String {
+        let Ok(mut g) = ESTADO.lock() else { return "estado do combate ocupado".into() };
+        match g.as_mut() {
+            Some((p, _)) if p.cfg.teste => {
+                p.pedido_teste = Some(modo);
+                format!("pvpteste {modo:?} pedido (ver linhas pvpteste: no sixm-client.log)")
+            }
+            _ => "combate_teste = 0 no sixm.ini (ou parado): nada feito".into(),
+        }
+    }
+
     pub fn script_tick(base: u64) {
         if !LIGADO.load(Ordering::Acquire) {
             return;
         }
         let Ok(mut g) = ESTADO.try_lock() else { return };
         let Some((p, inicio)) = g.as_mut() else { return };
-        let agora = inicio.elapsed().as_millis() as u64 + A_CADA_MS;
+        let agora = inicio.elapsed().as_millis() as u64;
+        p.agora_ms = agora;
+        let rapido = ULTIMO_RAPIDO.load(Ordering::Relaxed);
+        if agora >= rapido + RAPIDO_MS {
+            ULTIMO_RAPIDO.store(agora, Ordering::Relaxed);
+            if p.cfg.tiro || p.teste.is_some() {
+                let bonecos = crate::puppet::entidades();
+                p.tick_rapido(&mut Real { base }, &bonecos);
+            }
+        }
         if agora < ULTIMO.load(Ordering::Relaxed) + A_CADA_MS {
             return;
         }
@@ -581,5 +1344,421 @@ mod tests {
         assert_eq!(so(&f, SET_ENTITY_TARGETTABLE), 2);
         assert_eq!(so(&f, SET_RELATIONSHIP_BETWEEN_GROUPS), 2);
         assert_eq!(so(&f, SET_ENTITY_CAN_BE_DAMAGED), 0);
+    }
+
+    // ---------------------------------------------------------------- v75: tiro por raio, dano, pvpteste
+
+    fn v3c(p: [f32; 3]) -> [u64; 4] {
+        [(p[0].to_bits() as u64) | ((p[1].to_bits() as u64) << 32), p[2].to_bits() as u64, 0, 0]
+    }
+
+    /// A fake that models what is MEASURED about the natives (health as float, SET absolute, damage 1:1) and a camera.
+    #[derive(Default)]
+    struct Mundo {
+        vida: HashMap<u64, i32>,
+        max: i32,
+        colete: HashMap<u64, f32>,
+        coords: HashMap<u64, [f32; 3]>,
+        cam: [f32; 3],
+        rot: [f32; 3],
+        frente: [f32; 3],
+        atirando: bool,
+        mira: Option<Entity>,
+        chamadas: Vec<(usize, Vec<u64>)>,
+        /// APPLY_DAMAGE_TO_PED takes this fraction more (to test the summary).
+        escala_dano: f32,
+    }
+    impl Jogo for Mundo {
+        fn chamar(&mut self, n: usize, c: &[u64]) -> [u64; 4] {
+            self.chamadas.push((n, c.to_vec()));
+            let vida = |m: &Mundo, k: u64| *m.vida.get(&k).unwrap_or(&m.max);
+            match n {
+                PLAYER_PED_ID => [1, 2, 0, 0],
+                GET_ENTITY_HEALTH => [vida(self, c[0]) as u64, 0, 0, 0],
+                GET_ENTITY_MAX_HEALTH => [self.max as u64, 0, 0, 0],
+                GET_PED_TOTAL_ARMOUR => [self.colete.get(&c[0]).copied().unwrap_or(0.0).to_bits() as u64, 0, 0, 0],
+                GET_SELECTED_PED_WEAPON => [0x1234, 0, 0, 0],
+                IS_PED_SHOOTING => [self.atirando as u64, 0, 0, 0],
+                IS_ENTITY_DEAD | IS_PED_DEAD_OR_DYING => [(vida(self, c[0]) <= 0) as u64, 0, 0, 0],
+                SET_ENTITY_HEALTH => {
+                    self.vida.insert(c[0], c[2] as u32 as i32);
+                    [0; 4]
+                }
+                APPLY_DAMAGE_TO_PED => {
+                    let v = vida(self, c[0]) - ((c[2] as u32 as i32) as f32 * (1.0 + self.escala_dano)).round() as i32;
+                    self.vida.insert(c[0], v.max(0));
+                    [0; 4]
+                }
+                SET_PED_ARMOUR => {
+                    self.colete.insert(c[0], c[2] as f32);
+                    [0; 4]
+                }
+                GET_ENTITY_COORDS => v3c(self.coords.get(&c[0]).copied().unwrap_or([1.0, 2.0, 3.0])),
+                GET_GAMEPLAY_CAM_COORD => v3c(self.cam),
+                GET_GAMEPLAY_CAM_ROT => v3c(self.rot),
+                GET_GAMEPLAY_CAM_FOV => [50.0f32.to_bits() as u64, 0, 0, 0],
+                GET_ENTITY_FORWARD_VECTOR => v3c(self.frente),
+                GET_ENTITY_HEADING => [90.0f32.to_bits() as u64, 0, 0, 0],
+                _ => [0; 4],
+            }
+        }
+        fn mirando(&mut self) -> Option<Entity> {
+            self.mira
+        }
+    }
+
+    fn mundo_tiro() -> Mundo {
+        // eu (ent 1) em (0,0,1); boneco (ent 9) em (0,10,1); câmera atrás de mim olhando para +Y
+        let mut m = Mundo { max: 200, cam: [0.0, -3.0, 1.5], rot: [0.0, 0.0, 0.0], atirando: true, ..Mundo::default() };
+        m.coords.insert(1, [0.0, 0.0, 1.0]);
+        m.coords.insert(9, [0.0, 10.0, 1.0]);
+        m.coords.insert(8, [30.0, 10.0, 1.0]);
+        m
+    }
+
+    fn plano_tiro() -> Plano {
+        Plano::novo(Config { tiro: true, ..Config::default() })
+    }
+
+    #[test]
+    fn config_nova_desligada_e_validada() {
+        let c = Config::default();
+        assert!(!c.tiro && !c.dano && !c.teste && !c.colete && !c.tiro_log && c.cabeca.is_none() && !c.ligado());
+        let mut c = Config::default();
+        assert!(c.set("combate_tiro", "1") && c.set("combate_alcance", "80") && c.set("combate_taxa_ms", "1") && c.set("combate_max_s", "99"));
+        assert_eq!((c.tiro, c.alcance, c.taxa_ms, c.max_s), (true, 80.0, 50, 30), "taxa e janela limitadas");
+        c.set("combate_alcance", "999999");
+        c.set("combate_fov", "abc");
+        assert_eq!((c.alcance, c.fov), (80.0, 45.0), "valor ruim mantem o anterior");
+        assert!(c.set("combate_capsula", "0.4,1.1,0.9") && c.set("combate_cam", "1,2,-1,1") && c.set("combate_cabeca", "0.55"));
+        assert_eq!(c.capsula, Geometria { raio: 0.4, abaixo: 1.1, acima: 0.9 });
+        assert_eq!(c.cam, Convencao { yaw: 1, pitch: 2, sinal_yaw: -1.0, sinal_pitch: 1.0 });
+        assert_eq!(c.cabeca, Some(0.55));
+        c.set("combate_cabeca", "0");
+        assert_eq!(c.cabeca, None);
+        assert!(c.set("combate_dano", "1") && c.set("combate_colete", "1") && c.set("combate_teste", "1") && c.set("combate_tiro_log", "1"));
+        let u = c.usadas();
+        for n in [IS_PED_SHOOTING, GET_GAMEPLAY_CAM_COORD, GET_GAMEPLAY_CAM_ROT, APPLY_DAMAGE_TO_PED, SET_PED_ARMOUR, GET_ENTITY_FORWARD_VECTOR] {
+            assert!(u.contains(&n), "{}", NATIVAS[n].nome);
+        }
+        assert!(!u.contains(&SET_RELATIONSHIP_BETWEEN_GROUPS) && !u.contains(&SET_ENTITY_TARGETTABLE));
+        let so_tiro = Config { tiro: true, ..Config::default() }.usadas();
+        assert!(!so_tiro.contains(&APPLY_DAMAGE_TO_PED) && !so_tiro.contains(&SET_ENTITY_HEALTH), "tiro nao escreve na vida de ninguem");
+    }
+
+    #[test]
+    fn natives_novas_no_catalogo() {
+        assert_eq!(NATIVAS.len(), GET_ENTITY_HEADING + 1);
+        for p in ["/home/claude/ref/vise/profiles/natives.1.0.2.1.json", "/home/claude/ref/VISE/profiles/natives.1.0.2.1.json"] {
+            let Ok(txt) = std::fs::read_to_string(p) else { continue };
+            for n in NATIVAS.iter().skip(GET_ENTITY_COORDS + 1) {
+                let h = format!("0x{:016X}", n.hash);
+                let r = format!("0x{:08X}", n.rva);
+                let pos = txt.find(&h).unwrap_or_else(|| panic!("{} fora do catalogo", n.nome));
+                let janela = txt.get(pos.saturating_sub(150)..(pos + 150).min(txt.len())).unwrap_or("");
+                assert!(janela.contains(&r) && janela.contains(n.nome), "{}", n.nome);
+            }
+            return;
+        }
+    }
+
+    #[test]
+    fn tiro_por_raio_acerta_o_boneco_e_manda_da_posicao_do_atirador() {
+        let mut p = plano_tiro();
+        let mut m = mundo_tiro();
+        p.agora_ms = 1000;
+        p.tick_rapido(&mut m, &[(5, (9, 9))]);
+        assert_eq!(p.acertos.len(), 1, "{:?}", p.log);
+        let a = p.acertos[0];
+        assert_eq!((a.alvo, a.como, a.zona, a.arma), (5, "raio", 0, None));
+        assert_eq!(a.origem, [0.0, 0.0, 1.0], "origem = atirador, nao a camera (o servidor aceita 4 m)");
+        let s = a.shot();
+        assert!(s.dir[1] > 0.99 && s.dir[0].abs() < 1e-3, "{:?}", s.dir);
+        assert_eq!(s.target, 5);
+        assert_eq!(s.weapon, crate::combat::WEAPON_UNKNOWN);
+        assert!(p.log.iter().any(|l| l.contains("acertou o jogador 5")));
+    }
+
+    #[test]
+    fn tiro_respeita_taxa_janela_e_borda() {
+        let mut p = Plano::novo(Config { tiro: true, taxa_ms: 150, max_s: 3, ..Config::default() });
+        let mut m = mundo_tiro();
+        let b = [(5, (9, 9))];
+        p.agora_ms = 1000;
+        p.tick_rapido(&mut m, &b);
+        p.agora_ms = 1060;
+        p.tick_rapido(&mut m, &b);
+        assert_eq!(p.acertos.len(), 1, "60 ms depois: dentro da taxa");
+        p.agora_ms = 1200;
+        p.tick_rapido(&mut m, &b);
+        p.agora_ms = 1400;
+        p.tick_rapido(&mut m, &b);
+        assert_eq!(p.acertos.len(), 3);
+        p.agora_ms = 1600;
+        p.tick_rapido(&mut m, &b);
+        assert_eq!(p.acertos.len(), 3, "3 por segundo no maximo");
+        p.agora_ms = 2050;
+        p.tick_rapido(&mut m, &b);
+        assert_eq!(p.acertos.len(), 4, "a janela andou");
+        m.atirando = false;
+        let n = p.acertos.len();
+        for t in [2300, 2500] {
+            p.agora_ms = t;
+            p.tick_rapido(&mut m, &b);
+        }
+        assert_eq!(p.acertos.len(), n, "sem tiro nao ha acerto");
+    }
+
+    #[test]
+    fn tiro_nao_acerta_longe_morto_ou_fora_da_mira() {
+        let mut m = mundo_tiro();
+        // boneco longe da linha (30 m para o lado) e outro certo mas morto
+        let mut p = plano_tiro();
+        p.agora_ms = 1000;
+        p.tick_rapido(&mut m, &[(7, (8, 8))]);
+        assert!(p.acertos.is_empty());
+        let mut p = plano_tiro();
+        p.mortos.insert(5);
+        p.agora_ms = 1000;
+        p.tick_rapido(&mut m, &[(5, (9, 9))]);
+        assert!(p.acertos.is_empty(), "sem dano a morto/protegido");
+        // alcance
+        let mut p = Plano::novo(Config { tiro: true, alcance: 8.0, ..Config::default() });
+        p.agora_ms = 1000;
+        p.tick_rapido(&mut m, &[(5, (9, 9))]);
+        assert!(p.acertos.is_empty(), "alem do alcance: {:?}", p.log);
+        // camera sem coordenada: nada e um unico aviso
+        let mut m2 = mundo_tiro();
+        m2.cam = [0.0; 3];
+        let mut p = plano_tiro();
+        p.agora_ms = 1000;
+        p.tick_rapido(&mut m2, &[(5, (9, 9))]);
+        p.agora_ms = 1100;
+        p.tick_rapido(&mut m2, &[(5, (9, 9))]);
+        assert!(p.acertos.is_empty());
+        assert_eq!(p.log.iter().filter(|l| l.contains("sem camera valida")).count(), 1);
+        // tiro desligado: nenhuma nativa
+        let mut p = Plano::novo(Config::default());
+        let mut m3 = mundo_tiro();
+        p.tick_rapido(&mut m3, &[(5, (9, 9))]);
+        assert!(m3.chamadas.is_empty(), "padrao desligado nao chama nada");
+    }
+
+    #[test]
+    fn tiro_na_cabeca_so_com_a_chave_e_log_dos_erros() {
+        let mut m = mundo_tiro();
+        m.cam = [0.0, -3.0, 1.75];
+        let mut p = Plano::novo(Config { tiro: true, cabeca: Some(0.6), tiro_log: true, ..Config::default() });
+        p.agora_ms = 1000;
+        p.tick_rapido(&mut m, &[(5, (9, 9))]);
+        assert_eq!(p.acertos[0].zona, 1);
+        assert_eq!(p.acertos[0].shot().zone, 1);
+        m.coords.insert(9, [6.0, 10.0, 1.0]);
+        p.agora_ms = 2000;
+        p.tick_rapido(&mut m, &[(5, (9, 9))]);
+        assert_eq!(p.acertos.len(), 1);
+        assert!(p.log.iter().any(|l| l.contains("sem acerto") && l.contains("5: ")), "{:?}", p.log);
+    }
+
+    #[test]
+    fn dano_do_servidor_vira_efeito_e_so_em_vivo() {
+        use crate::combat::ServerEvent as E;
+        let dano = E::Damage { victim: 4, attacker: 9, weapon: 0, damage: 25, health: 175, armor: 40, zone: 0 };
+        assert_eq!(dano_bruto(25, 200, 200), Some(25));
+        assert_eq!(dano_bruto(25, 200, 1000), Some(125));
+        assert_eq!(dano_bruto(1, 200, 100), Some(1), "pelo menos 1");
+        assert_eq!(dano_bruto(0, 200, 200), None);
+        assert_eq!(dano_bruto(5, 0, 200), None);
+        assert_eq!(efeito_do_evento(&dano, 4, 200, 1000, true), Some(Efeito::Dano { bruto: 125, colete: Some(40) }));
+        assert_eq!(efeito_do_evento(&dano, 4, 200, 1000, false), Some(Efeito::Dano { bruto: 125, colete: None }));
+        assert_eq!(efeito_do_evento(&dano, 5, 200, 1000, true), None, "dano de outro");
+        assert_eq!(efeito_do_evento(&dano, 4, 200, 0, true), None, "sem leitura do maximo");
+        let morte = E::Death { victim: 4, killer: 9, weapon: 0, respawn_ms: 5000 };
+        assert_eq!(efeito_do_evento(&morte, 4, 200, 1000, false), Some(Efeito::Morte));
+        assert_eq!(efeito_do_evento(&morte, 5, 200, 1000, false), None);
+        assert_eq!(bruto_do_evento(&dano, 4, 200, 0, 1000), Some(875));
+        assert_eq!(bruto_do_evento(&morte, 4, 200, 7, 1000), Some(7));
+    }
+
+    #[test]
+    fn efeitos_chamam_a_nativa_de_dano_com_as_celulas_medidas() {
+        let mut m = Mundo { max: 200, ..Mundo::default() };
+        let mut p = Plano::novo(Config { dano: true, colete: true, ..Config::default() });
+        p.tick(&mut m, &[]);
+        assert_eq!(p.ultima.unwrap().vida_max, 200);
+        p.pendentes.push(Efeito::Dano { bruto: 30, colete: Some(60) });
+        p.tick(&mut m, &[]);
+        let c = m.chamadas.iter().find(|c| c.0 == APPLY_DAMAGE_TO_PED).expect("chamou");
+        assert_eq!(c.1, vec![1, 2, 30, 0xFFFF_FFFF, 0, 0, 0, 0xFFFF_FFFF], "ped, dano, -1, atacante 0 0, BOOL 0, arma -1");
+        assert_eq!(m.vida[&1], 170);
+        assert_eq!(m.colete[&1], 60.0);
+        // a morte do servidor mata de verdade
+        p.pendentes.push(Efeito::Morte);
+        p.tick(&mut m, &[]);
+        assert_eq!(m.vida[&1], 0);
+        // ja morto: nada mais e aplicado
+        let n = m.chamadas.iter().filter(|c| c.0 == APPLY_DAMAGE_TO_PED).count();
+        p.pendentes.push(Efeito::Dano { bruto: 5, colete: None });
+        p.tick(&mut m, &[]);
+        assert_eq!(m.chamadas.iter().filter(|c| c.0 == APPLY_DAMAGE_TO_PED).count(), n);
+        // sem a chave nada acontece
+        let mut m = Mundo { max: 200, ..Mundo::default() };
+        let mut p = Plano::novo(Config::default());
+        p.pendentes.push(Efeito::Dano { bruto: 30, colete: None });
+        p.tick(&mut m, &[]);
+        assert!(!m.chamadas.iter().any(|c| c.0 == APPLY_DAMAGE_TO_PED));
+    }
+
+    fn rodar_teste(p: &mut Plano, m: &mut Mundo, bonecos: &[(u16, Entity)], ate_ms: u64) {
+        let mut t = 0;
+        while t <= ate_ms {
+            p.agora_ms = t;
+            p.tick(m, bonecos);
+            t += 100;
+        }
+    }
+
+    #[test]
+    fn pvpteste_vida_mede_o_boneco_e_nao_mexe_no_jogador() {
+        let mut m = Mundo { max: 1000, ..Mundo::default() };
+        let mut p = Plano::novo(Config { teste: true, ..Config::default() });
+        p.pedido_teste = Some(ModoTeste::Vida);
+        rodar_teste(&mut p, &mut m, &[(u16::MAX, (9, 9))], 30_000);
+        let l = p.log.join("\n");
+        assert!(l.contains("=== inicio (Vida)") && l.contains("=== fim (Vida)"), "{l}");
+        assert!(l.contains("jogador local: vida 1000 / max 1000"), "{l}");
+        assert!(l.contains("[set 1/2 do max]") && l.contains("pedido 500, antes 750, depois 500"), "{l}");
+        assert!(l.contains("RESUMO SET_ENTITY_HEALTH no boneco: ABSOLUTO"), "{l}");
+        assert!(l.contains("RESUMO APPLY_DAMAGE_TO_PED dano 10: vida 1000 -> 990 (tirou 10, 1.00x"), "{l}");
+        assert!(l.contains("camera rot ordem 0") && l.contains("ordem 2"), "{l}");
+        assert!(l.contains("colete 50.0"), "{l}");
+        // so o boneco recebe escrita
+        for (n, c) in &m.chamadas {
+            if matches!(*n, SET_ENTITY_HEALTH | APPLY_DAMAGE_TO_PED | SET_PED_ARMOUR) {
+                assert_eq!(c[0], 9, "escreveu no ped errado: {n}");
+            }
+        }
+        assert_eq!(m.vida[&9], 1000, "o boneco termina com a vida cheia");
+        assert!(p.teste.is_none());
+    }
+
+    #[test]
+    fn pvpteste_sem_chave_ou_sem_boneco() {
+        let mut m = Mundo { max: 200, ..Mundo::default() };
+        let mut p = Plano::novo(Config::default());
+        p.pedido_teste = Some(ModoTeste::Vida);
+        p.tick(&mut m, &[]);
+        assert!(p.log.iter().any(|l| l.contains("combate_teste = 0")));
+        let mut p = Plano::novo(Config { teste: true, ..Config::default() });
+        p.pedido_teste = Some(ModoTeste::Vida);
+        rodar_teste(&mut p, &mut m, &[], 25_000);
+        assert!(p.log.iter().any(|l| l.contains("nenhum boneco apareceu")), "{:?}", p.log);
+        assert!(!m.chamadas.iter().any(|c| matches!(c.0, SET_ENTITY_HEALTH | APPLY_DAMAGE_TO_PED)));
+    }
+
+    #[test]
+    fn pvpteste_aguenta_uma_leitura_vazia_mas_cancela_se_o_boneco_some() {
+        let mut m = Mundo { max: 200, ..Mundo::default() };
+        let mut p = Plano::novo(Config { teste: true, ..Config::default() });
+        p.pedido_teste = Some(ModoTeste::Vida);
+        let b = [(5u16, (9u64, 9u64))];
+        p.agora_ms = 0;
+        p.tick(&mut m, &b);
+        p.agora_ms = 500;
+        p.tick(&mut m, &[]);
+        p.agora_ms = 600;
+        p.tick(&mut m, &b);
+        assert!(p.teste.is_some(), "uma leitura vazia nao cancela");
+        p.agora_ms = 700;
+        p.tick(&mut m, &[]);
+        p.agora_ms = 3000;
+        p.tick(&mut m, &[]);
+        assert!(p.teste.is_none() && p.log.iter().any(|l| l.contains("o boneco sumiu")), "{:?}", p.log);
+    }
+
+    #[test]
+    fn pvpteste_morte_deixa_a_vida_zero_e_pede_reload() {
+        let mut m = Mundo { max: 200, ..Mundo::default() };
+        let mut p = Plano::novo(Config { teste: true, ..Config::default() });
+        p.pedido_teste = Some(ModoTeste::Morte);
+        rodar_teste(&mut p, &mut m, &[(5, (9, 9))], 10_000);
+        let l = p.log.join("\n");
+        assert!(l.contains("[set 0]") && l.contains("IS_ENTITY_DEAD 1"), "{l}");
+        assert_eq!(m.vida[&9], 0);
+    }
+
+    #[test]
+    fn resumo_distingue_absoluto_de_soma() {
+        let med = |rotulo, pedido, antes, depois| Medida { rotulo, dano: false, pedido, antes, depois, max: 1000 };
+        let abs = [med("a", 500, 750, 500), med("b", 250, 500, 250)];
+        assert!(resumir(&abs)[0].contains("ABSOLUTO"));
+        let soma = [med("a", 100, 400, 500), med("b", 50, 500, 550)];
+        assert!(resumir(&soma)[0].contains("SOMA"));
+        let mix = [med("a", 100, 400, 500), med("b", 50, 500, 50)];
+        assert!(resumir(&mix)[0].contains("INDEFINIDO"));
+        let d = [Medida { rotulo: "dano 10", dano: true, pedido: 10, antes: 200, depois: 190, max: 200 }];
+        assert!(resumir(&d)[0].contains("tirou 10, 1.00x"));
+        assert!(resumir(&[]).is_empty());
+        let z = [med("set 0", 0, 1, 0)];
+        assert!(resumir(&z).iter().any(|l| l.contains("a vida lida depois foi 0")));
+    }
+
+    #[test]
+    fn pvpteste_mira_acha_o_giro_da_camera_e_mede_o_pulso() {
+        let mut m = Mundo { max: 200, ..Mundo::default() };
+        m.coords.insert(1, [0.0, 0.0, 1.0]);
+        m.coords.insert(30, [50.0, 40.0, 5.0]);
+        m.cam = [0.0, -3.0, 2.0];
+        let mut p = Plano::novo(Config { teste: true, ..Config::default() });
+        p.pedido_teste = Some(ModoTeste::Mira);
+        p.agora_ms = 0;
+        p.tick(&mut m, &[]);
+        let padrao = Convencao::default();
+        // a cada 120 ms a camera gira; o jogo "mira" numa entidade na direcao certa; a flag de tiro pulsa 40 ms a cada 480 ms
+        let mut t = 0u64;
+        let rots = [[0.1, 0.0, 0.3], [-0.2, 0.0, 1.5], [0.3, 0.0, -1.0], [0.0, 0.0, 2.5], [0.15, 0.0, -2.2], [0.05, 0.0, 0.9]];
+        while t < 25_000 {
+            t += 10;
+            p.agora_ms = t;
+            let k = (t / 480) as usize % rots.len();
+            m.rot = rots[k];
+            let d = crate::pvpraio::direcao(m.rot, &padrao).unwrap();
+            m.coords.insert(30, [m.cam[0] + d[0] * 20.0, m.cam[1] + d[1] * 20.0, m.cam[2] + d[2] * 20.0]);
+            m.mira = Some((30, 30));
+            m.atirando = t % 480 < 40;
+            p.tick_rapido(&mut m, &[]);
+            if t % 100 == 0 {
+                p.tick(&mut m, &[]);
+            }
+        }
+        p.agora_ms = 25_100;
+        p.tick(&mut m, &[]);
+        let l = p.log.join("\n");
+        assert!(l.contains("combate_cam = 2,0,1,1"), "{l}");
+        assert!(l.contains("IS_PED_SHOOTING:") && l.contains("subidas"), "{l}");
+        assert!(l.contains("=== fim (Mira)"), "{l}");
+        assert!(p.acertos.is_empty(), "medir nao envia nada");
+    }
+
+    #[test]
+    fn pvpteste_raio_loga_e_nao_envia() {
+        let mut m = mundo_tiro();
+        let mut p = Plano::novo(Config { teste: true, ..Config::default() });
+        p.pedido_teste = Some(ModoTeste::Raio);
+        p.agora_ms = 0;
+        p.tick(&mut m, &[(5, (9, 9))]);
+        p.agora_ms = 1000;
+        p.tick_rapido(&mut m, &[(5, (9, 9))]);
+        assert!(p.acertos.is_empty());
+        assert!(p.log.iter().any(|l| l.contains("acertou o jogador 5") && l.contains("nao vai ao servidor")), "{:?}", p.log);
+    }
+
+    #[test]
+    fn modo_do_teste_no_console() {
+        assert_eq!(ModoTeste::parse(""), Some(ModoTeste::Vida));
+        assert_eq!(ModoTeste::parse("Morte"), Some(ModoTeste::Morte));
+        assert_eq!(ModoTeste::parse("mira"), Some(ModoTeste::Mira));
+        assert_eq!(ModoTeste::parse("raio"), Some(ModoTeste::Raio));
+        assert_eq!(ModoTeste::parse("tudo"), None);
     }
 }

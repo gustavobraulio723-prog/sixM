@@ -720,3 +720,13 @@ Receita (uma sessão): `cru_sonda = 30`, `cru_celular_fechar = 0`, `cru_controle
   mostra qual no jogo; `N blipmundo` despeja os 0x150 bytes de um blip com e sem 3D.
 - Código: `crates/client/src/canais.rs` (novo), chaves `blip_so_mapa`/`blip_mascara` em `blip.rs` (`blip_so_mapa = 0` padrão), comandos
   `blipmundo`/`blipcanal`/`blipcanalteste` em `cmd.rs` + 3 braços em `win.rs`; a chamada fica no `blip::vivo::script_tick` (sem slot novo de perf).
+
+### 2026-12-16 — dano no PvP "por raio" (`pvpraio.rs`, `pvp.rs`, `N pvpteste`), tudo desligado — NADA rodou no jogo
+- Novo `combate_tiro`: o atirador calcula o acerto (raio da câmera x cápsula do boneco) e manda o `Msg::Shot` que já existia; não precisa o jogo deixar mirar no boneco.
+  Vítima: `combate_dano` -> `APPLY_DAMAGE_TO_PED` (medida no exe) em vez de `SET_ENTITY_HEALTH`. Servidor `lv` já decidia tudo; `crates/server`/`crates/proto` intactos.
+- Medido no exe: vida é float truncado (>= 1 se vivo), morto = vida < 0,001 (`morto_em = 0`), ped ignora os BOOLs do `SET_ENTITY_HEALTH`, `_SET_ENTITY_TARGETTABLE` c3 é máscara
+  de bits (`combate_alvo = 0` não fazia nada), relação de grupo só 0..5 (ordem relação, grupo, grupo). Detalhes e o que falta: `docs/combate-pvp.md` (seção v75).
+- `N pvpteste [vida|morte|mira|raio]` (`combate_teste = 1`): mede no jogo parado e escreve linhas `pvpteste:` no log; o agente principal lê e fecha os desconhecidos.
+- Arquivos mexidos fora do tema: `lib.rs` (1 linha), `cmd.rs` (variante `PvpTeste` + 2 linhas), `win.rs` (bloco de `__lv:damage` trocado por `pvp::vivo::evento`, `vitals`, ignorar
+  tiro em si mesmo, comando `PvpTeste`). Nenhum slot novo de perf: o `pvp` continua no slot 3 (agora com um tique rápido de 10 ms só com `combate_tiro`/`pvpteste`).
+
