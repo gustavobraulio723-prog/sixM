@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.16.0315",
+  "version": "2026.12.16.1835",
   "baseUrl": "https://raw.githubusercontent.com/gustavobraulio723-prog/sixM/main/hosting/setup/",
   "launcher": "6M-launcher/6M.exe",
   "gameExecutable": "game_scarlett_master.exe",
@@ -16,8 +16,8 @@
     },
     {
       "path": "sixm-play.exe",
-      "size": 2975232,
-      "sha256": "91977d60817935205c1eeb8d6462febb8a70d1c1e26b6b6a3f99f5a34ca6f6c3"
+      "size": 4460032,
+      "sha256": "0c6aae44085880fcc16928b703c8a953584a7b05922afa9646acda0867a22948"
     },
     {
       "path": "vodka-launcher.exe",
