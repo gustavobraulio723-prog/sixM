@@ -254,6 +254,8 @@ impl Config {
                 GET_GAMEPLAY_CAM_FOV,
                 GET_ENTITY_FORWARD_VECTOR,
                 GET_ENTITY_HEADING,
+                GET_PED_RELATIONSHIP_GROUP_HASH,
+                SET_RELATIONSHIP_BETWEEN_GROUPS,
             ]);
         }
         if self.alvo.is_some() {
@@ -383,6 +385,10 @@ pub enum ModoTeste {
     Mira,
     /// 25 s: só loga o raio de cada tiro contra os bonecos (nada vai ao servidor).
     Raio,
+    /// ~60 s: segure a mira no boneco. Janela de controle (nada muda) e depois a relação 0, 1, 2, 3, 4 entre o grupo do
+    /// boneco e o do jogador (nos dois sentidos), 10 s cada. Passa para a próxima se `GET_ENTITY_PLAYER_IS_FREE_AIMING_AT`
+    /// não devolver o boneco; PARA na primeira que devolver. O valor de cada relação NÃO é medido (0..5 aceitos pelo jogo).
+    Relacao,
 }
 
 impl ModoTeste {
@@ -392,6 +398,7 @@ impl ModoTeste {
             "morte" => Some(ModoTeste::Morte),
             "mira" => Some(ModoTeste::Mira),
             "raio" => Some(ModoTeste::Raio),
+            "relacao" => Some(ModoTeste::Relacao),
             _ => None,
         }
     }
@@ -479,7 +486,7 @@ fn roteiro(modo: ModoTeste) -> VecDeque<Passo> {
             LerBoneco("2 s depois do set 0"),
             Resumo,
         ],
-        ModoTeste::Mira | ModoTeste::Raio => vec![],
+        ModoTeste::Mira | ModoTeste::Raio | ModoTeste::Relacao => vec![],
     };
     v.into()
 }
@@ -529,6 +536,9 @@ struct Teste {
     pulsos: Vec<u64>,
     polls: u32,
     sumido: Option<u64>,
+    /// `Relacao`: janela atual (0 = controle sem mudar nada, 1..=5 = relação 0..=4) e quando ela começou.
+    rel_janela: u8,
+    rel_ini: u64,
 }
 
 /// Pure geometry of the shot is in `pvpraio.rs`.
@@ -597,12 +607,13 @@ impl Plano {
         let agora = self.agora_ms;
         let janela = match modo {
             ModoTeste::Mira | ModoTeste::Raio => 25_000,
-            _ => 20_000,
+            _ => 20_000, // Vida, Morte e Relacao: tempo de espera pelo boneco
         };
         self.log.push(format!("pvpteste: === inicio ({modo:?}) === {}", match modo {
             ModoTeste::Vida | ModoTeste::Morte => "fique PARADO; o boneco de teste (N spawn) e usado, o seu personagem nao e alterado",
             ModoTeste::Mira => "25 s: segure a mira (botao direito), gire a camera devagar, mire em carro/pedestre/objeto e atire algumas vezes",
             ModoTeste::Raio => "25 s: mire a camera no boneco de teste e atire; erre de proposito 2 vezes; nada vai ao servidor",
+            ModoTeste::Relacao => "~60 s: SEGURE a mira no boneco (botao direito) o tempo todo; a cada 10 s troco a relacao (controle, 0, 1, 2, 3, 4) e paro na que deixar mirar",
         }));
         self.teste = Some(Teste {
             modo,
@@ -619,6 +630,8 @@ impl Plano {
             pulsos: Vec::new(),
             polls: 0,
             sumido: None,
+            rel_janela: 0,
+            rel_ini: 0,
         });
     }
 
@@ -890,6 +903,59 @@ impl Plano {
                     fim = true;
                     if t.modo == ModoTeste::Mira {
                         self.resumo_mira(&mut t);
+                    }
+                }
+            }
+            ModoTeste::Relacao => {
+                if t.boneco.is_none() {
+                    t.boneco = bonecos.iter().find(|(i, _)| *i != u16::MAX).or_else(|| bonecos.first()).copied();
+                    if t.boneco.is_none() {
+                        if agora >= t.prazo {
+                            self.log.push("pvpteste: nenhum boneco apareceu em 20 s; teste cancelado".into());
+                            return;
+                        }
+                        self.teste = Some(t);
+                        return;
+                    }
+                }
+                let Some((_, b)) = t.boneco else { return };
+                if !bonecos.iter().any(|(_, e)| *e == b) {
+                    // trava ocupado devolve a ultima lista; so cancela se o boneco sumir de verdade por 2 s
+                    if *t.sumido.get_or_insert(agora) + 2000 <= agora {
+                        self.log.push("pvpteste: o boneco sumiu no meio do teste; cancelado".into());
+                        return;
+                    }
+                } else {
+                    t.sumido = None;
+                }
+                if t.rel_janela > 0 && jogo.mirando() == Some(b) {
+                    let onde = if t.rel_janela == 1 {
+                        "SEM mudar nada (controle: o sinal nao distingue)".to_string()
+                    } else {
+                        format!("com a relacao {}", t.rel_janela - 2)
+                    };
+                    self.log.push(format!("pvpteste: GET_ENTITY_PLAYER_IS_FREE_AIMING_AT devolveu o boneco {onde}; PARO aqui"));
+                    fim = true;
+                } else if t.rel_janela == 0 || agora >= t.rel_ini + 10_000 {
+                    if t.rel_janela >= 6 {
+                        self.log.push("pvpteste: nenhuma relacao 0..4 deixou o jogo devolver o boneco como alvo (ou voce nao segurou a mira nele)".into());
+                        fim = true;
+                    } else {
+                        t.rel_janela += 1;
+                        t.rel_ini = agora;
+                        if t.rel_janela == 1 {
+                            self.log.push("pvpteste: janela 1 de 6: controle, nada e mudado (segure a mira no boneco)".into());
+                        } else {
+                            let r = t.rel_janela - 2;
+                            let gb = jogo.chamar(GET_PED_RELATIONSHIP_GROUP_HASH, &[b.0, b.1])[0] as u32;
+                            let gm = jogo.chamar(GET_PED_RELATIONSHIP_GROUP_HASH, &eu)[0] as u32;
+                            jogo.chamar(SET_RELATIONSHIP_BETWEEN_GROUPS, &[r as u64, gb as u64, gm as u64]);
+                            jogo.chamar(SET_RELATIONSHIP_BETWEEN_GROUPS, &[r as u64, gm as u64, gb as u64]);
+                            self.log.push(format!(
+                                "pvpteste: janela {} de 6: relacao {r} nos dois sentidos (grupo boneco {gb:#010x}, jogador {gm:#010x})",
+                                t.rel_janela
+                            ));
+                        }
                     }
                 }
             }
@@ -1462,7 +1528,10 @@ mod tests {
         for n in [IS_PED_SHOOTING, GET_GAMEPLAY_CAM_COORD, GET_GAMEPLAY_CAM_ROT, APPLY_DAMAGE_TO_PED, SET_PED_ARMOUR, GET_ENTITY_FORWARD_VECTOR] {
             assert!(u.contains(&n), "{}", NATIVAS[n].nome);
         }
-        assert!(!u.contains(&SET_RELATIONSHIP_BETWEEN_GROUPS) && !u.contains(&SET_ENTITY_TARGETTABLE));
+        // `combate_teste = 1` precisa das de relacao (`pvpteste relacao`); `alvo` continua so com `combate_alvo`
+        assert!(u.contains(&SET_RELATIONSHIP_BETWEEN_GROUPS) && u.contains(&GET_PED_RELATIONSHIP_GROUP_HASH) && !u.contains(&SET_ENTITY_TARGETTABLE));
+        let sem_teste = Config { dano: true, ..Config::default() }.usadas();
+        assert!(!sem_teste.contains(&SET_RELATIONSHIP_BETWEEN_GROUPS), "sem combate_teste nem combate_relacao nao chama relacao");
         let so_tiro = Config { tiro: true, ..Config::default() }.usadas();
         assert!(!so_tiro.contains(&APPLY_DAMAGE_TO_PED) && !so_tiro.contains(&SET_ENTITY_HEALTH), "tiro nao escreve na vida de ninguem");
     }
@@ -1775,7 +1844,42 @@ mod tests {
     }
 
     #[test]
+    fn pvpteste_relacao_avanca_e_para_na_que_deixa_mirar() {
+        let mut m = Mundo { max: 200, ..Mundo::default() };
+        let mut p = Plano::novo(Config { teste: true, ..Config::default() });
+        p.pedido_teste = Some(ModoTeste::Relacao);
+        let b = [(7u16, (9u64, 9u64))];
+        // o "jogo" so devolve o boneco depois que a relacao 2 foi aplicada (janela 4 de 6)
+        let mut t = 0u64;
+        while t <= 60_000 {
+            p.agora_ms = t;
+            let aplicou2 = m.chamadas.iter().any(|(n, c)| *n == SET_RELATIONSHIP_BETWEEN_GROUPS && c[0] == 2);
+            m.mira = aplicou2.then_some((9, 9));
+            p.tick(&mut m, &b);
+            t += 100;
+        }
+        let l = p.log.join("\n");
+        let rels: Vec<u64> = m.chamadas.iter().filter(|(n, _)| *n == SET_RELATIONSHIP_BETWEEN_GROUPS).map(|(_, c)| c[0]).collect();
+        assert_eq!(rels, vec![0, 0, 1, 1, 2, 2], "duas chamadas (dois sentidos) por relacao, parando na 2: {l}");
+        assert!(l.contains("janela 1 de 6: controle") && l.contains("com a relacao 2; PARO aqui"), "{l}");
+        assert!(l.contains("=== fim (Relacao)"), "{l}");
+    }
+
+    #[test]
+    fn pvpteste_relacao_sem_sucesso_testa_0_a_4_e_encerra() {
+        let mut m = Mundo { max: 200, ..Mundo::default() };
+        let mut p = Plano::novo(Config { teste: true, ..Config::default() });
+        p.pedido_teste = Some(ModoTeste::Relacao);
+        rodar_teste(&mut p, &mut m, &[(7, (9, 9))], 70_000);
+        let l = p.log.join("\n");
+        let rels: Vec<u64> = m.chamadas.iter().filter(|(n, _)| *n == SET_RELATIONSHIP_BETWEEN_GROUPS).map(|(_, c)| c[0]).collect();
+        assert_eq!(rels, vec![0, 0, 1, 1, 2, 2, 3, 3, 4, 4], "{l}");
+        assert!(l.contains("nenhuma relacao 0..4") && l.contains("=== fim (Relacao)"), "{l}");
+    }
+
+    #[test]
     fn modo_do_teste_no_console() {
+        assert_eq!(ModoTeste::parse("relacao"), Some(ModoTeste::Relacao));
         assert_eq!(ModoTeste::parse(""), Some(ModoTeste::Vida));
         assert_eq!(ModoTeste::parse("Morte"), Some(ModoTeste::Morte));
         assert_eq!(ModoTeste::parse("mira"), Some(ModoTeste::Mira));

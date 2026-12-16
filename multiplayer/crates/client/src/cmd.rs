@@ -301,6 +301,7 @@ mod tests {
         assert_eq!(parse("31 pvpteste MIRA"), Some((31, Command::PvpTeste(M::Mira))));
         assert_eq!(parse("32 pvpteste morte"), Some((32, Command::PvpTeste(M::Morte))));
         assert_eq!(parse("33 pvpteste raio"), Some((33, Command::PvpTeste(M::Raio))));
+        assert_eq!(parse("35 pvpteste relacao"), Some((35, Command::PvpTeste(M::Relacao))));
         assert_eq!(parse("34 pvpteste tudo"), None);
         assert_eq!(parse("10 dumpui"), Some((10, Command::Despejo(crate::despejo::Tipo::Ui))));
         use crate::modelo::Pedido as P;
