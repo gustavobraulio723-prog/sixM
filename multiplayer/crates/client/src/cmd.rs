@@ -33,7 +33,7 @@ pub enum Command {
     /// `blips`: lista todos os blips do pool (`icones.rs`) no sixm-out e no log.
     Blips,
     /// `blip aqui <estilo hex> [id]`: blip na posição do jogador (id padrão 900).
-    BlipAqui { id: u32, estilo: u32, sprite: u32, nome: u32 },
+    BlipAqui { id: u32, estilo: u32, sprite: u32, nome: u32, cores: Option<(u32, u32)> },
     /// `estilos`: tabela de estilos de blip do jogo (`icones.rs`).
     Estilos,
     /// `blipcampo <handle hex> <off hex> <u32 hex>`: escreve 4 bytes num blip NOSSO, off 0x80..=0x14C menos ponteiros/handle (`icones::campo_permitido`) (`icones.rs`).
@@ -70,6 +70,8 @@ pub enum Command {
     TextoAchar(String),
     /// `textohash <hash hex>`: pergunta ao jogo o texto de um hash (como DOES_TEXT_LABEL_EXIST, mas devolve o ponteiro).
     TextoHash(u32),
+    /// `textoobj <hash hex>`: o objeto de texto que a tabela guarda para o hash (0x037580D0), com a vtable.
+    TextoObj(u32),
     /// `textohashtroca <hash hex> <texto>`: troca no lugar o texto que o jogo devolve para o hash (se couber).
     TextoHashTroca { hash: u32, novo: String },
     /// `textohashvolta <hash hex>`: desfaz o `textohashtroca`.
@@ -141,7 +143,7 @@ pub fn parse(line: &str) -> Option<(u64, Command)> {
             let bytes = (0..b.len()).step_by(2).map(|i| u8::from_str_radix(&b[i..i + 2], 16).ok()).collect::<Option<Vec<u8>>>()?;
             Command::Write { addr: hex(a)?, bytes }
         }
-        ("blip", [aqui, e, rest @ ..]) if aqui.eq_ignore_ascii_case("aqui") && rest.len() <= 3 => Command::BlipAqui {
+        ("blip", [aqui, e, rest @ ..]) if aqui.eq_ignore_ascii_case("aqui") && (rest.len() <= 3 || rest.len() == 5) => Command::BlipAqui {
             estilo: u32::try_from(hex(e)?).ok().filter(|h| *h != 0)?,
             id: match rest.first() {
                 Some(i) => i.parse().ok()?,
@@ -155,6 +157,10 @@ pub fn parse(line: &str) -> Option<(u64, Command)> {
                 Some(s) => u32::try_from(hex(s)?).ok()?,
                 None => 0,
             },
+            cores: match (rest.get(3), rest.get(4)) {
+                (Some(i), Some(f)) => Some((u32::try_from(hex(i)?).ok()?, u32::try_from(hex(f)?).ok()?)),
+                _ => None,
+            },
         },
         ("blip", [id, x, y, z, rest @ ..]) if rest.len() <= 1 => {
             let n = |v: &str| v.parse::<f32>().ok().filter(|v| v.is_finite() && v.abs() < 100_000.0);
@@ -162,7 +168,7 @@ pub fn parse(line: &str) -> Option<(u64, Command)> {
                 Some(h) => Some(u32::try_from(hex(h)?).ok().filter(|h| *h != 0)?),
                 None => None,
             };
-            let b = crate::blip::Blip { pos: [n(x)?, n(y)?, n(z)?], sprite: 0, cor: None, escala: None, estilo, nome: 0 };
+            let b = crate::blip::Blip { pos: [n(x)?, n(y)?, n(z)?], sprite: 0, cor: None, escala: None, estilo, nome: 0, cores: None };
             Command::Blip(crate::blip::Pedido::Por(id.parse().ok()?, b))
         }
         ("blips", []) => Command::Blips,
@@ -173,6 +179,7 @@ pub fn parse(line: &str) -> Option<(u64, Command)> {
             icone: u32::try_from(hex(a)?).ok()?,
             fundo: u32::try_from(hex(b)?).ok()?,
         },
+        ("textoobj", [h]) => Command::TextoObj(u32::try_from(hex(h)?).ok()?),
         ("textohash", [h]) => Command::TextoHash(u32::try_from(hex(h)?).ok()?),
         ("blipcampo", [h, o, v]) => Command::BlipCampo {
             handle: i32::try_from(hex(h)?).ok()?,
@@ -272,11 +279,12 @@ mod tests {
         assert_eq!(parse("24 vestir"), None);
         assert_eq!(parse("24 modelo"), None);
         use crate::blip::{Blip, Pedido};
-        assert_eq!(parse("13 blip aqui c43f3a7c"), Some((13, Command::BlipAqui { id: 900, estilo: 0xc43f3a7c, sprite: 0, nome: 0 })));
-        assert_eq!(parse("13 blip aqui ff09764c 901 6a226e4e"), Some((13, Command::BlipAqui { id: 901, estilo: 0xff09764c, sprite: 0x6a226e4e, nome: 0 })));
+        assert_eq!(parse("13 blip aqui c43f3a7c"), Some((13, Command::BlipAqui { id: 900, estilo: 0xc43f3a7c, sprite: 0, nome: 0, cores: None })));
+        assert_eq!(parse("13 blip aqui ff09764c 901 6a226e4e"), Some((13, Command::BlipAqui { id: 901, estilo: 0xff09764c, sprite: 0x6a226e4e, nome: 0, cores: None })));
+        assert_eq!(parse("13 blip aqui ff09764c 901 6a226e4e 0 ffffffff 1e90ffff"), Some((13, Command::BlipAqui { id: 901, estilo: 0xff09764c, sprite: 0x6a226e4e, nome: 0, cores: Some((0xffffffff, 0x1e90ffff)) })));
         assert_eq!(
             parse("13 blip 1 -2395.5 -3500 9.2 1234abcd"),
-            Some((13, Command::Blip(Pedido::Por(1, Blip { pos: [-2395.5, -3500.0, 9.2], sprite: 0, cor: None, escala: None, estilo: Some(0x1234_abcd), nome: 0 }))))
+            Some((13, Command::Blip(Pedido::Por(1, Blip { pos: [-2395.5, -3500.0, 9.2], sprite: 0, cor: None, escala: None, estilo: Some(0x1234_abcd), nome: 0, cores: None }))))
         );
         assert_eq!(parse("15 textoachar Pães Torreri - Centro"), Some((15, Command::TextoAchar("Pães Torreri - Centro".into()))));
         assert_eq!(parse("16 textotroca 1a2b Garagem Central"), Some((16, Command::TextoTroca { addr: 0x1a2b, novo: "Garagem Central".into() })));

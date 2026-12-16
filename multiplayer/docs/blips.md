@@ -166,3 +166,9 @@ c43f3a7c 881d1193 (79), c43f3a7c 48b01986 (72), ff09764c 6a226e4e (57), ff09764c
 - +0x104/+0x108/+0x118 não mudam o ícone 3D. `N blipcampo` agora aceita 0x80..0x14C (menos ponteiros e handle).
 - Texto: o ponteiro do `textohash` é o próprio texto UTF-8 num bloco de textos colados. `N textohashtroca <hash> <texto>`
   troca no lugar (se couber), `N textohashvolta <hash>` desfaz. Texto maior pede trocar a entrada da tabela (não feito).
+
+### v70i
+- Criar com nome (hash) e cores: evento `__lv:blip [id,x,y,z,sprite,cor,escala,estilo,nome_hash,cor_desenho,cor_fundo]`
+  (cores em RRGGBBAA, as duas juntas); console `N blip aqui <estilo> [id] [sprite] [nome] [desenho fundo]`.
+- `N textoobj <hash>`: objeto que a tabela de texto guarda para o hash (0x037580D0) + vtable; passo para apontar a
+  entrada para texto nosso / registrar hash novo (não feito).

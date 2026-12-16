@@ -1504,6 +1504,43 @@ fn texto_hash(mem: &SelfMem, base: u64, hash: u32) -> String {
     s
 }
 
+/// [file] 0x0375D280 chama 0x037580D0(&ctx, hash, 1, 0) -> objeto (valor da entrada da tabela, +8), e depois a
+/// vtable +0x8 dele escreve o texto em saída+0x18. Aqui só o objeto e a vtable, sob a mesma trava.
+fn texto_obj(mem: &SelfMem, base: u64, hash: u32) -> String {
+    if mem.bytes(base + TEXTO_EXISTE_RVA, TEXTO_EXISTE_BYTES.len()).as_deref() != Some(&TEXTO_EXISTE_BYTES[..]) {
+        return "textoobj: PARADO, bytes de 0x01CD5270 nao sao os do arquivo".into();
+    }
+    // 0x0375D280 começa com `xor r9d,r9d ; xor esi,esi ; call 0x037580D0` (conferido no arquivo).
+    if mem.bytes(base + 0x0375_D287, 10).as_deref() != Some(&[0x45, 0x31, 0xC9, 0x31, 0xF6, 0xE8, 0x3F, 0xAE, 0xFF, 0xFF][..]) {
+        return "textoobj: PARADO, 0x0375D280 nao bate".into();
+    }
+    let trava = base + 0x0AB4_44B8;
+    // SAFETY: mesma trava e mesmos argumentos que 0x0375D280 usa para 0x037580D0.
+    let o = unsafe {
+        let entrar: unsafe extern "system" fn(u64) = std::mem::transmute((base + 0x4B40) as usize);
+        let achar: unsafe extern "system" fn(*mut u64, u32, u8, u64) -> u64 = std::mem::transmute((base + 0x0375_80D0) as usize);
+        let sair: unsafe extern "system" fn(u64) = std::mem::transmute((base + 0x04D9_DAB0) as usize);
+        let mut ctx: u64 = 0xFFFF_FFFF_0000_0000;
+        entrar(trava);
+        let o = achar(&mut ctx, hash, 1, 0);
+        sair(trava);
+        o
+    };
+    let mut s = format!("textoobj {hash:#010x}: objeto {o:#x}");
+    if let Some(b) = (o != 0).then(|| mem.bytes(o, 0x60)).flatten() {
+        let vt = u64::from_le_bytes(b[0..8].try_into().unwrap());
+        s.push_str(&format!(" vtable rva {:#x} slots", vt.wrapping_sub(base)));
+        for k in 0..6u64 {
+            s.push_str(&format!(" {:#x}", mem.u64(vt + k * 8).unwrap_or(0).wrapping_sub(base)));
+        }
+        s.push_str(" bytes");
+        for w in b.chunks(8) {
+            s.push_str(&format!(" {:016x}", u64::from_le_bytes(w.try_into().unwrap())));
+        }
+    }
+    s
+}
+
 /// 4 bytes num blip do 6M (offset já filtrado por `icones::campo_permitido`).
 fn blip_escrever(mem: &SelfMem, base: u64, handle: i32, off: u32, valor: u32) -> String {
     if !crate::icones::campo_permitido(off) {
@@ -1834,6 +1871,7 @@ fn execute(mem: &SelfMem, base: u64, seq: u64, command: &Command, dir: &std::pat
         }
         Command::Despejo(tipo) => despejar(*tipo, dir),
         Command::TextoHash(h) => texto_hash(mem, base, *h),
+        Command::TextoObj(h) => texto_obj(mem, base, *h),
         Command::TextoAchar(t) => texto_achar(t.clone(), seq, dir),
         Command::TextoTroca { addr, novo } => texto_troca(*addr, novo),
         Command::Ticks => format!("{} script ticks seen", hook::TICKS.load(std::sync::atomic::Ordering::Relaxed)),
@@ -1895,11 +1933,11 @@ fn execute(mem: &SelfMem, base: u64, seq: u64, command: &Command, dir: &std::pat
             let _ = write_output(dir, &format!("sixm-out-{seq}.txt"), text.as_bytes());
             text.trim_end().to_string()
         }
-        Command::BlipAqui { id, estilo, sprite, nome } => {
+        Command::BlipAqui { id, estilo, sprite, nome, cores } => {
             let pos = game::local_ped(mem, base).and_then(|p| game::read_position(mem, base, &p));
             match pos {
                 Some(p) if blip::vivo::pronto() => {
-                    let b = blip::Blip { pos: [p[0] as f32, p[1] as f32, p[2] as f32], sprite: *sprite, cor: None, escala: None, estilo: Some(*estilo), nome: *nome };
+                    let b = blip::Blip { pos: [p[0] as f32, p[1] as f32, p[2] as f32], sprite: *sprite, cor: None, escala: None, estilo: Some(*estilo), nome: *nome, cores: *cores };
                     blip::vivo::pedir(blip::Pedido::Por(*id, b));
                     format!("blip {id} em {:.1} {:.1} {:.1} estilo {estilo:#010x} sprite {sprite:#010x}: pedido na fila (ver linhas blip:)", p[0], p[1], p[2])
                 }

@@ -159,6 +159,8 @@ pub struct Blip {
     pub estilo: Option<u32>,
     /// _BLIP_SET_TEXT_BY_HASH(handle, hash do texto); 0 = não chama. Hash de texto real: ver `nome` no `N blips`.
     pub nome: u32,
+    /// (desenho, fundo) em RRGGBBAA: escritos em +0xF0/+0xF4 logo depois de criar (confirmado no jogo, v68i).
+    pub cores: Option<(u32, u32)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -190,9 +192,15 @@ pub fn parse_evento(nome: &str, args: &str) -> Option<Pedido> {
                 _ => return None,
             };
             let estilo = a.get(7).map_or(Some(0), |v| hash(*v))?;
+            let nome = a.get(8).map_or(Some(0), |v| hash(*v))?;
+            let cores = match (a.get(9), a.get(10)) {
+                (Some(i), Some(f)) => Some((hash(*i)?, hash(*f)?)),
+                (None, None) => None,
+                _ => return None,
+            };
             Some(Pedido::Por(
                 id(a[0])?,
-                Blip { pos: [a[1] as f32, a[2] as f32, a[3] as f32], sprite, cor, escala, estilo: (estilo != 0).then_some(estilo), nome: 0 },
+                Blip { pos: [a[1] as f32, a[2] as f32, a[3] as f32], sprite, cor, escala, estilo: (estilo != 0).then_some(estilo), nome, cores },
             ))
         }
         "__lv:blip_remove" if a.len() == 1 => Some(Pedido::Tirar(id(a[0])?)),
@@ -529,6 +537,21 @@ pub mod vivo {
         ESTADO.try_lock().ok().and_then(|mut e| e.as_mut().map(|v| std::mem::take(&mut v.log))).unwrap_or_default()
     }
 
+    /// Cores logo depois de criar: acha o blip no pool e grava +0xF0 (desenho) e +0xF4 (fundo).
+    fn pintar(base: u64, h: i32, icone: u32, fundo: u32) -> String {
+        match crate::icones::ler(&crate::win::SelfMem, base).ok().and_then(|v| v.into_iter().find(|i| i.handle == h)) {
+            Some(it) => {
+                for (o, c) in [(0xF0u64, icone), (0xF4, fundo)] {
+                    // SAFETY: blip vivo do pool, criado por nós agora; campos de cor u32 alinhados dentro do item.
+                    let w = unsafe { &*((it.addr + o) as *const std::sync::atomic::AtomicU32) };
+                    w.store(crate::icones::rgba_para_u32(c), Ordering::SeqCst);
+                }
+                format!("blip: handle {h:#x} cores {icone:#010x} / {fundo:#010x}")
+            }
+            None => format!("blip: handle {h:#x} nao achado no pool para pintar"),
+        }
+    }
+
     pub fn script_tick(base: u64) {
         if !LIGADO.load(Ordering::Acquire) {
             return;
@@ -545,6 +568,11 @@ pub mod vivo {
         v.log.extend(avisos);
         let Some(acao) = acao else { return };
         let r = executar(&acao, &mut Real { base });
+        if let (Acao::Criar { blip, .. }, Resultado::Feito(h)) = (&acao, &r) {
+            if let Some((i, f)) = blip.cores {
+                v.log.push(pintar(base, *h, i, f));
+            }
+        }
         if r == Resultado::Esperar {
             // Tenta de novo já no próximo tick (outro thread de script), como carro.rs (455e497): com o
             // intervalo de 50 ms caía sempre no mesmo primeiro thread, que não tem handler.
@@ -594,11 +622,11 @@ mod tests {
     fn eventos() {
         assert_eq!(
             parse_evento("__lv:blip", "[7,-2395.5,-3500,9.2]"),
-            Some(Pedido::Por(7, Blip { pos: [-2395.5, -3500.0, 9.2], sprite: 0, cor: None, escala: None, estilo: None, nome: 0 }))
+            Some(Pedido::Por(7, Blip { pos: [-2395.5, -3500.0, 9.2], sprite: 0, cor: None, escala: None, estilo: None, nome: 0, cores: None }))
         );
         assert_eq!(
             parse_evento("__lv:blip", "[7,1,2,3,4294967295,5,0.8,16]"),
-            Some(Pedido::Por(7, Blip { pos: [1.0, 2.0, 3.0], sprite: u32::MAX, cor: Some(5), escala: Some(0.8), estilo: Some(16), nome: 0 }))
+            Some(Pedido::Por(7, Blip { pos: [1.0, 2.0, 3.0], sprite: u32::MAX, cor: Some(5), escala: Some(0.8), estilo: Some(16), nome: 0, cores: None }))
         );
         assert_eq!(parse_evento("__lv:blip", "[7,1,2,3,0,-1,0,0]").map(|p| matches!(p, Pedido::Por(_, b) if b.cor.is_none() && b.escala.is_none())), Some(true));
         assert_eq!(parse_evento("__lv:blip", "[7,1,2]"), None);
@@ -649,13 +677,13 @@ mod tests {
     #[test]
     fn sem_estilo_nada_e_criado_e_sem_handler_nada_e_chamado() {
         let mut fila = Fila::nova(Config { ligado: true, ..Default::default() });
-        fila.pedir(Pedido::Por(1, Blip { pos: [1.0, 2.0, 3.0], sprite: 0, cor: None, escala: None, estilo: None, nome: 0 }));
+        fila.pedir(Pedido::Por(1, Blip { pos: [1.0, 2.0, 3.0], sprite: 0, cor: None, escala: None, estilo: None, nome: 0, cores: None }));
         let mut j = Falso { handler: 0x1000, handle: 5, ..Default::default() };
         let log = rodar(&mut fila, &mut j);
         assert!(j.chamadas.is_empty() && log.len() == 1 && log[0].contains("sem blip_estilo"));
 
         let mut fila = Fila::nova(Config { ligado: true, estilo: Some(0xAB), ..Default::default() });
-        fila.pedir(Pedido::Por(1, Blip { pos: [1.0, 2.0, 3.0], sprite: 0, cor: None, escala: None, estilo: None, nome: 0 }));
+        fila.pedir(Pedido::Por(1, Blip { pos: [1.0, 2.0, 3.0], sprite: 0, cor: None, escala: None, estilo: None, nome: 0, cores: None }));
         let mut j = Falso { handler: 0, handle: 5, ..Default::default() };
         rodar(&mut fila, &mut j);
         assert!(j.chamadas.is_empty(), "handler nulo: nunca chama BLIP_ADD_FOR_COORDS");
@@ -668,7 +696,7 @@ mod tests {
     fn criar_mudar_tirar_e_gps() {
         let cfg = Config { ligado: true, estilo: Some(0xAB), gps: true, esconder: vec![0x77], minimapa: Some(false) };
         let mut fila = Fila::nova(cfg);
-        let b = Blip { pos: [1.5, -2.0, 3.0], sprite: 0x99, cor: Some(4), escala: Some(0.8), estilo: None, nome: 0 };
+        let b = Blip { pos: [1.5, -2.0, 3.0], sprite: 0x99, cor: Some(4), escala: Some(0.8), estilo: None, nome: 0, cores: None };
         fila.pedir(Pedido::Por(1, b));
         fila.pedir(Pedido::Gps(Some([10.0, 20.0, 30.0])));
         let mut j = Falso { handler: 0x1000, handle: 0x42, ..Default::default() };
@@ -708,7 +736,7 @@ mod tests {
     #[test]
     fn handle_zero_nao_tenta_de_novo_e_limite() {
         let mut fila = Fila::nova(Config { ligado: true, estilo: Some(0xAB), ..Default::default() });
-        fila.pedir(Pedido::Por(1, Blip { pos: [0.0; 3], sprite: 0, cor: None, escala: None, estilo: None, nome: 0 }));
+        fila.pedir(Pedido::Por(1, Blip { pos: [0.0; 3], sprite: 0, cor: None, escala: None, estilo: None, nome: 0, cores: None }));
         let mut j = Falso { handler: 1, handle: 0, ..Default::default() };
         let log = rodar(&mut fila, &mut j);
         assert_eq!(j.chamadas.len(), 1);
@@ -716,9 +744,9 @@ mod tests {
         rodar(&mut fila, &mut j);
         assert_eq!(j.chamadas.len(), 1, "nao insiste no mesmo estilo");
         for i in 2..=MAX_BLIPS as u32 {
-            assert!(fila.pedir(Pedido::Por(i, Blip { pos: [0.0; 3], sprite: 0, cor: None, escala: None, estilo: None, nome: 0 })).is_none());
+            assert!(fila.pedir(Pedido::Por(i, Blip { pos: [0.0; 3], sprite: 0, cor: None, escala: None, estilo: None, nome: 0, cores: None })).is_none());
         }
-        assert!(fila.pedir(Pedido::Por(999, Blip { pos: [0.0; 3], sprite: 0, cor: None, escala: None, estilo: None, nome: 0 })).is_some());
+        assert!(fila.pedir(Pedido::Por(999, Blip { pos: [0.0; 3], sprite: 0, cor: None, escala: None, estilo: None, nome: 0, cores: None })).is_some());
         let mut f2 = Fila::nova(Config::default());
         assert!(f2.pedir(Pedido::Gps(None)).unwrap().contains("blip_gps = 0"));
     }
