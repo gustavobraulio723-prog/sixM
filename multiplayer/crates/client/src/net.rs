@@ -53,6 +53,8 @@ pub struct Config {
     pub hud: crate::hud::Config,
     /// `menu_sem_pausa = 0..3`, `menu_sem_pausa_foco`: menu de pausa sem parar o mundo (see `pausa.rs`). Off by default.
     pub pausa: crate::pausa::Config,
+    /// `sem_autosave = 0..2`: tentar desligar o salvamento automático (see `autosave.rs`). Off by default.
+    pub autosave: crate::autosave::Config,
     /// `menu_limpo = 0|1`: comandos de teste do uiConditionStore (see `menu.rs`). Off by default.
     pub menu_limpo: bool,
     /// `perf = 0|1` (default 1): one `perf:` line every 10 s in the log (loop and script-hook times).
@@ -91,7 +93,7 @@ impl Default for LookConfig {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, walk: false, protocol: crate::link::Protocol::Lv, entrada: crate::entrada::Mode::Off, entrada_pos: None, entrada_sessao: crate::entrada::SessionMode::Off, cru: crate::cru::Config::default(), combat: false, pvp: crate::pvp::Config::default(), personagem: None, auto_continuar: false, look: LookConfig::default(), blip: crate::blip::Config::default(), icones: crate::icones::Config::padrao(), clima: crate::clima::Config::default(), hud: crate::hud::Config::default(), pausa: crate::pausa::Config::default(), menu_limpo: false, perf: true, dev: crate::dev::Config::default(), carro: crate::carro::Config::default(), armas: crate::armas::Config::default(), modelo: crate::modelo::Config::default(), zerado: crate::zerado::Config::default(), onesync: crate::onesync::Config::default() }
+        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, walk: false, protocol: crate::link::Protocol::Lv, entrada: crate::entrada::Mode::Off, entrada_pos: None, entrada_sessao: crate::entrada::SessionMode::Off, cru: crate::cru::Config::default(), combat: false, pvp: crate::pvp::Config::default(), personagem: None, auto_continuar: false, look: LookConfig::default(), blip: crate::blip::Config::default(), icones: crate::icones::Config::padrao(), clima: crate::clima::Config::default(), hud: crate::hud::Config::default(), pausa: crate::pausa::Config::default(), autosave: crate::autosave::Config::default(), menu_limpo: false, perf: true, dev: crate::dev::Config::default(), carro: crate::carro::Config::default(), armas: crate::armas::Config::default(), modelo: crate::modelo::Config::default(), zerado: crate::zerado::Config::default(), onesync: crate::onesync::Config::default() }
     }
 }
 
@@ -157,6 +159,7 @@ pub fn parse_ini(text: &str) -> Config {
             k @ ("menu_sem_pausa" | "menu_sem_pausa_foco") => {
                 cfg.pausa.set(k, v);
             }
+            "sem_autosave" => cfg.autosave.set("sem_autosave", v),
             k if k == "hud" || k.starts_with("hud_") => {
                 cfg.hud.set(k, v);
             }

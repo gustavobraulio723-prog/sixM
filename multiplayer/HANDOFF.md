@@ -672,3 +672,13 @@ Receita (uma sessão): `cru_sonda = 30`, `cru_celular_fechar = 0`, `cru_controle
 - Linha `puppets: #..` a cada 10 s (era 2 s). Linha `config: onesync on|off` no começo do log.
 - `carros_jogadores` estava 0 no log do Ian (`carro: ... carros_jogadores=0`): por isso a moto não aparecia para o amigo.
 - Autosave: NADA medido no repo para desligar. Ver `docs/combate-pvp.md` (receita).
+
+### 2026-12-16 — cliente (tag autosave1): `sem_autosave` (autosave.rs), desligado por padrão — NÃO visto no jogo
+- Medido no exe (capstone, SHA-256 e95020b2...8993): o "autosave ligado" é o byte `objeto + 0x410` (0x0447F5E0; objeto vem do método virtual
+  +0x48 de `[[RVA 0x0AAD3CE0]+8]`). 0x044817F0 (só `_REQUEST_SCRIPT_SAVE`) exige esse byte == 1. `_REQUEST_AUTO_SAVE` NÃO olha esse byte.
+  Segundo bloqueio de salvamento por script: byte RVA 0x078B2778 (0x028BB4E0), escrito em 0x0289B475/0x02876FEE (1) e 0x01E3D93B (0). NÃO usado.
+- Chave nova `sem_autosave = 0|1|2` (padrão 0). 1 = log das 4 nativas de salvar; 2 = também zera +0x410 (devolve no reload). Se o motor respeita: NÃO VERIFICADO.
+- Correção: o RVA do global é 0x0AAD3CE0 (não 0x06AD3CE0, erro de conta em notas anteriores desta sessão; o código usa 0x0AAD3CE0 e confere os bytes de 0x0447F5E0).
+- Linha `perf:` ganhou o módulo `autosave` (16 slots).
+- Ainda sem trabalho nesta rodada: ícone só no mapa, nome de qualquer tamanho, dano PvP, ESC só com Mapa/Configurações (precisam de medida no jogo ou dados de UI).
+

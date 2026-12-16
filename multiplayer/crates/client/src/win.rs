@@ -247,6 +247,9 @@ fn run(generation: u32) -> bool {
     dev::vivo::ligar(false);
     crate::zerado::vivo::ligar(false);
     crate::armas::vivo::ligar(false);
+    if let Some(l) = crate::autosave::vivo::restaurar() {
+        log.line(&l);
+    }
     crate::clima::vivo::ligar(false);
     crate::hud::vivo::ligar(false);
     crate::pausa::vivo::desligar();
@@ -463,6 +466,15 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     if cfg.armas.ligado {
         let (ok, linhas) = crate::armas::vivo::iniciar(&cfg.armas, mem, base);
         armas_pronto = ok;
+        for l in linhas {
+            log.line(&l);
+        }
+    }
+    // Autosave (autosave.rs): só com `sem_autosave >= 1`; conferido na imagem aqui, roda do gancho de scripts.
+    let mut autosave_pronto = false;
+    if cfg.autosave.nivel > 0 {
+        let (ok, linhas) = crate::autosave::vivo::iniciar(&cfg.autosave, mem, base);
+        autosave_pronto = ok;
         for l in linhas {
             log.line(&l);
         }
@@ -942,6 +954,19 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             }
             crate::armas::vivo::ligar(armas_pronto && pos.is_some() && hook::installed());
             for l in crate::armas::vivo::drenar() {
+                log.line(&l);
+            }
+        }
+
+        if autosave_pronto {
+            if pos.is_some() && !hook::installed() {
+                if let Err(e) = hook::install(base) {
+                    autosave_pronto = false;
+                    log.line(&format!("autosave: PARADO (script hook failed: {e})"));
+                }
+            }
+            crate::autosave::vivo::ligar(autosave_pronto && pos.is_some() && hook::installed());
+            for l in crate::autosave::vivo::drenar() {
                 log.line(&l);
             }
         }

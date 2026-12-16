@@ -6,6 +6,7 @@
 
 pub mod appearance;
 pub mod armas;
+pub mod autosave;
 pub mod blip;
 pub mod icones;
 pub mod chat;

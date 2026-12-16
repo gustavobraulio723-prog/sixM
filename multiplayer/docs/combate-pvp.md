@@ -53,10 +53,20 @@ Leitura do jogador local e respawn agora rodam no tick do script (`combat::vivo`
 `hook::run_native` com espera de 250 ms. Se o log ainda disser `combat: cannot read the local player: the last
 script-tick reading is N s old`, o gancho não está rodando (ver a linha `perf:` -> ticks/s).
 
-## Autosave (pedido `sem_autosave`) — DESCONHECIDO, não implementado
-Não há nativa, RVA nem script medidos no repo que desliguem o autosave da história. Receita para achar:
+## Autosave (`sem_autosave = 0..2`, módulo `autosave.rs`) — candidato medido NO ARQUIVO, NÃO verificado no jogo
+Medido no exe (SHA-256 e95020b2...8993): não existe nativa que ligue/desligue autosave. `_SAVEGAME_IS_AUTOSAVE_ENABLED`
+(0x04461D20) lê o byte `objeto + 0x410` (função 0x0447F5E0; objeto = método virtual +0x48 de `[[RVA 0x0AAD3CE0]+8]`, só existe
+em tempo de execução). `_REQUEST_SCRIPT_SAVE` (0x04461180 -> 0x044817F0) exige esse byte == 1 e o byte 0x09DF77C0 ("carga
+pendente", NÃO é de desligar) == 0. `_REQUEST_AUTO_SAVE` (0x04460FB0 -> 0x04481C60) só olha 0x09DF77C0 e NÃO olha +0x410.
+Não medido: quem dispara o autosave do próprio motor e se ele consulta +0x410. Detalhes no cabeçalho de `autosave.rs`.
+- `sem_autosave = 1`: só log (`autosave: habilitado/enfileirado/pendente/salvando`, quando muda).
+- `sem_autosave = 2`: também acha o objeto, loga o RVA do método virtual (+ 24 bytes) e escreve 0 em +0x410; `N reload` devolve o valor.
+- Teste (uma sessão): `sem_autosave = 1`, reload, jogar até o ícone de salvar e ver se `salvando 1` aparece; depois `sem_autosave = 2`
+  e repetir. Se `salvando`/`enfileirado` ainda aparecerem com o byte em 0, o motor NÃO respeita o byte: o autosave dele vem de outro caminho
+  (próximo passo: `N scripts` durante o salvar, receita abaixo). Se o log disser `o jogo religou o byte`, algo reescreve +0x410.
+Receita para achar o disparo do motor (se o nível 2 não bastar):
 1. `entrada_sessao = 1` e jogar até aparecer o ícone de salvar; anotar a hora no log e o `saves=` das linhas `sessao:`.
 2. `N scripts` logo antes e durante o salvar: qual script novo aparece (nome/hash) -> candidato para `cru_matar`.
 3. No exe: procurar a string `SARC%04d` (contagem de saves na RVA 0x09DF77D0, já medida) e quem escreve o arquivo;
-   pôr ponto de parada/despejo nas chamadas e ver qual nativa (catálogo VISE) chega lá. Só depois criar a chave `sem_autosave`.
+   pôr ponto de parada/despejo nas chamadas e ver qual nativa (catálogo VISE) chega lá.
 Enquanto isso: o amigo deve usar o próprio save (ou copiar também a pasta do perfil), nunca só as pastas SARC.
