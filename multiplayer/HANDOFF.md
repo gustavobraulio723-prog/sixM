@@ -682,3 +682,10 @@ Receita (uma sessão): `cru_sonda = 30`, `cru_celular_fechar = 0`, `cru_controle
 - Linha `perf:` ganhou o módulo `autosave` (16 slots).
 - Ainda sem trabalho nesta rodada: ícone só no mapa, nome de qualquer tamanho, dano PvP, ESC só com Mapa/Configurações (precisam de medida no jogo ou dados de UI).
 
+### 2026-12-16 — auto-update do cliente (`atualizar.rs`, `.github/workflows/core.yml`) — NÃO rodou no Windows
+- Push em `multiplayer/**` -> GitHub Actions compila o `sixm-core.bin` e publica no release `core-latest` com `core-update.json`
+  (`scripts/core-manifest.py`). O cliente (`auto_update = 0|1|2`, padrão 0; `auto_update_intervalo`) confere o SHA-256, baixa por WinHTTP,
+  troca o arquivo e (nível 2) recarrega sozinho. Reversão automática se o jogo cair em 30 s. Tudo em `docs/auto-update.md`.
+- Medido/feito: 10 testes isolados passam (Linux); build Windows exit 0; DLL importa as 9 funções WinHTTP e exporta `sixm_run`; o
+  `core-update.json` gerado do DLL real passa no validador do cliente. NÃO feito: rodar no Windows, rodar o workflow no GitHub.
+

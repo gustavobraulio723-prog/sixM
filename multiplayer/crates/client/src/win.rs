@@ -339,6 +339,8 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
         .and_then(|t| t.split_whitespace().next().and_then(|s| s.parse::<u64>().ok()))
         .unwrap_or(0);
     log.line(&format!("console ready; commands must have a number above {last_seq}"));
+    // Auto-update (atualizar.rs): thread própria; o cliente só lê o log dela e o pedido de reload.
+    let atualizador = crate::atualizar::iniciar(&cfg.atualizar, dir);
     // conta: licença do launcher (%APPDATA%), senha de uma vez só do sixm-play, personagem do ini
     let appdata = std::env::var_os("APPDATA").map(std::path::PathBuf::from);
     let creds = crate::conta::credentials(appdata.as_deref(), &dir.join("sixm-senha.txt"));
@@ -741,6 +743,19 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                     camada_velha = true;
                 }
                 tela_tags_area = area;
+            }
+        }
+
+        if let Some(a) = atualizador.as_ref() {
+            for l in a.drenar() {
+                log.line(&l);
+            }
+            if a.reload_pedido() {
+                log.line("auto_update: reload pedido pelo atualizador");
+                if let Some(s) = session.as_mut() {
+                    s.close();
+                }
+                return;
             }
         }
 

@@ -1,0 +1,67 @@
+name: Cliente 6M (publica o sixm-core.bin para o auto-update)
+
+# A cada push em multiplayer/ compila o cliente do jogo (Windows x64, igual ao multiplayer/build-windows.sh) e publica
+# no release "core-latest": sixm-core.bin + core-update.json. O cliente no PC do jogador (auto_update no sixm.ini)
+# le o core-update.json, baixa o sixm-core.bin se o SHA-256 mudou e se recarrega. Detalhes: multiplayer/docs/auto-update.md
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'multiplayer/crates/**'
+      - 'multiplayer/Cargo.toml'
+      - 'multiplayer/Cargo.lock'
+      - 'scripts/core-manifest.py'
+      - '.github/workflows/core.yml'
+  workflow_dispatch:
+
+# Um build por vez: o mais novo publica por ultimo.
+concurrency:
+  group: core-release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust (alvo Windows) e zig
+        run: |
+          rustup target add x86_64-pc-windows-gnu
+          pip install ziglang cargo-zigbuild
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: multiplayer
+
+      - name: Testes do cliente
+        working-directory: multiplayer
+        run: cargo test --release -p sixm-client --lib
+
+      - name: Compilar o cliente
+        working-directory: multiplayer
+        run: |
+          BUILD="$(date -u +%Y%m%d-%H%M)-${GITHUB_SHA::7}"
+          echo "BUILD=$BUILD" >> "$GITHUB_ENV"
+          SIXM_BUILD_TAG="$BUILD" cargo zigbuild --release -p sixm-client --target x86_64-pc-windows-gnu
+
+      - name: Montar sixm-core.bin e core-update.json
+        run: |
+          mkdir out
+          cp multiplayer/target/x86_64-pc-windows-gnu/release/sixm_client.dll out/sixm-core.bin
+          python3 scripts/core-manifest.py out/sixm-core.bin "$BUILD" > out/core-update.json
+          cat out/core-update.json
+
+      - name: Publicar no release core-latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view core-latest >/dev/null 2>&1 || gh release create core-latest --target "$GITHUB_SHA" --title "Cliente 6M (ultimo build)" --notes "criado pelo workflow core.yml"
+          # primeiro o arquivo, depois o manifesto: o cliente so olha o arquivo depois de ler o manifesto novo
+          gh release upload core-latest out/sixm-core.bin --clobber
+          gh release upload core-latest out/core-update.json --clobber
+          gh release edit core-latest --notes "Build $BUILD (commit $GITHUB_SHA). Arquivos usados pelo auto_update do cliente; nao baixe a mao."

@@ -1,0 +1,781 @@
+//! `auto_update`: o cliente se atualiza sozinho a partir do GitHub. DESLIGADO por padrão (`auto_update = 0`).
+//!
+//! Como funciona (nada disso rodou no Windows ainda; a parte de rede usa WinHTTP e só foi compilada):
+//! 1. O workflow `.github/workflows/core.yml` compila o cliente a cada push em `multiplayer/**` e publica dois arquivos
+//!    no release `core-latest`: `sixm-core.bin` e `core-update.json` ({build, size, sha256, arquivo}).
+//! 2. Com `auto_update >= 1` o cliente, 20 s depois de abrir e depois a cada `auto_update_intervalo` s (padrão 300,
+//!    mínimo 60), lê `core-update.json`. Se o SHA-256 do `sixm-core.bin` da pasta `mods` for diferente, baixa o arquivo
+//!    novo para `sixm-core.novo`, confere tamanho + SHA-256 + cabeçalho PE x64 + o export `sixm_run`, guarda o antigo em
+//!    `sixm-core.anterior.bin` e troca.
+//! 3. `auto_update = 1`: só baixa e troca o arquivo (vale na próxima abertura do jogo ou no próximo `N reload`).
+//!    `auto_update = 2`: depois de trocar, o cliente pede o reload sozinho (o jogo continua aberto).
+//! 4. Proteção: o arquivo novo só é "confirmado" depois de 30 s rodando. Se o jogo cair antes disso, na próxima partida o
+//!    cliente devolve o `sixm-core.anterior.bin`, anota o SHA-256 ruim em `sixm-update.json` e não tenta esse de novo.
+//!    NÃO cobre um cliente novo que cai antes de chegar a esse código (aí é copiar o arquivo antigo à mão).
+//!
+//! Confiança: quem consegue publicar no release `core-latest` do repositório decide o que roda no jogo (é a mesma
+//! confiança do auto-update do launcher). O SHA-256 vem do mesmo release: protege contra download cortado, não contra
+//! conta do GitHub comprometida.
+//!
+//! O loader (`sixm_client.dll`) NÃO se atualiza por aqui: ele fica carregado a sessão toda.
+
+use sha2::{Digest, Sha256};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+pub const MANIFESTO_URL: &str = "https://github.com/gustavobraulio723-prog/sixM/releases/download/core-latest/core-update.json";
+pub const NOME_CORE: &str = "sixm-core.bin";
+const NOME_NOVO: &str = "sixm-core.novo";
+const NOME_ANTERIOR: &str = "sixm-core.anterior.bin";
+const NOME_ESTADO: &str = "sixm-update.json";
+const TAM_MIN: u64 = 1 << 20;
+const TAM_MAX: u64 = 256 << 20;
+const ESPERA_INICIAL: Duration = Duration::from_secs(20);
+const CONFIRMAR_APOS: Duration = Duration::from_secs(30);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Config {
+    pub nivel: u8,
+    pub intervalo_s: u64,
+}
+
+impl Default for Config {
+    fn default() -> Config {
+        Config { nivel: 0, intervalo_s: 300 }
+    }
+}
+
+impl Config {
+    pub fn set(&mut self, k: &str, v: &str) {
+        match k {
+            "auto_update" => {
+                if let Ok(n) = v.parse::<u8>() {
+                    self.nivel = n.min(2);
+                }
+            }
+            "auto_update_intervalo" => {
+                if let Ok(n) = v.parse::<u64>() {
+                    self.intervalo_s = n.clamp(60, 3600);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Manifesto {
+    pub build: String,
+    pub size: u64,
+    pub sha256: String,
+    pub arquivo: String,
+}
+
+pub fn parse_manifesto(texto: &str) -> Result<Manifesto, String> {
+    let v: serde_json::Value = serde_json::from_str(texto).map_err(|e| format!("manifesto nao e JSON: {e}"))?;
+    let s = |k: &str| v.get(k).and_then(|x| x.as_str()).map(str::to_string).ok_or_else(|| format!("manifesto sem \"{k}\""));
+    let build = s("build")?;
+    let sha256 = s("sha256")?.to_ascii_lowercase();
+    let arquivo = s("arquivo")?;
+    let size = v.get("size").and_then(|x| x.as_u64()).ok_or("manifesto sem \"size\"")?;
+    if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("sha256 do manifesto invalido".into());
+    }
+    if !(TAM_MIN..=TAM_MAX).contains(&size) {
+        return Err(format!("tamanho {size} fora do esperado ({TAM_MIN}..={TAM_MAX})"));
+    }
+    if arquivo.is_empty() || !arquivo.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-')) || arquivo.starts_with('.') {
+        return Err(format!("nome de arquivo invalido no manifesto: {arquivo:?}"));
+    }
+    if build.is_empty() || build.len() > 64 || !build.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err("build do manifesto invalido".into());
+    }
+    Ok(Manifesto { build, size, sha256, arquivo })
+}
+
+/// URL do arquivo: o mesmo "diretório" do manifesto, com o nome do arquivo.
+pub fn url_do_arquivo(manifesto_url: &str, arquivo: &str) -> String {
+    match manifesto_url.rfind('/') {
+        Some(i) => format!("{}/{arquivo}", &manifesto_url[..i]),
+        None => arquivo.to_string(),
+    }
+}
+
+/// (host, porta, caminho+consulta) de uma URL https.
+pub fn dividir_url(url: &str) -> Result<(String, u16, String), String> {
+    let resto = url.strip_prefix("https://").ok_or_else(|| format!("so https: {url}"))?;
+    let (hostport, caminho) = match resto.find('/') {
+        Some(i) => (&resto[..i], &resto[i..]),
+        None => (resto, "/"),
+    };
+    let (host, porta) = match hostport.rsplit_once(':') {
+        Some((h, p)) => (h, p.parse::<u16>().map_err(|_| format!("porta invalida em {url}"))?),
+        None => (hostport, 443),
+    };
+    if host.is_empty() {
+        return Err(format!("sem host em {url}"));
+    }
+    Ok((host.to_string(), porta, caminho.to_string()))
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Estado {
+    /// SHA-256 do último arquivo que ESTE mecanismo colocou.
+    pub aplicado: Option<String>,
+    pub confirmado: bool,
+    /// Quantas vezes o cliente com `aplicado` começou a rodar.
+    pub partidas: u32,
+    /// SHA-256 que causaram queda e não devem ser tentados de novo.
+    pub ruim: Vec<String>,
+}
+
+impl Estado {
+    pub fn de_texto(t: &str) -> Estado {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(t) else { return Estado { confirmado: true, ..Default::default() } };
+        Estado {
+            aplicado: v.get("aplicado").and_then(|x| x.as_str()).map(str::to_string),
+            confirmado: v.get("confirmado").and_then(|x| x.as_bool()).unwrap_or(true),
+            partidas: v.get("partidas").and_then(|x| x.as_u64()).unwrap_or(0) as u32,
+            ruim: v.get("ruim").and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|s| s.as_str().map(str::to_string)).collect()).unwrap_or_default(),
+        }
+    }
+
+    pub fn para_texto(&self) -> String {
+        serde_json::json!({ "aplicado": self.aplicado, "confirmado": self.confirmado, "partidas": self.partidas, "ruim": self.ruim }).to_string()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Decisao {
+    Atual,
+    Baixar,
+    Ruim,
+}
+
+pub fn decidir(local: Option<&str>, m: &Manifesto, est: &Estado) -> Decisao {
+    if local == Some(m.sha256.as_str()) {
+        Decisao::Atual
+    } else if est.ruim.contains(&m.sha256) {
+        Decisao::Ruim
+    } else {
+        Decisao::Baixar
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Partida {
+    /// Nada pendente.
+    Normal,
+    /// Primeira vez que roda o arquivo aplicado: contar e confirmar depois de 30 s.
+    Experimentando,
+    /// O arquivo aplicado já tinha começado antes e nunca foi confirmado: devolver o anterior.
+    Reverter,
+}
+
+pub fn na_partida(local: Option<&str>, est: &Estado) -> Partida {
+    match (&est.aplicado, local) {
+        (Some(a), Some(l)) if a == l && !est.confirmado => {
+            if est.partidas >= 1 {
+                Partida::Reverter
+            } else {
+                Partida::Experimentando
+            }
+        }
+        _ => Partida::Normal,
+    }
+}
+
+pub fn sha256_arquivo(p: &Path) -> Option<String> {
+    let mut f = std::fs::File::open(p).ok()?;
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        let n = f.read(&mut buf).ok()?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    Some(hex(&h.finalize()))
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// Cabeçalho PE x64 e o export `sixm_run` (o loader não consegue usar outra coisa).
+pub fn sanidade_core(bytes: &[u8]) -> Result<(), String> {
+    if bytes.len() < 0x200 || &bytes[..2] != b"MZ" {
+        return Err("nao e um executavel do Windows (sem MZ)".into());
+    }
+    let pe = u32::from_le_bytes(bytes[0x3C..0x40].try_into().unwrap()) as usize;
+    if pe + 6 > bytes.len() || &bytes[pe..pe + 4] != b"PE\0\0" {
+        return Err("sem assinatura PE".into());
+    }
+    if u16::from_le_bytes([bytes[pe + 4], bytes[pe + 5]]) != 0x8664 {
+        return Err("nao e x64".into());
+    }
+    if memchr::memmem::find(bytes, b"sixm_run\0").is_none() {
+        return Err("sem o export sixm_run".into());
+    }
+    Ok(())
+}
+
+/// Grava o download em `destino` conferindo tamanho e SHA-256 (e a sanidade do PE) sem guardar o arquivo na memória.
+pub struct Gravador {
+    destino: PathBuf,
+    f: std::fs::File,
+    h: Sha256,
+    total: u64,
+    esperado: Manifesto,
+}
+
+impl Gravador {
+    pub fn novo(destino: &Path, m: &Manifesto) -> Result<Gravador, String> {
+        let f = std::fs::File::create(destino).map_err(|e| format!("nao consegui criar {}: {e}", destino.display()))?;
+        Ok(Gravador { destino: destino.to_path_buf(), f, h: Sha256::new(), total: 0, esperado: m.clone() })
+    }
+
+    pub fn escrever(&mut self, p: &[u8]) -> Result<(), String> {
+        self.total += p.len() as u64;
+        if self.total > self.esperado.size {
+            return Err(format!("o servidor mandou mais que {} bytes", self.esperado.size));
+        }
+        self.h.update(p);
+        self.f.write_all(p).map_err(|e| format!("erro ao gravar: {e}"))
+    }
+
+    /// Confere tudo. Em qualquer falha o arquivo é apagado.
+    pub fn fechar(mut self) -> Result<(), String> {
+        let r = (|| {
+            self.f.flush().map_err(|e| format!("erro ao gravar: {e}"))?;
+            if self.total != self.esperado.size {
+                return Err(format!("recebi {} bytes, esperava {}", self.total, self.esperado.size));
+            }
+            let got = hex(&self.h.clone().finalize());
+            if got != self.esperado.sha256 {
+                return Err(format!("SHA-256 diferente (recebi {got})"));
+            }
+            let bytes = std::fs::read(&self.destino).map_err(|e| format!("nao consegui reler: {e}"))?;
+            sanidade_core(&bytes)
+        })();
+        if r.is_err() {
+            drop(self.f);
+            let _ = std::fs::remove_file(&self.destino);
+        }
+        r
+    }
+
+    pub fn abortar(self) {
+        drop(self.f);
+        let _ = std::fs::remove_file(&self.destino);
+    }
+}
+
+/// Guarda o `sixm-core.bin` atual como anterior e põe `novo` no lugar.
+pub fn aplicar(dir: &Path, novo: &Path) -> Result<(), String> {
+    let core = dir.join(NOME_CORE);
+    if core.is_file() {
+        std::fs::copy(&core, dir.join(NOME_ANTERIOR)).map_err(|e| format!("nao consegui guardar o anterior: {e}"))?;
+    }
+    std::fs::rename(novo, &core).map_err(|e| format!("nao consegui trocar {NOME_CORE}: {e}"))
+}
+
+pub fn reverter(dir: &Path) -> Result<(), String> {
+    let ant = dir.join(NOME_ANTERIOR);
+    if !ant.is_file() {
+        return Err(format!("{NOME_ANTERIOR} nao existe"));
+    }
+    let tmp = dir.join(NOME_NOVO);
+    std::fs::copy(&ant, &tmp).map_err(|e| format!("nao consegui copiar o anterior: {e}"))?;
+    std::fs::rename(&tmp, dir.join(NOME_CORE)).map_err(|e| format!("nao consegui devolver o anterior: {e}"))
+}
+
+fn carregar_estado(dir: &Path) -> Estado {
+    std::fs::read_to_string(dir.join(NOME_ESTADO)).map(|t| Estado::de_texto(&t)).unwrap_or(Estado { confirmado: true, ..Default::default() })
+}
+
+fn salvar_estado(dir: &Path, e: &Estado) {
+    let _ = std::fs::write(dir.join(NOME_ESTADO), e.para_texto());
+}
+
+/// Rede: só o que o atualizador precisa. Em teste entra uma versão falsa.
+pub trait Http {
+    fn texto(&self, url: &str) -> Result<String, String>;
+    /// Chama `pedaco` com cada trecho recebido; um erro dele aborta o download.
+    fn arquivo(&self, url: &str, pedaco: &mut dyn FnMut(&[u8]) -> Result<(), String>) -> Result<(), String>;
+}
+
+/// Uma verificação completa. `Ok(Some(texto))` = o arquivo foi trocado.
+pub fn verificar(http: &dyn Http, dir: &Path, est: &mut Estado) -> Result<Option<String>, String> {
+    let texto = http.texto(MANIFESTO_URL)?;
+    let m = parse_manifesto(&texto)?;
+    let local = sha256_arquivo(&dir.join(NOME_CORE));
+    match decidir(local.as_deref(), &m, est) {
+        Decisao::Atual => Ok(None),
+        Decisao::Ruim => Err(format!("o build {} ja derrubou o jogo antes; nao tento de novo", m.build)),
+        Decisao::Baixar => {
+            let url = url_do_arquivo(MANIFESTO_URL, &m.arquivo);
+            let tmp = dir.join(NOME_NOVO);
+            let mut g = Gravador::novo(&tmp, &m)?;
+            let baixou = http.arquivo(&url, &mut |p| g.escrever(p));
+            if let Err(e) = baixou {
+                g.abortar();
+                return Err(e);
+            }
+            g.fechar()?;
+            aplicar(dir, &tmp)?;
+            *est = Estado { aplicado: Some(m.sha256.clone()), confirmado: false, partidas: 0, ruim: est.ruim.clone() };
+            salvar_estado(dir, est);
+            Ok(Some(format!("build {} ({} bytes) baixado e conferido", m.build, m.size)))
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Compartilhado {
+    parar: AtomicBool,
+    reload: AtomicBool,
+    log: Mutex<Vec<String>>,
+}
+
+impl Compartilhado {
+    fn dizer(&self, t: impl Into<String>) {
+        if let Ok(mut l) = self.log.lock() {
+            if l.len() < 64 {
+                l.push(t.into());
+            }
+        }
+    }
+}
+
+/// Fica com o cliente que o criou: ao sair (reload, fim do jogo) a thread é avisada para parar.
+pub struct Atualizador {
+    comp: Arc<Compartilhado>,
+}
+
+impl Atualizador {
+    pub fn drenar(&self) -> Vec<String> {
+        self.comp.log.lock().map(|mut l| std::mem::take(&mut *l)).unwrap_or_default()
+    }
+
+    pub fn reload_pedido(&self) -> bool {
+        self.comp.reload.load(Ordering::Acquire)
+    }
+}
+
+impl Drop for Atualizador {
+    fn drop(&mut self) {
+        self.comp.parar.store(true, Ordering::Release);
+    }
+}
+
+fn dormir(comp: &Compartilhado, mut segundos: u64) -> bool {
+    while segundos > 0 {
+        if comp.parar.load(Ordering::Acquire) {
+            return false;
+        }
+        std::thread::sleep(Duration::from_secs(1));
+        segundos -= 1;
+    }
+    !comp.parar.load(Ordering::Acquire)
+}
+
+fn rodar(cfg: Config, dir: PathBuf, http: Box<dyn Http + Send>, comp: Arc<Compartilhado>) {
+    let inicio = Instant::now();
+    let mut est = carregar_estado(&dir);
+    let local = sha256_arquivo(&dir.join(NOME_CORE));
+    let mut a_confirmar = false;
+    match na_partida(local.as_deref(), &est) {
+        Partida::Normal => {}
+        Partida::Experimentando => {
+            est.partidas += 1;
+            salvar_estado(&dir, &est);
+            a_confirmar = true;
+            comp.dizer("auto_update: cliente novo rodando pela primeira vez; confirmo em 30 s se o jogo seguir de pe");
+        }
+        Partida::Reverter => {
+            let ruim = est.aplicado.take().unwrap_or_default();
+            match reverter(&dir) {
+                Ok(()) => {
+                    est.ruim.push(ruim.clone());
+                    est.confirmado = true;
+                    salvar_estado(&dir, &est);
+                    comp.dizer(format!("auto_update: o cliente {} nao chegou a ser confirmado (o jogo caiu?); devolvi o anterior e nao tento esse de novo", &ruim[..ruim.len().min(12)]));
+                    comp.reload.store(true, Ordering::Release);
+                }
+                Err(e) => comp.dizer(format!("auto_update: PRECISO devolver o cliente anterior mas falhou: {e}")),
+            }
+            return;
+        }
+    }
+    let mut proxima = ESPERA_INICIAL.as_secs();
+    let mut ultima_msg = String::new();
+    loop {
+        // espera em passos de 1 s: confirma o cliente novo e atende o pedido de parar
+        let mut resta = proxima;
+        while resta > 0 {
+            if !dormir(&comp, 1) {
+                return;
+            }
+            resta -= 1;
+            if a_confirmar && inicio.elapsed() >= CONFIRMAR_APOS {
+                a_confirmar = false;
+                est.confirmado = true;
+                salvar_estado(&dir, &est);
+                comp.dizer("auto_update: cliente novo confirmado (30 s de pe)");
+            }
+        }
+        proxima = cfg.intervalo_s;
+        let msg = match verificar(http.as_ref(), &dir, &mut est) {
+            Ok(None) => "auto_update: em dia".to_string(),
+            Ok(Some(t)) => {
+                if cfg.nivel >= 2 {
+                    comp.reload.store(true, Ordering::Release);
+                    format!("auto_update: {t}; recarregando o cliente agora")
+                } else {
+                    format!("auto_update: {t}; vale na proxima abertura do jogo ou no proximo N reload")
+                }
+            }
+            Err(e) => format!("auto_update: {e}"),
+        };
+        if msg != ultima_msg {
+            comp.dizer(msg.clone());
+            ultima_msg = msg;
+        }
+        if comp.reload.load(Ordering::Acquire) {
+            return;
+        }
+    }
+}
+
+/// Começa a thread de atualização. `None` com `auto_update = 0` (ou fora do Windows).
+pub fn iniciar(cfg: &Config, dir: &Path) -> Option<Atualizador> {
+    #[cfg(windows)]
+    {
+        if cfg.nivel == 0 {
+            return None;
+        }
+        let comp = Arc::new(Compartilhado::default());
+        comp.dizer(format!("auto_update: nivel {} a cada {} s (experimental, nunca rodou no Windows)", cfg.nivel, cfg.intervalo_s));
+        let (c, d, k) = (*cfg, dir.to_path_buf(), comp.clone());
+        std::thread::Builder::new().name("sixm-update".into()).spawn(move || rodar(c, d, Box::new(winhttp::WinHttp), k)).ok()?;
+        Some(Atualizador { comp })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (cfg, dir);
+        None
+    }
+}
+
+#[cfg(windows)]
+mod winhttp {
+    use super::Http;
+    use std::ffi::c_void;
+
+    type H = *mut c_void;
+
+    #[link(name = "winhttp")]
+    unsafe extern "system" {
+        fn WinHttpOpen(agent: *const u16, access: u32, proxy: *const u16, bypass: *const u16, flags: u32) -> H;
+        fn WinHttpSetTimeouts(h: H, resolve: i32, connect: i32, send: i32, receive: i32) -> i32;
+        fn WinHttpConnect(session: H, server: *const u16, port: u16, reserved: u32) -> H;
+        fn WinHttpOpenRequest(connect: H, verb: *const u16, object: *const u16, version: *const u16, referrer: *const u16, accept: *const *const u16, flags: u32) -> H;
+        fn WinHttpSendRequest(req: H, headers: *const u16, headers_len: u32, optional: *const c_void, optional_len: u32, total_len: u32, context: usize) -> i32;
+        fn WinHttpReceiveResponse(req: H, reserved: *mut c_void) -> i32;
+        fn WinHttpQueryHeaders(req: H, level: u32, name: *const u16, buf: *mut c_void, len: *mut u32, index: *mut u32) -> i32;
+        fn WinHttpReadData(req: H, buf: *mut c_void, to_read: u32, read: *mut u32) -> i32;
+        fn WinHttpCloseHandle(h: H) -> i32;
+    }
+
+    const FLAG_SECURE: u32 = 0x0080_0000;
+    const QUERY_STATUS_CODE_NUMBER: u32 = 19 | 0x2000_0000;
+    const LIMITE_TEXTO: usize = 64 * 1024;
+
+    struct Handle(H);
+    impl Drop for Handle {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: handle devolvido por WinHttp* e fechado uma vez só.
+                unsafe { WinHttpCloseHandle(self.0) };
+            }
+        }
+    }
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(Some(0)).collect()
+    }
+
+    pub struct WinHttp;
+
+    impl WinHttp {
+        fn pedir(&self, url: &str, pedaco: &mut dyn FnMut(&[u8]) -> Result<(), String>) -> Result<(), String> {
+            let (host, porta, caminho) = super::dividir_url(url)?;
+            let agente = wide("sixm-update/1");
+            // SAFETY: todas as strings são UTF-16 terminadas em NUL que vivem até o fim da função; cada handle é fechado por `Handle`.
+            unsafe {
+                let sessao = Handle(WinHttpOpen(agente.as_ptr(), 0, std::ptr::null(), std::ptr::null(), 0));
+                if sessao.0.is_null() {
+                    return Err("WinHttpOpen falhou".into());
+                }
+                WinHttpSetTimeouts(sessao.0, 15_000, 15_000, 30_000, 30_000);
+                let h = wide(&host);
+                let con = Handle(WinHttpConnect(sessao.0, h.as_ptr(), porta, 0));
+                if con.0.is_null() {
+                    return Err(format!("nao conectei em {host}"));
+                }
+                let (verbo, obj) = (wide("GET"), wide(&caminho));
+                let req = Handle(WinHttpOpenRequest(con.0, verbo.as_ptr(), obj.as_ptr(), std::ptr::null(), std::ptr::null(), std::ptr::null(), FLAG_SECURE));
+                if req.0.is_null() {
+                    return Err("WinHttpOpenRequest falhou".into());
+                }
+                if WinHttpSendRequest(req.0, std::ptr::null(), 0, std::ptr::null(), 0, 0, 0) == 0 || WinHttpReceiveResponse(req.0, std::ptr::null_mut()) == 0 {
+                    return Err(format!("sem resposta de {host} (sem internet ou bloqueado)"));
+                }
+                let mut status = 0u32;
+                let mut len = 4u32;
+                if WinHttpQueryHeaders(req.0, QUERY_STATUS_CODE_NUMBER, std::ptr::null(), (&mut status as *mut u32).cast(), &mut len, std::ptr::null_mut()) == 0 {
+                    return Err("nao li o status HTTP".into());
+                }
+                if status != 200 {
+                    return Err(format!("HTTP {status} em {url}"));
+                }
+                let mut buf = vec![0u8; 64 * 1024];
+                loop {
+                    let mut lido = 0u32;
+                    if WinHttpReadData(req.0, buf.as_mut_ptr().cast(), buf.len() as u32, &mut lido) == 0 {
+                        return Err("download interrompido".into());
+                    }
+                    if lido == 0 {
+                        return Ok(());
+                    }
+                    pedaco(&buf[..lido as usize])?;
+                }
+            }
+        }
+    }
+
+    impl Http for WinHttp {
+        fn texto(&self, url: &str) -> Result<String, String> {
+            let mut out = Vec::new();
+            self.pedir(url, &mut |p| {
+                if out.len() + p.len() > LIMITE_TEXTO {
+                    return Err("manifesto grande demais".into());
+                }
+                out.extend_from_slice(p);
+                Ok(())
+            })?;
+            String::from_utf8(out).map_err(|_| "manifesto nao e UTF-8".into())
+        }
+
+        fn arquivo(&self, url: &str, pedaco: &mut dyn FnMut(&[u8]) -> Result<(), String>) -> Result<(), String> {
+            self.pedir(url, pedaco)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pe_falso(extra: &[u8]) -> Vec<u8> {
+        let mut b = vec![0u8; 0x400];
+        b[0] = b'M';
+        b[1] = b'Z';
+        b[0x3C] = 0x80;
+        b[0x80..0x84].copy_from_slice(b"PE\0\0");
+        b[0x84..0x86].copy_from_slice(&0x8664u16.to_le_bytes());
+        b[0x100..0x109].copy_from_slice(b"sixm_run\0");
+        b.extend_from_slice(extra);
+        b
+    }
+
+    fn manifesto_de(bytes: &[u8]) -> Manifesto {
+        Manifesto { build: "t1".into(), size: bytes.len() as u64, sha256: hex(&Sha256::digest(bytes)), arquivo: "sixm-core.bin".into() }
+    }
+
+    fn tmp(nome: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("sixm-atualizar-{nome}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    struct Falso {
+        manifesto: String,
+        corpo: Vec<u8>,
+        pedidos: std::cell::RefCell<Vec<String>>,
+    }
+    impl Http for Falso {
+        fn texto(&self, url: &str) -> Result<String, String> {
+            self.pedidos.borrow_mut().push(url.to_string());
+            Ok(self.manifesto.clone())
+        }
+        fn arquivo(&self, url: &str, pedaco: &mut dyn FnMut(&[u8]) -> Result<(), String>) -> Result<(), String> {
+            self.pedidos.borrow_mut().push(url.to_string());
+            for c in self.corpo.chunks(1000) {
+                pedaco(c)?;
+            }
+            Ok(())
+        }
+    }
+
+    fn json_de(m: &Manifesto) -> String {
+        serde_json::json!({"build": m.build, "size": m.size, "sha256": m.sha256, "arquivo": m.arquivo}).to_string()
+    }
+
+    #[test]
+    fn config() {
+        let mut c = Config::default();
+        assert_eq!(c, Config { nivel: 0, intervalo_s: 300 });
+        c.set("auto_update", "9");
+        c.set("auto_update_intervalo", "5");
+        assert_eq!(c, Config { nivel: 2, intervalo_s: 60 });
+        c.set("auto_update_intervalo", "999999");
+        assert_eq!(c.intervalo_s, 3600);
+    }
+
+    #[test]
+    fn manifesto_valido_e_invalidos() {
+        let ok = r#"{"build":"20261216-1500-abc1234","size":29000000,"sha256":"EB26CD09BFE55E2C73538009269FB3840AF1A3876907540D89F054D7E1758DA7","arquivo":"sixm-core.bin"}"#;
+        let m = parse_manifesto(ok).unwrap();
+        assert_eq!(m.sha256, "eb26cd09bfe55e2c73538009269fb3840af1a3876907540d89f054d7e1758da7");
+        assert!(parse_manifesto(&ok.replace("29000000", "10")).is_err());
+        assert!(parse_manifesto(&ok.replace("sixm-core.bin", "../x")).is_err());
+        assert!(parse_manifesto(&ok.replace("sixm-core.bin", "a/b")).is_err());
+        assert!(parse_manifesto(&ok.replace("EB26", "ZZ26")).is_err());
+        assert!(parse_manifesto("nao json").is_err());
+        assert!(parse_manifesto(r#"{"build":"x"}"#).is_err());
+    }
+
+    #[test]
+    fn urls() {
+        assert_eq!(url_do_arquivo(MANIFESTO_URL, "sixm-core.bin"), "https://github.com/gustavobraulio723-prog/sixM/releases/download/core-latest/sixm-core.bin");
+        assert_eq!(dividir_url("https://github.com/a/b?x=1").unwrap(), ("github.com".into(), 443, "/a/b?x=1".into()));
+        assert_eq!(dividir_url("https://h:8443").unwrap(), ("h".into(), 8443, "/".into()));
+        assert!(dividir_url("http://github.com/").is_err());
+    }
+
+    #[test]
+    fn estado_ida_e_volta() {
+        let e = Estado { aplicado: Some("aa".into()), confirmado: false, partidas: 1, ruim: vec!["bb".into()] };
+        assert_eq!(Estado::de_texto(&e.para_texto()), e);
+        assert!(Estado::de_texto("lixo").confirmado);
+    }
+
+    #[test]
+    fn decisao_e_partida() {
+        let m = manifesto_de(&pe_falso(&[1; 2_000_000]));
+        let est = Estado::default();
+        assert_eq!(decidir(Some(&m.sha256), &m, &est), Decisao::Atual);
+        assert_eq!(decidir(Some("outro"), &m, &est), Decisao::Baixar);
+        assert_eq!(decidir(None, &m, &est), Decisao::Baixar);
+        let ruim = Estado { ruim: vec![m.sha256.clone()], ..Default::default() };
+        assert_eq!(decidir(Some("outro"), &m, &ruim), Decisao::Ruim);
+        let novo = Estado { aplicado: Some("aa".into()), confirmado: false, partidas: 0, ruim: vec![] };
+        assert_eq!(na_partida(Some("aa"), &novo), Partida::Experimentando);
+        assert_eq!(na_partida(Some("aa"), &Estado { partidas: 1, ..novo.clone() }), Partida::Reverter);
+        assert_eq!(na_partida(Some("outro"), &novo), Partida::Normal);
+        assert_eq!(na_partida(Some("aa"), &Estado { confirmado: true, ..novo }), Partida::Normal);
+    }
+
+    #[test]
+    fn sanidade() {
+        assert!(sanidade_core(&pe_falso(&[])).is_ok());
+        assert!(sanidade_core(b"nada").is_err());
+        let mut sem_export = pe_falso(&[]);
+        sem_export[0x100] = b'X';
+        assert!(sanidade_core(&sem_export).unwrap_err().contains("sixm_run"));
+        let mut x86 = pe_falso(&[]);
+        x86[0x84] = 0x4c;
+        x86[0x85] = 0x01;
+        assert!(sanidade_core(&x86).unwrap_err().contains("x64"));
+    }
+
+    fn gravar(dest: &Path, m: &Manifesto, corpo: &[u8]) -> Result<(), String> {
+        let mut g = Gravador::novo(dest, m)?;
+        for c in corpo.chunks(1000) {
+            g.escrever(c)?;
+        }
+        g.fechar()
+    }
+
+    #[test]
+    fn gravar_recusa_download_ruim_e_apaga() {
+        let d = tmp("grava");
+        let bytes = pe_falso(&[7; 2_000_000]);
+        let m = manifesto_de(&bytes);
+        let dest = d.join("novo");
+        assert!(gravar(&dest, &m, &bytes).is_ok());
+        assert_eq!(std::fs::read(&dest).unwrap(), bytes);
+        // cortado
+        assert!(gravar(&dest, &m, &bytes[..bytes.len() - 10]).unwrap_err().contains("esperava"));
+        assert!(!dest.exists());
+        // adulterado (mesmo tamanho)
+        let mut adulterado = bytes.clone();
+        adulterado[500_000] ^= 1;
+        assert!(gravar(&dest, &m, &adulterado).unwrap_err().contains("SHA-256"));
+        assert!(!dest.exists());
+        // maior que o declarado
+        let mut maior = bytes.clone();
+        maior.push(0);
+        assert!(gravar(&dest, &m, &maior).unwrap_err().contains("mais que"));
+        let _ = std::fs::remove_file(&dest);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn verificar_baixa_troca_guarda_anterior_e_nao_repete() {
+        let d = tmp("ciclo");
+        let antigo = pe_falso(&[1; 2_000_000]);
+        std::fs::write(d.join(NOME_CORE), &antigo).unwrap();
+        let novo = pe_falso(&[2; 2_000_000]);
+        let m = manifesto_de(&novo);
+        let http = Falso { manifesto: json_de(&m), corpo: novo.clone(), pedidos: Default::default() };
+        let mut est = carregar_estado(&d);
+        let r = verificar(&http, &d, &mut est).unwrap();
+        assert!(r.unwrap().contains("baixado e conferido"));
+        assert_eq!(std::fs::read(d.join(NOME_CORE)).unwrap(), novo);
+        assert_eq!(std::fs::read(d.join(NOME_ANTERIOR)).unwrap(), antigo);
+        assert!(!d.join(NOME_NOVO).exists());
+        assert_eq!(est.aplicado.as_deref(), Some(m.sha256.as_str()));
+        assert!(!est.confirmado);
+        assert_eq!(carregar_estado(&d), est);
+        assert_eq!(http.pedidos.borrow()[1], "https://github.com/gustavobraulio723-prog/sixM/releases/download/core-latest/sixm-core.bin");
+        // segunda verificação: já em dia, não baixa de novo
+        let antes = http.pedidos.borrow().len();
+        assert_eq!(verificar(&http, &d, &mut est).unwrap(), None);
+        assert_eq!(http.pedidos.borrow().len(), antes + 1);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn verificar_nao_troca_se_o_download_nao_bate() {
+        let d = tmp("ruim");
+        let antigo = pe_falso(&[1; 2_000_000]);
+        std::fs::write(d.join(NOME_CORE), &antigo).unwrap();
+        let novo = pe_falso(&[2; 2_000_000]);
+        let m = manifesto_de(&novo);
+        let http = Falso { manifesto: json_de(&m), corpo: pe_falso(&[3; 2_000_000]), pedidos: Default::default() };
+        let mut est = Estado::default();
+        assert!(verificar(&http, &d, &mut est).is_err());
+        assert_eq!(std::fs::read(d.join(NOME_CORE)).unwrap(), antigo);
+        assert!(!d.join(NOME_NOVO).exists() && !d.join(NOME_ANTERIOR).exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn reverter_devolve_o_anterior() {
+        let d = tmp("reverte");
+        std::fs::write(d.join(NOME_CORE), b"novo-ruim").unwrap();
+        assert!(reverter(&d).is_err());
+        std::fs::write(d.join(NOME_ANTERIOR), b"antigo-bom").unwrap();
+        reverter(&d).unwrap();
+        assert_eq!(std::fs::read(d.join(NOME_CORE)).unwrap(), b"antigo-bom");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
