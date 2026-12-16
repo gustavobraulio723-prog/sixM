@@ -64,6 +64,8 @@ pub enum Command {
     Despejo(crate::despejo::Tipo),
     /// `menuler`, `menutroca a b`, `menucopia a b d`, `menuvolta` (`menu.rs`, só com `menu_limpo = 1`).
     Menu(crate::menu::Pedido),
+    /// `pvpteste [vida|morte|mira|raio]`: mede no jogo o que falta do PvP e despeja no log (`pvp.rs`, só com `combate_teste = 1`).
+    PvpTeste(crate::pvp::ModoTeste),
     /// Stop this client and let the loader start the newest `sixm-core.bin`.
     Reload,
     /// `textoachar <texto>`: procura o texto (UTF-8 e UTF-16) na memória do jogo, em segundo plano.
@@ -230,6 +232,8 @@ pub fn parse(line: &str) -> Option<(u64, Command)> {
         ("scripts", []) => Command::Scripts,
         ("permitir", [v]) => Command::Permitir(v.to_string()),
         ("spawn", []) => Command::Spawn,
+        ("pvpteste", []) => Command::PvpTeste(crate::pvp::ModoTeste::Vida),
+        ("pvpteste", [m]) => Command::PvpTeste(crate::pvp::ModoTeste::parse(m)?),
         (n @ ("menuler" | "menutroca" | "menucopia" | "menuvolta"), a) => Command::Menu(crate::menu::parse_cmd(n, a)?),
         ("reload", []) => Command::Reload,
         ("native", [rva, rest @ ..]) => {
@@ -270,6 +274,12 @@ mod tests {
             Some((8, Command::Native { rva: 0x3cd7220, runs: 100, hz: 20, args: vec![1, 2, u64::MAX] }))
         );
         assert_eq!(parse("9 ticks"), Some((9, Command::Ticks)));
+        use crate::pvp::ModoTeste as M;
+        assert_eq!(parse("30 pvpteste"), Some((30, Command::PvpTeste(M::Vida))));
+        assert_eq!(parse("31 pvpteste MIRA"), Some((31, Command::PvpTeste(M::Mira))));
+        assert_eq!(parse("32 pvpteste morte"), Some((32, Command::PvpTeste(M::Morte))));
+        assert_eq!(parse("33 pvpteste raio"), Some((33, Command::PvpTeste(M::Raio))));
+        assert_eq!(parse("34 pvpteste tudo"), None);
         assert_eq!(parse("10 dumpui"), Some((10, Command::Despejo(crate::despejo::Tipo::Ui))));
         use crate::modelo::Pedido as P;
         assert_eq!(parse("20 modelo 0xfbf1dae41545b75d"), Some((20, Command::Modelo(P::Trocar { modelo: 0xfbf1_dae4_1545_b75d, roupa: vec![] }))));
