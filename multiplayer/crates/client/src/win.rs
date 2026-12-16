@@ -2286,7 +2286,7 @@ fn esc_cmd(mem: &SelfMem, base: u64, p: &crate::esc::Pedido) -> String {
             t
         }
         esc::Pedido::Ler => {
-            if let Err(e) = esc::conferir(mem, base) {
+            if let Err(e) = esc::conferir_sem_parser(mem, base) {
                 return format!("esc: PARADO, {e}\n");
             }
             let t0 = Instant::now();

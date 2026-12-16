@@ -111,7 +111,20 @@ pub fn prologo() -> Vec<u8> {
 
 /// Confere código e vtables na imagem viva. `Err` diz o primeiro trecho diferente.
 pub fn conferir(mem: &dyn Mem, base: u64) -> Result<(), String> {
+    conferir_ate(mem, base, true)
+}
+
+/// Igual a `conferir`, mas sem o prólogo do parser: depois que o NOSSO gancho está instalado esse trecho
+/// já foi reescrito por nós (visto no jogo em 16/12: `N esc` dava "codigo em 0x04062610 nao bate").
+pub fn conferir_sem_parser(mem: &dyn Mem, base: u64) -> Result<(), String> {
+    conferir_ate(mem, base, false)
+}
+
+fn conferir_ate(mem: &dyn Mem, base: u64, com_parser: bool) -> Result<(), String> {
     for (rva, h) in CODIGO {
+        if !com_parser && rva == PARSER {
+            continue;
+        }
         let want = hex(h);
         match mem.bytes(base + rva as u64, want.len()) {
             Some(got) if got == want => {}
@@ -1181,6 +1194,20 @@ mod tests {
             m.put_u64(BASE + r as u64, BASE + alvo as u64);
         }
         assert!(conferir(&m, BASE).is_ok());
+        // com o nosso gancho instalado o prólogo do parser é outro: `conferir` recusa, `conferir_sem_parser` aceita
+        let mut m3 = FakeMem::default();
+        for (r, h) in CODIGO {
+            if r == PARSER {
+                m3.put(BASE + r as u64, vec![0xFF, 0x25, 0, 0, 0, 0, 0x34, 0x12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+            } else {
+                m3.put(BASE + r as u64, hex(h));
+            }
+        }
+        for (r, alvo) in DADOS {
+            m3.put_u64(BASE + r as u64, BASE + alvo as u64);
+        }
+        assert!(conferir(&m3, BASE).is_err());
+        assert!(conferir_sem_parser(&m3, BASE).is_ok());
         let mut m2 = FakeMem::default();
         m2.put(BASE + PARSER as u64, vec![0; 19]);
         assert!(conferir(&m2, BASE).is_err());
