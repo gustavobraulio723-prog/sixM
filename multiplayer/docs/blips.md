@@ -172,3 +172,54 @@ c43f3a7c 881d1193 (79), c43f3a7c 48b01986 (72), ff09764c 6a226e4e (57), ff09764c
   (cores em RRGGBBAA, as duas juntas); console `N blip aqui <estilo> [id] [sprite] [nome] [desenho fundo]`.
 - `N textoobj <hash>`: objeto que a tabela de texto guarda para o hash (0x037580D0) + vtable; passo para apontar a
   entrada para texto nosso / registrar hash novo (não feito).
+
+## Nome do blip de qualquer tamanho (`nomelongo.rs`, `blip_nome_longo = 0` por padrão) — 2026-12-16, medido no arquivo, NÃO rodou no jogo
+
+**Resumo simples:** o texto do nome de um blip mora num bloco do jogo e o `textohashtroca` antigo só escrevia por cima dele (texto
+maior que o original não cabia). Agora, com `blip_nome_longo = 1`, quando o texto não cabe o cliente NÃO mexe no texto original:
+faz o jogo apontar para um buffer nosso. `N textohashvolta <hash>` (ou o `N reload`) devolve o ponteiro original.
+
+**Medido no exe** (capstone; as mesmas verificações rodam na imagem viva antes de qualquer escrita):
+- `0x037580D0` devolve o OBJETO que está na tabela (o valor da entrada que `0x004FFE10` lê em `grupo + slot*16 + 0x18`); `0x0375D280`
+  chama `[vtable+8](objeto, edx = idioma 0, r8 = saída)`, que grava o ponteiro do texto em `saída+0x18`, e devolve esse ponteiro.
+  Os consumidores (`0x00B85CF0`, `0x012B7D00`) tratam o ponteiro como texto C (até o NUL). Não existe tamanho guardado em lugar nenhum.
+- Classe SIMPLES, vtable RVA `0x06501A20`, objeto de 0x10 bytes `{vtable, texto*}` (ctor `0x05946C40`; fábrica `0x03756710`):
+  slot +8 = `0x03756770`: `saída+0x18 = [objeto+8]`. Ponteiro em **`objeto+8`**. (O destrutor `0x03756740` libera `[objeto+8]`.)
+- Classe LOCAL, vtable RVA `0x06501A60`, objeto de 0x20 bytes (ctor `0x03756520`): `+0xC` = nº de entradas, `+0x10` = vetor de
+  entradas de 0x20 bytes `{texto* @0, ..., idioma @8..0xA}`; slot +8 = `0x037565C0` -> `0x03756620` escolhe a entrada pelo idioma.
+  Ponteiro em **`entrada+0`**.
+- Achei essas duas varrendo todas as vtables do .rdata cujo slot +8 grava em `[r8+0x18]`: só estas duas ficam junto do código de
+  texto (0x03756xxx).
+
+**NÃO medido (precisa do jogo):** qual das duas classes o hash de um blip usa (`N textolayout` mede); se a UI do mapa copia o nome
+para um buffer de tamanho fixo (por isso o limite e o padrão desligado); se algo no jogo destrói o objeto com o nosso ponteiro dentro
+(o destrutor da classe simples liberaria um ponteiro que não é do alocador do jogo): por isso `N reload` devolve tudo.
+
+**Limites:** texto até **256 bytes UTF-8** (`nomelongo::LIMITE`). Maior é CORTADO na última fronteira de caractere que cabe e o log diz
+"CORTADO de X para Y". Vazio ou com NUL é recusado. A linha de comando aceita até 1024 bytes de texto. Até 64 hashes trocados por
+sessão (cada troca deixa 288 bytes alocados de propósito: o jogo usa o ponteiro depois de soltar a trava, então não dá para saber
+quando liberar).
+
+**O que a troca confere antes de escrever:** bytes do exe (5 trechos), vtable do objeto é uma das duas medidas E o slot +8 dela é a
+função medida, o ponteiro que o jogo devolve está EXATAMENTE no campo esperado (e em nenhum outro do objeto; classe LOCAL: em
+exatamente 1 entrada), tudo sob a trava de texto (`0x0AB444B8`). Depois de escrever relê pelo mesmo caminho do jogo
+(`0x0375D280`): se o ponteiro ou o texto não voltarem, desfaz na hora. Classe desconhecida: só mede, não escreve.
+
+**Limitação que continua:** a troca vale para o HASH, então renomeia todo blip que usa esse hash (ex.: 0x077428a0). Para um nome
+por blip faltaria criar hash novo na tabela (inserção no hash map: formato do grupo medido em `0x004FFE10`, mas escrita NÃO feita)
+ou reservar hashes de textos que ninguém usa como "vagas" de nome.
+
+### Receita de teste (jogador PARADO, uma sessão)
+1. `sixm.ini`: `blips = 1`, `blip_nome_longo = 1` (o resto como está). Jogo aberto, parado. `N reload` se o jogo já estava aberto.
+2. Medir (só leitura): `N textolayout 077428a0` (o hash do blip de teste v63i/v70i). Procurar no `sixm-client.log` a linha
+   `textolayout 0x077428a0: objeto ... classe Simples|Local|Desconhecida ... slot+8 rva Some(...) (esperado Some(...))` e abaixo
+   `campo escolhido: ...` ou `RECUSADO: ...`. Mandar as linhas `textolayout` inteiras.
+   - `classe Desconhecida` ou `RECUSADO`: parar aqui e mandar o log (a troca nem tenta escrever).
+3. Teste automático: `N textolayout 077428a0 teste`. Troca por um texto de 80 bytes ou mais, relê pelo caminho do jogo e devolve. O log
+   deve ter `TESTE: trocou "..." (N bytes) -> M bytes; ... releitura pelo caminho do jogo: OK` e depois
+   `TESTE: original de volta: "..."`. Qualquer outra coisa (RECUSADA, NAO voltou, ATENCAO) = mandar o log.
+4. Ver no mapa: `N blip aqui c43f3a7c 900 881d1193 077428a0` (cria um blip com esse nome), abrir o mapa parado,
+   `N textohashtroca 077428a0 <texto bem comprido de uns 100 a 250 caracteres>` e olhar o nome do blip. Anotar: o nome inteiro
+   aparece? está cortado/quebrado? o jogo caiu? Depois `N textohashvolta 077428a0` e conferir que o nome original voltou.
+5. Texto acima de 256: mandar um com 300 caracteres e conferir a linha `CORTADO de 300 para 256`.
+6. Se cair: `crashes.log` + última linha do `sixm-client.log`; voltar `blip_nome_longo = 0`.
