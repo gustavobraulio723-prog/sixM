@@ -253,6 +253,9 @@ fn run(generation: u32) -> bool {
     crate::clima::vivo::ligar(false);
     crate::hud::vivo::ligar(false);
     crate::pausa::vivo::desligar();
+    for l in crate::esc::vivo::desligar() {
+        log.line(&l);
+    }
     puppet::enable(false);
     match hook::uninstall() {
         Ok(()) => log.line("reload: script hook removed; handing over to the new client"),
@@ -477,6 +480,16 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     if cfg.autosave.nivel > 0 {
         let (ok, linhas) = crate::autosave::vivo::iniciar(&cfg.autosave, mem, base);
         autosave_pronto = ok;
+        for l in linhas {
+            log.line(&l);
+        }
+    }
+    // Menu do ESC só com Mapa/Configurações (esc.rs): só com `menu_esc_medir = 1` ou `menu_esc_so_mapa_config = 1`.
+    let mut esc_pronto = false;
+    let esc_cfg = crate::esc::config();
+    if esc_cfg.ligado() {
+        let (ok, linhas) = crate::esc::vivo::iniciar(&esc_cfg, mem, base);
+        esc_pronto = ok;
         for l in linhas {
             log.line(&l);
         }
@@ -983,6 +996,16 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             crate::autosave::vivo::ligar(autosave_pronto && pos.is_some() && hook::installed());
             for l in crate::autosave::vivo::drenar() {
                 log.line(&l);
+            }
+        }
+
+        if esc_pronto {
+            let (linhas, arquivos) = crate::esc::vivo::drenar();
+            for l in linhas {
+                log.line(&l);
+            }
+            for (nome, texto) in arquivos {
+                let _ = write_output(dir, &nome, texto.as_bytes());
             }
         }
 
@@ -2092,6 +2115,11 @@ fn execute(mem: &SelfMem, base: u64, seq: u64, command: &Command, dir: &std::pat
                 "carros = 0 no sixm.ini (ou parado): nada feito".to_string()
             }
         }
+        Command::Esc(p) => {
+            let text = esc_cmd(mem, base, p);
+            let _ = write_output(dir, &format!("sixm-out-{seq}.txt"), text.as_bytes());
+            text.lines().next().unwrap_or("").to_string()
+        }
         Command::Menu(p) => {
             let text = menu_cmd(mem, base, p);
             let _ = write_output(dir, &format!("sixm-out-{seq}.txt"), text.as_bytes());
@@ -2104,6 +2132,32 @@ fn execute(mem: &SelfMem, base: u64, seq: u64, command: &Command, dir: &std::pat
                 WriteProcessMemory(GetCurrentProcess(), *addr as *mut c_void, bytes.as_ptr().cast(), bytes.len(), &mut written)
             };
             if ok != 0 && written == bytes.len() { format!("wrote {written} bytes") } else { "write failed".to_string() }
+        }
+    }
+}
+
+/// `N esc` / `N esc volta` (esc.rs). Sem ini ligado, `esc` só LÊ; `esc volta` só devolve ponteiros que nós escrevemos.
+fn esc_cmd(mem: &SelfMem, base: u64, p: &crate::esc::Pedido) -> String {
+    use crate::esc;
+    match p {
+        esc::Pedido::Estado => format!("{}\n", esc::vivo::estado_texto()),
+        esc::Pedido::Volta => {
+            let mut t = esc::vivo::estado_texto();
+            t.push('\n');
+            for l in esc::vivo::devolver() {
+                t.push_str(&l);
+                t.push('\n');
+            }
+            t
+        }
+        esc::Pedido::Ler => {
+            if let Err(e) = esc::conferir(mem, base) {
+                return format!("esc: PARADO, {e}\n");
+            }
+            let t0 = Instant::now();
+            let agora = move || t0.elapsed().as_millis() as u64;
+            let m = esc::medir_widgets(mem, base, &regioes_legiveis(), &agora, 90_000);
+            format!("esc: {} linha(s) de widget, {} lista(s) em {} ms; {}\n{}", m.linhas, m.listas, t0.elapsed().as_millis(), esc::vivo::estado_texto(), m.texto)
         }
     }
 }

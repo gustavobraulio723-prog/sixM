@@ -1,0 +1,1258 @@
+//! `menu_esc_so_mapa_config`: menu do ESC só com "Mapa" e "Configurações". DESLIGADO por padrão.
+//!
+//! ## O que é "item do ESC" e o que é "aba" (não confundir)
+//! - **Itens do ESC desta versão (Xbox/Scarlett)** = as 6 LINHAS da lista de pausa (Mapa, Jogo, Loja, Ajuda, Estúdio de
+//!   fotos, Configurações). É o que este módulo mexe.
+//! - **Abas** (Jason/Lucia, Mapa, Registro, Progresso...) = outra tela, o "app" do mapa (hash 0x8646B488, segundo o
+//!   VISE), com layout próprio. NÃO é tratado aqui: precisa do mesmo tipo de medida em outro layout (ver docs/menu-esc.md).
+//!
+//! ## Estado honesto
+//! MEDIDO NO ARQUIVO (exe e95020b2...8993, capstone; bytes conferidos antes de qualquer escrita):
+//! - Leitor genérico de "arrays" do layout: 0x04062610(parser rcx, elemento rdx, destino r8). Prólogo de 19 bytes sem
+//!   instrução relativa (copiável para trampolim). Só usa rcx/rdx/r8 (nenhum argumento na pilha).
+//! - Nó-fonte do layout: primeiro filho em +0x48, próximo irmão em +0x30 (0x0406275A e 0x04062868); flag +0x1A bit 0x20 =
+//!   array de valores crus (não é lista de filhos; 0x040626DA).
+//! - Atributos do nó (0x00044FDF0 -> 0x05283330): ponteiro do vetor em [nó+8], contagem u16 em [nó+0x10], entradas de 0x18
+//!   bytes (nome C-string em +0, valor em +8, tipo em +0x10: 0 texto, 1 dword).
+//! - Widgets: contagem u32 de filhos em +0x16C e vetor de ponteiros (8 bytes) em +0x170 (0x0148FC1E..0x0148FC4C e ~30 métodos).
+//! DOCUMENTADO PELO VISE (docs/ui/pause-settings.md; bytes de entrada conferidos aqui, comportamento NÃO visto por nós):
+//! - A lista de pausa é um nó com EXATAMENTE 7 filhos: 6 linhas + o painel oculto `rage__fwuiStackPanel` (atributo `type`);
+//!   a 6ª linha é "Configurações" (rótulo 0x2226FB22 no widget de texto, +0x198); o menu abre o app 0x8646B488 para o Mapa.
+//! ASSUMIDO (por isso o modo `medir` existe):
+//! - Que a linha do Mapa e a de Configurações têm, em algum atributo da sub-árvore, o dword 0x8646B488 (= joaat("map"),
+//!   conferido por conta) / 0x2226FB22 (rótulo, VISE) / joaat("settings") 0xA4FEB6F7 (palpite), ou um texto cujo joaat
+//!   seja isso. Se não achar exatamente a linha 5 (Configurações) e UMA linha 0..4 (Mapa), NADA é mexido e o motivo vai
+//!   para o log.
+//! - Que tirar as linhas 1..4 do encadeamento-fonte ANTES do parser (o mesmo lugar onde o VISE INSERE linhas) gera um menu
+//!   consistente (foco, navegação, tamanho). Nunca rodou no jogo.
+//! - Que o parser da lista de pausa roda de novo a cada abertura do ESC (o VISE sugere); se rodou só no boot, antes do
+//!   cliente carregar, o gancho nunca vê a lista (o log diz `lista de pausa NAO apareceu`).
+//! DESCONHECIDO: efeito visual/foco no jogo; qualquer condição de visibilidade (uiConditionStore) por linha.
+//!
+//! ## Como age
+//! 1. `iniciar`: confere o código do jogo; instala UM gancho (jmp absoluto de 14 bytes) no prólogo de 0x04062610, com
+//!    trampolim; só roda com `menu_esc_medir = 1` ou `menu_esc_so_mapa_config = 1`.
+//! 2. No gancho: filtro barato (1 leitura) e, se o nó tem a FORMA da lista de pausa (7 filhos, 6 com filhos, o 7º é
+//!    `rage__fwuiStackPanel`), despeja a árvore-fonte (arquivo `sixm-out-esc-fonte-N.txt`) e, com `acao`, escolhe as
+//!    linhas a manter e reescreve só ponteiros de irmão (+0x30) para pular as outras (no caso normal: UMA escrita de 8 bytes).
+//! 3. `desligar` (reload): devolve os ponteiros (só se ainda valem o que escrevemos) e tira o gancho.
+//!
+//! Ini: `menu_esc_medir = 1` (só despeja e loga), `menu_esc_so_mapa_config = 1` (age), `menu_esc_manter = 0x8646B488, ...`
+//! (hashes/nomes EXTRAS que marcam a linha a manter), `menu_esc_manter_linhas = 0, 5` (índices 0..5 a manter; manda mais que
+//! a busca por hash).
+//!
+//! Console: `N esc` (com o ESC ABERTO e o usuário parado) despeja as linhas-widget vivas (rótulos, vtables, listas);
+//! `N esc estado` mostra os contadores do gancho; `N esc volta` devolve os ponteiros agora.
+
+use crate::mem::Mem;
+use std::sync::Mutex;
+
+// ---------------------------------------------------------------------------------------------------------------
+// Constantes medidas
+// ---------------------------------------------------------------------------------------------------------------
+
+pub const PARSER: u32 = 0x0406_2610;
+/// Prólogo copiado para o trampolim (9 instruções, 19 bytes, nenhuma relativa).
+pub const PROLOGO: usize = 19;
+/// Bytes do `jmp [rip+0]; dq destino`.
+pub const PATCH: usize = 14;
+
+pub const OFF_FILHO: u64 = 0x48;
+pub const OFF_IRMAO: u64 = 0x30;
+pub const OFF_FLAGS: u64 = 0x1A;
+pub const FLAG_CRU: u8 = 0x20;
+pub const OFF_ATTR_VET: u64 = 0x08;
+pub const OFF_ATTR_N: u64 = 0x10;
+pub const ATTR_PASSO: u64 = 0x18;
+
+pub const OFF_W_N: u64 = 0x16C;
+pub const OFF_W_VET: u64 = 0x170;
+pub const OFF_W_ROTULO: u64 = 0x198;
+
+/// Vtables de widget (RVA), do VISE (`pause_*_vtable_rva`); a 1ª confere com o exe (`DADOS`).
+pub const VT_LINHA: u32 = 0x0631_0470;
+pub const VT_CONTAINERS: [u32; 6] = [0x0631_0470, 0x061A_1AC0, 0x0631_AD00, 0x0631_00A0, 0x061A_0F90, 0x061A_7660];
+pub const VT_TEXTOS: [u32; 2] = [0x061A_2C90, 0x061A_38E0];
+
+/// Rótulo do botão Configurações (VISE `pause_settings_label`) e app do Mapa (VISE docs). ASSUMIDOS como atributo da fonte.
+pub const HASH_CONFIG: u32 = 0x2226_FB22;
+/// joaat("map") == 0x8646B488: MEDIDO por conta (a "app" do Mapa é o nome `map`).
+pub const HASH_APP_MAPA: u32 = 0x8646_B488;
+/// joaat("settings"): PALPITE de que a linha Configurações também traga o app `settings` (não medido).
+pub const HASH_APP_CONFIG: u32 = 0xA4FE_B6F7;
+pub const TIPO_PILHA: &str = "rage__fwuiStackPanel";
+
+/// Código do jogo conferido antes de instalar o gancho: (rva, bytes em hex).
+pub const CODIGO: [(u32, &str); 7] = [
+    (PARSER, "5541574156415541545657534881eca8000000"),
+    // `mov rdi,[rdi+0x48]` (1º filho) e `mov rdi,[rdi+0x30]` (próximo irmão) do laço do parser.
+    (0x0406_275A, "488b7f48"),
+    (0x0406_2868, "488b7f30"),
+    // `test byte [rdi+0x1a],0x20; je; cmp qword [rdi+0x48],0`
+    (0x0406_26DA, "f6471a20740b48837f4800"),
+    // `add rcx,8; jmp` -> busca de atributo
+    (0x0044_FDF0, "4883c108e9"),
+    // busca de atributo: u16 contagem em [rcx+8], vetor em [rcx], flags em [rcx+0x12]
+    (0x0528_3349, "440fb77108"),
+    // laço de filhos de widget: contagem u32 +0x16C, vetor +0x170, passo 8
+    (0x0148_FC1E, "83be6c01000000742a488bbe70010000"),
+];
+
+/// (rva do dado, rva que o 1º qword deve apontar): vtables conferidas no exe.
+pub const DADOS: [(u32, u32); 4] = [(0x0631_0470, 0x022C_C910), (0x0631_7300, 0x02A8_5380), (0x0631_7340, 0x02A8_53D0), (0x0631_8160, 0x02A5_06A0)];
+
+fn hex(s: &str) -> Vec<u8> {
+    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
+}
+
+pub fn prologo() -> Vec<u8> {
+    hex(CODIGO[0].1)
+}
+
+/// Confere código e vtables na imagem viva. `Err` diz o primeiro trecho diferente.
+pub fn conferir(mem: &dyn Mem, base: u64) -> Result<(), String> {
+    for (rva, h) in CODIGO {
+        let want = hex(h);
+        match mem.bytes(base + rva as u64, want.len()) {
+            Some(got) if got == want => {}
+            _ => return Err(format!("codigo em {rva:#010x} nao bate")),
+        }
+    }
+    for (rva, alvo) in DADOS {
+        if mem.u64(base + rva as u64) != Some(base + alvo as u64) {
+            return Err(format!("vtable em {rva:#010x} nao aponta para {alvo:#010x}"));
+        }
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Ini
+// ---------------------------------------------------------------------------------------------------------------
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Config {
+    /// Só despeja a árvore-fonte da lista de pausa e loga (não escreve nada no jogo).
+    pub medir: bool,
+    /// Age: pula no encadeamento-fonte as linhas que não são Mapa/Configurações.
+    pub acao: bool,
+    /// Hashes extras que marcam a linha a manter (além de HASH_CONFIG e HASH_APP_MAPA).
+    pub manter: Vec<u32>,
+    /// Índices (0..=5) das linhas a manter; vazio = achar por hash.
+    pub linhas: Vec<u8>,
+}
+
+fn valor_hash(s: &str) -> Option<u32> {
+    let s = s.trim();
+    if s.is_empty() {
+        return None;
+    }
+    if let Some(h) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+        return u32::from_str_radix(h, 16).ok();
+    }
+    if s.chars().all(|c| c.is_ascii_digit()) {
+        return s.parse().ok();
+    }
+    Some(crate::cru::joaat(s))
+}
+
+impl Config {
+    pub fn set(&mut self, k: &str, v: &str) {
+        match k {
+            "menu_esc_medir" => self.medir = v == "1",
+            "menu_esc_so_mapa_config" => self.acao = v == "1",
+            "menu_esc_manter" => self.manter = v.split(',').filter_map(valor_hash).collect(),
+            "menu_esc_manter_linhas" => {
+                self.linhas = v.split(',').filter_map(|x| x.trim().parse::<u8>().ok()).filter(|n| *n < 6).collect();
+            }
+            _ => {}
+        }
+    }
+
+    pub fn ligado(&self) -> bool {
+        self.medir || self.acao
+    }
+}
+
+static CONFIG: Mutex<Config> = Mutex::new(Config { medir: false, acao: false, manter: Vec::new(), linhas: Vec::new() });
+
+/// Chamado pelo `net::parse_ini`.
+pub fn publish(cfg: Config) {
+    if let Ok(mut c) = CONFIG.lock() {
+        *c = cfg;
+    }
+}
+
+pub fn config() -> Config {
+    CONFIG.lock().map(|c| c.clone()).unwrap_or_default()
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Nó-fonte do layout
+// ---------------------------------------------------------------------------------------------------------------
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Valor {
+    Texto(String),
+    Dword(u32),
+    Outro(u8, u64),
+}
+
+impl Valor {
+    pub fn texto(&self) -> String {
+        match self {
+            Valor::Texto(s) => format!("{s:?}"),
+            Valor::Dword(d) => format!("{d:#010x}"),
+            Valor::Outro(k, v) => format!("k{k}:{v:#x}"),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Atributo {
+    pub nome: String,
+    pub valor: Valor,
+}
+
+fn plausivel(p: u64) -> bool {
+    (0x1_0000..0x7FFF_FFFF_0000).contains(&p)
+}
+
+/// C-string imprimível de até `max` bytes (lê byte a byte: não passa de página sem querer).
+pub fn cstr(mem: &dyn Mem, addr: u64, max: usize) -> Option<String> {
+    if !plausivel(addr) {
+        return None;
+    }
+    let mut v = Vec::new();
+    for i in 0..max {
+        let b = mem.u8(addr + i as u64)?;
+        if b == 0 {
+            return String::from_utf8(v).ok();
+        }
+        if !(0x20..0x7F).contains(&b) {
+            return None;
+        }
+        v.push(b);
+    }
+    None
+}
+
+/// Atributos de um nó-fonte. Vazio se o vetor não existe ou não dá para ler.
+pub fn atributos(mem: &dyn Mem, no: u64) -> Vec<Atributo> {
+    let (Some(vet), Some(n)) = (mem.u64(no + OFF_ATTR_VET), mem.u16(no + OFF_ATTR_N)) else { return vec![] };
+    if !plausivel(vet) || n == 0 || n > 64 {
+        return vec![];
+    }
+    let Some(raw) = mem.bytes(vet, n as usize * ATTR_PASSO as usize) else { return vec![] };
+    let mut out = Vec::new();
+    for i in 0..n as usize {
+        let e = &raw[i * 0x18..i * 0x18 + 0x18];
+        let nome_p = u64::from_le_bytes(e[0..8].try_into().unwrap());
+        let val = u64::from_le_bytes(e[8..16].try_into().unwrap());
+        let tipo = e[16];
+        let Some(nome) = cstr(mem, nome_p, 48) else { continue };
+        let valor = match tipo {
+            0 => match cstr(mem, val, 80) {
+                Some(s) => Valor::Texto(s),
+                None => Valor::Outro(0, val),
+            },
+            1 => Valor::Dword(val as u32),
+            k => Valor::Outro(k, val),
+        };
+        out.push(Atributo { nome, valor });
+    }
+    out
+}
+
+/// Filhos encadeados de um nó-fonte (até `max`). `None` se o nó é array cru, a leitura falha ou há laço.
+pub fn filhos(mem: &dyn Mem, no: u64, max: usize) -> Option<Vec<u64>> {
+    let flags = mem.u8(no + OFF_FLAGS)?;
+    if flags & FLAG_CRU != 0 {
+        return None;
+    }
+    let mut v = Vec::new();
+    let mut c = mem.u64(no + OFF_FILHO)?;
+    while c != 0 {
+        if !plausivel(c) || v.contains(&c) || v.len() >= max {
+            return None;
+        }
+        v.push(c);
+        c = mem.u64(c + OFF_IRMAO)?;
+    }
+    Some(v)
+}
+
+fn tem_filho(mem: &dyn Mem, no: u64) -> bool {
+    mem.u64(no + OFF_FILHO).is_some_and(plausivel)
+}
+
+/// A lista de pausa achada: o nó, as 6 linhas e o painel oculto.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ListaPausa {
+    pub no: u64,
+    pub linhas: [u64; 6],
+    pub pilha: u64,
+}
+
+/// Filtro do gancho (barato: só passa para as leituras caras se há exatamente 7 filhos).
+pub fn forma_pausa(mem: &dyn Mem, no: u64) -> Option<ListaPausa> {
+    if !plausivel(no) {
+        return None;
+    }
+    let f = filhos(mem, no, 8)?;
+    if f.len() != 7 {
+        return None;
+    }
+    if !f[..6].iter().all(|l| tem_filho(mem, *l)) || !tem_filho(mem, f[6]) {
+        return None;
+    }
+    let tipo = atributos(mem, f[6]).into_iter().find(|a| a.nome == "type")?;
+    if tipo.valor != Valor::Texto(TIPO_PILHA.to_string()) {
+        return None;
+    }
+    Some(ListaPausa { no, linhas: f[..6].try_into().ok()?, pilha: f[6] })
+}
+
+/// Um nó da sub-árvore, para o despejo: (profundidade, endereço, atributos).
+pub fn subarvore(mem: &dyn Mem, raiz: u64, max_prof: usize, max_nos: usize) -> Vec<(usize, u64, Vec<Atributo>)> {
+    let mut out = Vec::new();
+    fn rec(mem: &dyn Mem, no: u64, prof: usize, max_prof: usize, max_nos: usize, out: &mut Vec<(usize, u64, Vec<Atributo>)>) {
+        if out.len() >= max_nos {
+            return;
+        }
+        out.push((prof, no, atributos(mem, no)));
+        if prof >= max_prof {
+            return;
+        }
+        if let Some(fs) = filhos(mem, no, 32) {
+            for f in fs {
+                rec(mem, f, prof + 1, max_prof, max_nos, out);
+            }
+        }
+    }
+    rec(mem, raiz, 0, max_prof, max_nos, &mut out);
+    out
+}
+
+pub const PROF_MAX: usize = 5;
+pub const NOS_MAX: usize = 48;
+
+/// Despejo legível da lista de pausa (vai para o arquivo).
+pub fn despejo_fonte(mem: &dyn Mem, l: &ListaPausa) -> String {
+    let mut t = format!("# esc: lista de pausa (fonte) no {:#x}; 6 linhas + painel {:#x}\n", l.no, l.pilha);
+    for (i, linha) in l.linhas.iter().enumerate() {
+        t.push_str(&format!("linha {i} no {linha:#x}\n"));
+        for (prof, no, attrs) in subarvore(mem, *linha, PROF_MAX, NOS_MAX) {
+            let a: Vec<String> = attrs.iter().map(|a| format!("{}={}", a.nome, a.valor.texto())).collect();
+            t.push_str(&format!("  {}{:#x}: {}\n", "  ".repeat(prof), no, a.join(" ")));
+        }
+    }
+    t.push_str(&format!("painel {:#x}\n", l.pilha));
+    for (prof, no, attrs) in subarvore(mem, l.pilha, 2, 8) {
+        let a: Vec<String> = attrs.iter().map(|a| format!("{}={}", a.nome, a.valor.texto())).collect();
+        t.push_str(&format!("  {}{:#x}: {}\n", "  ".repeat(prof), no, a.join(" ")));
+    }
+    t
+}
+
+/// Todos os valores (dword e texto) de uma linha, para casar com os hashes.
+pub fn valores_da_linha(mem: &dyn Mem, linha: u64) -> Vec<Valor> {
+    subarvore(mem, linha, PROF_MAX, NOS_MAX).into_iter().flat_map(|(_, _, a)| a.into_iter().map(|x| x.valor)).collect()
+}
+
+fn casa(v: &Valor, chaves: &[u32]) -> bool {
+    match v {
+        Valor::Dword(d) => chaves.contains(d),
+        Valor::Texto(s) => chaves.contains(&crate::cru::joaat(s)),
+        Valor::Outro(..) => false,
+    }
+}
+
+/// Escolhe as linhas a MANTER (índices crescentes) ou diz por que recusou.
+pub fn escolher(valores: &[Vec<Valor>; 6], cfg: &Config) -> Result<Vec<usize>, String> {
+    if !cfg.linhas.is_empty() {
+        let mut v: Vec<usize> = cfg.linhas.iter().map(|n| *n as usize).collect();
+        v.sort_unstable();
+        v.dedup();
+        if v.is_empty() || v.len() >= 6 {
+            return Err("menu_esc_manter_linhas: precisa de 1 a 5 linhas".into());
+        }
+        return Ok(v);
+    }
+    let mut chaves_mapa = vec![HASH_APP_MAPA];
+    chaves_mapa.extend(cfg.manter.iter().copied());
+    let config: Vec<usize> = (0..6).filter(|i| valores[*i].iter().any(|v| casa(v, &[HASH_CONFIG, HASH_APP_CONFIG]))).collect();
+    if config != [5] {
+        return Err(format!("Configuracoes (hash {HASH_CONFIG:#010x} ou app settings) nao achado so na linha 5; achado em {config:?}"));
+    }
+    let mapa: Vec<usize> = (0..5).filter(|i| valores[*i].iter().any(|v| casa(v, &chaves_mapa))).collect();
+    if mapa.len() != 1 {
+        return Err(format!("linha do Mapa (hashes {chaves_mapa:08x?}) achada em {mapa:?}; preciso de exatamente 1 entre 0..4"));
+    }
+    Ok(vec![mapa[0], 5])
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Escrita {
+    pub addr: u64,
+    pub antigo: u64,
+    pub novo: u64,
+}
+
+/// Escritas de ponteiro para a lista passar a ter só as linhas `manter` (crescente) + o painel.
+pub fn plano(mem: &dyn Mem, l: &ListaPausa, manter: &[usize]) -> Result<Vec<Escrita>, String> {
+    if manter.is_empty() || manter.len() >= 6 || manter.iter().any(|i| *i >= 6) || manter.windows(2).any(|w| w[0] >= w[1]) {
+        return Err("manter invalido".into());
+    }
+    let ler = |a: u64| mem.u64(a).ok_or(format!("nao li {a:#x}"));
+    let mut cadeia: Vec<u64> = manter.iter().map(|i| l.linhas[*i]).collect();
+    cadeia.push(l.pilha);
+    let mut w = Vec::new();
+    let primeiro = ler(l.no + OFF_FILHO)?;
+    if primeiro != cadeia[0] {
+        w.push(Escrita { addr: l.no + OFF_FILHO, antigo: primeiro, novo: cadeia[0] });
+    }
+    for par in cadeia.windows(2) {
+        let atual = ler(par[0] + OFF_IRMAO)?;
+        if atual != par[1] {
+            w.push(Escrita { addr: par[0] + OFF_IRMAO, antigo: atual, novo: par[1] });
+        }
+    }
+    Ok(w)
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Widgets vivos (comando `N esc`, só leitura)
+// ---------------------------------------------------------------------------------------------------------------
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct NoWidget {
+    pub addr: u64,
+    pub vt: Option<u32>,
+    pub filhos: Vec<u64>,
+    pub rotulo: Option<u32>,
+}
+
+pub fn ler_widget(mem: &dyn Mem, base: u64, addr: u64) -> Option<NoWidget> {
+    if !plausivel(addr) {
+        return None;
+    }
+    let vt = mem.u64(addr)?;
+    let vt = vt.checked_sub(base).filter(|r| *r < 0x1000_0000).map(|r| r as u32);
+    let mut filhos = Vec::new();
+    if vt.is_some_and(|v| VT_CONTAINERS.contains(&v)) {
+        let n = mem.u32(addr + OFF_W_N)?;
+        let vet = mem.u64(addr + OFF_W_VET)?;
+        if n > 0 && n <= 512 && plausivel(vet) {
+            let raw = mem.bytes(vet, n as usize * 8)?;
+            filhos = raw.chunks_exact(8).map(|c| u64::from_le_bytes(c.try_into().unwrap())).collect();
+        }
+    }
+    let rotulo = if vt.is_some_and(|v| VT_TEXTOS.contains(&v)) { mem.u32(addr + OFF_W_ROTULO) } else { None };
+    Some(NoWidget { addr, vt, filhos, rotulo })
+}
+
+/// Sub-árvore de widgets em DFS: (profundidade, nó).
+pub fn arvore_widget(mem: &dyn Mem, base: u64, raiz: u64, max_prof: usize, max_nos: usize) -> Vec<(usize, NoWidget)> {
+    let mut out = Vec::new();
+    fn rec(mem: &dyn Mem, base: u64, a: u64, prof: usize, max_prof: usize, max_nos: usize, out: &mut Vec<(usize, NoWidget)>) {
+        if out.len() >= max_nos {
+            return;
+        }
+        let Some(n) = ler_widget(mem, base, a) else { return };
+        let filhos = n.filhos.clone();
+        out.push((prof, n));
+        if prof < max_prof {
+            for f in filhos {
+                rec(mem, base, f, prof + 1, max_prof, max_nos, out);
+            }
+        }
+    }
+    rec(mem, base, raiz, 0, max_prof, max_nos, &mut out);
+    out
+}
+
+/// Varre as regiões lendo qwords alinhados; `f(endereço, valor)` devolve false para parar. Devolve bytes lidos.
+pub fn varrer(mem: &dyn Mem, regioes: &[(u64, usize)], mut f: impl FnMut(u64, u64) -> bool) -> u64 {
+    const BLOCO: usize = 1 << 20;
+    let mut lidos = 0u64;
+    let mut buf = vec![0u8; BLOCO];
+    for &(ini, tam) in regioes {
+        let mut off = 0usize;
+        while off < tam {
+            let n = (tam - off).min(BLOCO) & !7;
+            if n == 0 {
+                break;
+            }
+            let a = ini + off as u64;
+            let ok = mem.read(a, &mut buf[..n]);
+            if !ok {
+                // página ruim dentro do bloco: tenta por páginas de 4 KiB
+                let mut p = 0usize;
+                while p < n {
+                    let m = (n - p).min(0x1000);
+                    if mem.read(a + p as u64, &mut buf[p..p + m]) {
+                        for (i, c) in buf[p..p + m].chunks_exact(8).enumerate() {
+                            if !f(a + (p + i * 8) as u64, u64::from_le_bytes(c.try_into().unwrap())) {
+                                return lidos;
+                            }
+                        }
+                        lidos += m as u64;
+                    }
+                    p += m;
+                }
+            } else {
+                for (i, c) in buf[..n].chunks_exact(8).enumerate() {
+                    if !f(a + (i * 8) as u64, u64::from_le_bytes(c.try_into().unwrap())) {
+                        return lidos;
+                    }
+                }
+                lidos += n as u64;
+            }
+            off += n.max(8);
+        }
+    }
+    lidos
+}
+
+/// Resultado da medição ao vivo.
+pub struct Medida {
+    pub linhas: usize,
+    pub listas: usize,
+    pub texto: String,
+}
+
+/// `N esc`: acha os widgets de linha (vtable VT_LINHA), agrupa os que estão lado a lado num vetor de filhos e despeja
+/// rótulos/vtables. Só leitura. `limite_ms` aborta a varredura.
+pub fn medir_widgets(mem: &dyn Mem, base: u64, regioes: &[(u64, usize)], agora: &dyn Fn() -> u64, limite_ms: u64) -> Medida {
+    let t0 = agora();
+    let vt_linha = base + VT_LINHA as u64;
+    let mut t = String::from("# esc: widgets de linha vivos (ESC aberto?)\n");
+    // 1ª varredura: widgets cujo 1º qword é a vtable da linha. Guardados "não-bit a bit" para a 2ª varredura não os achar
+    // na nossa própria memória.
+    let mut ocultos: Vec<u64> = Vec::new();
+    let mut parou = false;
+    let lidos1 = varrer(mem, regioes, |a, v| {
+        if v == vt_linha {
+            ocultos.push(!a);
+        }
+        if ocultos.len() > 4000 || agora().saturating_sub(t0) > limite_ms {
+            parou = true;
+            return false;
+        }
+        true
+    });
+    ocultos.sort_unstable();
+    t.push_str(&format!("varredura 1: {} MiB, {} widgets com a vtable de linha{}\n", lidos1 >> 20, ocultos.len(), if parou { " (INTERROMPIDA)" } else { "" }));
+    if ocultos.is_empty() {
+        t.push_str("nenhuma linha achada: o ESC estava fechado, ou a vtable 0x06310470 nao e a das linhas nesta sessao\n");
+        return Medida { linhas: 0, listas: 0, texto: t };
+    }
+    let eh_linha = |v: u64| ocultos.binary_search(&!v).is_ok();
+    // 2ª varredura: qwords que apontam para uma linha; runs de endereços consecutivos = vetor de filhos.
+    let mut hits: Vec<(u64, u64)> = Vec::new();
+    let lidos2 = varrer(mem, regioes, |a, v| {
+        if eh_linha(v) {
+            hits.push((a, v));
+        }
+        hits.len() < 20_000 && agora().saturating_sub(t0) <= limite_ms
+    });
+    hits.sort_unstable();
+    t.push_str(&format!("varredura 2: {} MiB, {} ponteiros para linhas\n", lidos2 >> 20, hits.len()));
+    let mut listas: Vec<(u64, Vec<u64>)> = Vec::new();
+    for (a, v) in &hits {
+        match listas.last_mut() {
+            Some((ini, vs)) if *ini + 8 * vs.len() as u64 == *a => vs.push(*v),
+            _ => listas.push((*a, vec![*v])),
+        }
+    }
+    let mut n_listas = 0;
+    for (ini, vs) in listas.iter().filter(|(_, vs)| vs.len() >= 2) {
+        n_listas += 1;
+        let depois = mem.u64(ini + 8 * vs.len() as u64).unwrap_or(0);
+        t.push_str(&format!("\nlista em {ini:#x}: {} linhas seguidas; proximo qword {depois:#x}\n", vs.len()));
+        if let Some(extra) = ler_widget(mem, base, depois) {
+            t.push_str(&format!("  proximo widget: vtable {}\n", extra.vt.map_or("?".into(), |v| format!("{v:#x}"))));
+        }
+        for (i, w) in vs.iter().enumerate() {
+            let arv = arvore_widget(mem, base, *w, 8, 64);
+            let rotulos: Vec<String> = arv.iter().filter_map(|(_, n)| n.rotulo.map(|r| format!("{r:#010x}"))).collect();
+            let marca = if arv.iter().any(|(_, n)| n.rotulo == Some(HASH_CONFIG)) { " <- Configuracoes" } else { "" };
+            t.push_str(&format!("  linha {i} widget {w:#x}: {} nos; rotulos [{}]{marca}\n", arv.len(), rotulos.join(" ")));
+            for (prof, n) in &arv {
+                t.push_str(&format!(
+                    "    {}{:#x} vt {} filhos {} {}\n",
+                    "  ".repeat(*prof),
+                    n.addr,
+                    n.vt.map_or("?".into(), |v| format!("{v:#x}")),
+                    n.filhos.len(),
+                    n.rotulo.map_or(String::new(), |r| format!("rotulo {r:#010x}"))
+                ));
+            }
+        }
+    }
+    let soltas = listas.iter().filter(|(_, vs)| vs.len() < 2).count();
+    t.push_str(&format!("\n{n_listas} lista(s) com 2+ linhas; {soltas} ponteiro(s) solto(s) para linha\n"));
+    Medida { linhas: ocultos.len(), listas: n_listas, texto: t }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Console
+// ---------------------------------------------------------------------------------------------------------------
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Pedido {
+    Ler,
+    Volta,
+    /// `esc estado`: contadores do gancho (quantas vezes o parser rodou, quantas listas de pausa vistas).
+    Estado,
+}
+
+pub fn parse_cmd(a: &[&str]) -> Option<Pedido> {
+    match a {
+        [] => Some(Pedido::Ler),
+        ["volta"] => Some(Pedido::Volta),
+        ["estado"] => Some(Pedido::Estado),
+        _ => None,
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Gancho no jogo (só Windows)
+// ---------------------------------------------------------------------------------------------------------------
+
+#[cfg(windows)]
+pub mod vivo {
+    use super::*;
+    use std::ffi::c_void;
+    use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    #[repr(C)]
+    struct ThreadEntry32 {
+        size: u32,
+        usage: u32,
+        thread_id: u32,
+        owner_process_id: u32,
+        base_pri: i32,
+        delta_pri: i32,
+        flags: u32,
+    }
+
+    #[repr(C, align(16))]
+    struct Context([u8; 0x4D0]);
+    const CONTEXT_FLAGS_OFF: usize = 0x30;
+    const CONTEXT_RIP_OFF: usize = 0xF8;
+    const CONTEXT_CONTROL: u32 = 0x0010_0001;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> *mut c_void;
+        fn Thread32First(snap: *mut c_void, e: *mut ThreadEntry32) -> i32;
+        fn Thread32Next(snap: *mut c_void, e: *mut ThreadEntry32) -> i32;
+        fn OpenThread(access: u32, inherit: i32, tid: u32) -> *mut c_void;
+        fn SuspendThread(h: *mut c_void) -> u32;
+        fn ResumeThread(h: *mut c_void) -> u32;
+        fn GetThreadContext(h: *mut c_void, ctx: *mut Context) -> i32;
+        fn CloseHandle(h: *mut c_void) -> i32;
+        fn GetCurrentThreadId() -> u32;
+        fn GetCurrentProcessId() -> u32;
+        fn GetCurrentProcess() -> *mut c_void;
+        fn VirtualAlloc(addr: *mut c_void, size: usize, ty: u32, protect: u32) -> *mut c_void;
+        fn VirtualProtect(addr: *mut c_void, size: usize, new: u32, old: *mut u32) -> i32;
+        fn FlushInstructionCache(p: *mut c_void, addr: *const c_void, size: usize) -> i32;
+        fn WriteProcessMemory(p: *mut c_void, addr: *mut c_void, buf: *const c_void, n: usize, written: *mut usize) -> i32;
+    }
+
+    static INSTALADO: AtomicBool = AtomicBool::new(false);
+    static ATIVO: AtomicBool = AtomicBool::new(false);
+    static TRAMPOLIM: AtomicUsize = AtomicUsize::new(0);
+    static BASE: AtomicU64 = AtomicU64::new(0);
+    static CHAMADAS: AtomicU64 = AtomicU64::new(0);
+    static LISTAS: AtomicU64 = AtomicU64::new(0);
+
+    struct Estado {
+        cfg: Config,
+        aplicados: Vec<Escrita>,
+        /// Elementos já despejados (no máx. 3 despejos por sessão).
+        vistos: Vec<u64>,
+        recusas: u32,
+        log: Vec<String>,
+        arquivos: Vec<(String, String)>,
+    }
+
+    static ESTADO: Mutex<Option<Estado>> = Mutex::new(None);
+
+    fn abs_jump(to: u64) -> [u8; PATCH] {
+        let mut j = [0xFF, 0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        j[6..].copy_from_slice(&to.to_le_bytes());
+        j
+    }
+
+    /// Gancho do parser: filtro barato e, se for a lista de pausa, despeja/age. Sempre chama o original.
+    unsafe extern "system" fn gancho(a: usize, b: usize, c: usize) -> u64 {
+        CHAMADAS.fetch_add(1, Ordering::Relaxed);
+        if ATIVO.load(Ordering::Acquire) && b != 0 {
+            // pânico dentro de gancho de jogo seria abort: contém.
+            let _ = std::panic::catch_unwind(|| tratar(b as u64));
+        }
+        // SAFETY: o trampolim guarda o prólogo original e volta para dentro da função.
+        let original: unsafe extern "system" fn(usize, usize, usize) -> u64 = unsafe { std::mem::transmute(TRAMPOLIM.load(Ordering::Acquire)) };
+        unsafe { original(a, b, c) }
+    }
+
+    fn tratar(elemento: u64) {
+        let mem = crate::win::SelfMem;
+        // filtro: 1ª leitura barata (flags + 1º filho) antes do resto
+        let Some(cabeca) = mem.bytes(elemento + 0x18, 0x38) else { return };
+        if cabeca[(OFF_FLAGS - 0x18) as usize] & FLAG_CRU != 0 {
+            return;
+        }
+        let filho = u64::from_le_bytes(cabeca[(OFF_FILHO - 0x18) as usize..(OFF_FILHO - 0x18) as usize + 8].try_into().unwrap());
+        if filho == 0 {
+            return;
+        }
+        let Some(lista) = forma_pausa(&mem, elemento) else {
+            return;
+        };
+        LISTAS.fetch_add(1, Ordering::Relaxed);
+        let Ok(mut g) = ESTADO.try_lock() else { return };
+        let Some(st) = g.as_mut() else { return };
+        let novo = !st.vistos.contains(&elemento);
+        if novo && st.vistos.len() < 3 {
+            st.vistos.push(elemento);
+            let texto = despejo_fonte(&mem, &lista);
+            let n = st.vistos.len();
+            st.log.push(format!("esc: lista de pausa VISTA no parser (no {elemento:#x}); despejo em sixm-out-esc-fonte-{n}.txt"));
+            st.arquivos.push((format!("sixm-out-esc-fonte-{n}.txt"), texto));
+        }
+        if !st.cfg.acao || !st.aplicados.is_empty() {
+            return;
+        }
+        let valores: [Vec<Valor>; 6] = std::array::from_fn(|i| valores_da_linha(&mem, lista.linhas[i]));
+        let manter = match escolher(&valores, &st.cfg) {
+            Ok(m) => m,
+            Err(e) => {
+                st.recusas += 1;
+                if st.recusas <= 3 {
+                    st.log.push(format!("esc: RECUSADO, nada mexido: {e}"));
+                }
+                return;
+            }
+        };
+        let w = match plano(&mem, &lista, &manter) {
+            Ok(w) => w,
+            Err(e) => {
+                st.log.push(format!("esc: RECUSADO ao montar o plano: {e}"));
+                return;
+            }
+        };
+        for e in &w {
+            if mem.u64(e.addr) != Some(e.antigo) {
+                st.log.push(format!("esc: RECUSADO, {:#x} mudou durante o plano", e.addr));
+                return;
+            }
+        }
+        for e in &w {
+            if !escrever_u64(e.addr, e.novo) {
+                st.log.push(format!("esc: escrita em {:#x} falhou; devolvendo o que ja foi escrito", e.addr));
+                let feitos = std::mem::take(&mut st.aplicados);
+                for f in feitos.iter().rev() {
+                    escrever_u64(f.addr, f.antigo);
+                }
+                return;
+            }
+            st.aplicados.push(e.clone());
+        }
+        st.log.push(format!("esc: lista de pausa reduzida: linhas mantidas {manter:?}; {} escrita(s) de ponteiro", w.len()));
+    }
+
+    fn escrever_u64(addr: u64, v: u64) -> bool {
+        let b = v.to_le_bytes();
+        let mut w = 0usize;
+        // SAFETY: WriteProcessMemory valida o destino; o endereço acabou de ser lido com sucesso.
+        let ok = unsafe { WriteProcessMemory(GetCurrentProcess(), addr as *mut c_void, b.as_ptr().cast(), 8, &mut w) };
+        ok != 0 && w == 8
+    }
+
+    pub fn iniciar(cfg: &Config, mem: &dyn Mem, base: u64) -> (bool, Vec<String>) {
+        ATIVO.store(false, Ordering::Release);
+        let mut linhas = vec![format!(
+            "esc: menu_esc_medir {} menu_esc_so_mapa_config {} manter {:08x?} linhas {:?} (experimental, nunca rodou no jogo)",
+            cfg.medir as u8, cfg.acao as u8, cfg.manter, cfg.linhas
+        )];
+        if let Err(e) = conferir(mem, base) {
+            linhas.push(format!("esc: PARADO ({e}); nada instalado nem escrito"));
+            return (false, linhas);
+        }
+        if let Ok(mut g) = ESTADO.lock() {
+            *g = Some(Estado { cfg: cfg.clone(), aplicados: vec![], vistos: vec![], recusas: 0, log: vec![], arquivos: vec![] });
+        }
+        BASE.store(base, Ordering::Release);
+        if let Err(e) = instalar(base) {
+            linhas.push(format!("esc: PARADO (gancho: {e})"));
+            return (false, linhas);
+        }
+        ATIVO.store(true, Ordering::Release);
+        linhas.push("esc: codigo do jogo conferido; gancho no parser de layout instalado (vai ver a lista de pausa quando o ESC abrir)".into());
+        (true, linhas)
+    }
+
+    fn instalar(base: u64) -> Result<(), String> {
+        if INSTALADO.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let alvo = (base + PARSER as u64) as *mut u8;
+        let orig = prologo();
+        // SAFETY: lê o prólogo dentro da imagem validada.
+        let vivo = unsafe { std::slice::from_raw_parts(alvo, PROLOGO) };
+        if vivo != orig.as_slice() {
+            return Err("prologo do parser mudou (outro gancho?)".into());
+        }
+        // SAFETY: página executável própria para o trampolim.
+        let tramp = unsafe { VirtualAlloc(std::ptr::null_mut(), 0x1000, 0x3000, 0x40) } as *mut u8;
+        if tramp.is_null() {
+            return Err("VirtualAlloc do trampolim falhou".into());
+        }
+        // SAFETY: `tramp` tem 0x1000 bytes; copia 19 + 14 bytes.
+        unsafe {
+            std::ptr::copy_nonoverlapping(orig.as_ptr(), tramp, PROLOGO);
+            let volta = abs_jump(alvo as u64 + PROLOGO as u64);
+            std::ptr::copy_nonoverlapping(volta.as_ptr(), tramp.add(PROLOGO), PATCH);
+        }
+        TRAMPOLIM.store(tramp as usize, Ordering::Release);
+        escrever_codigo(alvo, &abs_jump(gancho as *const () as usize as u64))?;
+        INSTALADO.store(true, Ordering::Release);
+        Ok(())
+    }
+
+    fn tirar() -> Result<(), String> {
+        if !INSTALADO.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let alvo = (BASE.load(Ordering::Acquire) + PARSER as u64) as *mut u8;
+        let orig = prologo();
+        escrever_codigo(alvo, &orig[..PATCH])?;
+        INSTALADO.store(false, Ordering::Release);
+        Ok(())
+    }
+
+    /// Troca os primeiros bytes com as outras threads suspensas e nenhuma executando nos 19 primeiros bytes.
+    fn escrever_codigo(alvo: *mut u8, patch: &[u8]) -> Result<(), String> {
+        let (pid, eu) = unsafe { (GetCurrentProcessId(), GetCurrentThreadId()) };
+        let mut handles: Vec<*mut c_void> = Vec::with_capacity(4096);
+        unsafe {
+            let snap = CreateToolhelp32Snapshot(4, 0);
+            if snap as isize == -1 {
+                return Err("snapshot de threads falhou".into());
+            }
+            let mut e: ThreadEntry32 = std::mem::zeroed();
+            e.size = size_of::<ThreadEntry32>() as u32;
+            let mut ok = Thread32First(snap, &mut e);
+            while ok != 0 && handles.len() < handles.capacity() {
+                if e.owner_process_id == pid && e.thread_id != eu {
+                    let h = OpenThread(0x0002 | 0x0008, 0, e.thread_id);
+                    if !h.is_null() {
+                        handles.push(h);
+                    }
+                }
+                ok = Thread32Next(snap, &mut e);
+            }
+            CloseHandle(snap);
+        }
+        let (lo, hi) = (alvo as u64, alvo as u64 + PROLOGO as u64);
+        let mut feito = false;
+        let mut sem_protecao = false;
+        for _ in 0..50 {
+            let mut dentro = false;
+            // SAFETY: handles válidos; nada aloca enquanto as threads estão suspensas.
+            unsafe {
+                for &h in &handles {
+                    SuspendThread(h);
+                }
+                let mut ctx: Context = std::mem::zeroed();
+                for &h in &handles {
+                    ctx.0[CONTEXT_FLAGS_OFF..CONTEXT_FLAGS_OFF + 4].copy_from_slice(&CONTEXT_CONTROL.to_le_bytes());
+                    if GetThreadContext(h, &mut ctx) != 0 {
+                        let rip = u64::from_le_bytes(ctx.0[CONTEXT_RIP_OFF..CONTEXT_RIP_OFF + 8].try_into().unwrap());
+                        if rip >= lo && rip < hi {
+                            dentro = true;
+                        }
+                    }
+                }
+                if !dentro {
+                    let mut velho = 0u32;
+                    if VirtualProtect(alvo.cast(), patch.len(), 0x40, &mut velho) != 0 {
+                        std::ptr::copy_nonoverlapping(patch.as_ptr(), alvo, patch.len());
+                        let mut x = 0u32;
+                        VirtualProtect(alvo.cast(), patch.len(), velho, &mut x);
+                        FlushInstructionCache(GetCurrentProcess(), alvo.cast(), patch.len());
+                        feito = true;
+                    } else {
+                        sem_protecao = true;
+                    }
+                }
+                for &h in &handles {
+                    ResumeThread(h);
+                }
+            }
+            if feito || sem_protecao {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(3));
+        }
+        for h in handles {
+            unsafe { CloseHandle(h) };
+        }
+        if feito {
+            Ok(())
+        } else if sem_protecao {
+            Err("VirtualProtect no parser falhou".into())
+        } else {
+            Err("uma thread estava no prologo do parser em todas as tentativas".into())
+        }
+    }
+
+    /// Linhas de log e arquivos (nome, texto) pendentes. Chamado do laço principal.
+    pub fn drenar() -> (Vec<String>, Vec<(String, String)>) {
+        match ESTADO.try_lock() {
+            Ok(mut g) => match g.as_mut() {
+                Some(s) => (std::mem::take(&mut s.log), std::mem::take(&mut s.arquivos)),
+                None => (vec![], vec![]),
+            },
+            Err(_) => (vec![], vec![]),
+        }
+    }
+
+    pub fn estado_texto() -> String {
+        let ap = ESTADO.try_lock().ok().and_then(|g| g.as_ref().map(|s| s.aplicados.len())).unwrap_or(0);
+        format!(
+            "esc: gancho {} ativo {} chamadas do parser {} listas de pausa vistas {} escritas ativas {}",
+            INSTALADO.load(Ordering::Relaxed),
+            ATIVO.load(Ordering::Relaxed),
+            CHAMADAS.load(Ordering::Relaxed),
+            LISTAS.load(Ordering::Relaxed),
+            ap
+        )
+    }
+
+    /// Devolve os ponteiros que escrevemos (só os que ainda valem o que escrevemos).
+    pub fn devolver() -> Vec<String> {
+        let mut out = Vec::new();
+        let Ok(mut g) = ESTADO.lock() else { return out };
+        let Some(s) = g.as_mut() else { return out };
+        let mem = crate::win::SelfMem;
+        let feitos = std::mem::take(&mut s.aplicados);
+        for e in feitos.iter().rev() {
+            if mem.u64(e.addr) == Some(e.novo) && escrever_u64(e.addr, e.antigo) {
+                out.push(format!("esc: ponteiro em {:#x} devolvido", e.addr));
+            } else {
+                out.push(format!("esc: ponteiro em {:#x} NAO devolvido (memoria mudou ou ilegivel)", e.addr));
+            }
+        }
+        out
+    }
+
+    /// Reload: para de agir, devolve ponteiros e tira o gancho.
+    pub fn desligar() -> Vec<String> {
+        ATIVO.store(false, Ordering::Release);
+        if !INSTALADO.load(Ordering::Acquire) && ESTADO.lock().map(|g| g.is_none()).unwrap_or(true) {
+            return vec![];
+        }
+        let mut out = vec![estado_texto()];
+        out.extend(devolver());
+        match tirar() {
+            Ok(()) => out.push("esc: gancho do parser removido".into()),
+            Err(e) => out.push(format!("esc: NAO consegui tirar o gancho do parser ({e})")),
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mem::FakeMem;
+
+    const BASE: u64 = 0x1_4000_0000;
+
+    /// Constrói uma fonte falsa: nó 0x10000 com 7 filhos (6 linhas + pilha), tudo em um bloco só.
+    struct Fonte {
+        m: FakeMem,
+        no: u64,
+        linhas: Vec<u64>,
+        pilha: u64,
+    }
+
+    fn put_cstr(m: &mut FakeMem, addr: u64, s: &str) {
+        let mut v = s.as_bytes().to_vec();
+        v.push(0);
+        m.put(addr, v);
+    }
+
+    /// Escreve um nó em `addr` com `attrs` e filhos já criados. Strings ficam em 0x90000+.
+    fn no(m: &mut FakeMem, addr: u64, attrs: &[(&str, Valor)], filho: u64, irmao: u64, str_ptr: &mut u64) {
+        let mut raw = vec![0u8; 0x60];
+        raw[0x30..0x38].copy_from_slice(&irmao.to_le_bytes());
+        raw[0x48..0x50].copy_from_slice(&filho.to_le_bytes());
+        raw[0x10..0x12].copy_from_slice(&(attrs.len() as u16).to_le_bytes());
+        let vet = *str_ptr;
+        *str_ptr += 0x100;
+        raw[8..16].copy_from_slice(&vet.to_le_bytes());
+        m.put(addr, raw);
+        let mut ent = vec![0u8; attrs.len().max(1) * 0x18];
+        for (i, (nome, v)) in attrs.iter().enumerate() {
+            let np = *str_ptr;
+            *str_ptr += 0x40;
+            put_cstr(m, np, nome);
+            ent[i * 0x18..i * 0x18 + 8].copy_from_slice(&np.to_le_bytes());
+            match v {
+                Valor::Texto(s) => {
+                    let vp = *str_ptr;
+                    *str_ptr += 0x80;
+                    put_cstr(m, vp, s);
+                    ent[i * 0x18 + 8..i * 0x18 + 16].copy_from_slice(&vp.to_le_bytes());
+                    ent[i * 0x18 + 16] = 0;
+                }
+                Valor::Dword(d) => {
+                    ent[i * 0x18 + 8..i * 0x18 + 12].copy_from_slice(&d.to_le_bytes());
+                    ent[i * 0x18 + 16] = 1;
+                }
+                Valor::Outro(k, x) => {
+                    ent[i * 0x18 + 8..i * 0x18 + 16].copy_from_slice(&x.to_le_bytes());
+                    ent[i * 0x18 + 16] = *k;
+                }
+            }
+        }
+        m.put(vet, ent);
+    }
+
+    fn fonte(map_hash: u32, cfg_hash: u32) -> Fonte {
+        fonte_tipo(map_hash, cfg_hash, TIPO_PILHA)
+    }
+
+    fn fonte_tipo(map_hash: u32, cfg_hash: u32, tipo_pilha: &str) -> Fonte {
+        let mut m = FakeMem::default();
+        let mut sp = 0x90000u64;
+        let no_pai = 0x10000u64;
+        let linhas: Vec<u64> = (0..6).map(|i| 0x20000 + i * 0x1000).collect();
+        let pilha = 0x30000u64;
+        // folhas das linhas
+        for (i, l) in linhas.iter().enumerate() {
+            let folha = l + 0x800;
+            let h = match i {
+                0 => map_hash,
+                5 => cfg_hash,
+                _ => 0x1111_0000 + i as u32,
+            };
+            no(&mut m, folha, &[("label", Valor::Dword(h))], 0, 0, &mut sp);
+            let irmao = if i < 5 { linhas[i + 1] } else { pilha };
+            no(&mut m, *l, &[("type", Valor::Texto("rage__fwuiRow".into()))], folha, irmao, &mut sp);
+        }
+        let folha_p = pilha + 0x800;
+        no(&mut m, folha_p, &[], 0, 0, &mut sp);
+        no(&mut m, pilha, &[("type", Valor::Texto(tipo_pilha.into()))], folha_p, 0, &mut sp);
+        no(&mut m, no_pai, &[], linhas[0], 0, &mut sp);
+        Fonte { m, no: no_pai, linhas, pilha }
+    }
+
+    #[test]
+    fn acha_a_lista_de_pausa() {
+        let f = fonte(HASH_APP_MAPA, HASH_CONFIG);
+        let l = forma_pausa(&f.m, f.no).expect("forma");
+        assert_eq!(l.linhas.to_vec(), f.linhas);
+        assert_eq!(l.pilha, f.pilha);
+        assert!(forma_pausa(&f.m, f.linhas[0]).is_none());
+        assert!(forma_pausa(&f.m, 0).is_none());
+    }
+
+    #[test]
+    fn nao_confunde_outra_lista_de_7() {
+        // 7 filhos, mas o 7º não é o painel de pilha: não é a lista de pausa
+        let f = fonte_tipo(HASH_APP_MAPA, HASH_CONFIG, "rage__fwuiRow");
+        assert!(forma_pausa(&f.m, f.no).is_none());
+    }
+
+    #[test]
+    fn array_cru_nao_e_lista() {
+        let mut f = fonte(HASH_APP_MAPA, HASH_CONFIG);
+        let mut flags = f.m.bytes(f.no, 0x60).unwrap();
+        flags[0x1A] = FLAG_CRU;
+        f.m.put_front(f.no, flags);
+        assert!(forma_pausa(&f.m, f.no).is_none());
+    }
+
+    #[test]
+    fn despejo_tem_atributos() {
+        let f = fonte(HASH_APP_MAPA, HASH_CONFIG);
+        let l = forma_pausa(&f.m, f.no).unwrap();
+        let t = despejo_fonte(&f.m, &l);
+        assert!(t.contains("label=0x8646b488"), "{t}");
+        assert!(t.contains("label=0x2226fb22"));
+        assert!(t.contains("type=\"rage__fwuiStackPanel\""));
+    }
+
+    fn valores(f: &Fonte) -> [Vec<Valor>; 6] {
+        let l = forma_pausa(&f.m, f.no).unwrap();
+        std::array::from_fn(|i| valores_da_linha(&f.m, l.linhas[i]))
+    }
+
+    #[test]
+    fn escolhe_mapa_e_config_por_hash() {
+        let f = fonte(HASH_APP_MAPA, HASH_CONFIG);
+        assert_eq!(escolher(&valores(&f), &Config::default()).unwrap(), vec![0, 5]);
+    }
+
+    #[test]
+    fn recusa_sem_hash_conhecido() {
+        let f = fonte(0xDEAD_BEEF, HASH_CONFIG);
+        let e = escolher(&valores(&f), &Config::default()).unwrap_err();
+        assert!(e.contains("Mapa"), "{e}");
+        let mut c = Config::default();
+        c.set("menu_esc_manter", "0xDEADBEEF");
+        assert_eq!(escolher(&valores(&f), &c).unwrap(), vec![0, 5]);
+        let g = fonte(HASH_APP_MAPA, 0x1234);
+        assert!(escolher(&valores(&g), &Config::default()).unwrap_err().contains("Configuracoes"));
+    }
+
+    #[test]
+    fn hash_do_app_mapa_e_joaat_de_map() {
+        assert_eq!(crate::cru::joaat("map"), HASH_APP_MAPA);
+        assert_eq!(crate::cru::joaat("settings"), HASH_APP_CONFIG);
+        // texto "map" / "settings" na fonte também casa (o jogo pode guardar o nome em vez do hash)
+        let mut f = fonte(0x1, 0x2);
+        let mut v = valores(&f);
+        v[2].push(Valor::Texto("map".into()));
+        v[5].push(Valor::Texto("settings".into()));
+        assert_eq!(escolher(&v, &Config::default()).unwrap(), vec![2, 5]);
+        // "map" em duas linhas: ambíguo, recusa
+        v[3].push(Valor::Texto("MAP".into()));
+        assert!(escolher(&v, &Config::default()).unwrap_err().contains("exatamente 1"));
+        f.no = 0;
+    }
+
+    #[test]
+    fn linhas_explicitas_mandam() {
+        let f = fonte(0xDEAD_BEEF, 0x1234);
+        let mut c = Config::default();
+        c.set("menu_esc_manter_linhas", "0, 5, 5, 9");
+        assert_eq!(escolher(&valores(&f), &c).unwrap(), vec![0, 5]);
+        c.set("menu_esc_manter_linhas", "0,1,2,3,4,5");
+        assert!(escolher(&valores(&f), &c).is_err());
+    }
+
+    #[test]
+    fn plano_normal_e_uma_escrita() {
+        let f = fonte(HASH_APP_MAPA, HASH_CONFIG);
+        let l = forma_pausa(&f.m, f.no).unwrap();
+        let w = plano(&f.m, &l, &[0, 5]).unwrap();
+        assert_eq!(w, vec![Escrita { addr: f.linhas[0] + 0x30, antigo: f.linhas[1], novo: f.linhas[5] }]);
+        // Mapa não primeiro: o pai passa a apontar para a linha mantida
+        let w = plano(&f.m, &l, &[2, 5]).unwrap();
+        assert_eq!(w[0], Escrita { addr: f.no + 0x48, antigo: f.linhas[0], novo: f.linhas[2] });
+        assert_eq!(w[1], Escrita { addr: f.linhas[2] + 0x30, antigo: f.linhas[3], novo: f.linhas[5] });
+        assert!(plano(&f.m, &l, &[]).is_err());
+        assert!(plano(&f.m, &l, &[5, 0]).is_err());
+    }
+
+    #[test]
+    fn config_do_ini() {
+        let mut c = Config::default();
+        c.set("menu_esc_so_mapa_config", "1");
+        c.set("menu_esc_medir", "1");
+        c.set("menu_esc_manter", "0x8646B488, 123, MAP_NAME");
+        c.set("menu_esc_manter_linhas", "0, 5, 7");
+        assert!(c.acao && c.medir && c.ligado());
+        assert_eq!(c.manter.len(), 3);
+        assert_eq!(c.manter[0], 0x8646B488);
+        assert_eq!(c.manter[1], 123);
+        assert_eq!(c.manter[2], crate::cru::joaat("MAP_NAME"));
+        assert_eq!(c.linhas, vec![0, 5]);
+        assert!(!Config::default().ligado());
+    }
+
+    #[test]
+    fn confere_codigo_e_vtables() {
+        let mut m = FakeMem::default();
+        for (r, h) in CODIGO {
+            m.put(BASE + r as u64, hex(h));
+        }
+        for (r, alvo) in DADOS {
+            m.put_u64(BASE + r as u64, BASE + alvo as u64);
+        }
+        assert!(conferir(&m, BASE).is_ok());
+        let mut m2 = FakeMem::default();
+        m2.put(BASE + PARSER as u64, vec![0; 19]);
+        assert!(conferir(&m2, BASE).is_err());
+        assert_eq!(prologo().len(), PROLOGO);
+    }
+
+    /// Escreve um widget numa imagem (`img` começa em `ini`).
+    fn widget(img: &mut [u8], ini: u64, addr: u64, vt: u32, filhos: &[u64], rotulo: Option<u32>, vet: u64) {
+        let o = (addr - ini) as usize;
+        img[o..o + 8].copy_from_slice(&(BASE + vt as u64).to_le_bytes());
+        img[o + 0x16C..o + 0x170].copy_from_slice(&(filhos.len() as u32).to_le_bytes());
+        img[o + 0x170..o + 0x178].copy_from_slice(&vet.to_le_bytes());
+        if let Some(r) = rotulo {
+            img[o + 0x198..o + 0x19C].copy_from_slice(&r.to_le_bytes());
+        }
+        let v = (vet.wrapping_sub(ini)) as usize;
+        for (i, f) in filhos.iter().enumerate() {
+            img[v + i * 8..v + i * 8 + 8].copy_from_slice(&f.to_le_bytes());
+        }
+    }
+
+    #[test]
+    fn mede_widgets_vivos() {
+        let ini = 0x40_0000u64;
+        let mut img = vec![0u8; 0x4000];
+        let linhas: Vec<u64> = (0..6).map(|i| ini + i * 0x200).collect();
+        for (i, l) in linhas.iter().enumerate() {
+            let texto = ini + 0x1800 + i as u64 * 0x200;
+            widget(&mut img, ini, texto, VT_TEXTOS[0], &[], Some(if i == 5 { HASH_CONFIG } else { 0x77 + i as u32 }), 0);
+            widget(&mut img, ini, *l, VT_LINHA, &[texto], None, ini + 0x3000 + i as u64 * 0x40);
+        }
+        let painel = ini + 0x1400;
+        widget(&mut img, ini, painel, 0x0631_AD00, &[], None, 0);
+        let mut m = FakeMem::default();
+        m.put(ini, img);
+        // vetor de filhos do container: as 6 linhas seguidas + o painel
+        let mut v = Vec::new();
+        for l in &linhas {
+            v.extend_from_slice(&l.to_le_bytes());
+        }
+        v.extend_from_slice(&painel.to_le_bytes());
+        m.put(0x80_0000, v);
+        let regioes = [(ini, 0x4000), (0x80_0000u64, 0x38)];
+        let r = medir_widgets(&m, BASE, &regioes, &|| 0, 1000);
+        assert_eq!(r.linhas, 6, "{}", r.texto);
+        assert_eq!(r.listas, 1, "{}", r.texto);
+        assert!(r.texto.contains("<- Configuracoes"), "{}", r.texto);
+        assert!(r.texto.contains("lista em 0x800000: 6 linhas seguidas"), "{}", r.texto);
+        assert!(r.texto.contains("proximo widget: vtable 0x631ad00"), "{}", r.texto);
+    }
+
+    #[test]
+    fn varre_pulando_regiao_ilegivel() {
+        let mut m = FakeMem::default();
+        let mut pag = vec![0u8; 0x1000];
+        pag[..8].copy_from_slice(&0xAAu64.to_le_bytes());
+        m.put(0x1000, pag);
+        let mut achados = vec![];
+        varrer(&m, &[(0x1000, 0x1000), (0x9000, 0x1000)], |a, v| {
+            if v == 0xAA {
+                achados.push(a);
+            }
+            true
+        });
+        assert_eq!(achados, vec![0x1000]);
+    }
+
+    #[test]
+    fn comando() {
+        assert_eq!(parse_cmd(&[]), Some(Pedido::Ler));
+        assert_eq!(parse_cmd(&["volta"]), Some(Pedido::Volta));
+        assert_eq!(parse_cmd(&["estado"]), Some(Pedido::Estado));
+        assert_eq!(parse_cmd(&["x"]), None);
+    }
+}

@@ -64,6 +64,8 @@ pub enum Command {
     Despejo(crate::despejo::Tipo),
     /// `menuler`, `menutroca a b`, `menucopia a b d`, `menuvolta` (`menu.rs`, só com `menu_limpo = 1`).
     Menu(crate::menu::Pedido),
+    /// `esc` (com o ESC aberto): despeja as linhas-widget vivas; `esc volta` devolve os ponteiros (`esc.rs`).
+    Esc(crate::esc::Pedido),
     /// Stop this client and let the loader start the newest `sixm-core.bin`.
     Reload,
     /// `textoachar <texto>`: procura o texto (UTF-8 e UTF-16) na memória do jogo, em segundo plano.
@@ -231,6 +233,7 @@ pub fn parse(line: &str) -> Option<(u64, Command)> {
         ("permitir", [v]) => Command::Permitir(v.to_string()),
         ("spawn", []) => Command::Spawn,
         (n @ ("menuler" | "menutroca" | "menucopia" | "menuvolta"), a) => Command::Menu(crate::menu::parse_cmd(n, a)?),
+        ("esc", a) => Command::Esc(crate::esc::parse_cmd(a)?),
         ("reload", []) => Command::Reload,
         ("native", [rva, rest @ ..]) => {
             let args = rest.iter().map(|a| hex(a)).collect::<Option<Vec<u64>>>()?;
