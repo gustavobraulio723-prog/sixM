@@ -1504,6 +1504,87 @@ fn texto_hash(mem: &SelfMem, base: u64, hash: u32) -> String {
     s
 }
 
+/// 4 bytes num blip do 6M (offset já filtrado por `icones::campo_permitido`).
+fn blip_escrever(mem: &SelfMem, base: u64, handle: i32, off: u32, valor: u32) -> String {
+    if !crate::icones::campo_permitido(off) {
+        return format!("blipcampo: +{off:#x} nao permitido");
+    }
+    if !blip::vivo::handles().contains(&handle) {
+        return "blipcampo: so blips criados pelo 6M (ver N blips, marca (6M))".to_string();
+    }
+    match crate::icones::ler(mem, base).ok().and_then(|v| v.into_iter().find(|i| i.handle == handle)) {
+        None => "blipcampo: handle nao esta no pool".to_string(),
+        Some(it) => {
+            let a = it.addr + off as u64;
+            let antes = mem.u32(a).unwrap_or(0);
+            // SAFETY: blip vivo do pool, nosso, offset dentro do item (0x150), alinhado, não é ponteiro nem handle.
+            let w = unsafe { &*(a as *const std::sync::atomic::AtomicU32) };
+            w.store(valor, Ordering::SeqCst);
+            format!("blipcampo {handle:#x} +{off:#x}: {antes:#010x} -> {valor:#010x}")
+        }
+    }
+}
+
+/// Originais do `textohashtroca`: hash -> (ponteiro, bytes originais com o 0).
+static TEXTO_HASH_ORIG: std::sync::Mutex<Vec<(u32, u64, Vec<u8>)>> = std::sync::Mutex::new(Vec::new());
+
+fn texto_hash_ptr(mem: &SelfMem, base: u64, hash: u32) -> Result<u64, String> {
+    if mem.bytes(base + TEXTO_EXISTE_RVA, TEXTO_EXISTE_BYTES.len()).as_deref() != Some(&TEXTO_EXISTE_BYTES[..]) {
+        return Err("bytes de 0x01CD5270 nao sao os do arquivo".into());
+    }
+    let trava = base + 0x0AB4_44B8;
+    // SAFETY: mesmo caminho do `texto_hash` (bytes conferidos acima).
+    let p = unsafe {
+        let entrar: unsafe extern "system" fn(u64) = std::mem::transmute((base + 0x4B40) as usize);
+        let achar: unsafe extern "system" fn(*mut u64, u32, u8) -> u64 = std::mem::transmute((base + 0x0375_D280) as usize);
+        let sair: unsafe extern "system" fn(u64) = std::mem::transmute((base + 0x04D9_DAB0) as usize);
+        let mut ctx: u64 = 0xFFFF_FFFF_0000_0000;
+        entrar(trava);
+        let p = achar(&mut ctx, hash, 1);
+        sair(trava);
+        p
+    };
+    if p == 0 { Err("o jogo nao tem texto para esse hash".into()) } else { Ok(p) }
+}
+
+/// [jogo, v68i] o ponteiro de `textohash` é o próprio texto UTF-8 (num bloco de textos colados). Troca no lugar.
+fn texto_hash_troca(mem: &SelfMem, base: u64, hash: u32, novo: &str) -> String {
+    let p = match texto_hash_ptr(mem, base, hash) {
+        Ok(p) => p,
+        Err(e) => return format!("textohashtroca: {e}"),
+    };
+    let Some(b) = mem.bytes(p, 512) else { return "textohashtroca: texto ilegivel".into() };
+    let Some(fim) = b.iter().position(|c| *c == 0) else { return "textohashtroca: texto sem fim em 512 bytes".into() };
+    if novo.len() > fim {
+        return format!("textohashtroca: texto novo tem {} bytes, cabem {fim} (trocar a entrada da tabela ainda nao foi feito)", novo.len());
+    }
+    let orig = b[..=fim].to_vec();
+    let mut nb = novo.as_bytes().to_vec();
+    nb.resize(fim + 1, 0);
+    let mut written = 0usize;
+    // SAFETY: o kernel valida o destino; tamanho = texto original + 0, relido agora.
+    let ok = unsafe { WriteProcessMemory(GetCurrentProcess(), p as *mut c_void, nb.as_ptr().cast(), nb.len(), &mut written) };
+    if ok == 0 || written != nb.len() {
+        return "textohashtroca: escrita falhou (pagina so leitura?)".into();
+    }
+    if let Ok(mut g) = TEXTO_HASH_ORIG.lock() {
+        if !g.iter().any(|x| x.0 == hash) {
+            g.push((hash, p, orig.clone()));
+        }
+    }
+    format!("textohashtroca {hash:#010x} em {p:#x}: {:?} -> {novo:?}", String::from_utf8_lossy(&orig[..fim]))
+}
+
+fn texto_hash_volta(hash: u32) -> String {
+    let Ok(mut g) = TEXTO_HASH_ORIG.lock() else { return "textohashvolta: erro interno".into() };
+    let Some(i) = g.iter().position(|x| x.0 == hash) else { return "textohashvolta: nada trocado para esse hash".into() };
+    let (_, p, orig) = g.remove(i);
+    let mut written = 0usize;
+    // SAFETY: mesmo endereço e tamanho que o `textohashtroca` escreveu.
+    let ok = unsafe { WriteProcessMemory(GetCurrentProcess(), p as *mut c_void, orig.as_ptr().cast(), orig.len(), &mut written) };
+    if ok != 0 && written == orig.len() { format!("textohashvolta {hash:#010x}: texto original de volta") } else { "textohashvolta: escrita falhou".into() }
+}
+
 /// Achados do último `textoachar`: (endereço, bytes originais com o terminador, é UTF-16).
 static TEXTOS_ACHADOS: std::sync::Mutex<Vec<(u64, Vec<u8>, bool)>> = std::sync::Mutex::new(Vec::new());
 
@@ -1792,23 +1873,14 @@ fn execute(mem: &SelfMem, base: u64, seq: u64, command: &Command, dir: &std::pat
             let _ = write_output(dir, &format!("sixm-out-{seq}.txt"), text.as_bytes());
             text.lines().next().unwrap_or("").to_string()
         }
-        Command::BlipCampo { handle, off, valor } => {
-            if !blip::vivo::handles().contains(handle) {
-                "blipcampo: so blips criados pelo 6M (ver N blips, marca (6M))".to_string()
-            } else {
-                match crate::icones::ler(mem, base).ok().and_then(|v| v.into_iter().find(|i| i.handle == *handle)) {
-                    None => "blipcampo: handle nao esta no pool".to_string(),
-                    Some(it) => {
-                        let a = it.addr + *off as u64;
-                        let antes = mem.u32(a).unwrap_or(0);
-                        // SAFETY: blip vivo do pool, nosso, offset dentro do item (0x150) e alinhado.
-                        let w = unsafe { &*(a as *const std::sync::atomic::AtomicU32) };
-                        w.store(*valor, Ordering::SeqCst);
-                        format!("blipcampo {handle:#x} +{off:#x}: {antes:#010x} -> {valor:#010x}")
-                    }
-                }
-            }
+        Command::BlipCampo { handle, off, valor } => blip_escrever(mem, base, *handle, *off, *valor),
+        Command::BlipCor { handle, icone, fundo } => {
+            let a = blip_escrever(mem, base, *handle, 0xF0, crate::icones::rgba_para_u32(*icone));
+            let b = blip_escrever(mem, base, *handle, 0xF4, crate::icones::rgba_para_u32(*fundo));
+            format!("{a}; {b}")
         }
+        Command::TextoHashTroca { hash, novo } => texto_hash_troca(mem, base, *hash, novo),
+        Command::TextoHashVolta(h) => texto_hash_volta(*h),
         Command::Estilos => {
             let itens = crate::icones::ler(mem, base).unwrap_or_default();
             let text = crate::icones::estilos(mem, base, &itens);

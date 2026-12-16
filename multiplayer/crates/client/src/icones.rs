@@ -382,6 +382,17 @@ pub fn blipdump(mem: &dyn crate::mem::Mem, base: u64, itens: &[Item], hs: &[i32]
     s
 }
 
+/// Offsets que `N blipcampo` pode escrever (4 bytes, alinhado): 0x80..=0x14C menos os ponteiros
+/// (+0xB0 posição, +0xE0, +0x128 sprite, +0x130 texto, +0x138) e o handle/estado (+0x140..+0x14B).
+pub fn campo_permitido(o: u32) -> bool {
+    (0x80..=0x14C).contains(&o) && o % 4 == 0 && !matches!(o, 0xB0 | 0xB4 | 0xE0 | 0xE4 | 0x128..=0x13C | 0x140..=0x148)
+}
+
+/// [jogo, v68i] +0xF0 = cor do desenho, +0xF4 = cor do fundo; bytes R G B A. `RRGGBBAA` -> u32 em memória.
+pub fn rgba_para_u32(rrggbbaa: u32) -> u32 {
+    u32::from_le_bytes(rrggbbaa.to_be_bytes())
+}
+
 /// Texto do `N blips`.
 pub fn listar(itens: &[Item], nossos: &[i32]) -> String {
     let mut s = format!("{} blips\n", itens.len());
@@ -697,6 +708,14 @@ mod tests {
         let it = vec![Item { vaga: 0, handle: 1, estilo: 0x20, sprite: 0, nome: 0, addr: 0 }];
         let s = estilos(&m, BASE, &it);
         assert!(s.contains("n 2") && s.contains("0x00000020 vivos    1"), "{s}");
+    }
+
+    #[test]
+    fn cor_e_campos() {
+        assert_eq!(rgba_para_u32(0xff0000ff).to_le_bytes(), [0xff, 0, 0, 0xff]);
+        assert_eq!(rgba_para_u32(0x11223344).to_le_bytes(), [0x11, 0x22, 0x33, 0x44]);
+        assert!(campo_permitido(0xF0) && campo_permitido(0x14C) && campo_permitido(0x88));
+        assert!(!campo_permitido(0xB0) && !campo_permitido(0x130) && !campo_permitido(0x140) && !campo_permitido(0x7C));
     }
 
     #[test]

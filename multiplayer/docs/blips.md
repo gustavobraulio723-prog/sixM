@@ -159,3 +159,10 @@ c43f3a7c 881d1193 (79), c43f3a7c 48b01986 (72), ff09764c 6a226e4e (57), ff09764c
   formato NÃO medido, não feito.
 - Atalho testável: `N textoachar <texto>` acha o texto na memória (UTF-8/UTF-16), `N textotroca <addr> <novo>`
   troca um achado (só se os bytes ainda forem os originais e o novo couber). Renomeia TODOS os usos desse texto.
+
+### Cor e texto (v69i, a partir do teste no jogo com v68i)
+- Cor confirmada no jogo: +0xF0 = cor do desenho, +0xF4 = cor do fundo (bytes R G B A). +0xF8/+0xFC: nada visível.
+  `N blipcor <handle> <RRGGBBAA desenho> <RRGGBBAA fundo>` (só blips do 6M).
+- +0x104/+0x108/+0x118 não mudam o ícone 3D. `N blipcampo` agora aceita 0x80..0x14C (menos ponteiros e handle).
+- Texto: o ponteiro do `textohash` é o próprio texto UTF-8 num bloco de textos colados. `N textohashtroca <hash> <texto>`
+  troca no lugar (se couber), `N textohashvolta <hash>` desfaz. Texto maior pede trocar a entrada da tabela (não feito).

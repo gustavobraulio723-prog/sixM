@@ -36,7 +36,7 @@ pub enum Command {
     BlipAqui { id: u32, estilo: u32, sprite: u32, nome: u32 },
     /// `estilos`: tabela de estilos de blip do jogo (`icones.rs`).
     Estilos,
-    /// `blipcampo <handle hex> <off hex> <u32 hex>`: escreve 4 bytes num blip NOSSO, off 0xF0..=0x11C (`icones.rs`).
+    /// `blipcampo <handle hex> <off hex> <u32 hex>`: escreve 4 bytes num blip NOSSO, off 0x80..=0x14C menos ponteiros/handle (`icones::campo_permitido`) (`icones.rs`).
     BlipCampo { handle: i32, off: u32, valor: u32 },
     /// `blipdump <handle hex> [handle2 hex]`: bytes crus do blip e dos objetos apontados (`icones.rs`).
     BlipDump(Vec<i32>),
@@ -70,6 +70,12 @@ pub enum Command {
     TextoAchar(String),
     /// `textohash <hash hex>`: pergunta ao jogo o texto de um hash (como DOES_TEXT_LABEL_EXIST, mas devolve o ponteiro).
     TextoHash(u32),
+    /// `textohashtroca <hash hex> <texto>`: troca no lugar o texto que o jogo devolve para o hash (se couber).
+    TextoHashTroca { hash: u32, novo: String },
+    /// `textohashvolta <hash hex>`: desfaz o `textohashtroca`.
+    TextoHashVolta(u32),
+    /// `blipcor <handle hex> <rgba icone> <rgba fundo>`: cores (RRGGBBAA) de um blip NOSSO (+0xF0 / +0xF4).
+    BlipCor { handle: i32, icone: u32, fundo: u32 },
     /// `textotroca <addr hex> <texto novo>`: troca um texto ACHADO pelo último `textoachar` (mesmo tamanho ou menor).
     TextoTroca { addr: u64, novo: String },
 }
@@ -97,6 +103,13 @@ pub fn parse(line: &str) -> Option<(u64, Command)> {
         let low = rest.to_ascii_lowercase();
         if let Some(t) = low.strip_prefix("textoachar ").map(|_| rest["textoachar ".len()..].trim()) {
             return (!t.is_empty() && t.len() <= 200).then(|| (seq, Command::TextoAchar(t.to_string())));
+        }
+        if low.starts_with("textohashtroca ") {
+            let r = rest["textohashtroca ".len()..].trim_start();
+            let (h, novo) = r.split_once(char::is_whitespace)?;
+            let novo = novo.trim();
+            return (!novo.is_empty() && novo.len() <= 200)
+                .then_some((seq, Command::TextoHashTroca { hash: u32::try_from(hex(h)?).ok()?, novo: novo.to_string() }));
         }
         if low.starts_with("textotroca ") {
             let r = rest["textotroca ".len()..].trim_start();
@@ -154,10 +167,16 @@ pub fn parse(line: &str) -> Option<(u64, Command)> {
         }
         ("blips", []) => Command::Blips,
         ("estilos", []) => Command::Estilos,
+        ("textohashvolta", [h]) => Command::TextoHashVolta(u32::try_from(hex(h)?).ok()?),
+        ("blipcor", [h, a, b]) => Command::BlipCor {
+            handle: i32::try_from(hex(h)?).ok()?,
+            icone: u32::try_from(hex(a)?).ok()?,
+            fundo: u32::try_from(hex(b)?).ok()?,
+        },
         ("textohash", [h]) => Command::TextoHash(u32::try_from(hex(h)?).ok()?),
         ("blipcampo", [h, o, v]) => Command::BlipCampo {
             handle: i32::try_from(hex(h)?).ok()?,
-            off: u32::try_from(hex(o)?).ok().filter(|o| (0xF0..=0x11C).contains(o) && o % 4 == 0)?,
+            off: u32::try_from(hex(o)?).ok().filter(|o| crate::icones::campo_permitido(*o))?,
             valor: u32::try_from(hex(v)?).ok()?,
         },
         ("blipdump", hs) if (1..=2).contains(&hs.len()) => Command::BlipDump(hs.iter().map(|h| hex(h).and_then(|v| i32::try_from(v).ok())).collect::<Option<Vec<i32>>>()?),
@@ -261,6 +280,10 @@ mod tests {
         );
         assert_eq!(parse("15 textoachar Pães Torreri - Centro"), Some((15, Command::TextoAchar("Pães Torreri - Centro".into()))));
         assert_eq!(parse("16 textotroca 1a2b Garagem Central"), Some((16, Command::TextoTroca { addr: 0x1a2b, novo: "Garagem Central".into() })));
+        assert_eq!(parse("17 textohashtroca 077428a0 Garagem"), Some((17, Command::TextoHashTroca { hash: 0x077428a0, novo: "Garagem".into() })));
+        assert_eq!(parse("18 blipcor 1a ff0000ff 00ff00ff"), Some((18, Command::BlipCor { handle: 0x1a, icone: 0xff0000ff, fundo: 0x00ff00ff })));
+        assert_eq!(parse("19 blipcampo 1a b0 0"), None);
+        assert!(parse("19 blipcampo 1a 90 0").is_some());
         assert_eq!(parse("14 blipoff 1"), Some((14, Command::Blip(Pedido::Tirar(1)))));
         assert_eq!(parse("20 hora 12 0"), Some((20, Command::Clima(crate::clima::Pedido::Hora(crate::clima::Hora::nova(12, 0, 0, 0))))));
         assert_eq!(parse("30 radar 0"), Some((30, Command::Hud(crate::hud::Pedido::Radar(0)))));
