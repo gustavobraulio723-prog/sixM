@@ -55,6 +55,8 @@ pub struct Config {
     pub pausa: crate::pausa::Config,
     /// `menu_limpo = 0|1`: comandos de teste do uiConditionStore (see `menu.rs`). Off by default.
     pub menu_limpo: bool,
+    /// `perf = 0|1` (default 1): one `perf:` line every 10 s in the log (loop and script-hook times).
+    pub perf: bool,
     /// `dev = 0|1` and `dev_tecla`, `noclip_*`: developer tools of the local player (see `dev.rs`). Off by default.
     pub dev: crate::dev::Config,
     /// `zerado = 0|1` and `zerado_*`: blank FiveM-like player each spawn (see `zerado.rs`). Off by default.
@@ -89,7 +91,7 @@ impl Default for LookConfig {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, walk: false, protocol: crate::link::Protocol::Lv, entrada: crate::entrada::Mode::Off, entrada_pos: None, entrada_sessao: crate::entrada::SessionMode::Off, cru: crate::cru::Config::default(), combat: false, pvp: crate::pvp::Config::default(), personagem: None, auto_continuar: false, look: LookConfig::default(), blip: crate::blip::Config::default(), icones: crate::icones::Config::padrao(), clima: crate::clima::Config::default(), hud: crate::hud::Config::default(), pausa: crate::pausa::Config::default(), menu_limpo: false, dev: crate::dev::Config::default(), carro: crate::carro::Config::default(), armas: crate::armas::Config::default(), modelo: crate::modelo::Config::default(), zerado: crate::zerado::Config::default(), onesync: crate::onesync::Config::default() }
+        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, walk: false, protocol: crate::link::Protocol::Lv, entrada: crate::entrada::Mode::Off, entrada_pos: None, entrada_sessao: crate::entrada::SessionMode::Off, cru: crate::cru::Config::default(), combat: false, pvp: crate::pvp::Config::default(), personagem: None, auto_continuar: false, look: LookConfig::default(), blip: crate::blip::Config::default(), icones: crate::icones::Config::padrao(), clima: crate::clima::Config::default(), hud: crate::hud::Config::default(), pausa: crate::pausa::Config::default(), menu_limpo: false, perf: true, dev: crate::dev::Config::default(), carro: crate::carro::Config::default(), armas: crate::armas::Config::default(), modelo: crate::modelo::Config::default(), zerado: crate::zerado::Config::default(), onesync: crate::onesync::Config::default() }
     }
 }
 
@@ -151,6 +153,7 @@ pub fn parse_ini(text: &str) -> Config {
                 cfg.blip.set(k, v);
             }
             "menu_limpo" => cfg.menu_limpo = v == "1",
+            "perf" => cfg.perf = v != "0",
             k @ ("menu_sem_pausa" | "menu_sem_pausa_foco") => {
                 cfg.pausa.set(k, v);
             }
@@ -298,6 +301,8 @@ mod tests {
         assert_eq!(parse_ini("nomes_altura = 9").look.nomes_altura, 1.0, "out of range is ignored");
         assert!(!c.onesync.ligado, "onesync is off by default");
         assert!(parse_ini("onesync = 1").onesync.ligado);
+        assert!(c.perf, "perf line is on by default");
+        assert!(!parse_ini("perf = 0").perf);
     }
 
     #[test]

@@ -216,6 +216,99 @@ impl Local {
     }
 }
 
+/// Combat reads and the respawn move, run from the script hook (v73c). Before v73c the main loop
+/// queued five separate `hook::run_native` jobs with 250 ms timeouts every 2 s; at low frame rates
+/// no script tick came inside the window (`no script tick took the job`) and the main loop sat in
+/// those waits. Now the reading is done here, on the game thread, like `carro.rs`/`pvp.rs`, and the
+/// main loop only picks up the last one. Same natives and cells as before (`game::native`, `game::combat`).
+#[cfg(windows)]
+pub mod vivo {
+    use crate::game;
+    use crate::hook;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::Mutex;
+    use std::time::Instant;
+
+    /// Raw values as the game returned them (health/max not scaled yet).
+    #[derive(Clone, Copy, Debug)]
+    pub struct Bruto {
+        pub ent: [u64; 2],
+        pub dead: bool,
+        pub health: Option<i32>,
+        pub max: Option<i32>,
+        pub armor: Option<i32>,
+        pub at: Instant,
+    }
+
+    static LIGADO: AtomicBool = AtomicBool::new(false);
+    static ULTIMO_MS: AtomicU64 = AtomicU64::new(0);
+    static INICIO: Mutex<Option<Instant>> = Mutex::new(None);
+    static LEITURA: Mutex<Option<Bruto>> = Mutex::new(None);
+    static MOVER: Mutex<Option<[f32; 3]>> = Mutex::new(None);
+    static LOG: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    const A_CADA_MS: u64 = 200;
+
+    pub fn ligar(v: bool) {
+        LIGADO.store(v, Ordering::Release);
+    }
+    /// The last reading taken on a script tick.
+    pub fn ultima() -> Option<Bruto> {
+        LEITURA.lock().ok().and_then(|g| *g)
+    }
+    /// Asks the next script tick to move the local ped (server respawn point).
+    pub fn mover(to: [f32; 3]) {
+        if let Ok(mut m) = MOVER.lock() {
+            *m = Some(to);
+        }
+    }
+    pub fn drenar() -> Vec<String> {
+        LOG.lock().map(|mut l| std::mem::take(&mut *l)).unwrap_or_default()
+    }
+
+    pub fn script_tick(base: u64) {
+        if !LIGADO.load(Ordering::Acquire) {
+            return;
+        }
+        let inicio = {
+            let Ok(mut g) = INICIO.try_lock() else { return };
+            *g.get_or_insert_with(Instant::now)
+        };
+        let agora = inicio.elapsed().as_millis() as u64 + A_CADA_MS;
+        let ultimo = ULTIMO_MS.load(Ordering::Relaxed);
+        if agora < ultimo + A_CADA_MS || ULTIMO_MS.compare_exchange(ultimo, agora, Ordering::AcqRel, Ordering::Relaxed).is_err() {
+            return;
+        }
+        // SAFETY (all calls): handler RVAs of the validated build, cells as documented in game.rs,
+        // called on a game script thread (inside the interpreter hook), as before through run_native.
+        let me = unsafe { hook::call_native(base, game::native::PLAYER_PED_ID, &[]) };
+        if me[0] == 0 && me[1] == 0 {
+            return;
+        }
+        let ent = [me[0], me[1]];
+        if let Some(to) = MOVER.try_lock().ok().and_then(|mut m| m.take()) {
+            let c0 = to[0].to_bits() as u64 | (to[1].to_bits() as u64) << 32;
+            let args = [ent[0], ent[1], c0, to[2].to_bits() as u64, 0, 1, 1, (-1.0f32).to_bits() as u64];
+            unsafe { hook::call_native(base, game::native::SET_ENTITY_COORDS_NO_OFFSET_DEFERRED, &args) };
+            if let Ok(mut l) = LOG.try_lock() {
+                l.push(format!("combat: moved to the respawn point {:.1} {:.1} {:.1} (script tick)", to[0], to[1], to[2]));
+            }
+        }
+        let dead = unsafe { hook::call_native(base, game::native::IS_ENTITY_DEAD, &ent) }[0] & 1 != 0;
+        let int = |rva: Option<u32>| rva.map(|rva| unsafe { hook::call_native(base, rva, &ent) }[0] as u32 as i32);
+        let b = Bruto {
+            ent,
+            dead,
+            health: int(game::combat::GET_ENTITY_HEALTH),
+            max: int(game::combat::GET_ENTITY_MAX_HEALTH),
+            armor: int(game::combat::GET_PED_ARMOUR),
+            at: Instant::now(),
+        };
+        if let Ok(mut g) = LEITURA.try_lock() {
+            *g = Some(b);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -68,10 +68,13 @@ fn dll_dir() -> PathBuf {
 struct Log {
     file: Option<File>,
     start: Instant,
+    /// Lines written so far (perf line: log volume).
+    lines: u64,
 }
 
 impl Log {
     fn line(&mut self, text: &str) {
+        self.lines += 1;
         if let Some(f) = &mut self.file {
             let _ = writeln!(f, "[{:>8.2}s] {}", self.start.elapsed().as_secs_f64(), text);
             let _ = f.flush();
@@ -140,7 +143,7 @@ fn run(generation: u32) -> bool {
     let path = dir.join("sixm-client.log");
     // The first client of a game session starts a new log; a reloaded one continues it.
     let file = if generation == 0 { File::create(&path).ok() } else { std::fs::OpenOptions::new().create(true).append(true).open(&path).ok() };
-    let mut log = Log { file, start: Instant::now() };
+    let mut log = Log { file, start: Instant::now(), lines: 0 };
     log.line(&format!(
         "sixm-client {} (load {generation}, built {}) loaded. Expecting game build {}",
         env!("CARGO_PKG_VERSION"),
@@ -192,6 +195,12 @@ fn run(generation: u32) -> bool {
     if cfg.modelo != crate::modelo::Config::default() {
         log.line(&format!("config: modelo {:?} (modelo.rs; experimental, nunca rodou no jogo)", cfg.modelo));
     }
+    log.line(&format!(
+        "config: onesync {} (onesync_ocupados {}); perf line every 10 s {}",
+        if cfg.onesync.ligado { "on" } else { "off" },
+        cfg.onesync.ocupados as u8,
+        if cfg.perf { "on" } else { "off (perf = 0)" }
+    ));
     if cfg.look != net::LookConfig::default() {
         log.line(&format!("config: aparencia {:?} (look.rs; experimental, never run in the game)", cfg.look));
     }
@@ -293,22 +302,21 @@ const SERVER_SILENCE: Duration = Duration::from_secs(8);
 /// What the game shows for the local player's combat state, read on a script thread.
 /// Uses PLAYER_PED_ID and IS_ENTITY_DEAD (both called live). Health and armour are read only when
 /// `game::combat` has them switched on, which it does not until they are measured.
-fn read_combat(base: u64, server_max_health: i32) -> Result<(combat::Reading, [u64; 2]), String> {
-    use game::native;
-    let wait = Duration::from_millis(250);
-    let me = hook::run_native(base, native::PLAYER_PED_ID, &[], 1, 1, wait)?.results;
-    if me[0] == 0 && me[1] == 0 {
-        return Err("PLAYER_PED_ID returned no entity".into());
+/// The last combat reading taken on a script tick (`combat::vivo`), scaled for the server.
+/// Err when there is none or it is older than 3 s (menu, loading, or no script tick).
+fn read_combat(server_max_health: i32) -> Result<(combat::Reading, [u64; 2]), String> {
+    let Some(b) = combat::vivo::ultima() else {
+        return Err("no reading from the script tick yet".into());
+    };
+    let age = b.at.elapsed();
+    if age > Duration::from_secs(3) {
+        return Err(format!("the last script-tick reading is {} s old", age.as_secs()));
     }
-    let ent = [me[0], me[1]];
-    let dead = hook::run_native(base, native::IS_ENTITY_DEAD, &ent, 1, 1, wait)?.results[0] & 1 != 0;
-    let int = |rva: Option<u32>| rva.and_then(|rva| hook::run_native(base, rva, &ent, 1, 1, wait).ok()).map(|r| r.results[0] as u32 as i32);
-    let health = match (int(game::combat::GET_ENTITY_HEALTH), int(game::combat::GET_ENTITY_MAX_HEALTH), game::combat::HEALTH_DEAD_AT) {
+    let health = match (b.health, b.max, game::combat::HEALTH_DEAD_AT) {
         (Some(raw), Some(max), Some(dead_at)) => combat::to_server_health(raw, max, dead_at, server_max_health),
         _ => None,
     };
-    let reading = combat::Reading { dead: Some(dead), health, armor: int(game::combat::GET_PED_ARMOUR), weapon: None };
-    Ok((reading, ent))
+    Ok((combat::Reading { dead: Some(b.dead), health, armor: b.armor, weapon: None }, b.ent))
 }
 
 /// Reads the local ped position 20 times per second, sends it to the server
@@ -527,9 +535,45 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             game::combat::health_readable()
         ));
     }
+    let mut perf_next = Instant::now() + Duration::from_secs(10);
+    let mut perf_prev = Instant::now();
+    let (mut perf_work_ms, mut perf_worst_ms, mut perf_iters) = (0f64, 0f64, 0u64);
+    let mut perf_lines = log.lines;
     loop {
+        // Main-loop work of the previous iteration = time since its start minus the sleep.
+        let t_loop = Instant::now();
         std::thread::sleep(TICK);
         let now = Instant::now();
+        {
+            let work = t_loop.duration_since(perf_prev).as_secs_f64() * 1000.0;
+            perf_prev = now;
+            perf_work_ms += work;
+            perf_worst_ms = perf_worst_ms.max(work);
+            perf_iters += 1;
+        }
+        if cfg.perf && now >= perf_next {
+            let secs = 10.0 + now.duration_since(perf_next).as_secs_f64();
+            perf_next = now + Duration::from_secs(10);
+            let (ticks, slots) = hook::perf_take();
+            let total: f64 = slots.iter().map(|s| s.1).sum();
+            let mut top: Vec<_> = slots.iter().filter(|s| s.1 >= 0.05).collect();
+            top.sort_by(|a, b| b.1.total_cmp(&a.1));
+            let parts: Vec<String> = top.iter().take(6).map(|(n, ms, max)| format!("{n} {ms:.0}/{max:.1}")).collect();
+            log.line(&format!(
+                "perf: main loop {:.1} ms avg, {:.0} ms worst ({} iters); script hook {:.0} ticks/s, our work {:.1} ms/s [{}] (total/worst-tick ms); native job pending {}; puppets {}; log {} lines/10s",
+                perf_work_ms / perf_iters.max(1) as f64,
+                perf_worst_ms,
+                perf_iters,
+                ticks as f64 / secs,
+                total / secs,
+                parts.join(", "),
+                hook::job_pending(),
+                remote_names.len(),
+                log.lines - perf_lines,
+            ));
+            perf_lines = log.lines;
+            (perf_work_ms, perf_worst_ms, perf_iters) = (0.0, 0.0, 0);
+        }
         if let Some(layer) = tela_layer.as_mut() {
             if now >= tela_next_hook {
                 tela_next_hook = now + Duration::from_secs(1);
@@ -725,7 +769,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             log.line(&l);
         }
         if now >= next_puppet_log {
-            next_puppet_log = now + Duration::from_secs(2);
+            next_puppet_log = now + Duration::from_secs(10);
             if let Some(line) = puppet::status() {
                 log.line(&line);
             }
@@ -1264,10 +1308,23 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                         }
                     }
                 }
+                if !hook::installed() && pos.is_some() && !hook_failed {
+                    if let Err(e) = hook::install(base) {
+                        log.line(&format!("combat: script hook failed: {e}"));
+                        hook_failed = true;
+                    }
+                }
+                combat::vivo::ligar(pos.is_some() && hook::installed());
+                for l in combat::vivo::drenar() {
+                    log.line(&l);
+                }
                 if pos.is_some() && now >= next_combat {
                     next_combat = now + combat::LOADOUT_EVERY;
-                    match read_combat(base, server_max_health) {
-                        Ok((mut reading, ent)) => {
+                    match read_combat(server_max_health) {
+                        Ok((mut reading, _ent)) => {
+                            if !combat_error.is_empty() {
+                                log.line("combat: reading the local player again");
+                            }
                             combat_error.clear();
                             // pvp.rs readings (cells read from the handlers; values not yet seen in the game)
                             if let (true, Some(l)) = (cfg.pvp.ler, pvp_leitura) {
@@ -1280,15 +1337,13 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                                 s.send_loadout(&l);
                             }
                             if let Some((to, _heading)) = local_combat.take_spawn(&reading) {
-                                // Same call that was measured moving the player: (entity, coords, 0, 1, 1, -1.0).
-                                let c0 = to[0].to_bits() as u64 | (to[1].to_bits() as u64) << 32;
-                                let args = [ent[0], ent[1], c0, to[2].to_bits() as u64, 0, 1, 1, (-1.0f32).to_bits() as u64];
-                                let moved = hook::run_native(base, game::native::SET_ENTITY_COORDS_NO_OFFSET_DEFERRED, &args, 1, 1, Duration::from_millis(250));
-                                log.line(&format!("combat: moved to the respawn point {:.1} {:.1} {:.1}: {}", to[0], to[1], to[2], if moved.is_ok() { "ok" } else { "native call failed" }));
+                                // Same call that was measured moving the player, now done on the next script tick.
+                                combat::vivo::mover(to);
+                                log.line(&format!("combat: respawn point {:.1} {:.1} {:.1} queued for the script tick", to[0], to[1], to[2]));
                             }
                         }
                         Err(e) => {
-                            // No script tick (menu, loading) or the hook is busy: try again later, log each new reason once.
+                            // No fresh reading (menu, loading): log each new reason once, no tick counts (log volume).
                             next_combat = now + Duration::from_secs(2);
                             if e != combat_error {
                                 log.line(&format!("combat: cannot read the local player: {e}"));

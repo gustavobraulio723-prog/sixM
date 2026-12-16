@@ -660,3 +660,15 @@ Receita (uma sessão): `cru_sonda = 30`, `cru_celular_fechar = 0`, `cru_controle
 - `N dumpscripts` agora: lista TODOS os hashes registrados -> `mods\multisix-scripts.txt` (hash, carregável, índice, nome se for dos 75 conhecidos).
   Valida: qtd 1..1M, cada hash no balde certo, sem laço. Senão `RECUSADO` em `mods\multisix-dump-status.txt`.
 - Só hash: para nomes, testar listas de palavras contra os hashes fora do jogo (joaat). NÃO feito: gancho na largada (escreveria no jogo) e TOC de 0x00FC2240.
+
+### 2026-12-15 — cliente v73c: combate pelo tick do script, linha perf, onesync no log — NÃO visto no jogo
+- Log do teste a dois (v72L): `combat: cannot read the local player: timeout: no script tick took the job` vinha junto com a queda
+  do ritmo do gancho (~1800 ticks/s no começo, ~210 ticks/s no fim = FPS baixo). O combate pedia 5 `run_native` seguidos com
+  250 ms cada, a cada 2 s, e o laço principal ficava parado esperando; com poucos quadros nenhum tick caía na janela.
+  Agora `combat::vivo` lê PLAYER_PED_ID / IS_ENTITY_DEAD (e vida/colete quando medidos) dentro do gancho a cada 200 ms, e o
+  respawn (SET_ENTITY_COORDS_NO_OFFSET_DEFERRED, mesmas células) roda no próximo tick. O laço só pega a última leitura.
+- Linha `perf:` a cada 10 s (`perf = 0` desliga): tempo do laço principal, ticks/s do gancho, ms/s do nosso trabalho por
+  módulo (total/pior tick), job pendente, bonecos, linhas de log. Serve para achar quem derruba o FPS.
+- Linha `puppets: #..` a cada 10 s (era 2 s). Linha `config: onesync on|off` no começo do log.
+- `carros_jogadores` estava 0 no log do Ian (`carro: ... carros_jogadores=0`): por isso a moto não aparecia para o amigo.
+- Autosave: NADA medido no repo para desligar. Ver `docs/combate-pvp.md` (receita).

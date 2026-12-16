@@ -47,3 +47,16 @@ Log: linhas `combate: ...` no `sixm-client.log`.
 5. Com dono + amigo (servidor real): `combate_pvp = 2`, `combate_morto_em = <passo 1>`, `combate_aplicar = 1`.
    Quem leva tiro deve ver a vida cair (`servidor -> vida local X; lida depois Y`) e morrer no 0.
 6. Armas (só console, opcional): `N native 4a8c060 <ped c0> <ped c1> 0` e ver se a arma some; tentar 1, 2.
+
+## v73c
+Leitura do jogador local e respawn agora rodam no tick do script (`combat::vivo` em `combat.rs`), não mais por
+`hook::run_native` com espera de 250 ms. Se o log ainda disser `combat: cannot read the local player: the last
+script-tick reading is N s old`, o gancho não está rodando (ver a linha `perf:` -> ticks/s).
+
+## Autosave (pedido `sem_autosave`) — DESCONHECIDO, não implementado
+Não há nativa, RVA nem script medidos no repo que desliguem o autosave da história. Receita para achar:
+1. `entrada_sessao = 1` e jogar até aparecer o ícone de salvar; anotar a hora no log e o `saves=` das linhas `sessao:`.
+2. `N scripts` logo antes e durante o salvar: qual script novo aparece (nome/hash) -> candidato para `cru_matar`.
+3. No exe: procurar a string `SARC%04d` (contagem de saves na RVA 0x09DF77D0, já medida) e quem escreve o arquivo;
+   pôr ponto de parada/despejo nas chamadas e ver qual nativa (catálogo VISE) chega lá. Só depois criar a chave `sem_autosave`.
+Enquanto isso: o amigo deve usar o próprio save (ou copiar também a pasta do perfil), nunca só as pastas SARC.

@@ -69,6 +69,10 @@ pub unsafe fn call_native(base: u64, rva: u32, args: &[u64]) -> [u64; 4] {
     [results[0], results[1], results[2], results[3]]
 }
 
+pub fn job_pending() -> bool {
+    PENDING.load(Ordering::Relaxed)
+}
+
 pub fn installed() -> bool {
     INSTALLED.load(Ordering::Acquire)
 }
@@ -105,8 +109,41 @@ static JOB: Mutex<Option<Job>> = Mutex::new(None);
 static RESULT: Mutex<Option<JobResult>> = Mutex::new(None);
 static PENDING: AtomicBool = AtomicBool::new(false);
 
+/// Names of the timed slots in `detour` (perf line every 10 s in the log).
+pub const PERF_NAMES: [&str; PERF_SLOTS] =
+    ["job", "puppet", "cru", "pvp", "combat", "blip", "icones", "dev", "zerado", "clima", "hud", "pausa", "carro", "modelo", "armas"];
+pub const PERF_SLOTS: usize = 15;
+static PERF_NS: [AtomicU64; PERF_SLOTS] = [const { AtomicU64::new(0) }; PERF_SLOTS];
+static PERF_MAX_NS: [AtomicU64; PERF_SLOTS] = [const { AtomicU64::new(0) }; PERF_SLOTS];
+static PERF_TICKS: AtomicU64 = AtomicU64::new(0);
+
+#[inline]
+fn timed(slot: usize, f: impl FnOnce()) {
+    let t = Instant::now();
+    f();
+    let ns = t.elapsed().as_nanos() as u64;
+    PERF_NS[slot].fetch_add(ns, Ordering::Relaxed);
+    PERF_MAX_NS[slot].fetch_max(ns, Ordering::Relaxed);
+}
+
+/// Time spent inside our part of the script hook since the last call, per slot:
+/// (ticks, [(name, total ms, worst single tick ms)]). Resets the counters.
+pub fn perf_take() -> (u64, Vec<(&'static str, f64, f64)>) {
+    let ticks = PERF_TICKS.swap(0, Ordering::Relaxed);
+    let v = (0..PERF_SLOTS)
+        .map(|i| {
+            let ns = PERF_NS[i].swap(0, Ordering::Relaxed);
+            let max = PERF_MAX_NS[i].swap(0, Ordering::Relaxed);
+            (PERF_NAMES[i], ns as f64 / 1e6, max as f64 / 1e6)
+        })
+        .collect();
+    (ticks, v)
+}
+
 unsafe extern "system" fn detour(a: usize, b: usize, c: usize, d: usize) -> u64 {
     TICKS.fetch_add(1, Ordering::Relaxed);
+    PERF_TICKS.fetch_add(1, Ordering::Relaxed);
+    let job_t = Instant::now();
     if PENDING.load(Ordering::Acquire) {
         // try_lock: script threads run in parallel; only one takes the job, none waits.
         if let Ok(mut slot) = JOB.try_lock() {
@@ -139,19 +176,26 @@ unsafe extern "system" fn detour(a: usize, b: usize, c: usize, d: usize) -> u64 
             }
         }
     }
-    crate::puppet::script_tick(BASE.load(Ordering::Relaxed), a as u64);
-    crate::cru::vivo::script_tick(BASE.load(Ordering::Relaxed), a as u64);
-    crate::pvp::vivo::script_tick(BASE.load(Ordering::Relaxed));
-    crate::blip::vivo::script_tick(BASE.load(Ordering::Relaxed));
-    crate::icones::vivo::script_tick(BASE.load(Ordering::Relaxed));
-    crate::dev::vivo::script_tick(BASE.load(Ordering::Relaxed));
-    crate::zerado::vivo::script_tick(BASE.load(Ordering::Relaxed));
-    crate::clima::vivo::script_tick(BASE.load(Ordering::Relaxed));
-    crate::hud::vivo::script_tick(BASE.load(Ordering::Relaxed));
-    crate::pausa::vivo::script_tick(BASE.load(Ordering::Relaxed));
-    crate::carro::vivo::script_tick(BASE.load(Ordering::Relaxed), a as u64);
-    crate::modelo::vivo::script_tick(BASE.load(Ordering::Relaxed), a as u64);
-    crate::armas::vivo::script_tick(BASE.load(Ordering::Relaxed));
+    {
+        let ns = job_t.elapsed().as_nanos() as u64;
+        PERF_NS[0].fetch_add(ns, Ordering::Relaxed);
+        PERF_MAX_NS[0].fetch_max(ns, Ordering::Relaxed);
+    }
+    let base = BASE.load(Ordering::Relaxed);
+    timed(1, || crate::puppet::script_tick(base, a as u64));
+    timed(2, || crate::cru::vivo::script_tick(base, a as u64));
+    timed(3, || crate::pvp::vivo::script_tick(base));
+    timed(4, || crate::combat::vivo::script_tick(base));
+    timed(5, || crate::blip::vivo::script_tick(base));
+    timed(6, || crate::icones::vivo::script_tick(base));
+    timed(7, || crate::dev::vivo::script_tick(base));
+    timed(8, || crate::zerado::vivo::script_tick(base));
+    timed(9, || crate::clima::vivo::script_tick(base));
+    timed(10, || crate::hud::vivo::script_tick(base));
+    timed(11, || crate::pausa::vivo::script_tick(base));
+    timed(12, || crate::carro::vivo::script_tick(base, a as u64));
+    timed(13, || crate::modelo::vivo::script_tick(base, a as u64));
+    timed(14, || crate::armas::vivo::script_tick(base));
     // SAFETY: the trampoline holds the original first bytes and jumps back into the function.
     let original: unsafe extern "system" fn(usize, usize, usize, usize) -> u64 =
         unsafe { std::mem::transmute(TRAMPOLINE.load(Ordering::Acquire)) };
