@@ -188,11 +188,23 @@ pub fn set_in_vehicle(id: u16, on: bool) {
 }
 
 /// Script thread (pvp): (player id, puppet ped) for every remote that has a ped now.
+/// Quando o trava está ocupado (a thread principal mexe nos bonecos) devolve a ÚLTIMA lista lida, não vazio:
+/// medido em jogo 16/12 (log: "boneco do jogador 1 preparado" ~110 vezes em 2 min) que o vazio fazia o
+/// combate esquecer o boneco, perder a vida lida e ficar sem alvo para tiro/soco/granada.
 pub fn entidades() -> Vec<(u16, Entity)> {
-    let Ok(guard) = SHARED.try_lock() else { return Vec::new() };
-    let Some(shared) = guard.as_ref() else { return Vec::new() };
-    shared.remotes.iter().filter_map(|(id, r)| r.entity.map(|e| (*id, e))).collect()
+    let fresca = match SHARED.try_lock() {
+        Ok(guard) => Some(match guard.as_ref() {
+            Some(shared) => shared.remotes.iter().filter_map(|(id, r)| r.entity.map(|e| (*id, e))).collect(),
+            None => Vec::new(),
+        }),
+        Err(_) => None,
+    };
+    let mut ultimas = ENTIDADES_ULTIMAS.lock().unwrap_or_else(|e| e.into_inner());
+    crate::pvp::lista_ou_ultima(fresca, &mut ultimas)
 }
+
+static ENTIDADES_ULTIMAS: Mutex<Vec<(u16, Entity)>> = Mutex::new(Vec::new());
+
 
 pub fn enable_walk(on: bool) {
     WALK_ENABLED.store(on, Ordering::Release);

@@ -39,6 +39,17 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 pub type Entity = (u64, u64);
 
+/// `puppet::entidades()`: lista lida agora, ou (trava ocupado = `None`) a última lida. Lista vazia de verdade (`Some`) limpa.
+pub fn lista_ou_ultima(fresca: Option<Vec<(u16, Entity)>>, ultimas: &mut Vec<(u16, Entity)>) -> Vec<(u16, Entity)> {
+    match fresca {
+        Some(v) => {
+            ultimas.clone_from(&v);
+            v
+        }
+        None => ultimas.clone(),
+    }
+}
+
 #[derive(Debug)]
 pub struct Nat {
     pub nome: &'static str,
@@ -1182,6 +1193,16 @@ pub mod vivo {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn trava_ocupado_devolve_a_ultima_lista() {
+        let mut ultimas = Vec::new();
+        let a = vec![(1u16, (0x10u64, 0x20u64))];
+        assert_eq!(lista_ou_ultima(Some(a.clone()), &mut ultimas), a);
+        assert_eq!(lista_ou_ultima(None, &mut ultimas), a, "ocupado: repete a ultima");
+        assert!(lista_ou_ultima(Some(Vec::new()), &mut ultimas).is_empty(), "vazia de verdade");
+        assert!(lista_ou_ultima(None, &mut ultimas).is_empty(), "e limpa a ultima");
+    }
+
     use super::*;
 
     #[derive(Default)]
