@@ -131,3 +131,20 @@ colisão medida); se o boneco morto (`pvpteste morte`) volta a viver; nomes das 
    opcional `combate_tiro_log = 1`. Vítima `combate_dano = 1` (`combate_colete = 1` só depois de ver o passo 1). Esperado: atirador `tiro por raio acertou o jogador B`,
    `combate: tiro ao servidor: alvo B (raio)`, `combat: we hit player B for 25; their health 175`; vítima `combat: player A hit us for 25`, `servidor -> dano N`,
    `vida local X -> Y (lida na hora)`; na morte, `__lv:death` -> `Morte` e o jogo mostra o jogador morto; o servidor faz o respawn (já existente).
+
+## Medições de 16/12/2026 (build 1.0.2.1 Xbox, uma sessão com o boneco do Oliveira)
+
+- **Relação entre grupos não resolve.** `GET_RELATIONSHIP_BETWEEN_PEDS` (RVA 0x04BCE450) devolveu 2 nos dois sentidos antes e depois de
+  `SET_RELATIONSHIP_BETWEEN_GROUPS`; os setters não mudaram a leitura (não entendido). Não vale insistir por esse caminho.
+- **NOP do `jae` em RVA 0x9EC4A4 (6 bytes `0f838a010000`): não ajudou.** Não reaplicar.
+- **O que funcionou: `combate_todos_inimigos = 1`** (`inimigos.rs`). A função em RVA 0x04FE0120 é o teste central "A é amigo de B?"
+  (usada por `_IS_FRIENDLY_WITH_PED` 0x04BCF7A0 e por muitos outros chamadores). Trocar os 3 primeiros bytes (`41 57 41`) por
+  `31 C0 C3` (`xor eax,eax; ret`) fez o jogador poder jogar granada no boneco e depois socar (relato do usuário, em jogo).
+  Os 8 bytes originais (`4157415641554154`) são conferidos antes de escrever e devolvidos ao descarregar/recarregar o cliente.
+  Não medido: efeito em NPCs da cidade, tiro com arma de fogo e dano em número.
+- **Ainda aberto:** mirar com o botão direito no boneco mostra "CONVERSAR / ZOMBAR / JASON" em vez de travar a mira para bater.
+  Não resolveram (sem efeito visível): `_BLOCK_ENTITY_INTERACTION` 0x04BC6DC0, `_PREVENT_ENTITY_INTERACTION` 0x03C0FDC0,
+  `_SET_PLAYER_GREET_DISABLED_FOR_PED` 0x04BDB1A0 (args 2 e 3 são durações em ms), `_SET_BLOCK_ENTITY_FOR_PLAYER_INTERACTION` 0x04506440,
+  `_DISABLE_PED_AMBIENT_INTERACTIONS` 0x044FE320, `_BLOCK_ENTITY_INTERACTIONS` 0x03C05DD0 (global).
+- **Armas:** `arma weapon_pistol` foi recusada (nome fora da tabela de 168 entradas; o exe não tem nomes de arma em texto). O jogador tinha
+  4 armas (0x25eae03c, 0x5595784f, 0xa120af7b, 0xeba4bbde); qual é pistola não foi medido.

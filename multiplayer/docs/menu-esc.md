@@ -92,3 +92,9 @@ O app `map` tem layout próprio (abas Jason/Lucia, Registro, Progresso). O mesmo
 para esse layout, que só se descobre com o despejo da fonte (a decisão é do agente principal depois de ler o log do passo 2/3). Alternativa de
 dados: `tools/rpf_ui_scan.py` (somente leitura) varre um RPF atrás de streams zlib com marcas de UI (`rage__fwui`, `rage__fwuiStackPanel`...);
 rode no `data.rpf` (localmente, saída FORA da pasta do jogo) para achar o arquivo-fonte do menu sem precisar da chave do TOC.
+
+## CRASH em 16/12/2026: `menu_esc_so_mapa_config = 1`
+
+Primeira execução do filtro em jogo. O log terminou em `esc: lista de pausa reduzida: linhas mantidas [0, 5]; 1 escrita(s) de ponteiro`
+e o jogo caiu logo depois. Conclusão: reescrever o ponteiro da lista deixou a interface inconsistente. **Manter desligado** (padrão já é 0)
+até o filtro ser refeito; a leitura (`menu_esc_medir = 1`) não causou problema. Qual linha é Mapa e qual é Configurações continua não confirmado.

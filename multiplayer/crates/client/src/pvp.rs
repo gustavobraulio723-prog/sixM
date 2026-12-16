@@ -147,6 +147,8 @@ pub struct Config {
     pub colete: bool,
     /// `combate_teste`: liga o módulo para o console (`pvpteste`).
     pub teste: bool,
+    /// `combate_todos_inimigos`: o teste "é amigo?" do jogo passa a dizer não para todo mundo (`inimigos.rs`).
+    pub todos_inimigos: bool,
 }
 
 impl Default for Config {
@@ -172,6 +174,7 @@ impl Default for Config {
             dano: false,
             colete: false,
             teste: false,
+            todos_inimigos: false,
         }
     }
 }
@@ -202,6 +205,7 @@ impl Config {
             "combate_dano" => self.dano = v.trim() == "1",
             "combate_colete" => self.colete = v.trim() == "1",
             "combate_teste" => self.teste = v.trim() == "1",
+            "combate_todos_inimigos" => self.todos_inimigos = v.trim() == "1",
             _ => return false,
         }
         true

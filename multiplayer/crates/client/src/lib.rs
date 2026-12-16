@@ -26,6 +26,7 @@ pub mod esc;
 pub mod estado;
 pub mod game;
 pub mod hud;
+pub mod inimigos;
 pub mod link;
 pub mod look;
 pub mod lv;

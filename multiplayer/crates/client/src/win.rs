@@ -332,6 +332,9 @@ fn run(generation: u32) -> bool {
     if let Some(l) = crate::autosave::vivo::restaurar() {
         log.line(&l);
     }
+    if let Some(l) = crate::inimigos::vivo::restaurar(&SelfMem) {
+        log.line(&l);
+    }
     crate::clima::vivo::ligar(false);
     crate::hud::vivo::ligar(false);
     crate::pausa::vivo::desligar();
@@ -556,6 +559,10 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
         for l in linhas {
             log.line(&l);
         }
+    }
+    // Todos inimigos (inimigos.rs): só com `combate_todos_inimigos = 1`; confere os bytes antes de escrever.
+    if cfg.pvp.todos_inimigos {
+        log.line(&crate::inimigos::vivo::aplicar(mem, base));
     }
     // Autosave (autosave.rs): só com `sem_autosave >= 1`; conferido na imagem aqui, roda do gancho de scripts.
     let mut autosave_pronto = false;
