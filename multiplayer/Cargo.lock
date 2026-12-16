@@ -471,6 +471,7 @@ dependencies = [
  "sha2",
  "sixm-proto",
  "sixm-server",
+ "sixm-update",
 ]
 
 [[package]]
@@ -487,6 +488,9 @@ version = "0.1.0"
 [[package]]
 name = "sixm-play"
 version = "0.1.0"
+dependencies = [
+ "sixm-update",
+]
 
 [[package]]
 name = "sixm-proto"
@@ -497,6 +501,15 @@ name = "sixm-server"
 version = "0.1.0"
 dependencies = [
  "sixm-proto",
+]
+
+[[package]]
+name = "sixm-update"
+version = "0.1.0"
+dependencies = [
+ "memchr",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

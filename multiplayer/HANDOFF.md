@@ -689,3 +689,9 @@ Receita (uma sessão): `cru_sonda = 30`, `cru_celular_fechar = 0`, `cru_controle
 - Medido/feito: 10 testes isolados passam (Linux); build Windows exit 0; DLL importa as 9 funções WinHTTP e exporta `sixm_run`; o
   `core-update.json` gerado do DLL real passa no validador do cliente. NÃO feito: rodar no Windows, rodar o workflow no GitHub.
 
+### 2026-12-16 — versão obrigatória (bloqueio total) + crate `sixm-update` — NÃO rodou no Windows
+- `atualizar.rs` virou a crate `crates/update` (`sixm-update`), usada pelo cliente e pelo `sixm-play`. Nova chave `versao_obrigatoria`
+  (padrão LIGADA, pedido explícito do dono; `= 0` desliga). Dentro do jogo: `win.rs::portao_versao` roda antes de tudo; sem a versão
+  oficial (e sem conseguir baixar) mostra aviso e encerra o jogo em 15 s. `sixm-play` não abre o jogo sem a versão oficial.
+  Detalhes e limites em `docs/auto-update.md`. Testes: `cargo test --release -p sixm-update` (18).
+

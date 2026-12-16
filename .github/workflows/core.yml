@@ -40,7 +40,7 @@ jobs:
 
       - name: Testes do cliente
         working-directory: multiplayer
-        run: cargo test --release -p sixm-client --lib
+        run: cargo test --release -p sixm-client -p sixm-update -p sixm-play --lib --bins
 
       - name: Compilar o cliente
         working-directory: multiplayer

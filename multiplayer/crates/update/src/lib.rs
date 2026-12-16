@@ -1,4 +1,11 @@
-//! `auto_update`: o cliente se atualiza sozinho a partir do GitHub. DESLIGADO por padrão (`auto_update = 0`).
+#![cfg_attr(not(windows), allow(dead_code))]
+//! Atualização do cliente a partir do GitHub, em duas camadas que usam o mesmo manifesto:
+//!
+//! * `auto_update` (0/1/2): o cliente se atualiza sozinho. DESLIGADO por padrão (`auto_update = 0`).
+//! * `versao_obrigatoria` (padrão 1 = LIGADA, pedido do dono do projeto): o jogo só roda com o `sixm-core.bin` IGUAL ao
+//!   do release `core-latest`. Ver `garantir_versao` no fim deste arquivo; quem não consegue ficar na versão oficial
+//!   é bloqueado (o cliente fecha o jogo; o `sixm-play` nem abre o jogo). `versao_obrigatoria = 0` no `sixm.ini` desliga
+//!   (para desenvolver com um build local).
 //!
 //! Como funciona (nada disso rodou no Windows ainda; a parte de rede usa WinHTTP e só foi compilada):
 //! 1. O workflow `.github/workflows/core.yml` compila o cliente a cada push em `multiplayer/**` e publica dois arquivos
@@ -40,11 +47,13 @@ const CONFIRMAR_APOS: Duration = Duration::from_secs(30);
 pub struct Config {
     pub nivel: u8,
     pub intervalo_s: u64,
+    /// `versao_obrigatoria`: só joga com a versão oficial (ver `garantir_versao`).
+    pub obrigatoria: bool,
 }
 
 impl Default for Config {
     fn default() -> Config {
-        Config { nivel: 0, intervalo_s: 300 }
+        Config { nivel: 0, intervalo_s: 300, obrigatoria: true }
     }
 }
 
@@ -61,8 +70,14 @@ impl Config {
                     self.intervalo_s = n.clamp(60, 3600);
                 }
             }
+            "versao_obrigatoria" => self.obrigatoria = !matches!(v.trim(), "0" | "false" | "off" | "nao"),
             _ => {}
         }
+    }
+
+    /// Nível de fato: com a versão obrigatória o cliente sempre baixa e recarrega sozinho.
+    pub fn nivel_efetivo(&self) -> u8 {
+        if self.obrigatoria { 2 } else { self.nivel }
     }
 }
 
@@ -310,29 +325,40 @@ pub trait Http {
 }
 
 /// Uma verificação completa. `Ok(Some(texto))` = o arquivo foi trocado.
-pub fn verificar(http: &dyn Http, dir: &Path, est: &mut Estado) -> Result<Option<String>, String> {
+/// `forcado` (versão obrigatória): um build marcado como ruim também é baixado; quem manda é o release.
+pub fn verificar(http: &dyn Http, dir: &Path, est: &mut Estado, forcado: bool) -> Result<Option<String>, String> {
     let texto = http.texto(MANIFESTO_URL)?;
     let m = parse_manifesto(&texto)?;
     let local = sha256_arquivo(&dir.join(NOME_CORE));
-    match decidir(local.as_deref(), &m, est) {
+    let mut decisao = decidir(local.as_deref(), &m, est);
+    if forcado && decisao == Decisao::Ruim {
+        decisao = Decisao::Baixar;
+    }
+    match decisao {
         Decisao::Atual => Ok(None),
         Decisao::Ruim => Err(format!("o build {} ja derrubou o jogo antes; nao tento de novo", m.build)),
         Decisao::Baixar => {
-            let url = url_do_arquivo(MANIFESTO_URL, &m.arquivo);
-            let tmp = dir.join(NOME_NOVO);
-            let mut g = Gravador::novo(&tmp, &m)?;
-            let baixou = http.arquivo(&url, &mut |p| g.escrever(p));
-            if let Err(e) = baixou {
-                g.abortar();
-                return Err(e);
-            }
-            g.fechar()?;
-            aplicar(dir, &tmp)?;
-            *est = Estado { aplicado: Some(m.sha256.clone()), confirmado: false, partidas: 0, ruim: est.ruim.clone() };
+            baixar_e_aplicar(http, dir, &m)?;
+            // Com a versão obrigatória não existe "devolver o anterior": o anterior não é mais jogável.
+            *est = Estado { aplicado: Some(m.sha256.clone()), confirmado: forcado, partidas: 0, ruim: est.ruim.clone() };
             salvar_estado(dir, est);
             Ok(Some(format!("build {} ({} bytes) baixado e conferido", m.build, m.size)))
         }
     }
+}
+
+/// Baixa o arquivo do manifesto para `sixm-core.novo`, confere tamanho + SHA-256 + PE e troca o `sixm-core.bin`.
+pub fn baixar_e_aplicar(http: &dyn Http, dir: &Path, m: &Manifesto) -> Result<(), String> {
+    let url = url_do_arquivo(MANIFESTO_URL, &m.arquivo);
+    let tmp = dir.join(NOME_NOVO);
+    let mut g = Gravador::novo(&tmp, m)?;
+    let baixou = http.arquivo(&url, &mut |p| g.escrever(p));
+    if let Err(e) = baixou {
+        g.abortar();
+        return Err(e);
+    }
+    g.fechar()?;
+    aplicar(dir, &tmp)
 }
 
 #[derive(Default)]
@@ -397,6 +423,12 @@ fn rodar(cfg: Config, dir: PathBuf, http: Box<dyn Http + Send>, comp: Arc<Compar
             a_confirmar = true;
             comp.dizer("auto_update: cliente novo rodando pela primeira vez; confirmo em 30 s se o jogo seguir de pe");
         }
+        Partida::Reverter if cfg.obrigatoria => {
+            // O anterior não serve mais: a próxima verificação baixa de novo o build oficial.
+            est.confirmado = true;
+            salvar_estado(&dir, &est);
+            comp.dizer("auto_update: o build oficial nao chegou a ser confirmado (o jogo caiu?); com versao_obrigatoria nao devolvo o anterior");
+        }
         Partida::Reverter => {
             let ruim = est.aplicado.take().unwrap_or_default();
             match reverter(&dir) {
@@ -430,10 +462,10 @@ fn rodar(cfg: Config, dir: PathBuf, http: Box<dyn Http + Send>, comp: Arc<Compar
             }
         }
         proxima = cfg.intervalo_s;
-        let msg = match verificar(http.as_ref(), &dir, &mut est) {
+        let msg = match verificar(http.as_ref(), &dir, &mut est, cfg.obrigatoria) {
             Ok(None) => "auto_update: em dia".to_string(),
             Ok(Some(t)) => {
-                if cfg.nivel >= 2 {
+                if cfg.nivel_efetivo() >= 2 {
                     comp.reload.store(true, Ordering::Release);
                     format!("auto_update: {t}; recarregando o cliente agora")
                 } else {
@@ -456,11 +488,16 @@ fn rodar(cfg: Config, dir: PathBuf, http: Box<dyn Http + Send>, comp: Arc<Compar
 pub fn iniciar(cfg: &Config, dir: &Path) -> Option<Atualizador> {
     #[cfg(windows)]
     {
-        if cfg.nivel == 0 {
+        if cfg.nivel_efetivo() == 0 {
             return None;
         }
         let comp = Arc::new(Compartilhado::default());
-        comp.dizer(format!("auto_update: nivel {} a cada {} s (experimental, nunca rodou no Windows)", cfg.nivel, cfg.intervalo_s));
+        comp.dizer(format!(
+            "auto_update: nivel {} a cada {} s, versao_obrigatoria {} (WinHTTP: nunca rodou no Windows ate 16/12)",
+            cfg.nivel_efetivo(),
+            cfg.intervalo_s,
+            if cfg.obrigatoria { "LIGADA" } else { "desligada" }
+        ));
         let (c, d, k) = (*cfg, dir.to_path_buf(), comp.clone());
         std::thread::Builder::new().name("sixm-update".into()).spawn(move || rodar(c, d, Box::new(winhttp::WinHttp), k)).ok()?;
         Some(Atualizador { comp })
@@ -473,7 +510,7 @@ pub fn iniciar(cfg: &Config, dir: &Path) -> Option<Atualizador> {
 }
 
 #[cfg(windows)]
-mod winhttp {
+pub mod winhttp {
     use super::Http;
     use std::ffi::c_void;
 
@@ -578,6 +615,67 @@ mod winhttp {
     }
 }
 
+/// Resultado da conferência de versão obrigatória.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Gate {
+    /// O arquivo que roda é o oficial.
+    Liberado { build: String },
+    /// O `sixm-core.bin` da pasta agora é o oficial (`baixou` = foi preciso baixar). Quem chamou ainda roda outro
+    /// arquivo: o cliente precisa recarregar, o `sixm-play` pode abrir o jogo.
+    Atualizado { build: String, baixou: bool },
+    /// Não deu para ficar na versão oficial (sem internet, GitHub fora, download corrompido...). Quem chamou NÃO deixa jogar.
+    Bloqueado(String),
+}
+
+fn com_tentativas<T>(n: u32, esperar: &dyn Fn(u32), mut f: impl FnMut() -> Result<T, String>) -> Result<T, String> {
+    let n = n.max(1);
+    let mut ultimo = String::new();
+    for i in 0..n {
+        match f() {
+            Ok(v) => return Ok(v),
+            Err(e) => {
+                ultimo = e;
+                if i + 1 < n {
+                    esperar(i);
+                }
+            }
+        }
+    }
+    Err(ultimo)
+}
+
+/// A regra da versão obrigatória: só joga com o `sixm-core.bin` igual ao do release `core-latest`.
+///
+/// `rodando` = SHA-256 do arquivo que está EM EXECUÇÃO (o cliente passa o do próprio módulo; o `sixm-play`, que ainda não
+/// abriu o jogo, passa `None` e vale o arquivo da pasta). Qualquer falha em saber qual é a versão oficial é `Bloqueado`:
+/// sem manifesto não há como provar que a versão está certa.
+pub fn garantir_versao(http: &dyn Http, dir: &Path, rodando: Option<&str>, tentativas: u32, esperar: &dyn Fn(u32)) -> Gate {
+    let m = match com_tentativas(tentativas, esperar, || parse_manifesto(&http.texto(MANIFESTO_URL)?)) {
+        Ok(m) => m,
+        Err(e) => return Gate::Bloqueado(format!("nao consegui confirmar a versao oficial no GitHub ({e})")),
+    };
+    let disco = sha256_arquivo(&dir.join(NOME_CORE));
+    let atual = rodando.map(str::to_string).or_else(|| disco.clone());
+    if atual.as_deref() == Some(m.sha256.as_str()) {
+        return Gate::Liberado { build: m.build };
+    }
+    if disco.as_deref() == Some(m.sha256.as_str()) {
+        return Gate::Atualizado { build: m.build, baixou: false };
+    }
+    match com_tentativas(tentativas, esperar, || baixar_e_aplicar(http, dir, &m)) {
+        Ok(()) => {
+            salvar_estado(dir, &Estado { aplicado: Some(m.sha256.clone()), confirmado: true, partidas: 0, ruim: Vec::new() });
+            Gate::Atualizado { build: m.build, baixou: true }
+        }
+        Err(e) => Gate::Bloqueado(format!("nao consegui baixar a versao oficial {} ({e})", m.build)),
+    }
+}
+
+/// Lê o SHA-256 do arquivo em execução (o módulo carregado) para passar a `garantir_versao`.
+pub fn sha_do_arquivo(p: &Path) -> Option<String> {
+    sha256_arquivo(p)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -631,10 +729,10 @@ mod tests {
     #[test]
     fn config() {
         let mut c = Config::default();
-        assert_eq!(c, Config { nivel: 0, intervalo_s: 300 });
+        assert_eq!(c, Config { nivel: 0, intervalo_s: 300, obrigatoria: true });
         c.set("auto_update", "9");
         c.set("auto_update_intervalo", "5");
-        assert_eq!(c, Config { nivel: 2, intervalo_s: 60 });
+        assert_eq!(c, Config { nivel: 2, intervalo_s: 60, obrigatoria: true });
         c.set("auto_update_intervalo", "999999");
         assert_eq!(c.intervalo_s, 3600);
     }
@@ -737,7 +835,7 @@ mod tests {
         let m = manifesto_de(&novo);
         let http = Falso { manifesto: json_de(&m), corpo: novo.clone(), pedidos: Default::default() };
         let mut est = carregar_estado(&d);
-        let r = verificar(&http, &d, &mut est).unwrap();
+        let r = verificar(&http, &d, &mut est, false).unwrap();
         assert!(r.unwrap().contains("baixado e conferido"));
         assert_eq!(std::fs::read(d.join(NOME_CORE)).unwrap(), novo);
         assert_eq!(std::fs::read(d.join(NOME_ANTERIOR)).unwrap(), antigo);
@@ -748,7 +846,7 @@ mod tests {
         assert_eq!(http.pedidos.borrow()[1], "https://github.com/gustavobraulio723-prog/sixM/releases/download/core-latest/sixm-core.bin");
         // segunda verificação: já em dia, não baixa de novo
         let antes = http.pedidos.borrow().len();
-        assert_eq!(verificar(&http, &d, &mut est).unwrap(), None);
+        assert_eq!(verificar(&http, &d, &mut est, false).unwrap(), None);
         assert_eq!(http.pedidos.borrow().len(), antes + 1);
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -762,7 +860,7 @@ mod tests {
         let m = manifesto_de(&novo);
         let http = Falso { manifesto: json_de(&m), corpo: pe_falso(&[3; 2_000_000]), pedidos: Default::default() };
         let mut est = Estado::default();
-        assert!(verificar(&http, &d, &mut est).is_err());
+        assert!(verificar(&http, &d, &mut est, false).is_err());
         assert_eq!(std::fs::read(d.join(NOME_CORE)).unwrap(), antigo);
         assert!(!d.join(NOME_NOVO).exists() && !d.join(NOME_ANTERIOR).exists());
         let _ = std::fs::remove_dir_all(&d);
@@ -777,5 +875,118 @@ mod tests {
         reverter(&d).unwrap();
         assert_eq!(std::fs::read(d.join(NOME_CORE)).unwrap(), b"antigo-bom");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    struct Quebrado;
+    impl Http for Quebrado {
+        fn texto(&self, _: &str) -> Result<String, String> {
+            Err("sem internet".into())
+        }
+        fn arquivo(&self, _: &str, _: &mut dyn FnMut(&[u8]) -> Result<(), String>) -> Result<(), String> {
+            Err("sem internet".into())
+        }
+    }
+
+    fn sem_espera(_: u32) {}
+
+    #[test]
+    fn verificar_forcado_baixa_ate_build_marcado_ruim_e_nao_deixa_reverter() {
+        let d = tmp("forcado");
+        std::fs::write(d.join(NOME_CORE), pe_falso(&[1; 2_000_000])).unwrap();
+        let novo = pe_falso(&[2; 2_000_000]);
+        let m = manifesto_de(&novo);
+        let http = Falso { manifesto: json_de(&m), corpo: novo.clone(), pedidos: Default::default() };
+        let mut est = Estado { ruim: vec![m.sha256.clone()], confirmado: true, ..Default::default() };
+        assert!(verificar(&http, &d, &mut est, false).is_err(), "sem forcar, build ruim nao volta");
+        assert!(verificar(&http, &d, &mut est, true).unwrap().is_some(), "forcado baixa");
+        assert_eq!(std::fs::read(d.join(NOME_CORE)).unwrap(), novo);
+        assert!(est.confirmado, "com versao obrigatoria nunca fica pendente de reverter");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn gate_liberado_quando_roda_o_oficial() {
+        let d = tmp("g-ok");
+        let oficial = pe_falso(&[7; 2_000_000]);
+        let m = manifesto_de(&oficial);
+        std::fs::write(d.join(NOME_CORE), &oficial).unwrap();
+        let http = Falso { manifesto: json_de(&m), corpo: Vec::new(), pedidos: Default::default() };
+        assert_eq!(garantir_versao(&http, &d, Some(&m.sha256), 3, &sem_espera), Gate::Liberado { build: "t1".into() });
+        // sem saber o arquivo em execucao (sixm-play) vale o da pasta
+        assert_eq!(garantir_versao(&http, &d, None, 3, &sem_espera), Gate::Liberado { build: "t1".into() });
+        assert_eq!(http.pedidos.borrow().len(), 2, "so leu o manifesto, nao baixou nada");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn gate_baixa_o_oficial_quando_a_versao_e_outra() {
+        let d = tmp("g-baixa");
+        let antigo = pe_falso(&[1; 2_000_000]);
+        let oficial = pe_falso(&[2; 2_000_000]);
+        let m = manifesto_de(&oficial);
+        std::fs::write(d.join(NOME_CORE), &antigo).unwrap();
+        let http = Falso { manifesto: json_de(&m), corpo: oficial.clone(), pedidos: Default::default() };
+        let antigo_sha = hex(&Sha256::digest(&antigo));
+        assert_eq!(garantir_versao(&http, &d, Some(&antigo_sha), 3, &sem_espera), Gate::Atualizado { build: "t1".into(), baixou: true });
+        assert_eq!(std::fs::read(d.join(NOME_CORE)).unwrap(), oficial);
+        assert!(carregar_estado(&d).confirmado);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn gate_pede_reload_quando_o_oficial_ja_esta_na_pasta_mas_roda_outro() {
+        let d = tmp("g-reload");
+        let oficial = pe_falso(&[2; 2_000_000]);
+        let m = manifesto_de(&oficial);
+        std::fs::write(d.join(NOME_CORE), &oficial).unwrap();
+        let http = Falso { manifesto: json_de(&m), corpo: Vec::new(), pedidos: Default::default() };
+        assert_eq!(garantir_versao(&http, &d, Some("aa"), 3, &sem_espera), Gate::Atualizado { build: "t1".into(), baixou: false });
+        assert_eq!(http.pedidos.borrow().len(), 1, "nao baixou de novo");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn gate_bloqueia_sem_internet_com_tentativas() {
+        let d = tmp("g-offline");
+        std::fs::write(d.join(NOME_CORE), pe_falso(&[1; 2_000_000])).unwrap();
+        let esperas = std::cell::Cell::new(0);
+        let r = garantir_versao(&Quebrado, &d, None, 3, &|_| esperas.set(esperas.get() + 1));
+        assert!(matches!(&r, Gate::Bloqueado(t) if t.contains("sem internet")), "{r:?}");
+        assert_eq!(esperas.get(), 2, "3 tentativas = 2 esperas");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn gate_bloqueia_se_o_download_nao_bate_e_nao_troca_o_arquivo() {
+        let d = tmp("g-corrompido");
+        let antigo = pe_falso(&[1; 2_000_000]);
+        std::fs::write(d.join(NOME_CORE), &antigo).unwrap();
+        let m = manifesto_de(&pe_falso(&[2; 2_000_000]));
+        let http = Falso { manifesto: json_de(&m), corpo: pe_falso(&[3; 2_000_000]), pedidos: Default::default() };
+        let r = garantir_versao(&http, &d, None, 2, &sem_espera);
+        assert!(matches!(&r, Gate::Bloqueado(t) if t.contains("SHA-256")), "{r:?}");
+        assert_eq!(std::fs::read(d.join(NOME_CORE)).unwrap(), antigo);
+        assert!(!d.join(NOME_NOVO).exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn gate_bloqueia_com_manifesto_invalido() {
+        let d = tmp("g-manifesto");
+        let http = Falso { manifesto: "{\"build\":\"x\"}".into(), corpo: Vec::new(), pedidos: Default::default() };
+        assert!(matches!(garantir_versao(&http, &d, None, 1, &sem_espera), Gate::Bloqueado(_)));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn config_versao_obrigatoria() {
+        let mut c = Config::default();
+        assert!(c.obrigatoria && c.nivel_efetivo() == 2, "padrao LIGADA (pedido do dono)");
+        c.set("versao_obrigatoria", "0");
+        assert!(!c.obrigatoria && c.nivel_efetivo() == 0);
+        c.set("auto_update", "1");
+        assert_eq!(c.nivel_efetivo(), 1);
+        c.set("versao_obrigatoria", "1");
+        assert!(c.obrigatoria);
     }
 }

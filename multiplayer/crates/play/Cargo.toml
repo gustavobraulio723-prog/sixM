@@ -8,3 +8,6 @@ license.workspace = true
 [[bin]]
 name = "sixm-play"
 path = "src/main.rs"
+
+[dependencies]
+sixm-update = { path = "../update" }

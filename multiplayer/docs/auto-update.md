@@ -2,6 +2,7 @@
 
 Objetivo: depois de um push no GitHub, o cliente do jogo (`sixm-core.bin`) se atualiza sozinho no PC, sem baixar exe novo.
 Estado 2026-12-16: código compilado e testado em isolado (Linux); **nada rodou no Windows ainda**.
+O código agora fica na biblioteca compartilhada `crates/update` (`sixm-update`), usada pelo cliente (`pub use sixm_update as atualizar`) e pelo `sixm-play`.
 
 ## O caminho
 1. Push em `main` mexendo em `multiplayer/crates/**`, `Cargo.toml`/`Cargo.lock` -> o workflow `.github/workflows/core.yml`
@@ -42,4 +43,29 @@ baixe `sixm-core.bin` do release `core-latest` e ponha em `%LOCALAPPDATA%\VODKA\
 - O workflow nunca rodou: a primeira execução (Actions) é o teste dele. Se falhar, o log do job diz o passo.
 - `GITHUB_TOKEN` precisa poder escrever releases (o `permissions: contents: write` do workflow pede isso; se a organização travar, ajustar em
   Settings -> Actions -> General -> Workflow permissions).
-- Teste local sem Windows: `cargo test --release -p sixm-client atualizar` (10 testes: manifesto, estado, download falso, troca, reversão).
+- Teste local sem Windows: `cargo test --release -p sixm-update` (18 testes: manifesto, estado, download falso, troca, reversão, versão obrigatória).
+
+## Versão obrigatória (`versao_obrigatoria`, padrão **LIGADA**) — bloqueio total
+Pedido do dono (16/12): "não deixar jogar com versão diferente; se não conseguir baixar, não entra em nada". É a única chave nova
+que nasce LIGADA (as outras ficam desligadas); desliga com `versao_obrigatoria = 0` no `sixm.ini`.
+
+Regra: só roda quem tem o `sixm-core.bin` com o MESMO SHA-256 do `core-update.json` do release `core-latest`.
+- **Dentro do jogo** (`win.rs::portao_versao`, é a PRIMEIRA coisa de `run()`, antes de procurar o jogo, de ler config de rede ou
+  de instalar qualquer gancho): lê o manifesto (4 tentativas, esperas 2/4/8 s), compara com o SHA-256 do arquivo em execução
+  (`sixm-core-run-<pid>-<n>.bin`). Igual: segue. Diferente: baixa o oficial para `sixm-core.bin` e devolve "recarregar" ao loader
+  (até 3 vezes por processo, `sixm-gate.txt`; depois bloqueia, porque o loader não está carregando o arquivo novo).
+  Sem internet / GitHub fora / download que não bate: **aviso na tela e o processo do jogo é encerrado em 15 s**
+  (`TerminateProcess`; o motivo fica em `sixm-bloqueio.txt` e no `sixm-client.log`). Como o cliente é quem faz a conexão com o servidor,
+  isso bloqueia o servidor e tudo.
+- **No meio da partida**: a thread do auto-update trabalha em nível 2 (baixa e recarrega sozinha) e ignora a lista de builds "ruins":
+  quem manda é o release. Falha de rede no meio da partida só entra no log (o bloqueio vale na entrada).
+- **`sixm-play.exe`** (`garantir_versao_oficial`): antes de abrir o VODKA confere/baixa o `sixm-core.bin` da pasta mods; se não der,
+  mostra o aviso e NÃO abre o jogo.
+- A reversão automática do auto-update fica desligada com a versão obrigatória (o anterior não é mais jogável).
+
+Limites honestos:
+- Segurança do lado do cliente é contornável por quem controla o próprio PC (apagar a chave do ini, trocar o loader). Quem impõe de
+  verdade é o SERVIDOR recusando builds diferentes (ver a seção do servidor abaixo, se já feita).
+- O loader (`sixm_client.dll`) não é conferido por aqui.
+- Tudo isso (WinHTTP, `TerminateProcess`, caixa de mensagem) foi compilado e a LÓGICA testada com rede falsa e contra o release real;
+  **nunca executado no Windows**. Se travar o jogo por engano: ponha `versao_obrigatoria = 0` no `sixm.ini` (ou apague `sixm-gate.txt`).

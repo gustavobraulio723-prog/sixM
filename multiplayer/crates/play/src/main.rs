@@ -166,6 +166,34 @@ fn chat_args(vodka: &Path, gamepath: Option<&Path>) -> Vec<std::ffi::OsString> {
     a
 }
 
+/// Versao obrigatoria: antes de abrir o jogo, o `sixm-core.bin` da pasta mods precisa ser o oficial (release `core-latest`
+/// no GitHub). Se for outro, baixa. Se nao der (sem internet, download corrompido), NAO abre o jogo.
+/// `versao_obrigatoria = 0` no sixm.ini desliga (desenvolvimento).
+fn garantir_versao_oficial(mods: &Path) -> Result<(), String> {
+    let ini = std::fs::read_to_string(mods.join("sixm.ini")).unwrap_or_default();
+    let mut cfg = sixm_update::Config::default();
+    if let Some(v) = ini_value(&ini, "versao_obrigatoria") {
+        cfg.set("versao_obrigatoria", v);
+    }
+    if !cfg.obrigatoria {
+        return Ok(());
+    }
+    #[cfg(windows)]
+    {
+        let espera = |i: u32| std::thread::sleep(std::time::Duration::from_secs(1 << i.min(2)));
+        match sixm_update::garantir_versao(&sixm_update::winhttp::WinHttp, mods, None, 3, &espera) {
+            sixm_update::Gate::Liberado { .. } | sixm_update::Gate::Atualizado { .. } => Ok(()),
+            sixm_update::Gate::Bloqueado(motivo) => Err(format!(
+                "O 6M so abre com a versao mais nova e nao consegui deixar o jogo nela.\n\n{motivo}\n\nConfira a internet e tente de novo."
+            )),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(())
+    }
+}
+
 fn run(args: &[String]) -> Result<String, String> {
     let args = parse_args(args)?;
     let exe = std::env::current_exe().map_err(|e| format!("cannot find my own path: {e}"))?;
@@ -174,6 +202,7 @@ fn run(args: &[String]) -> Result<String, String> {
     let vodka = find_vodka(args.vodka.as_deref(), &exe_dir, local.as_deref())
         .ok_or("VODKA was not found (vodka-launcher.exe and vodka.exe). Install VODKA, or pass -vodka <folder>.")?;
     let mods = vodka.join("mods");
+    garantir_versao_oficial(&mods)?;
     for needed in ["sixm_client.dll", "sixm-core.bin"] {
         if !mods.join(needed).is_file() {
             return Err(format!("{} is missing in {}", needed, mods.display()));

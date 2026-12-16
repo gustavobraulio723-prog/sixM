@@ -57,12 +57,85 @@ impl Mem for SelfMem {
     }
 }
 
-fn dll_dir() -> PathBuf {
+fn dll_path() -> PathBuf {
     let mut buf = [0u16; 1024];
     // SAFETY: valid buffer; MODULE is this DLL's handle from DllMain.
     let n = unsafe { GetModuleFileNameW(MODULE.load(Ordering::Acquire) as *mut c_void, buf.as_mut_ptr(), buf.len() as u32) };
-    let path = PathBuf::from(String::from_utf16_lossy(&buf[..n as usize]));
-    path.parent().map(|p| p.to_path_buf()).unwrap_or_default()
+    PathBuf::from(String::from_utf16_lossy(&buf[..n as usize]))
+}
+
+fn dll_dir() -> PathBuf {
+    dll_path().parent().map(|p| p.to_path_buf()).unwrap_or_default()
+}
+
+/// Versão obrigatória (`versao_obrigatoria`, padrão LIGADA; crate `sixm-update`, `garantir_versao`): roda antes de tudo,
+/// antes de achar o jogo, de ler qualquer configuração de rede ou de instalar qualquer gancho.
+/// `Some(true)` = o arquivo oficial foi posto em `sixm-core.bin`, recarregar. `None` = pode seguir.
+/// Se não der para ficar na versão oficial, mostra o aviso e FECHA o jogo (nunca volta).
+fn portao_versao(cfg: &sixm_update::Config, dir: &std::path::Path, log: &mut Log) -> Option<bool> {
+    if !cfg.obrigatoria {
+        log.line("versao: versao_obrigatoria = 0 (desligada no sixm.ini); este cliente NAO e conferido com o oficial");
+        return None;
+    }
+    let rodando = sixm_update::sha_do_arquivo(&dll_path());
+    let espera = |i: u32| std::thread::sleep(Duration::from_secs(2 << i.min(2)));
+    let marca = dir.join("sixm-gate.txt");
+    let pid = std::process::id();
+    match sixm_update::garantir_versao(&sixm_update::winhttp::WinHttp, dir, rodando.as_deref(), 4, &espera) {
+        sixm_update::Gate::Liberado { build } => {
+            let _ = std::fs::remove_file(&marca);
+            log.line(&format!("versao: este cliente e o oficial (build {build})"));
+            None
+        }
+        sixm_update::Gate::Atualizado { build, baixou } => {
+            // Trava contra laço: se depois de 3 recargas ainda roda outro arquivo, o loader não está carregando o novo.
+            let n = std::fs::read_to_string(&marca)
+                .ok()
+                .and_then(|t| {
+                    let (p, n) = t.trim().split_once(' ')?;
+                    (p.parse::<u32>().ok()? == pid).then(|| n.parse::<u32>().ok()).flatten()
+                })
+                .unwrap_or(0);
+            if n >= 3 {
+                bloquear_jogo(dir, log, &format!("o jogo continua rodando um cliente diferente do oficial (build {build}) mesmo depois de {n} recargas"));
+            }
+            let _ = std::fs::write(&marca, format!("{pid} {}", n + 1));
+            log.line(&format!("versao: este cliente NAO e o oficial (build {build}); {}; recarregando", if baixou { "baixei o oficial" } else { "o oficial ja estava na pasta" }));
+            Some(true)
+        }
+        sixm_update::Gate::Bloqueado(motivo) => bloquear_jogo(dir, log, &motivo),
+    }
+}
+
+/// Aviso na tela e fim do processo do jogo. Não retorna.
+fn bloquear_jogo(dir: &std::path::Path, log: &mut Log, motivo: &str) -> ! {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn MessageBoxW(hwnd: *mut c_void, text: *const u16, caption: *const u16, kind: u32) -> i32;
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn TerminateProcess(process: *mut c_void, code: u32) -> i32;
+        fn GetCurrentProcess() -> *mut c_void;
+    }
+    log.line(&format!("versao: BLOQUEADO: {motivo}. O jogo sera fechado."));
+    let _ = std::fs::write(dir.join("sixm-bloqueio.txt"), format!("{motivo}\r\n"));
+    let texto = format!(
+        "O 6M so abre com a versao mais nova, e nao consegui deixar o jogo nela.\n\n{motivo}\n\nO jogo vai fechar em 15 segundos. Confira a internet e abra de novo: o 6M baixa a versao certa sozinho."
+    );
+    let wide = |s: &str| std::ffi::OsStr::new(s).encode_wide().chain(Some(0)).collect::<Vec<u16>>();
+    std::thread::spawn(move || {
+        let (t, c) = (wide(&texto), wide("6M - versao desatualizada"));
+        // SAFETY: strings NUL-terminated and alive for the call; 0x1010 = MB_ICONERROR | MB_SYSTEMMODAL.
+        unsafe { MessageBoxW(std::ptr::null_mut(), t.as_ptr(), c.as_ptr(), 0x1010) };
+    });
+    std::thread::sleep(Duration::from_secs(15));
+    // SAFETY: GetCurrentProcess is a pseudo handle; TerminateProcess on ourselves ends the game without running detach code that could hang.
+    unsafe { TerminateProcess(GetCurrentProcess(), 1) };
+    loop {
+        std::thread::sleep(Duration::from_secs(1));
+    }
 }
 
 struct Log {
@@ -151,6 +224,10 @@ fn run(generation: u32) -> bool {
         BUILD.version
     ));
     let mem = SelfMem;
+    let cfg = std::fs::read_to_string(dir.join("sixm.ini")).map(|t| net::parse_ini(&t)).unwrap_or_default();
+    if let Some(recarregar) = portao_versao(&cfg.atualizar, &dir, &mut log) {
+        return recarregar;
+    }
 
     let deadline = Instant::now() + Duration::from_secs(1800);
     let mut warned_other = false;
@@ -174,7 +251,6 @@ fn run(generation: u32) -> bool {
     };
     log.line(&format!("game image found at {base:#x} (build id matches)"));
 
-    let cfg = std::fs::read_to_string(dir.join("sixm.ini")).map(|t| net::parse_ini(&t)).unwrap_or_default();
     log.line(&format!(
         "config: server {}, name {:?}, protocol {:?}, probe {}, puppets {}, spawn {}, walk {}, combat {}",
         cfg.server.map_or("not set".to_string(), |a| a.to_string()),

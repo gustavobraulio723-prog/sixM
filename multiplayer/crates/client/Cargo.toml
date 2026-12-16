@@ -11,6 +11,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 sixm-proto = { path = "../proto" }
+sixm-update = { path = "../update" }
 fontdue = "0.9.5"
 serde_json = "1"
 png = "0.17"

@@ -55,7 +55,7 @@ pub struct Config {
     pub pausa: crate::pausa::Config,
     /// `sem_autosave = 0..2`: tentar desligar o salvamento automático (see `autosave.rs`). Off by default.
     pub autosave: crate::autosave::Config,
-    /// `auto_update = 0..2`, `auto_update_intervalo`: o cliente se atualiza pelo GitHub (see `atualizar.rs`). Off by default.
+    /// `auto_update = 0..2`, `auto_update_intervalo`: o cliente se atualiza pelo GitHub (crate `sixm-update`). Off by default. `versao_obrigatoria` (default ON): only the official build may play (win.rs `portao_versao`).
     pub atualizar: crate::atualizar::Config,
     /// `menu_limpo = 0|1`: comandos de teste do uiConditionStore (see `menu.rs`). Off by default.
     pub menu_limpo: bool,
@@ -162,7 +162,7 @@ pub fn parse_ini(text: &str) -> Config {
                 cfg.pausa.set(k, v);
             }
             "sem_autosave" => cfg.autosave.set("sem_autosave", v),
-            k @ ("auto_update" | "auto_update_intervalo") => {
+            k @ ("auto_update" | "auto_update_intervalo" | "versao_obrigatoria") => {
                 cfg.atualizar.set(k, v);
             }
             k if k == "hud" || k.starts_with("hud_") => {
