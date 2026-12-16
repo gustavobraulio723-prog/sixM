@@ -490,6 +490,11 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
         rx
     });
     let mut carregando_conectou: Option<Instant> = None;
+    let ja_entrou_antes = dir.join("sixm-ja-entrou.txt").exists();
+    let mut ja_entrou = ja_entrou_antes;
+    if !ja_entrou_antes {
+        log.line("carregando: primeira vez neste PC, tela de carregamento desligada para a tela de configuracao do jogo aparecer");
+    }
     let mut carregando_next = Instant::now();
     // Scripts de cliente e telas dos scripts (scripts.rs, nui.rs): baixados do servidor ao conectar.
     let mut scripts = crate::scripts::Scripts::default();
@@ -611,7 +616,15 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 }
                 // O jogo pede "aperte para continuar" logo depois de abrir; a tela só aparece
                 // depois da primeira tecla/clique (ou se o jogador já existe, ou depois de 3 min).
-                let mostrar = crate::tela::win::any_input() || had_player || now.duration_since(tela_started) > Duration::from_secs(180);
+                // Primeira vez neste PC (sem `sixm-ja-entrou.txt`): o jogo abre a tela de brilho/configuracao
+                // da primeira execucao e a tela de carregamento a esconderia. Entao so mostramos a tela
+                // depois que o jogador ja entrou no mundo uma vez.
+                if had_player && !ja_entrou {
+                    ja_entrou = true;
+                    let _ = write_output(dir, "sixm-ja-entrou.txt", b"1");
+                    log.line("carregando: primeira entrada neste PC registrada (proxima vez a tela aparece)");
+                }
+                let mostrar = ja_entrou_antes && (crate::tela::win::any_input() || had_player || now.duration_since(tela_started) > Duration::from_secs(180));
                 if carregando.active() && !mostrar && now >= carregando_next {
                     carregando_next = now + Duration::from_millis(500);
                     layer.publish(None, false, None);
