@@ -112,8 +112,13 @@ function Base.mandarLista(src, erro)
     TriggerClientEvent('base6m:personagens', src, { lista = Personagens.resumo(lista), max = maximo(), erro = erro })
 end
 
+-- último personagem de cada conta (só na memória do servidor): `Config.reentrarSegundos` usa isto para não abrir a
+-- tela de escolha de novo quando o MESMO jogador reconecta logo depois (reload do cliente, auto-update, queda).
+Base.ultimo = Base.ultimo or {}
+
 function Base.carregar(src, p, novo)
     Base.online[src] = p
+    Base.ultimo[Base.chaveDe(src)] = { id = p.id, t = GetGameTimer() }
     print(('%s entrou como #%d %s %s'):format(GetPlayerName(src), p.id, p.nome, p.sobrenome))
     Base.nascer(src)
     if not novo then Base.avisar(src, ('Bem-vindo de volta, %s %s (#%d).'):format(p.nome, p.sobrenome, p.id)) end
@@ -173,6 +178,14 @@ local function entrar(src)
     local lista = migrar(src, chave) or listaDe(chave)
     print(('%s entrou: %d personagem(ns), abrindo a escolha'):format(GetPlayerName(src), #lista))
     SetTimeout(1000, function()
+        local u = Base.ultimo[chave]
+        local janela = (Config.reentrarSegundos or 0) * 1000
+        if u and janela > 0 and not Base.personagem(src) and GetGameTimer() - u.t <= janela and Personagens.achar(lista, u.id) then
+            if Base.escolherPersonagem(src, u.id) then
+                print(('%s reconectou: voltou direto como #%d (Config.reentrarSegundos)'):format(GetPlayerName(src), u.id))
+                return
+            end
+        end
         Base.mandarLista(src)
         if #lista == 0 then
             TriggerClientEvent('base6m:abrirCriacao', src)
@@ -197,6 +210,9 @@ AddEventHandler('playerDropped', function()
         end
         DB.marcar('personagens')
         DB.salvarTudo()
+        for _, u in pairs(Base.ultimo) do
+            if u.id == p.id then u.t = GetGameTimer() end
+        end
     end
     Base.online[src] = nil
 end)

@@ -15,6 +15,9 @@ Config.dinheiroInicial = { carteira = 500, banco = 5000 }
 Config.salarioMinutos = 15 -- de quanto em quanto tempo cai o salário do grupo
 Config.idadeMin, Config.idadeMax = 18, 90
 Config.personagensMax = 3 -- personagens por conta (tela de escolha dentro do jogo)
+-- 0 = a tela de escolha abre a cada conexão. N > 0 = se o mesmo jogador reconectar até N segundos depois de ter jogado
+-- (reload do cliente, auto-update, queda), entra direto com o último personagem, sem a tela. Memória do servidor: some ao reiniciar.
+Config.reentrarSegundos = 0
 Config.salvarSegundos = 60 -- salva o banco local a cada X segundos (e quando alguém sai)
 
 -- Grupos/empregos. Permissões são textos livres; use Base.temPermissao(id, 'policia.algemar').
