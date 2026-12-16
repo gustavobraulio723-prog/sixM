@@ -624,7 +624,8 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                     let _ = write_output(dir, "sixm-ja-entrou.txt", b"1");
                     log.line("carregando: primeira entrada neste PC registrada (proxima vez a tela aparece)");
                 }
-                let mostrar = ja_entrou_antes && (crate::tela::win::any_input() || had_player || now.duration_since(tela_started) > Duration::from_secs(180));
+                // Tela de carregamento DESLIGADA por enquanto (pedido do Ian, 16/12): nunca desenha.
+                let mostrar = false && ja_entrou_antes && (crate::tela::win::any_input() || had_player || now.duration_since(tela_started) > Duration::from_secs(180));
                 if carregando.active() && !mostrar && now >= carregando_next {
                     carregando_next = now + Duration::from_millis(500);
                     layer.publish(None, false, None);
