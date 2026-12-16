@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.15.1114",
+  "version": "2026.12.16.0315",
   "baseUrl": "https://raw.githubusercontent.com/gustavobraulio723-prog/sixM/main/hosting/setup/",
   "launcher": "6M-launcher/6M.exe",
   "gameExecutable": "game_scarlett_master.exe",
@@ -32,7 +32,7 @@
     {
       "path": "6M-launcher/6M.exe",
       "size": 4106752,
-      "sha256": "211f00f70a82d269be99b27984ac55ebd0e05eb50ee9e3fcb70345bb4cd6dcc6"
+      "sha256": "80700ba9a7663fe392ed54af25437bc63b57bc0f2d5e175f4dc52b0a4ead8833"
     },
     {
       "path": "6M-launcher/WebView2Loader.dll",
@@ -47,8 +47,8 @@
     },
     {
       "path": "mods/sixm-core.bin",
-      "size": 24638464,
-      "sha256": "df9994b9c6da530df404bf4b7083bc61a342fd550f423cc9f34aeab2ac909311"
+      "size": 28957184,
+      "sha256": "eb26cd09bfe55e2c73538009269fb3840af1a3876907540d89f054d7e1758da7"
     },
     {
       "path": "mods/sixm.ini",
