@@ -277,6 +277,25 @@ pub fn atributos(mem: &dyn Mem, no: u64) -> Vec<Atributo> {
     out
 }
 
+/// Entradas CRUAS do vetor de atributos de um nó, como o jogo as guarda (`nome`/`valor` em hex + tipo), para o despejo
+/// mostrar o que `atributos` descarta (nome que não é C-string legível, ex.: hash). Vazio se não há vetor legível.
+pub fn atributos_brutos(mem: &dyn Mem, no: u64) -> String {
+    let (Some(vet), Some(n)) = (mem.u64(no + OFF_ATTR_VET), mem.u16(no + OFF_ATTR_N)) else { return String::new() };
+    if !plausivel(vet) || n == 0 || n > 64 {
+        return String::new();
+    }
+    let Some(raw) = mem.bytes(vet, n as usize * ATTR_PASSO as usize) else { return String::new() };
+    let mut v = Vec::new();
+    for i in 0..(n as usize).min(16) {
+        let e = &raw[i * 0x18..i * 0x18 + 0x18];
+        let nome_p = u64::from_le_bytes(e[0..8].try_into().unwrap());
+        let val = u64::from_le_bytes(e[8..16].try_into().unwrap());
+        let nome = cstr(mem, nome_p, 48).map_or(format!("{nome_p:#x}"), |s| format!("\"{s}\""));
+        v.push(format!("{nome}:t{}={val:#x}", e[16]));
+    }
+    format!("[n={n} {}]", v.join(" "))
+}
+
 /// Filhos encadeados de um nó-fonte (até `max`). `None` se o nó é array cru, a leitura falha ou há laço.
 pub fn filhos(mem: &dyn Mem, no: u64, max: usize) -> Option<Vec<u64>> {
     let flags = mem.u8(no + OFF_FLAGS)?;
@@ -357,7 +376,7 @@ pub fn despejo_fonte(mem: &dyn Mem, l: &ListaPausa) -> String {
         t.push_str(&format!("linha {i} no {linha:#x}\n"));
         for (prof, no, attrs) in subarvore(mem, *linha, PROF_MAX, NOS_MAX) {
             let a: Vec<String> = attrs.iter().map(|a| format!("{}={}", a.nome, a.valor.texto())).collect();
-            t.push_str(&format!("  {}{:#x}: {}\n", "  ".repeat(prof), no, a.join(" ")));
+            t.push_str(&format!("  {}{:#x}: {} {}\n", "  ".repeat(prof), no, a.join(" "), atributos_brutos(mem, no)));
         }
     }
     t.push_str(&format!("painel {:#x}\n", l.pilha));
