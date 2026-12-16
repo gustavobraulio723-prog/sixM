@@ -59,7 +59,11 @@ pub const GET_PED_AMMO_TYPE_FROM_WEAPON: Nat =
 pub const GET_PED_AMMO_BY_TYPE: Nat = Nat { nome: "GET_PED_AMMO_BY_TYPE", hash: 0xAA86_B93E_C62D_DFCE, rva: 0x04A8_4F50 };
 pub const SET_PED_AMMO_BY_TYPE: Nat = Nat { nome: "SET_PED_AMMO_BY_TYPE", hash: 0xEE18_9281_A02E_1E0F, rva: 0x04A9_0910 };
 
-pub const TODAS: [Nat; 8] = [
+/// Mesma native do `zerado.rs` (células e hash medidos lá): serve para pôr na mão uma arma que o jogador já tem.
+pub const SET_CURRENT_PED_WEAPON: Nat = crate::zerado::SET_CURRENT_PED_WEAPON;
+
+pub const TODAS: [Nat; 9] = [
+    SET_CURRENT_PED_WEAPON,
     PLAYER_PED_ID,
     GIVE_WEAPON_TO_PED_WITH_OPTIONS,
     GET_CURRENT_PED_WEAPON,
@@ -296,6 +300,8 @@ pub enum Pedido {
     Tirar,
     Listar { todas: bool },
     Municao { hash: u32, n: u32 },
+    /// `N arma mao <hash>`: põe na mão uma arma que o jogador já TEM (`SET_CURRENT_PED_WEAPON`, como o `zerado.rs`).
+    Equipar { hash: u32 },
 }
 
 const MAX_MUNICAO: u32 = 9999;
@@ -304,6 +310,7 @@ const MAX_MUNICAO: u32 = 9999;
 pub fn parse_cmd(nome: &str, a: &[&str]) -> Option<Pedido> {
     let n = |v: &str| v.parse::<u32>().ok().filter(|n| *n <= MAX_MUNICAO);
     match (nome, a) {
+        ("arma", [m, h]) if m.eq_ignore_ascii_case("mao") => Some(Pedido::Equipar { hash: arma(h)? }),
         ("arma", [h]) => Some(Pedido::Dar { hash: arma(h)?, municao: None }),
         ("arma", [h, m]) => Some(Pedido::Dar { hash: arma(h)?, municao: Some(n(m)?) }),
         ("tirararmas", []) => Some(Pedido::Tirar),
@@ -411,6 +418,22 @@ impl Armas {
                         ));
                     }
                     Err(e) => self.log.push(format!("armas: {} ({qtd}): RECUSADO: {e}", nome_da_arma(hash))),
+                }
+            }
+            Pedido::Equipar { hash } => {
+                let antes = Self::atual(j, ped);
+                let tem = j.chamar(HAS_PED_GOT_WEAPON, &[ped[0], ped[1], hash as u64, 0, 0])[0] & 0xFF != 0;
+                if !tem {
+                    self.log.push(format!("armas: mao {}: o jogador NAO tem essa arma (HAS_PED_GOT_WEAPON 0); nada feito", nome_da_arma(hash)));
+                } else {
+                    j.chamar(SET_CURRENT_PED_WEAPON, &[ped[0], ped[1], hash as u64, 1, 0, 0, 0, 4]);
+                    let depois = Self::atual(j, ped);
+                    self.log.push(format!(
+                        "armas: mao {}: na mao antes {} depois {} (a troca pode levar um quadro)",
+                        nome_da_arma(hash),
+                        antes.map_or("?".into(), nome_da_arma),
+                        depois.map_or("?".into(), nome_da_arma)
+                    ));
                 }
             }
             Pedido::Tirar => {
@@ -664,6 +687,8 @@ mod tests {
         assert_eq!(parse_cmd("arma", &["0x42BF8A85", "500"]), Some(Pedido::Dar { hash: 0x42BF_8A85, municao: Some(500) }));
         assert_eq!(parse_cmd("arma", &["pistol", "x"]), None);
         assert_eq!(parse_cmd("arma", &["pistol", "100000"]), None);
+        assert_eq!(parse_cmd("arma", &["mao", "0xC24E18BF"]), Some(Pedido::Equipar { hash: 0xC24E_18BF }));
+        assert_eq!(parse_cmd("arma", &["mao"]), Some(Pedido::Dar { hash: arma("mao").unwrap_or(0), municao: None }).filter(|_| arma("mao").is_some()));
         assert_eq!(parse_cmd("tirararmas", &[]), Some(Pedido::Tirar));
         assert_eq!(parse_cmd("armas", &[]), Some(Pedido::Listar { todas: false }));
         assert_eq!(parse_cmd("armas", &["todas"]), Some(Pedido::Listar { todas: true }));
@@ -736,6 +761,20 @@ mod tests {
         fn tabela(&mut self) -> Vec<u32> {
             vec![0xAA, 0xBB]
         }
+    }
+
+    #[test]
+    fn equipar_so_com_a_arma_no_inventario() {
+        let mut a = Armas::novo(Config::default());
+        let mut j = Falso::default();
+        a.pedir(Pedido::Equipar { hash: 0xCC });
+        a.tick(&mut j);
+        assert!(a.log.last().unwrap().contains("NAO tem"), "{:?}", a.log);
+        assert!(!j.chamadas.iter().any(|(n, _)| *n == "SET_CURRENT_PED_WEAPON"));
+        a.pedir(Pedido::Equipar { hash: 0xBB });
+        a.tick(&mut j);
+        let c = j.chamadas.iter().find(|(n, _)| *n == "SET_CURRENT_PED_WEAPON").unwrap();
+        assert_eq!(c.1, vec![0x11, 0x22, 0xBB, 1, 0, 0, 0, 4]);
     }
 
     #[test]
