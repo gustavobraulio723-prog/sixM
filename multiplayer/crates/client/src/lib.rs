@@ -33,6 +33,7 @@ pub mod modelo;
 pub mod pausa;
 pub mod motion;
 pub mod net;
+pub mod nomelongo;
 pub mod nui;
 pub mod onesync;
 pub mod pe;

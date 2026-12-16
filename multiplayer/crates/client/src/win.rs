@@ -326,6 +326,9 @@ fn run(generation: u32) -> bool {
     dev::vivo::ligar(false);
     crate::zerado::vivo::ligar(false);
     crate::armas::vivo::ligar(false);
+    for l in crate::nomelongo::vivo::restaurar() {
+        log.line(&l);
+    }
     if let Some(l) = crate::autosave::vivo::restaurar() {
         log.line(&l);
     }
@@ -1774,6 +1777,10 @@ fn texto_hash_ptr(mem: &SelfMem, base: u64, hash: u32) -> Result<u64, String> {
 
 /// [jogo, v68i] o ponteiro de `textohash` é o próprio texto UTF-8 (num bloco de textos colados). Troca no lugar.
 fn texto_hash_troca(mem: &SelfMem, base: u64, hash: u32, novo: &str) -> String {
+    if crate::nomelongo::vivo::ativo(hash) {
+        // já está por ponteiro (nomelongo.rs): escrever no lugar cairia no buffer nosso, então segue por ponteiro.
+        return crate::nomelongo::vivo::trocar(base, hash, novo);
+    }
     let p = match texto_hash_ptr(mem, base, hash) {
         Ok(p) => p,
         Err(e) => return format!("textohashtroca: {e}"),
@@ -1781,7 +1788,11 @@ fn texto_hash_troca(mem: &SelfMem, base: u64, hash: u32, novo: &str) -> String {
     let Some(b) = mem.bytes(p, 512) else { return "textohashtroca: texto ilegivel".into() };
     let Some(fim) = b.iter().position(|c| *c == 0) else { return "textohashtroca: texto sem fim em 512 bytes".into() };
     if novo.len() > fim {
-        return format!("textohashtroca: texto novo tem {} bytes, cabem {fim} (trocar a entrada da tabela ainda nao foi feito)", novo.len());
+        if crate::nomelongo::ligado() {
+            // não cabe no lugar: aponta a entrada para um buffer nosso (nomelongo.rs); o texto original não é tocado.
+            return crate::nomelongo::vivo::trocar(base, hash, novo);
+        }
+        return format!("textohashtroca: texto novo tem {} bytes, cabem {fim} (com blip_nome_longo = 1 no sixm.ini o jogo passa a apontar para um buffer nosso)", novo.len());
     }
     let orig = b[..=fim].to_vec();
     let mut nb = novo.as_bytes().to_vec();
@@ -1800,9 +1811,16 @@ fn texto_hash_troca(mem: &SelfMem, base: u64, hash: u32, novo: &str) -> String {
     format!("textohashtroca {hash:#010x} em {p:#x}: {:?} -> {novo:?}", String::from_utf8_lossy(&orig[..fim]))
 }
 
-fn texto_hash_volta(hash: u32) -> String {
+fn texto_hash_volta(base: u64, hash: u32) -> String {
+    // troca por ponteiro (nomelongo.rs), se houve
+    let ponteiro = crate::nomelongo::vivo::voltar(base, hash);
     let Ok(mut g) = TEXTO_HASH_ORIG.lock() else { return "textohashvolta: erro interno".into() };
-    let Some(i) = g.iter().position(|x| x.0 == hash) else { return "textohashvolta: nada trocado para esse hash".into() };
+    let Some(i) = g.iter().position(|x| x.0 == hash) else {
+        return match ponteiro {
+            Ok(m) => format!("textohashvolta {hash:#010x}: {m}"),
+            Err(e) => format!("textohashvolta: nada trocado para esse hash ({e})"),
+        };
+    };
     let (_, p, orig) = g.remove(i);
     let mut written = 0usize;
     // SAFETY: mesmo endereço e tamanho que o `textohashtroca` escreveu.
@@ -2106,7 +2124,8 @@ fn execute(mem: &SelfMem, base: u64, seq: u64, command: &Command, dir: &std::pat
             format!("{a}; {b}")
         }
         Command::TextoHashTroca { hash, novo } => texto_hash_troca(mem, base, *hash, novo),
-        Command::TextoHashVolta(h) => texto_hash_volta(*h),
+        Command::TextoHashVolta(h) => texto_hash_volta(base, *h),
+        Command::TextoLayout { hash, teste } => crate::nomelongo::vivo::layout(base, *hash, *teste),
         Command::Estilos => {
             let itens = crate::icones::ler(mem, base).unwrap_or_default();
             let text = crate::icones::estilos(mem, base, &itens);

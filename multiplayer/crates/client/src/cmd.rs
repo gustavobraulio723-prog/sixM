@@ -74,6 +74,8 @@ pub enum Command {
     TextoObj(u32),
     /// `textohashtroca <hash hex> <texto>`: troca no lugar o texto que o jogo devolve para o hash (se couber).
     TextoHashTroca { hash: u32, novo: String },
+    /// `textolayout <hash hex> [teste]`: mede o objeto de texto do hash (nomelongo.rs); com `teste`, troca/reler/devolve um texto de teste.
+    TextoLayout { hash: u32, teste: bool },
     /// `textohashvolta <hash hex>`: desfaz o `textohashtroca`.
     TextoHashVolta(u32),
     /// `blipcor <handle hex> <rgba icone> <rgba fundo>`: cores (RRGGBBAA) de um blip NOSSO (+0xF0 / +0xF4).
@@ -110,7 +112,7 @@ pub fn parse(line: &str) -> Option<(u64, Command)> {
             let r = rest["textohashtroca ".len()..].trim_start();
             let (h, novo) = r.split_once(char::is_whitespace)?;
             let novo = novo.trim();
-            return (!novo.is_empty() && novo.len() <= 200)
+            return (!novo.is_empty() && novo.len() <= crate::nomelongo::LIMITE_COMANDO)
                 .then_some((seq, Command::TextoHashTroca { hash: u32::try_from(hex(h)?).ok()?, novo: novo.to_string() }));
         }
         if low.starts_with("textotroca ") {
@@ -179,6 +181,8 @@ pub fn parse(line: &str) -> Option<(u64, Command)> {
             icone: u32::try_from(hex(a)?).ok()?,
             fundo: u32::try_from(hex(b)?).ok()?,
         },
+        ("textolayout", [h]) => Command::TextoLayout { hash: u32::try_from(hex(h)?).ok()?, teste: false },
+        ("textolayout", [h, t]) if t.eq_ignore_ascii_case("teste") => Command::TextoLayout { hash: u32::try_from(hex(h)?).ok()?, teste: true },
         ("textoobj", [h]) => Command::TextoObj(u32::try_from(hex(h)?).ok()?),
         ("textohash", [h]) => Command::TextoHash(u32::try_from(hex(h)?).ok()?),
         ("blipcampo", [h, o, v]) => Command::BlipCampo {
@@ -289,6 +293,13 @@ mod tests {
         assert_eq!(parse("15 textoachar Pães Torreri - Centro"), Some((15, Command::TextoAchar("Pães Torreri - Centro".into()))));
         assert_eq!(parse("16 textotroca 1a2b Garagem Central"), Some((16, Command::TextoTroca { addr: 0x1a2b, novo: "Garagem Central".into() })));
         assert_eq!(parse("17 textohashtroca 077428a0 Garagem"), Some((17, Command::TextoHashTroca { hash: 0x077428a0, novo: "Garagem".into() })));
+        assert_eq!(parse("17 textolayout 077428a0"), Some((17, Command::TextoLayout { hash: 0x077428a0, teste: false })));
+        assert_eq!(parse("17 textolayout 077428a0 teste"), Some((17, Command::TextoLayout { hash: 0x077428a0, teste: true })));
+        assert_eq!(parse("17 textolayout 077428a0 outra"), None);
+        assert_eq!(parse("17 textolayout"), None);
+        let longo = "x".repeat(600);
+        assert_eq!(parse(&format!("17 textohashtroca 077428a0 {longo}")), Some((17, Command::TextoHashTroca { hash: 0x077428a0, novo: longo.clone() })));
+        assert_eq!(parse(&format!("17 textohashtroca 077428a0 {}", "x".repeat(1025))), None);
         assert_eq!(parse("18 blipcor 1a ff0000ff 00ff00ff"), Some((18, Command::BlipCor { handle: 0x1a, icone: 0xff0000ff, fundo: 0x00ff00ff })));
         assert_eq!(parse("19 blipcampo 1a b0 0"), None);
         assert!(parse("19 blipcampo 1a 90 0").is_some());

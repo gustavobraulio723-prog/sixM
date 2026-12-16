@@ -153,6 +153,9 @@ pub fn parse_ini(text: &str) -> Config {
             k if k == "icones" || k.starts_with("icones_") => {
                 cfg.icones.set(k, v);
             }
+            "blip_nome_longo" => {
+                crate::nomelongo::set("blip_nome_longo", v);
+            }
             k if k == "blips" || k.starts_with("blip_") => {
                 cfg.blip.set(k, v);
             }

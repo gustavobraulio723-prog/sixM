@@ -695,3 +695,18 @@ Receita (uma sessão): `cru_sonda = 30`, `cru_celular_fechar = 0`, `cru_controle
   oficial (e sem conseguir baixar) mostra aviso e encerra o jogo em 15 s. `sixm-play` não abre o jogo sem a versão oficial.
   Detalhes e limites em `docs/auto-update.md`. Testes: `cargo test --release -p sixm-update` (18).
 
+
+### 2026-12-16 — nome de blip de qualquer tamanho (`nomelongo.rs`, `blip_nome_longo = 0` por padrão) — medido NO ARQUIVO, NADA rodou no jogo
+- Medido (capstone, exe e95020b2...8993): o valor da tabela de texto é um OBJETO com vtable; `[vtable+8](obj, 0, saída)` grava o ponteiro do
+  texto em `saída+0x18`. Classe SIMPLES (vtable RVA 0x06501A20, slot +8 = 0x03756770): ponteiro em `objeto+8`. Classe LOCAL (vtable RVA
+  0x06501A60, slot +8 = 0x037565C0): vetor de entradas de 0x20 bytes em `[objeto+0x10]` (contagem u32 em `+0xC`), ponteiro em `entrada+0`.
+  Não há tamanho guardado: o consumidor lê até o NUL. Detalhes e receita em `docs/blips.md` (seção "Nome do blip de qualquer tamanho").
+- `N textohashtroca <hash> <texto>`: se o texto não cabe no lugar e `blip_nome_longo = 1`, aponta o campo para um buffer nosso (máx. 256 bytes
+  UTF-8, o que passar é cortado com aviso; até 64 hashes por sessão). `N textohashvolta <hash>` e o `N reload` devolvem o ponteiro original.
+- Novo `N textolayout <hash>` (só mede: objeto, vtable, classe, 0x80 bytes com o ponteiro marcado, entradas da classe LOCAL, campo escolhido
+  ou motivo da recusa) e `N textolayout <hash> teste` (troca por texto de teste, relê pelo caminho do jogo, devolve, relê).
+- Só escreve com bytes do exe conferidos, vtable+slot medidos, ponteiro exatamente no campo esperado, sob a trava de texto; relê e desfaz se não bater.
+- Arquivos: `crates/client/src/nomelongo.rs` (novo, 24 testes isolados), 1 linha em `lib.rs`, 3 em `net.rs` (chave do ini), `cmd.rs`
+  (`TextoLayout`, limite do `textohashtroca` 200 -> 1024), `win.rs` (~15 linhas: troca/volta/dispatch/reload).
+- NÃO medido: qual classe o hash de blip usa; se a UI do mapa tem buffer de tamanho fixo; o que acontece se o jogo destruir o objeto com o ponteiro nosso.
+  A troca vale para o HASH (todos os blips com esse hash); nome por blip precisaria de inserção na tabela (não feita).
