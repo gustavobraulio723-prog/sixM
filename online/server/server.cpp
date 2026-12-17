@@ -64,6 +64,8 @@ std::string Config::defaultJson() {
                           {"bansFile", c.admin.bansFile},
                           {"auditFile", c.admin.auditFile}}},
                               {"convars", {{"sv_hostname_curto", "Leonida"}}},
+               {"game", {{"mundo_branco", "1"}, {"cru_transito", "1"}, {"primeira_vez_auto", "1"}, {"sem_save", "1"},
+                         {"thread_proprio", "1"}, {"thread_proprio_story", "1"}}},
                {"accountsFile", c.accountsFile},
                {"saveIntervalSeconds", c.saveIntervalSeconds},
                {"requireLicense", c.requireLicense},
@@ -254,6 +256,11 @@ Config Config::load(const std::string& path, std::string* error) {
         if (!a.groups.count(g) && error) *error = "admin.principals: grupo \"" + g + "\" não existe";
     if (j.contains("convars") && j["convars"].is_object())
         for (auto& [k, v] : j["convars"].items()) c.convars[k] = v.is_string() ? v.get<std::string>() : v.dump();
+    if (j.contains("game") && j["game"].is_object())
+        for (auto& [k, v] : j["game"].items()) {
+            std::string s = v.is_string() ? v.get<std::string>() : v.is_boolean() ? (v.get<bool>() ? "1" : "0") : v.dump();
+            if (k.find_first_of("=\n\"") == std::string::npos && s.find_first_of("\n\"") == std::string::npos) c.game[k] = s;
+        }
     str("accountsFile", c.accountsFile);
     num("saveIntervalSeconds", c.saveIntervalSeconds, 5, 3600);
     if (j.contains("requireLicense") && j["requireLicense"].is_boolean()) c.requireLicense = j["requireLicense"].get<bool>();
@@ -758,6 +765,11 @@ void Server::handleHello(const Address& from, Reader& r) {
     log(ref.name + " entrou (id " + std::to_string(id) + ", " + from.str() + ", cliente " + version + ") · " +
         std::to_string(clients_.size()) + "/" + std::to_string(cfg_.maxPlayers));
     broadcastChat(kServerId, ref.name + " entrou no servidor");
+    if (!cfg_.game.empty()) { // config do dono (server.json "game") antes de tudo
+        json lista = json::array();
+        for (auto& [k, v] : cfg_.game) lista.push_back(k + "=" + v);
+        sendEventTo(id, "__lv:config", lista.dump());
+    }
     SpawnPoint sp;
     if (res_->randomSpawn(sp)) teleportPlayer(id, sp.x, sp.y, sp.z, sp.heading);
     sendEventTo(id, "__lv:resources", json::array({res_->revision()}).dump());

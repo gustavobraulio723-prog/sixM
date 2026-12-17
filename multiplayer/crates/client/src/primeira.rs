@@ -7,8 +7,11 @@
 //! - `SET_PLAYER_CONTROL` 0x04507D60: 3 células (`ecx=[args]`, `edx=[args+8]`, `r8d=[args+0x10]`) -> 0x04510D70.
 //! - `IS_SCREEN_FADED_OUT` 0x03CD4910, `GET_IS_LOADING_SCREEN_ACTIVE` 0x03CCE040: sem célula, BOOL.
 //! - `SHUTDOWN_LOADING_SCREEN` 0x04462B40, `BUSYSPINNER_OFF` 0x044BCCC0: sem célula.
-//! - `_REVOKE_SCREEN_FADE_OUT` 0x03CD6350: 3 células (mesmo formato do SET_PLAYER_CONTROL). Significado das
-//!   células NÃO medido; chamamos com 0,0,0 e só depois de a tela ficar preta por `PRESO_MS`.
+//! - `_REVOKE_SCREEN_FADE_OUT` 0x03CD6350 -> 0x03CDEE60: célula 0 vai para 0x01DC5300(gerenciador, tipo 3, célula0)
+//!   junto com o id do thread QUE CHAMA (0x01DC5342 -> 0x04F61E80); células 1 e 2 vão dentro do callback
+//!   (+0x18 e +0x30, 0x03CDEF71/0x03CDEF99). Ou seja: desfaz o escurecimento pedido com a chave `célula0` pelo
+//!   PRÓPRIO thread. O escuro preso é do story000, com chave dele: chamar daqui não desfaz. NÃO é chamado;
+//!   só registramos a tela preta no log (o congelamento do story000 + controle devolvido é o caminho).
 //!
 //! Regra: depois que o jogador existe, a cada 500 ms lemos controle/tela preta/tela de carregamento. Só agimos
 //! quando a MESMA trava dura `PRESO_MS` seguidos (uma transição normal do jogo não é atropelada). Para sozinho
@@ -25,8 +28,17 @@ pub const TELA_PRETA: Nat = Nat { nome: "IS_SCREEN_FADED_OUT", hash: 0x20D0_07B8
 pub const CARREGANDO: Nat = Nat { nome: "GET_IS_LOADING_SCREEN_ACTIVE", hash: 0x6F9A_64F3_8E2B_40A7, rva: 0x03CC_E040 };
 pub const FECHAR_CARREGANDO: Nat = Nat { nome: "SHUTDOWN_LOADING_SCREEN", hash: 0x7779_2520_03E8_6281, rva: 0x0446_2B40 };
 pub const SPINNER_OFF: Nat = Nat { nome: "BUSYSPINNER_OFF", hash: 0xF157_B2F9_A70B_BE46, rva: 0x044B_CCC0 };
+#[allow(dead_code)]
 pub const DESFAZER_PRETO: Nat = Nat { nome: "_REVOKE_SCREEN_FADE_OUT", hash: 0x4CEE_DCC2_4AA1_0604, rva: 0x03CD_6350 };
-pub const TODAS: [Nat; 8] = [PLAYER_ID, CONTROLE_ON, SET_CONTROLE, TELA_PRETA, CARREGANDO, FECHAR_CARREGANDO, SPINNER_OFF, DESFAZER_PRETO];
+pub const TODAS: [Nat; 7] = [PLAYER_ID, CONTROLE_ON, SET_CONTROLE, TELA_PRETA, CARREGANDO, FECHAR_CARREGANDO, SPINNER_OFF];
+
+/// Sinal para o freemode/spawn (wt-freemode, v84f): o jogador existe, tem controle e a tela está livre há
+/// `LIVRE_MS`. Daí em diante o modelo freemode e o ponto de nascer da base assumem.
+pub static JOGADOR_PRONTO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn jogador_pronto() -> bool {
+    JOGADOR_PRONTO.load(std::sync::atomic::Ordering::Acquire)
+}
 
 pub const PRESO_MS: u64 = 8_000;
 pub const LIVRE_MS: u64 = 20_000;
@@ -103,6 +115,7 @@ impl Plano {
             let d = *self.livre_desde.get_or_insert(agora);
             if agora - d >= LIVRE_MS {
                 self.acabou = Some("jogador livre");
+                JOGADOR_PRONTO.store(true, std::sync::atomic::Ordering::Release);
                 log.push(format!("primeira_vez: jogador livre ha {} s; parou ({} acoes)", LIVRE_MS / 1000, self.acoes));
             }
         } else {
@@ -203,9 +216,7 @@ pub mod vivo {
                         n(base, FECHAR_CARREGANDO, &[]);
                         n(base, SPINNER_OFF, &[]);
                     }
-                    Acao::DesfazerPreto => {
-                        n(base, DESFAZER_PRETO, &[0, 0, 0]);
-                    }
+                    Acao::DesfazerPreto => {} // só log: ver o cabeçalho (_REVOKE_SCREEN_FADE_OUT é por thread)
                     Acao::DarControle => {
                         n(base, SET_CONTROLE, &[pid, 1, 0]);
                     }

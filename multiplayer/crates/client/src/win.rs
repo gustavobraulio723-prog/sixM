@@ -1132,6 +1132,9 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 log.line(&format!("thread_proprio: gancho falhou ({e})"));
             }
         }
+        if let Some(l) = crate::proprio::vivo::continuar_tarde(mem, base) {
+            log.line(&l);
+        }
         for l in crate::proprio::vivo::drenar() {
             log.line(&l);
         }

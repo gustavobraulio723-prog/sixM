@@ -1,4 +1,4 @@
-# Thread próprio, story000 calado, entrar sem save, primeira entrada, config do dono (v81t) — NADA rodou no jogo
+# Thread próprio, story000 calado, entrar sem save, primeira entrada, config do dono (v81t + v82t) — NADA rodou no jogo
 
 Tudo medido no arquivo `game_scarlett_master.exe` (SHA-256 e95020b2...8993) com capstone + varredura de
 referências RIP-relativas e `call rel32` (scripts em `/home/claude/re/`). O cliente confere os bytes na
@@ -63,3 +63,25 @@ Servidor manda ao jogador entrar:
 3. Esperado: sem prólogo, jogador no mapa, anda. Se preso: `primeira_vez: preso ... -> [DarControle]`.
 4. Servidor: `__lv:teleport` ao ponto de nascer; `__lv:transito [0]` e `[1]` e ver carros voltarem/sumirem.
 5. Se travar: `crashes.log` + `sixm-client.log`; desligar uma chave por vez (`thread_proprio_story=0` primeiro).
+
+## v82t — o que foi medido a mais
+- **Contexto do nosso thread (não emprestado).** A única leitura do "contexto atual" (TLS+0x1478) pelas nativas
+  é 0x04F61F00: `[[ctx]+0x08]+0x348` = id do thread atual; 0x04F61E80 troca o id pelo objeto no mapa id->thread
+  (0x04F61F30). O cliente agora cria um bloco nosso com `+0x08 = nosso objeto` e põe ele em TLS+0x1478 durante
+  o nosso tick (igual a 0x03DE2048). E registra (id -> objeto) no mapa id->thread, sob a trava do jogo:
+  capacidade 0x098C1840, quantidade 0x098C1844, tabela 0x098C1848 (entradas {u32 id, u32, u64 thread}),
+  posição fmix32(id)&(cap-1) com sondagem +1, trava 0x098C1878 (0x4B40 / 0x04D9DAB0). Sem crescer a tabela
+  (desiste com >= 75%, como a regra do jogo em 0x01C18551). O estado do slot fica 0: o estado 1 manda o laço
+  para 0x01C18200, que lê o programa em +0x270 (nós não temos).
+- **_REVOKE_SCREEN_FADE_OUT.** 0x03CDEE60: célula 0 vai como chave para 0x01DC5300(gerenciador, 3, chave) junto
+  com o id do thread que chama (0x04F61E80); células 1/2 vão para o callback. Desfaz só o escuro pedido pelo
+  próprio thread com aquela chave. Por isso o cliente NÃO chama (o escuro do prólogo é do story000).
+- **Hora da partida.** 0x01B6B6B0 grava +0x48 do gerenciador de modos (0x0AAE3B70) logo no começo (0x01B6B6C1).
+  O cliente lê isso ao ligar: 0 = chegou antes (o patch vale nesta partida); != 0 = chegou depois, então pede uma
+  vez `_CONTINUE_STORY_MODE` (0x03CCF820, deeplink Story000 sem newgame; hash conferido no handler).
+- **Continuar sem save.** No exe: com o patch, a partida não chama o carregamento (0x02AFD480 -> 0x01B45C30 só
+  roda com saves > 0, 0x01B6B700..12), então não existe caminho de "falha ao carregar" no motor. O que o story000
+  faz com "continuar" é bytecode dentro de `script.rpf`, cujo índice é criptografado (dados-do-jogo.md): não dá
+  para ler no exe. O log do teste mostra.
+- **Servidor.** `leonida-server.exe` (online/server): `"game": {...}` no `server.json` vira `__lv:config` ao
+  entrar (antes do teleporte). Recurso base: `/transito n` e `/mundo chave=valor` (restritos a admin).

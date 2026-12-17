@@ -87,7 +87,10 @@ struct Config {
     std::vector<std::string> resources;          // "ensure" na ordem, ao iniciar
     std::vector<std::string> admins;             // (antigo) nomes que viram grupo "admin" — prefira admin.principals
     AdminConfig admin = AdminConfig::defaults(); // senha, whitelist, grupos, logins, bans, auditoria
-    std::map<std::string, std::string> convars;  // GetConvar("nome", "padrão")
+    std::map<std::string, std::string> convars;
+    // "game" no server.json: config de jogo/mundo do DONO (mundo_branco, cru_transito, sem_save, thread_proprio,
+    // primeira_vez_auto, ...). Vai para o cliente como __lv:config ["chave=valor", ...] ao entrar; passa por cima do sixm.ini.
+    std::map<std::string, std::string> game;  // GetConvar("nome", "padrão")
     // chat de voz 3D (proximidade)
     bool voiceEnabled = true;
     std::vector<float> voiceRanges{3.f, 8.f, 20.f}; // sussurrar, normal, gritar (metros)

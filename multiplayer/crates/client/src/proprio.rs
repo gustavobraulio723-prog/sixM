@@ -31,6 +31,38 @@ pub const PULAR: u32 = 0x64;
 pub const VT_RODAR: usize = 0x18 / 8;
 pub const VT_LEN: usize = 64;
 pub const TLS_CTX: u64 = 0x1478;
+/// [file] O "contexto atual" em TLS+0x1478 só é lido pelas funções de thread atual em +0x08: 0x04F61F00 faz
+/// `rdx=[tls+0x1478]; eax=[[rdx+8]+0x348]` (id do thread atual) e 0x04F61E80 troca o id pelo objeto no mapa
+/// id->thread (0x04F61F30). Então o nosso contexto é um bloco nosso com +0x08 = NOSSO objeto do pool.
+pub const CTX_THREAD: u64 = 0x08;
+pub const CTX_TAM: usize = 0x400;
+/// Mapa id -> thread ([file] busca 0x04F61F30, inserção em 0x01C184AD..): u32 capacidade (potência de 2) em
+/// 0x098C1840, u32 quantidade em 0x098C1844, ponteiro da tabela em 0x098C1848; entrada de 16 bytes
+/// {u32 id (0 = vazio), u32, u64 thread}; posição = fmix32(id) & (cap-1), sondagem +1; trava 0x098C1878
+/// (adquire 0x00004B40, solta 0x04D9DAB0). A inserção do jogo cresce a tabela acima de 75% (0x01C18551).
+pub const MAPA_CAP: u32 = 0x098C_1840;
+pub const MAPA_QTD: u32 = 0x098C_1844;
+pub const MAPA_TAB: u32 = 0x098C_1848;
+pub const MAPA_TRAVA: u32 = 0x098C_1878;
+pub const TRAVA_PEGA: u32 = 0x0000_4B40;
+pub const TRAVA_SOLTA: u32 = 0x04D9_DAB0;
+/// Código da busca no mapa conferido ao vivo (0x04F61F43: lea rcx,[trava]; call 0x4b40; mov r8d,[cap]).
+pub const MAPA_CODIGO: (u32, &str) = (0x04F6_1F43, "488d0d2ef99504e8f12b0afb448b05eaf89504");
+
+pub fn fmix32(id: u32) -> u32 {
+    let mut h = id;
+    h ^= h >> 16;
+    h = h.wrapping_mul(0x85EB_CA6B);
+    h ^= h >> 13;
+    h = h.wrapping_mul(0xC2B2_AE35);
+    h ^ (h >> 16)
+}
+
+/// Gerenciador de modos ([file] 0x01B6B6C1 grava +0x48 logo no começo da partida 0x01B6B6B0).
+pub const GMM: u32 = 0x0AAE_3B70;
+pub const GMM_PARTIDA: u64 = 0x48;
+/// `_CONTINUE_STORY_MODE` 0x5A927AB28C7653A7: deeplink Story000 SEM `newgame` (docs/entrada-direta.md §3).
+pub const CONTINUAR: crate::hud::Nat = crate::hud::Nat { nome: "_CONTINUE_STORY_MODE", hash: 0x5A92_7AB2_8C76_53A7, rva: 0x03CC_F820 };
 
 pub const CODIGO_THREAD: [(u32, &str); 4] = [
     (0x03DE_C0C8, "8b05cee0e702"),
@@ -125,7 +157,9 @@ pub mod vivo {
 
     static BASE: AtomicU64 = AtomicU64::new(0);
     static LIGADO: AtomicBool = AtomicBool::new(false);
-    static ULTIMO_CTX: AtomicU64 = AtomicU64::new(0);
+    static NOSSO_CTX: AtomicU64 = AtomicU64::new(0);
+    static MAPA_ENTRADA: AtomicU64 = AtomicU64::new(0);
+    static PARTIDA_TARDE: AtomicBool = AtomicBool::new(false);
     static NOSSO: AtomicU64 = AtomicU64::new(0);
     static VT_ORIGINAL: AtomicU64 = AtomicU64::new(0);
     static TICKS: AtomicU64 = AtomicU64::new(0);
@@ -156,11 +190,8 @@ pub mod vivo {
         NOSSO.load(Ordering::Acquire) != 0 && TICKS.load(Ordering::Relaxed) > 0
     }
 
-    /// Do gancho do interpretador (qualquer script): guarda o contexto e toma o slot uma vez.
-    pub fn do_gancho(base: u64, ctx: u64) {
-        if ctx != 0 {
-            ULTIMO_CTX.store(ctx, Ordering::Relaxed);
-        }
+    /// Do gancho do interpretador (contexto de script do jogo): toma o slot uma vez.
+    pub fn do_gancho(base: u64, _ctx: u64) {
         if LIGADO.load(Ordering::Acquire) && NOSSO.load(Ordering::Acquire) == 0 {
             LIGADO.store(false, Ordering::Release);
             match unsafe { tomar_slot(base) } {
@@ -221,12 +252,61 @@ pub mod vivo {
             let id = std::ptr::read_volatile(contador);
             std::ptr::write_volatile(contador, id.wrapping_add(1));
             std::ptr::write_volatile((obj + T_ID) as *mut u32, id);
+            // Nosso contexto: +0x08 = nosso objeto (o que 0x04F61F00 lê).
+            let ctx = VirtualAlloc(std::ptr::null_mut(), CTX_TAM, 0x3000, 0x04) as *mut u64;
+            if !ctx.is_null() {
+                std::ptr::write(ctx.add(CTX_THREAD as usize / 8), obj);
+                NOSSO_CTX.store(ctx as u64, Ordering::Release);
+            }
+            let mapa = registrar_no_mapa(base, id, obj);
+            log(format!("thread_proprio: {mapa}"));
             Ok(format!(
                 "thread_proprio: slot {i}/{n} obj {obj:#x} id {id}; vtable do jogo RVA {:#010x} (rodar RVA {rodar_jogo:#010x}) -> nossa {:#x}",
                 vt.wrapping_sub(base),
                 nova as u64
             ))
         }
+    }
+
+    /// Põe (id -> obj) no mapa id->thread, sob a trava do jogo, como a inserção 0x01C184AD faz.
+    /// Não cresce a tabela: com 75% ou mais, desiste (log) e as nativas de "thread atual" veem 0.
+    unsafe fn registrar_no_mapa(base: u64, id: u32, obj: u64) -> String {
+        let mem = crate::win::SelfMem;
+        if conferir(&mem, base, &[MAPA_CODIGO]).is_err() {
+            return "mapa id->thread: codigo nao bate; nao registrado".into();
+        }
+        let pega: unsafe extern "system" fn(u64) = unsafe { std::mem::transmute((base + TRAVA_PEGA as u64) as usize) };
+        let solta: unsafe extern "system" fn(u64) = unsafe { std::mem::transmute((base + TRAVA_SOLTA as u64) as usize) };
+        let trava = base + MAPA_TRAVA as u64;
+        unsafe { pega(trava) };
+        let r = (|| {
+            let cap = mem.u32(base + MAPA_CAP as u64)?;
+            let qtd = mem.u32(base + MAPA_QTD as u64)?;
+            let tab = mem.u64(base + MAPA_TAB as u64).filter(|p| plaus(*p))?;
+            if cap == 0 || !cap.is_power_of_two() || (qtd as u64 + 1) * 100 >= cap as u64 * 75 {
+                return Some(format!("mapa id->thread cheio ou estranho (cap {cap} qtd {qtd}); nao registrado"));
+            }
+            let mut i = fmix32(id) & (cap - 1);
+            for _ in 0..cap {
+                let e = tab + i as u64 * 16;
+                let cur = mem.u32(e)?;
+                if cur == 0 || cur == id {
+                    unsafe {
+                        std::ptr::write_volatile((e + 8) as *mut u64, obj);
+                        std::ptr::write_volatile(e as *mut u32, id);
+                        if cur == 0 {
+                            std::ptr::write_volatile((base + MAPA_QTD as u64) as *mut u32, qtd + 1);
+                        }
+                    }
+                    MAPA_ENTRADA.store(e, Ordering::Release);
+                    return Some(format!("registrado no mapa id->thread (entrada {i} de {cap})"));
+                }
+                i = (i + 1) & (cap - 1);
+            }
+            Some("mapa id->thread sem vaga".into())
+        })();
+        unsafe { solta(trava) };
+        r.unwrap_or_else(|| "mapa id->thread ilegivel; nao registrado".into())
     }
 
     unsafe fn tls_base() -> u64 {
@@ -244,14 +324,14 @@ pub mod vivo {
         if this != NOSSO.load(Ordering::Acquire) || base == 0 {
             return 0;
         }
-        let ctx = ULTIMO_CTX.load(Ordering::Relaxed);
+        let ctx = NOSSO_CTX.load(Ordering::Relaxed);
         let tls = unsafe { tls_base() };
         if ctx == 0 || tls == 0 {
             return 0;
         }
         let n = TICKS.fetch_add(1, Ordering::Relaxed) + 1;
         if n == 1 {
-            log(format!("thread_proprio: o jogo chamou NOSSO thread (1º tick); contexto VM {ctx:#x}"));
+            log(format!("thread_proprio: o jogo chamou NOSSO thread (1º tick); contexto nosso {ctx:#x} (+8 = nosso objeto)"));
         }
         let slot = (tls + TLS_CTX) as *mut u64;
         unsafe {
@@ -345,6 +425,12 @@ pub mod vivo {
             return "sem_save: VirtualProtect falhou".into();
         }
         let saves = mem.u32(base + SAVES as u64).map_or("?".into(), |s| s.to_string());
+        // A partida (0x01B6B6B0) já rodou? Ela grava +0x48 do gerenciador logo no começo (0x01B6B6C1).
+        let partida = mem.u64(base + GMM as u64).filter(|p| plaus(*p)).and_then(|g| mem.u32(g + GMM_PARTIDA)).unwrap_or(0);
+        if partida != 0 {
+            PARTIDA_TARDE.store(true, Ordering::Release);
+            return format!("sem_save: o cliente chegou DEPOIS da partida (gerenciador +0x48 = {partida:#x}); patch feito e _CONTINUE_STORY_MODE sera pedido uma vez (saves {saves})");
+        }
         format!("sem_save: 0x01B6B730 agora 'xor r8b,0' (Story000 sem &NEWGAME, nenhum save copiado); saves no PC: {saves}")
     }
 
@@ -379,6 +465,20 @@ pub mod vivo {
         })
     }
 
+    /// Partida tardia: pede `_CONTINUE_STORY_MODE` uma vez (deeplink Story000 sem newgame). Chamado no laço.
+    pub fn continuar_tarde(mem: &dyn Mem, base: u64) -> Option<String> {
+        if !PARTIDA_TARDE.swap(false, Ordering::AcqRel) {
+            return None;
+        }
+        if !crate::cru::conferir_hash(mem, base, CONTINUAR.rva, CONTINUAR.hash) {
+            return Some("sem_save: _CONTINUE_STORY_MODE nao bate; nada pedido".into());
+        }
+        Some(match crate::hook::run_native(base, CONTINUAR.rva, &[], 1, 1, std::time::Duration::from_secs(5)) {
+            Ok(_) => "sem_save: _CONTINUE_STORY_MODE pedido (Story000 continuar, sem prologo)".into(),
+            Err(e) => format!("sem_save: _CONTINUE_STORY_MODE falhou ({e})"),
+        })
+    }
+
     pub fn restaurar() -> Vec<String> {
         let mut l = Vec::new();
         let obj = NOSSO.swap(0, Ordering::AcqRel);
@@ -386,6 +486,11 @@ pub mod vivo {
             unsafe {
                 std::ptr::write_volatile((obj + T_ID) as *mut u32, 0);
                 std::ptr::write_volatile(obj as *mut u64, VT_ORIGINAL.load(Ordering::Acquire));
+            }
+            let e = MAPA_ENTRADA.swap(0, Ordering::AcqRel);
+            if e != 0 {
+                // A entrada fica (sondagem linear), mas sem objeto: a busca devolve 0 para o nosso id.
+                unsafe { std::ptr::write_volatile((e + 8) as *mut u64, 0) };
             }
             l.push(format!("thread_proprio: slot devolvido depois de {} ticks", TICKS.swap(0, Ordering::Relaxed)));
         }
@@ -413,6 +518,14 @@ mod tests {
         c.set("thread_proprio_story", "9");
         c.set("sem_save", "1");
         assert_eq!(c, Config { thread: true, story: 2, sem_save: true });
+    }
+
+    #[test]
+    fn fmix32_igual_ao_jogo() {
+        // passos de 0x04F61F5F..0x04F61F81: shr 16/xor, *0x85ebca6b, shr 13/xor, *0xc2b2ae35, shr 16/xor
+        assert_eq!(fmix32(0), 0);
+        assert_eq!(fmix32(1), 0x514E_28B7);
+        assert_eq!(hex(MAPA_CODIGO.1).len(), 19);
     }
 
     #[test]

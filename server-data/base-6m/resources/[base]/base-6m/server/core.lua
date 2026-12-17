@@ -276,3 +276,17 @@ Citizen.CreateThread(function()
 end)
 
 AddEventHandler('onResourceStop', function(nome) if nome == GetCurrentResourceName() then DB.salvarTudo() end end)
+
+-- Mundo pelo DONO do servidor (multiSIX). A config de partida vem do server.json "game" (__lv:config ao entrar).
+-- Em tempo real: /transito 0|1|2|-1 (0 = carros e pedestres do jogo, 1 = some, 2 = some tudo, -1 = volta ao server.json)
+-- e /mundo chave=valor (manda __lv:config para todos; chaves de partida valem na proxima abertura do jogo).
+RegisterCommand('transito', function(source, args)
+    local n = tonumber(args[1] or '')
+    if not n then return end
+    TriggerClientEvent('__lv:transito', -1, n)
+    print(('transito -> %d (por %s)'):format(n, source == 0 and 'console' or GetPlayerName(source)))
+end, true)
+RegisterCommand('mundo', function(source, args)
+    if #args == 0 then return end
+    TriggerClientEvent('__lv:config', -1, table.unpack(args))
+end, true)
