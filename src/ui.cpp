@@ -491,6 +491,39 @@ void doPlay(lv::ServerInfo target) {
     } catch (const std::exception& e) {
         err = e.what();
     }
+    // Abertura sem cortes (configuração smoothStart): o launcher continua na tela ("Abrindo o GTA VI") até a
+    // janela do jogo aparecer e mostrar o primeiro quadro; aí sai por trás de uma cortina que se dissolve no jogo.
+    bool smooth;
+    {
+        std::lock_guard lk(A->m);
+        smooth = err.empty() && A->set.smoothStart && !A->set.closeOnPlay;
+        if (smooth) {
+            A->set.pushHistory(target.key());
+            A->set.save();
+            A->gameProcess = proc;
+            if (A->presence) A->presence->clear();
+            A->status = "Abrindo o GTA VI…";
+        }
+    }
+    if (smooth) {
+        wakeUi();
+        auto r = plat::gameHandoff(&A->cancel, [] { std::lock_guard lk(A->m); A->launchStep = 4; wakeUi(); });
+        std::lock_guard lk(A->m);
+        A->launching = false;
+        A->launchStep = 0;
+        A->cancel = false;
+        switch (r) {
+        case plat::Handoff::Ready: A->status = "Jogo aberto · " + target.display(); break;
+        case plat::Handoff::Cancelled: A->status = "O jogo continua abrindo; o launcher parou de esperar."; break;
+        case plat::Handoff::GameClosed: A->error = "O jogo fechou enquanto abria. Veja o registro em VODKA\\mods\\sixm-client.log."; break;
+        case plat::Handoff::NoWindow:
+            A->status = "O jogo demorou para abrir; o launcher saiu da frente.";
+            A->later.push_back([] { plat::setTopmost(false); plat::minimize(); });
+            break;
+        }
+        wakeUi();
+        return;
+    }
     std::lock_guard lk(A->m);
     A->launching = false;
     if (!err.empty()) {
@@ -3324,6 +3357,7 @@ std::string webState() {
     j["gamePath"] = A->set.gamePath;
     j["installDir"] = A->set.installDir;
     j["closeOnPlay"] = A->set.closeOnPlay;
+    j["smoothStart"] = A->set.smoothStart;
     j["showDiscord"] = A->set.showDiscord;
     j["discordConfigured"] = !A->cfg.discord.applicationId.empty();
     j["launcherVersion"] = kVersion;
@@ -3419,6 +3453,7 @@ void webCommand(const std::string& text) {
         std::string k = str("key");
         bool v = m.value("value", false);
         if (k == "closeOnPlay") A->set.closeOnPlay = v;
+        else if (k == "smoothStart") A->set.smoothStart = v;
         else if (k == "showDiscord") A->set.showDiscord = v;
         A->set.save();
     }

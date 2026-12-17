@@ -652,6 +652,7 @@ UserSettings UserSettings::load() {
             s.favorites = strs(j, "favorites");
             s.history = strs(j, "history");
             if (auto it = j.find("closeOnPlay"); it != j.end() && it->is_boolean()) s.closeOnPlay = it->get<bool>();
+            if (auto it = j.find("smoothStart"); it != j.end() && it->is_boolean()) s.smoothStart = it->get<bool>();
             if (auto it = j.find("showDiscord"); it != j.end() && it->is_boolean()) s.showDiscord = it->get<bool>();
         }
     } catch (...) { /* primeira execução */ }
@@ -661,7 +662,7 @@ UserSettings UserSettings::load() {
 void UserSettings::save() const {
     json j = {{"installDir", installDir}, {"player", player},         {"gamePath", gamePath},       {"lastServer", lastServer},
               {"favorites", favorites},   {"history", history},       {"closeOnPlay", closeOnPlay},
-              {"showDiscord", showDiscord}};
+              {"showDiscord", showDiscord}, {"smoothStart", smoothStart}};
     try { writeFileText(file(), j.dump(2)); } catch (...) { /* sem permissão */ }
 }
 
