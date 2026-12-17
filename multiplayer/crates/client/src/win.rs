@@ -743,6 +743,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     let mut html_reparo: Option<std::sync::mpsc::Receiver<Result<Vec<String>, String>>> = None;
     let mut html_reparos = 0u32;
     let mut html_proto_ruim = false;
+    let mut html_sem_paginas = false;
     let mut html_size = (0u32, 0u32);
     let mut html_dirty = false;
     let mut html_cursor: Option<(i32, i32)> = None;
@@ -977,13 +978,24 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                     if !carregando.active() {
                         hst.send(&serde_json::json!({"op": "destroy", "res": res}));
                         loadscreen_html = None;
+                        // v121c: sem outra página HTML, o multisix-nui.exe para de mandar imagem e a última (a do
+                        // carregamento) ficava na tela para sempre. Fecha o processo; uma página nova reabre.
+                        if scripts.pages.is_empty() && scripts.html_out.iter().all(|o| o["op"] != "create") {
+                            html_sem_paginas = true;
+                        }
                     } else if now >= loadscreen_next {
                         loadscreen_next = now + Duration::from_millis(500);
                         let m = serde_json::json!({"eventName": "loadProgress", "loadFraction": carregando.progresso()});
                         hst.send(&serde_json::json!({"op": "send", "res": res, "json": m.to_string()}));
                     }
                 }
-                if html_proto_ruim {
+                if html_sem_paginas {
+                    html_sem_paginas = false;
+                    html = None; // Drop fecha o processo e some com o último quadro
+                    html_tentou = false;
+                    html_dirty = true;
+                    log.line("nui: carregamento acabou e nenhum recurso tem pagina HTML: multisix-nui.exe fechado (a imagem do carregamento sai da tela)");
+                } else if html_proto_ruim {
                     html_proto_ruim = false;
                     html = None; // Drop fecha o processo, liberando o arquivo para a troca
                     if html_reparos == 0 {
