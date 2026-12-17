@@ -157,11 +157,17 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     // lista assinada, atualiza/repara VODKA, launcher, cliente, play e voz e reabre o launcher com --from-setup.
     // Atalho antigo apontando direto para o 6M.exe também passa por ele. --no-setup pula (desenvolvimento).
     std::string autoConnect;
-    bool fromSetup = false, updated = false;
+    bool fromSetup = false, updated = false, handoff = false;
+    RECT given{};
     for (int i = 1; i < __argc; i++) {
         std::wstring a = __wargv[i];
         if (a == L"--from-setup" || a == L"--no-setup") fromSetup = true;
         else if (a == L"--updated") updated = true;
+        else if (a == L"--handoff") handoff = true; // o 6M-Setup já mostrou o splash: começa dele já cheio
+        else if (a == L"--rect" && i + 1 < __argc) { // mesma posição/tamanho da janela do 6M-Setup
+            int x, y, w, h;
+            if (swscanf(__wargv[++i], L"%d,%d,%d,%d", &x, &y, &w, &h) == 4 && w > 200 && h > 200) given = {x, y, x + w, y + h};
+        }
         else if (a == L"--connect" && i + 1 < __argc) autoConnect = lv::narrow(__wargv[++i]);
     }
     if (!fromSetup) {
@@ -189,7 +195,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));
     wc.hIconSm = wc.hIcon;
     wc.hCursor = LoadCursorW(nullptr, (LPCWSTR)IDC_ARROW);
-    wc.hbrBackground = CreateSolidBrush(RGB(10, 6, 20));
+    wc.hbrBackground = CreateSolidBrush(RGB(7, 6, 5)); // fundo do splash
     wc.lpszClassName = L"LeonidaVIOnline";
     RegisterClassExW(&wc);
 
@@ -205,8 +211,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     art::S = scale;
     int ww = std::min<int>((int)(1280 * scale), work.right - work.left);
     int wh = std::min<int>((int)(720 * scale), work.bottom - work.top);
-    SetWindowPos(hwnd, nullptr, work.left + (work.right - work.left - ww) / 2, work.top + (work.bottom - work.top - wh) / 2, ww, wh,
-                 SWP_NOZORDER | SWP_NOACTIVATE);
+    if (given.right > given.left)
+        SetWindowPos(hwnd, nullptr, given.left, given.top, given.right - given.left, given.bottom - given.top, SWP_NOZORDER | SWP_NOACTIVATE);
+    else
+        SetWindowPos(hwnd, nullptr, work.left + (work.right - work.left - ww) / 2, work.top + (work.bottom - work.top - wh) / 2, ww, wh,
+                     SWP_NOZORDER | SWP_NOACTIVATE);
     MARGINS m{0, 0, 1, 0};
     DwmExtendFrameIntoClientArea(hwnd, &m); // sombra e cantos do Windows 11 sem a barra padrão
     BOOL dark = TRUE;
@@ -235,11 +244,29 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     // interface HTML (multiSIX plus-a); --imgui força a antiga
     bool wantWeb = true;
     for (int i = 1; i < __argc; i++) if (std::wstring(__wargv[i]) == L"--imgui") wantWeb = false;
-    if (wantWeb) webui::start(hwnd, [](const std::string& m) { ui::webCommand(m); });
+    if (wantWeb) webui::start(hwnd, [](const std::string& m) { ui::webCommand(m); }, handoff ? L"?handoff" : L"");
     std::string lastState;
 
-    ShowWindow(hwnd, SW_SHOWDEFAULT);
-    UpdateWindow(hwnd);
+    // A janela fica escondida até o splash HTML pintar o primeiro quadro: nada de tela antiga (ImGui) piscando antes.
+    // A interface antiga só aparece se o WebView2 falhar de verdade, ou depois de 10 s sem resposta.
+    bool shown = false;
+    ULONGLONG showT0 = GetTickCount64(), readyAt = 0;
+    SetTimer(hwnd, 77, 50, nullptr);
+    auto maybeShow = [&] {
+        if (shown) return;
+        ULONGLONG now = GetTickCount64();
+        if (webui::ready() && !readyAt) readyAt = now;
+        bool ok = !wantWeb || webui::failed() || webui::painted() || (readyAt && now - readyAt > 600) || now - showT0 > 10000;
+        if (!ok) return;
+        shown = true;
+        KillTimer(hwnd, 77);
+        ShowWindow(hwnd, SW_SHOW);
+        SetForegroundWindow(hwnd);
+        UpdateWindow(hwnd);
+        webui::focus();
+        // o 6M-Setup estava mostrando o mesmo splash na mesma posição: agora ele pode sumir
+        if (HWND st = FindWindowW(L"SixMSetupWeb", nullptr)) PostMessageW(st, WM_APP + 20, 0, 0);
+    };
 
     int framesLeft = 4;
     bool running = true;
@@ -260,6 +287,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
 
         }
         if (!running) break;
+        maybeShow();
         if (wantWeb && !webui::failed()) {
             bool active = webui::ready();
             ui::setWebActive(active);
@@ -274,6 +302,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         if (caretTick) framesLeft = std::max(framesLeft, 1);
         if (framesLeft <= 0 && !ui::animating()) continue; // nada mudou: não desenha
 
+        if (!shown) { framesLeft = 0; continue; } // escondida: não desenha nada da interface antiga
         if (IsIconic(hwnd) || (g_occluded && g_swap->Present(0, DXGI_PRESENT_TEST) == DXGI_STATUS_OCCLUDED)) {
             framesLeft = 0;
             Sleep(10);

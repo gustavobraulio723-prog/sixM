@@ -216,7 +216,10 @@ function avanca(t){
   }
   if(REAL.doneAt!==null&&!REAL.told&&t-REAL.doneAt>=T_FIM){ REAL.told=true; if(window.__splash.onDone) window.__splash.onDone(); }
 }
-function quadro(agora){ if(parado) return; if(t0===null) t0=agora; var t=agora-t0; avanca(t); render(t);
+// ?full: veio do 6M-Setup, que já mostrou a carga inteira: começa no último quadro (cheio, linhas recolhidas)
+var CHEIO=/[?&]full\b/.test(location.search), T_CHEIO=T_IN+T_FIM+600;
+if(CHEIO){ REAL.target=REAL.shown=1; REAL.doneAt=T_IN-T_FIM+700; }
+function quadro(agora){ if(parado) return; if(t0===null) t0=agora-(CHEIO?T_IN:0); var t=agora-t0; avanca(t); render(t);
   if(REAL.told&&t-REAL.doneAt>T_FIM+T_OUT+400) return; requestAnimationFrame(quadro); }
 window.__splash={ ciclo:CICLO, tIn:T_IN, tLoad:T_LOAD, onDone:null,
   set:function(v){ v=+v||0; REAL.target=clamp(Math.max(REAL.target,v),0,1); },   // 0..1, só sobe
@@ -224,7 +227,7 @@ window.__splash={ ciclo:CICLO, tIn:T_IN, tLoad:T_LOAD, onDone:null,
   seekSeq:function(ms){ parado=true; render(ms); },
   tempoDe:function(alvo){ for(var u=0;u<=1;u+=.0005) if(progresso(u)>=alvo) return T_IN+u*T_LOAD; return T_IN+T_LOAD; }
 };
-render(0);
+render(CHEIO?T_IN:0);
 requestAnimationFrame(quadro);
 })();
 </script>
