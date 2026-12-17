@@ -46,3 +46,15 @@ Sombra só para profundidade. Proibido: brilho/neon, cantoneiras, glitch, ícone
 - Entradas: subir 14 px + aparecer; títulos sobem de dentro de uma máscara linha por linha.
 - Barra de progresso: linha de 2 px que anda com suavização, nunca pula.
 - `prefers-reduced-motion`: tudo vira instantâneo (já está no ouro.css). Nas telas nativas a animação é curta e sem loop.
+
+## Logotipo
+"multi" em cursiva minúscula + "SIX" em maiúsculas condensadas, encaixado à direita e descendo abaixo da linha
+de base da cursiva. Tudo em ouro (degradê gold-600 → gold-300 → gold-500, ou ouro chapado `#d9ae5a` em tamanho pequeno).
+
+- Escolhido: **Great Vibes** (cursiva, OFL, Rich Rubin / TypeSETit) + **Barlow Condensed Bold** (OFL, Jeremy Tribby).
+- Opções guardadas (prévia em `docs/design/previews/logo-opcoes.png`): A Pinyon Script + Bodoni Moda; C Allura + Instrument Serif.
+- Arquivos (texto já em curvas, não precisam da fonte): `design/ouro/logo/multisix-logo.svg` (completo, degradê),
+  `multisix-logo-flat.svg` (uma cor), `multisix-logo-compact.svg` (SIX maior, para tamanhos pequenos),
+  `multisix-monograma.svg` (o "m" num quadrado escuro — ícone). `res/app.ico` (16–256 px) sai do monograma.
+- Gerador: `python3 -I tools/logo/gen_logo.py <pasta com as fontes> design/ouro/logo b-greatvibes-barlow`.
+- Respiro mínimo em volta: a altura do "SIX". Nunca sobre fundo claro sem trocar para `--ou-ink-950`.
