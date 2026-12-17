@@ -1439,7 +1439,36 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 if mapa_vivo_t0.is_none() || mapa_vivo_feitos >= MAPA_VIVO_N {
                     mapa_vivo_t0 = Some(Instant::now());
                     mapa_vivo_feitos = 0;
-                    log.line("esc: ESC visto; abra o Mapa, fique 10 s em MAP, 10 s em BRIEF, 10 s em PROGRESS: leitura a cada 5 s por 60 s");
+                    log.line("esc: ESC visto; abra o Mapa e fique nele 2 minutos (MAP, BRIEF, PROGRESS): leitura a cada 5 s por 120 s");
+                    // v104c: os widgets do mapa nascem quando o mapa abre (v102c/v103c: fora dos blocos aprendidos antes).
+                    // Varredura completa de novo 10 s depois do ESC (com o mapa já aberto); os blocos novos substituem os antigos.
+                    if !MAPA_RESCAN.swap(true, Ordering::AcqRel) {
+                        std::thread::spawn(move || {
+                            std::thread::sleep(std::time::Duration::from_secs(10));
+                            let t = Instant::now();
+                            let r = std::panic::catch_unwind(|| {
+                                let reg = regioes_legiveis();
+                                let w = crate::esc::achar_widgets(&SelfMem, base, &reg);
+                                (w.len(), crate::esc::blocos_de_widgets(&w, &reg))
+                            });
+                            let linha = match r {
+                                Ok((n, b)) => {
+                                    // troca (não junta): blocos sobrepostos dariam ponteiros repetidos e listas falsas.
+                                    let mut g = MAPA_BLOCOS.lock().unwrap_or_else(|e| e.into_inner());
+                                    let todos = b;
+                                    let mb: usize = todos.iter().map(|x| x.1).sum::<usize>() >> 20;
+                                    let l = format!("esc: varredura com o mapa aberto: {n} widgets em {} ms; agora {} bloco(s), {mb} MiB", t.elapsed().as_millis(), todos.len());
+                                    *g = Some(todos);
+                                    l
+                                }
+                                Err(_) => "esc: varredura com o mapa aberto falhou (panic contido)".into(),
+                            };
+                            if let Ok(mut g) = MAPA_LOG.lock() {
+                                g.push(linha);
+                            }
+                            MAPA_RESCAN.store(false, Ordering::Release);
+                        });
+                    }
                 }
             }
             let blocos = MAPA_BLOCOS.try_lock().ok().and_then(|g| g.clone());
@@ -2119,7 +2148,8 @@ fn press_shift() -> bool {
 static DESPEJANDO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Regiões que dá para ler: COMMIT, sem GUARD/NOACCESS/só-execução, fora das imagens (exe/dll).
-const MAPA_VIVO_N: usize = 12;
+const MAPA_VIVO_N: usize = 24;
+static MAPA_RESCAN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static MAPA_APRENDER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static MAPA_VIVO_SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static MAPA_BLOCOS: std::sync::Mutex<Option<Vec<(u64, usize)>>> = std::sync::Mutex::new(None);
