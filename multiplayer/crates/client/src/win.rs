@@ -707,6 +707,8 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     let mut tela_tags_area: Option<(u32, u32, u32, u32)> = None;
     // v120c: onde as telas de script (e o cursor) pintaram na última entrega: só isso é limpo e entregue de novo
     let mut tela_ui_area: Option<(u32, u32, u32, u32)> = None;
+    let mut carregando_abertura: Option<Instant> = None; // v125c: quando a abertura da história foi encerrada
+    let mut carregando_esperou_log = false;
     let mut tela_input_publicado = false; // o último "a camada quer teclado/mouse" entregue ao VODKA
     let mut tela_canvas_limpa = false; // a imagem só tem pixels dentro das áreas guardadas (chat, nomes, telas)
     let mut look_sent: Option<crate::look::Look> = None;
@@ -1113,7 +1115,24 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                     // loadscreen_manual_shutdown: espera ShutdownLoadingScreenNui() (no máximo 120 s, para nunca prender o jogador)
                     let manual = loadscreen.as_ref().is_some_and(|l| l.manual);
                     let pronto = if manual { since > Duration::from_secs(120) } else { (since > Duration::from_secs(3) && server_tp.is_none()) || since > Duration::from_secs(90) };
-                    if pronto || std::mem::take(&mut scripts.loadscreen_shutdown) {
+                    // v125c: a cutscene da abertura da história ("... years ago in VC") roda por baixo até a primeira.rs
+                    // encerrar (~5 s depois do resto ficar pronto): a tela de carregamento espera ela sair e mais 10 s (pedido do dono).
+                    // Sem primeira_vez_auto, ou jogador já livre, não espera. Limite: 45 s depois de conectar.
+                    let abertura_ok = !cfg.primeira.ligado
+                        || crate::primeira::jogador_pronto()
+                        || since > Duration::from_secs(45)
+                        || {
+                            if crate::cru::ABERTURA_ENCERRAR.load(Ordering::Acquire) {
+                                now.duration_since(*carregando_abertura.get_or_insert(now)) > Duration::from_secs(10)
+                            } else {
+                                false
+                            }
+                        };
+                    if !abertura_ok && (pronto || scripts.loadscreen_shutdown) && !carregando_esperou_log {
+                        carregando_esperou_log = true;
+                        log.line("carregando: pronto, mas a cutscene da abertura ainda roda por baixo; a tela fica ate ela sair");
+                    }
+                    if abertura_ok && (pronto || std::mem::take(&mut scripts.loadscreen_shutdown)) {
                         carregando.advance(Stage::Pronto, now);
                     }
                 } else if cfg.server.is_none() && had_player {
