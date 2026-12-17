@@ -155,10 +155,10 @@ impl Jogador {
             _ => parse_modelo(v).map(Jogador::Fixo),
         }
     }
-    /// `Padrao` vira `Auto` conectado a um servidor multiSIX, `Historia` sem servidor.
-    pub fn resolver(self, tem_servidor: bool) -> Jogador {
+    /// v93c: `Padrao` (nada escrito) vira `Historia` sempre (decisão do dono do projeto: personagem da
+    /// história por padrão); freemode/modelo só se o DONO DO SERVIDOR escrever `modelo_jogador`.
+    pub fn resolver(self, _tem_servidor: bool) -> Jogador {
         match self {
-            Jogador::Padrao if tem_servidor => Jogador::Auto,
             Jogador::Padrao => Jogador::Historia,
             j => j,
         }
@@ -751,7 +751,7 @@ mod tests {
         assert_eq!(Jogador::parse("historia"), Some(Jogador::Historia));
         assert_eq!(Jogador::parse("0x11"), Some(Jogador::Fixo(0x11)));
         assert_eq!(Jogador::parse(""), None);
-        assert_eq!(Jogador::Padrao.resolver(true), Jogador::Auto);
+        assert_eq!(Jogador::Padrao.resolver(true), Jogador::Historia);
         assert_eq!(Jogador::Padrao.resolver(false), Jogador::Historia);
         assert_eq!(Jogador::Historia.resolver(true), Jogador::Historia);
         let mut c = Config::default();
@@ -765,7 +765,7 @@ mod tests {
     #[test]
     fn padrao_com_servidor_e_freemode() {
         let c = crate::net::parse_ini("server = 127.0.0.1:30120\n");
-        assert_eq!(c.modelo.jogador.resolver(c.server.is_some()), Jogador::Auto);
+        assert_eq!(c.modelo.jogador.resolver(c.server.is_some()), Jogador::Historia);
         let c = crate::net::parse_ini("");
         assert_eq!(c.modelo.jogador.resolver(c.server.is_some()), Jogador::Historia);
         let c = crate::net::parse_ini("server = 127.0.0.1:30120\nmodelo_jogador = historia\n");

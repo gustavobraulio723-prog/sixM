@@ -89,7 +89,11 @@ pub struct Plano {
     pub acabou: Option<&'static str>,
     pub acoes: u32,
     visivel_sem_controle: u32,
+    visivel_desde: Option<u64>,
 }
+
+/// v93c: mundo visível por este tempo (sem controle) -> encerrar a abertura 0xf024c932.
+pub const VISIVEL_MS: u64 = 2_000;
 
 fn preso(desde: &mut Option<u64>, agora: u64, cond: bool) -> bool {
     if !cond {
@@ -137,16 +141,22 @@ impl Plano {
         if preso(&mut self.preto_desde, agora, l.preto) {
             a.push(Acao::DesfazerPreto);
         }
+        // v93c: a abertura sai assim que o mundo fica visível (2 s sem preto/carregando, ainda sem controle),
+        // não depois de 2 x PRESO_MS. Antes de o mundo aparecer ela é necessária (v91c: sem ela, preto).
+        if !l.preto && !l.carregando && !l.controle {
+            let d = *self.visivel_desde.get_or_insert(agora);
+            if agora.saturating_sub(d) >= VISIVEL_MS && self.visivel_sem_controle < 2 {
+                self.visivel_sem_controle = 2;
+                a.push(Acao::EncerrarAbertura);
+            }
+        } else {
+            self.visivel_desde = None;
+        }
         if preso(&mut self.sem_controle_desde, agora, !l.controle) {
             a.push(Acao::DarControle);
             // v92c: mundo visível (sem preto, sem carregando) e mesmo assim sem controle 2 vezes seguidas:
             // é a abertura 0xf024c932 segurando o jogador -> encerrar e recusar (cru::ABERTURA_ENCERRAR).
-            if !l.preto && !l.carregando {
-                self.visivel_sem_controle += 1;
-                if self.visivel_sem_controle == 2 {
-                    a.push(Acao::EncerrarAbertura);
-                }
-            }
+
         }
         if !a.is_empty() {
             self.acoes += a.len() as u32;

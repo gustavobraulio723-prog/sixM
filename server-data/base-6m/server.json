@@ -30,7 +30,7 @@
     "sem_save": "1",
     "thread_proprio": "1",
     "thread_proprio_story": "1",
-    "modelo_jogador": "auto",
+    "modelo_jogador": "historia",
     "spawn_padrao": "1",
     "spawn_espera": "10",
     "puppets": "1",
