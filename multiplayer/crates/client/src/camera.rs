@@ -1,0 +1,1062 @@
+//! Câmera de script para a entrada no servidor: câmera de cinema na tela de personagem e a descida
+//! "estilo troca de personagem do GTA V" quando o personagem nasce. DESLIGADO por padrão (`camera = 0`).
+//! Estado 2026-12-17: medido NO ARQUIVO, NADA rodou no jogo.
+//!
+//! Quem pede é o client_script (Lua, `scripts.rs`): `SixmCameraCinematic`, `SixmCameraSwitchDown`,
+//! `SixmCameraStop`. Os pedidos chegam aqui pela fila (`vivo::pedir`) e rodam no gancho de scripts.
+//! Se qualquer coisa faltar (hash não bate, nenhum script com handler, tipo de câmera recusado), o
+//! módulo só escreve no log e NÃO mexe na câmera: o jogo segue com a câmera normal.
+//!
+//! [file] Medido no exe (SHA-256 e95020b2...8993, capstone, 17/12; scripts em /home/claude/re-cam).
+//! Cada handler abaixo tem `movabs rcx, <hash>` (conferido na imagem viva por `iniciar`). "cel" = 8 bytes;
+//! Vector3 = 16 bytes = 2 células (x | y<<32, z), lido com `vmovups xmm, [args+N]`.
+//! - CREATE_CAMERA_WITH_PARAMS 0x03CCFEE0: (u32 tipo @0, Vector3 pos @8, Vector3 rot @0x18, f32 fov @0x28,
+//!   BOOL ativar @0x30, i32 ordem @0x38) -> int (cdqe). Caminho 0x03CE9850 -> 0x05A73370: monta o recurso de
+//!   script tipo 0x12 e chama 0x00A54D90 (HANDLER do script atual) e 0x00D3B910(handler, recurso), que faz
+//!   `mov rax,[rcx]` SEM testar nulo = crash com handler nulo. Por isso só é chamada no mesmo tick em que
+//!   `handler_atual() != 0` (a mesma trava do blip.rs). Tipo desconhecido: 0x05A734C0 -> fábrica 0x01AB00B0
+//!   -> metadados 0x011C5EA0 devolve 0 -> handle -1 (sem crash). Os tipos válidos estão nos DADOS do jogo:
+//!   DESCONHECIDOS; tentamos uma lista (`camera_tipo`) e ficamos com o primeiro que devolve handle válido.
+//!   Rotação em radianos (VISE), mandamos 0 e apontamos com POINT_CAM_AT_COORD.
+//! - SET_CAM_ACTIVE 0x03CD64A0 (int @0, BOOL @8): 0x01DD2290 só confere se a câmera está na lista do diretor
+//!   de câmeras de script (não confere o script dono). Não usada (CREATE com ativar=1 já ativa: 0x05A73410).
+//! - RENDER_SCRIPT_CAMS 0x03CD5EE0: (BOOL ligar @0, BOOL suave @8, i32 ms @0x10, BOOL @0x18, BOOL @0x20,
+//!   i32 @0x28). 0x05B7EB50: ms = suave ? max(ms,0) : 0; @0x28 vai para [diretor+0x2C4]; ligar -> vtable+0x20,
+//!   desligar -> vtable+0x28 (com @0x20 = 0). Mandamos (1|0, suave, ms, 1, 0, 0) como no GTA V.
+//! - SET_CAM_COORD 0x03CD6540 (int @0, Vector3 @8, BOOL @0x18). Mandamos 0 no BOOL.
+//! - POINT_CAM_AT_COORD 0x03CD5500 (int @0, Vector3 @8). Só age em câmera camScriptedCamera (VISE).
+//! - SET_CAM_FOV 0x03CD6640 (int @0, f32 @8).
+//! - DOES_CAM_EXIST 0x03CD0250 (int @0) -> BOOL (movzx). Só lê o pool.
+//! - DESTROY_CAM 0x03CD00E0 (int @0, BOOL @8). Com BOOL != 0 vai para 0x00BD3130 (procura em todos os
+//!   handlers, testa nulo): NÃO passa pelo handler do script atual. Mandamos sempre 1.
+//! - GET_FINAL_RENDERED_CAM_COORD 0x03CD2F10 () -> Vector3 (16 bytes no resultado). Usada só para provar no
+//!   log que a câmera de script está mesmo na tela.
+//! - SET_FOCUS_POS_AND_VEL 0x0446A220 (Vector3 pos @0, Vector3 vel @0x10): foco de streaming (carrega o mapa
+//!   em volta do ponto). Bloqueada pelo jogo durante uma troca de personagem (0x051ED070).
+//! - CLEAR_FOCUS 0x0445C750 (): foco volta para o jogador.
+//! - PLAYER_PED_ID / GET_ENTITY_COORDS: as do jogo já chamadas no jogo ([runtime] em game.rs).
+//! Nenhuma das acima (fora a CREATE) chega em 0x00A54D90 / 0x04F61E80 (busca de 4 níveis, tree.py).
+//! NÃO usadas: DO_SCREEN_FADE_* não existem nesta versão (só _INITIATE/_REVOKE_SCREEN_FADE_OUT, ligadas ao
+//! thread que chama); PLAYER_ID derruba o jogo; SET_PLAYER_CONTROL / FREEZE / VISIBLE não são tocadas (nada
+//! para devolver depois).
+
+/// Uma nativa (nome, hash do catálogo VISE 1.0.2.1, rva do handler).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Nat {
+    pub nome: &'static str,
+    pub hash: u64,
+    pub rva: u32,
+}
+
+pub const CREATE_CAMERA_WITH_PARAMS: Nat = Nat { nome: "CREATE_CAMERA_WITH_PARAMS", hash: 0xD81D_29F4_6746_6460, rva: 0x03CC_FEE0 };
+pub const DESTROY_CAM: Nat = Nat { nome: "DESTROY_CAM", hash: 0x2802_AEBA_B198_1F49, rva: 0x03CD_00E0 };
+pub const DOES_CAM_EXIST: Nat = Nat { nome: "DOES_CAM_EXIST", hash: 0x89B0_28FB_EAC5_2BA8, rva: 0x03CD_0250 };
+pub const RENDER_SCRIPT_CAMS: Nat = Nat { nome: "RENDER_SCRIPT_CAMS", hash: 0x1B6B_D1B0_CCD7_EE98, rva: 0x03CD_5EE0 };
+pub const SET_CAM_COORD: Nat = Nat { nome: "SET_CAM_COORD", hash: 0x611B_6219_0611_82BE, rva: 0x03CD_6540 };
+pub const POINT_CAM_AT_COORD: Nat = Nat { nome: "POINT_CAM_AT_COORD", hash: 0xE3C5_BF3D_6B74_C6CB, rva: 0x03CD_5500 };
+pub const SET_CAM_FOV: Nat = Nat { nome: "SET_CAM_FOV", hash: 0x7726_2BD6_D899_91A6, rva: 0x03CD_6640 };
+pub const GET_FINAL_RENDERED_CAM_COORD: Nat = Nat { nome: "GET_FINAL_RENDERED_CAM_COORD", hash: 0x13D4_BE90_ACAD_1FDA, rva: 0x03CD_2F10 };
+pub const SET_FOCUS_POS_AND_VEL: Nat = Nat { nome: "SET_FOCUS_POS_AND_VEL", hash: 0x99BA_BF1D_DA09_1077, rva: 0x0446_A220 };
+pub const CLEAR_FOCUS: Nat = Nat { nome: "CLEAR_FOCUS", hash: 0x1B6C_1041_7933_5083, rva: 0x0445_C750 };
+pub const PLAYER_PED_ID: Nat = Nat { nome: "PLAYER_PED_ID", hash: 0x6471_F11F_F69D_8A77, rva: 0x0450_4480 };
+pub const GET_ENTITY_COORDS: Nat = Nat { nome: "GET_ENTITY_COORDS", hash: 0x6C66_0BB2_5792_A0F9, rva: 0x03C0_9D00 };
+
+pub const TODAS: [Nat; 12] = [
+    CREATE_CAMERA_WITH_PARAMS,
+    DESTROY_CAM,
+    DOES_CAM_EXIST,
+    RENDER_SCRIPT_CAMS,
+    SET_CAM_COORD,
+    POINT_CAM_AT_COORD,
+    SET_CAM_FOV,
+    GET_FINAL_RENDERED_CAM_COORD,
+    SET_FOCUS_POS_AND_VEL,
+    CLEAR_FOCUS,
+    PLAYER_PED_ID,
+    GET_ENTITY_COORDS,
+];
+
+/// Tipos de câmera tentados por padrão, na ordem (joaat dos nomes das câmeras de script do GTA V / RDR2).
+/// NÃO confirmados nesta versão (estão nos dados do jogo, não no exe). DEFAULT_ANIMATED_CAMERA 0x397ED48C é o
+/// único que aparece no exe (VISE, `cmp ebp, 0x397ED48C` em 0x04A1DEAF), mas é de animação: fica por último.
+pub const TIPOS_PADRAO: [&str; 4] = ["DEFAULT_SCRIPTED_CAMERA", "DEFAULT_SCRIPTED_FLY_CAMERA", "DEFAULT_SPLINE_CAMERA", "DEFAULT_ANIMATED_CAMERA"];
+
+pub type V3 = [f32; 3];
+
+pub fn joaat(s: &str) -> u32 {
+    crate::cru::joaat(s)
+}
+
+pub fn nome_tipo(h: u32) -> &'static str {
+    TIPOS_PADRAO.iter().copied().find(|n| joaat(n) == h).unwrap_or("?")
+}
+
+/// Vector3 -> 2 células (x | y<<32, z).
+pub fn celulas(v: V3) -> [u64; 2] {
+    [v[0].to_bits() as u64 | ((v[1].to_bits() as u64) << 32), v[2].to_bits() as u64]
+}
+
+/// 2 células -> Vector3.
+pub fn vetor(c0: u64, c1: u64) -> V3 {
+    [f32::from_bits(c0 as u32), f32::from_bits((c0 >> 32) as u32), f32::from_bits(c1 as u32)]
+}
+
+fn finito(v: V3) -> bool {
+    v.iter().all(|x| x.is_finite() && x.abs() < 100_000.0)
+}
+
+fn dist(a: V3, b: V3) -> f32 {
+    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+}
+
+// ------------------------------------------------------------------------------------------- pedidos
+
+/// Câmera de cinema: gira devagar em volta de `centro`, olhando para ele.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Orbita {
+    pub centro: V3,
+    /// Distância horizontal até o centro (m).
+    pub raio: f32,
+    /// Altura acima do centro (m).
+    pub altura: f32,
+    pub fov: f32,
+    /// Giro em graus por segundo (0 = parada; negativo = outro sentido).
+    pub giro: f32,
+    /// Ângulo inicial em graus (0 = câmera a leste do centro).
+    pub angulo: f32,
+}
+
+impl Default for Orbita {
+    fn default() -> Self {
+        Orbita { centro: [0.0; 3], raio: 320.0, altura: 180.0, fov: 45.0, giro: 1.2, angulo: 225.0 }
+    }
+}
+
+/// Descida do céu até o personagem (troca de personagem do GTA V): cortes secos de cima para baixo, olhando
+/// quase reto para baixo, cada um aproximando um pouco; no fim a câmera do jogo volta com transição suave.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Descida {
+    /// None = posição do jogador lida no jogo no primeiro tick.
+    pub alvo: Option<V3>,
+    /// Alturas acima do alvo (m), da primeira (mais alta) até a última.
+    pub alturas: Vec<f32>,
+    /// Quanto o primeiro plano fica na tela (ms).
+    pub primeiro_ms: u32,
+    /// Quanto cada plano seguinte fica (ms).
+    pub passo_ms: u32,
+    /// Transição de volta para a câmera do jogo (ms).
+    pub suave_ms: u32,
+    pub fov: f32,
+}
+
+impl Default for Descida {
+    fn default() -> Self {
+        Descida { alvo: None, alturas: vec![900.0, 320.0, 110.0, 35.0], primeiro_ms: 1200, passo_ms: 700, suave_ms: 1100, fov: 50.0 }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Pedido {
+    Cinematica(Orbita),
+    Descida(Descida),
+    /// Solta a câmera (transição de volta em `suave_ms`; 0 = corte seco).
+    Parar { suave_ms: u32 },
+}
+
+fn num(v: &serde_json::Value, k: &str) -> Option<f32> {
+    v.get(k).and_then(serde_json::Value::as_f64).map(|x| x as f32).filter(|x| x.is_finite())
+}
+
+fn ms(v: &serde_json::Value, k: &str, padrao: u32, max: u32) -> u32 {
+    num(v, k).map_or(padrao, |x| x.clamp(0.0, max as f32) as u32)
+}
+
+fn ponto(v: &serde_json::Value) -> Option<V3> {
+    let p = [num(v, "x")?, num(v, "y")?, num(v, "z")?];
+    finito(p).then_some(p)
+}
+
+impl Pedido {
+    /// Pedido vindo do Lua (`__cam(tipo, tabela)`). Erro em texto claro para o log do recurso.
+    pub fn do_lua(tipo: &str, t: &serde_json::Value) -> Result<Pedido, String> {
+        match tipo {
+            "cinematica" => {
+                let centro = ponto(t).ok_or("SixmCameraCinematic(x, y, z, opcoes): x, y, z precisam ser números")?;
+                let p = Orbita::default();
+                Ok(Pedido::Cinematica(Orbita {
+                    centro,
+                    raio: num(t, "raio").map_or(p.raio, |v| v.clamp(0.0, 3000.0)),
+                    altura: num(t, "altura").map_or(p.altura, |v| v.clamp(-50.0, 2500.0)),
+                    fov: num(t, "fov").map_or(p.fov, |v| v.clamp(5.0, 120.0)),
+                    giro: num(t, "giro").map_or(p.giro, |v| v.clamp(-30.0, 30.0)),
+                    angulo: num(t, "angulo").map_or(p.angulo, |v| v.rem_euclid(360.0)),
+                }))
+            }
+            "descida" => {
+                let p = Descida::default();
+                let alvo = match (t.get("x"), t.get("y"), t.get("z")) {
+                    (None, None, None) => None,
+                    _ => Some(ponto(t).ok_or("SixmCameraSwitchDown(x, y, z, opcoes): x, y, z precisam ser números (ou nada = posição do jogador)")?),
+                };
+                let alturas = match t.get("alturas").and_then(serde_json::Value::as_array) {
+                    Some(a) => {
+                        let v: Vec<f32> = a.iter().filter_map(serde_json::Value::as_f64).map(|x| x as f32).filter(|x| x.is_finite() && *x > 1.0 && *x <= 3000.0).take(8).collect();
+                        if v.is_empty() {
+                            return Err("SixmCameraSwitchDown: alturas precisa de números entre 1 e 3000".into());
+                        }
+                        v
+                    }
+                    None => p.alturas,
+                };
+                Ok(Pedido::Descida(Descida {
+                    alvo,
+                    alturas,
+                    primeiro_ms: ms(t, "primeiro", p.primeiro_ms, 10_000),
+                    passo_ms: ms(t, "passo", p.passo_ms, 10_000),
+                    suave_ms: ms(t, "suave", p.suave_ms, 10_000),
+                    fov: num(t, "fov").map_or(p.fov, |v| v.clamp(5.0, 120.0)),
+                }))
+            }
+            "parar" => Ok(Pedido::Parar { suave_ms: ms(t, "suave", 0, 10_000) }),
+            _ => Err(format!("câmera: pedido desconhecido {tipo:?}")),
+        }
+    }
+
+    pub fn descrever(&self) -> String {
+        let v = |p: V3| format!("({:.1}, {:.1}, {:.1})", p[0], p[1], p[2]);
+        match self {
+            Pedido::Cinematica(o) => format!(
+                "cinematica centro {} raio {:.0} altura {:.0} fov {:.0} giro {:.2} graus/s",
+                v(o.centro),
+                o.raio,
+                o.altura,
+                o.fov,
+                o.giro
+            ),
+            Pedido::Descida(d) => format!(
+                "descida alvo {} alturas {:?} primeiro {} ms passo {} ms suave {} ms",
+                d.alvo.map_or("(posicao do jogador)".into(), v),
+                d.alturas,
+                d.primeiro_ms,
+                d.passo_ms,
+                d.suave_ms
+            ),
+            Pedido::Parar { suave_ms } => format!("parar (suave {suave_ms} ms)"),
+        }
+    }
+}
+
+// ------------------------------------------------------------------------------------------- caminhos
+
+/// Onde a câmera está e para onde olha num instante.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Quadro {
+    pub pos: V3,
+    pub olha: V3,
+}
+
+pub fn orbita_em(o: &Orbita, t_ms: u64) -> Quadro {
+    let a = (o.angulo + o.giro * t_ms as f32 / 1000.0).to_radians();
+    Quadro { pos: [o.centro[0] + o.raio * a.cos(), o.centro[1] + o.raio * a.sin(), o.centro[2] + o.altura], olha: o.centro }
+}
+
+/// Fração de cada plano em que a câmera desce (aproxima) devagar: termina em 82% da altura do começo.
+pub const APROXIMA: f32 = 0.82;
+/// Afasta a câmera do eixo vertical (fração da altura) para POINT_CAM_AT_COORD não olhar exatamente para
+/// baixo (vetor paralelo ao "para cima" do mundo).
+pub const AFASTA: f32 = 0.08;
+
+/// (índice do plano, ms dentro do plano). None = a descida acabou.
+pub fn plano_da_descida(d: &Descida, t_ms: u64) -> Option<(usize, u64, u64)> {
+    let mut ini = 0u64;
+    for i in 0..d.alturas.len() {
+        let dur = if i == 0 { d.primeiro_ms } else { d.passo_ms } as u64;
+        if t_ms < ini + dur {
+            return Some((i, t_ms - ini, dur.max(1)));
+        }
+        ini += dur;
+    }
+    None
+}
+
+pub fn duracao_descida(d: &Descida) -> u64 {
+    d.alturas.iter().enumerate().map(|(i, _)| if i == 0 { d.primeiro_ms } else { d.passo_ms } as u64).sum()
+}
+
+pub fn descida_em(d: &Descida, alvo: V3, t_ms: u64) -> Option<(usize, Quadro)> {
+    let (i, dentro, dur) = plano_da_descida(d, t_ms)?;
+    let f = dentro as f32 / dur as f32;
+    // desacelera no fim do plano (ease-out): o corte seguinte acontece com a câmera quase parada
+    let f = 1.0 - (1.0 - f) * (1.0 - f);
+    let h0 = d.alturas[i];
+    let h = h0 + (h0 * APROXIMA - h0) * f;
+    let off = (h * AFASTA).max(0.5);
+    Some((i, Quadro { pos: [alvo[0], alvo[1] - off, alvo[2] + h], olha: alvo }))
+}
+
+// ------------------------------------------------------------------------------------------- config
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Config {
+    /// `camera = 0|1`. Com 0 nada é chamado e os pedidos dos scripts só viram uma linha de log.
+    pub ligado: bool,
+    /// `camera_tipo = NOME | 0xHASH, ...`: tipos de câmera tentados em CREATE_CAMERA_WITH_PARAMS, na ordem.
+    pub tipos: Vec<u32>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config { ligado: false, tipos: TIPOS_PADRAO.iter().map(|n| joaat(n)).collect() }
+    }
+}
+
+impl Config {
+    pub fn set(&mut self, k: &str, v: &str) -> bool {
+        match k {
+            "camera" => self.ligado = v.trim() == "1",
+            "camera_tipo" => {
+                let t: Vec<u32> = v.split(',').filter_map(crate::clima::hash_de).take(8).collect();
+                self.tipos = if t.is_empty() { Config::default().tipos } else { t };
+            }
+            _ => return false,
+        }
+        true
+    }
+    pub fn descrever(&self) -> String {
+        let t: Vec<String> = self.tipos.iter().map(|h| format!("{h:#010x} ({})", nome_tipo(*h))).collect();
+        format!("camera={} camera_tipo=[{}]", self.ligado as u8, t.join(", "))
+    }
+}
+
+// ------------------------------------------------------------------------------------------- plano
+
+/// O jogo visto pelo plano (falso nos testes).
+pub trait Jogo {
+    /// Resultado de 0x00A54D90 neste tick (0 = o script deste tick não tem handler: CREATE proibida).
+    fn handler_atual(&mut self) -> u64;
+    fn chamar(&mut self, n: Nat, celulas: &[u64]) -> [u64; 4];
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Modo {
+    Orbita(Orbita),
+    Descida { d: Descida, alvo: V3, plano: usize },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Estado {
+    Livre,
+    /// Esperando um tick com handler para criar.
+    Criando { pedido: Pedido, desde: u64, esperas: u64 },
+    Rodando { cam: i32, tipo: u32, modo: Modo, inicio: u64, conferido: bool, ultima_existe: u64 },
+    /// RENDER_SCRIPT_CAMS(0, suave) mandado; DESTROY_CAM quando a transição acabar.
+    Soltando { cam: i32, ate: u64 },
+}
+
+/// Sem um script com handler em tanto tempo: desiste (o jogo segue com a câmera normal).
+pub const ESPERA_MAX_MS: u64 = 8_000;
+/// Descida nunca passa disto, aconteça o que acontecer.
+pub const DESCIDA_MAX_MS: u64 = 30_000;
+/// De quanto em quanto tempo confere se a câmera ainda existe.
+pub const CONFERE_MS: u64 = 1_000;
+
+#[derive(Debug)]
+pub struct Plano {
+    cfg: Config,
+    estado: Estado,
+    fila: Vec<Pedido>,
+    /// Tipos já recusados nesta sessão (não tenta de novo).
+    recusados: Vec<u32>,
+    /// Tipo que funcionou (tenta primeiro).
+    aceito: Option<u32>,
+    foco: bool,
+}
+
+impl Plano {
+    pub fn novo(cfg: Config) -> Plano {
+        Plano { cfg, estado: Estado::Livre, fila: Vec::new(), recusados: Vec::new(), aceito: None, foco: false }
+    }
+
+    pub fn ocupado(&self) -> bool {
+        !matches!(self.estado, Estado::Livre) || !self.fila.is_empty()
+    }
+
+    pub fn estado_txt(&self) -> &'static str {
+        match &self.estado {
+            Estado::Livre => "livre",
+            Estado::Criando { .. } => "criando",
+            Estado::Rodando { modo: Modo::Orbita(_), .. } => "cinematica",
+            Estado::Rodando { modo: Modo::Descida { .. }, .. } => "descida",
+            Estado::Soltando { .. } => "soltando",
+        }
+    }
+
+    pub fn pedir(&mut self, p: Pedido) -> String {
+        // a mesma órbita de novo (a tela de personagem se redesenha): nada muda
+        if let (Pedido::Cinematica(o), Estado::Rodando { modo: Modo::Orbita(a), .. }) = (&p, &self.estado) {
+            if o == a {
+                return "camera: cinematica igual a atual; nada muda".into();
+            }
+        }
+        let l = format!("camera: pedido {}", p.descrever());
+        if self.fila.len() >= 8 {
+            self.fila.remove(0);
+        }
+        self.fila.push(p);
+        l
+    }
+
+    fn foco(&mut self, j: &mut dyn Jogo, centro: V3, log: &mut Vec<String>) {
+        let p = celulas(centro);
+        j.chamar(SET_FOCUS_POS_AND_VEL, &[p[0], p[1], 0, 0]);
+        self.foco = true;
+        log.push(format!("camera: foco de streaming em ({:.1}, {:.1}, {:.1})", centro[0], centro[1], centro[2]));
+    }
+
+    fn soltar(&mut self, j: &mut dyn Jogo, cam: i32, suave_ms: u32, agora: u64, log: &mut Vec<String>) {
+        let suave = suave_ms > 0;
+        j.chamar(RENDER_SCRIPT_CAMS, &[0, suave as u64, suave_ms as u64, 1, 0, 0]);
+        log.push(format!("camera: RENDER_SCRIPT_CAMS desligado ({}); volta para a camera do jogo", if suave { format!("transicao {suave_ms} ms") } else { "corte seco".into() }));
+        self.estado = Estado::Soltando { cam, ate: agora + suave_ms as u64 + 100 };
+    }
+
+    fn limpar(&mut self, j: &mut dyn Jogo, cam: Option<i32>, log: &mut Vec<String>) {
+        if let Some(c) = cam {
+            j.chamar(DESTROY_CAM, &[c as u32 as u64, 1]);
+        }
+        if self.foco {
+            j.chamar(CLEAR_FOCUS, &[]);
+            self.foco = false;
+        }
+        log.push(format!("camera: solta ({}CLEAR_FOCUS); camera do jogo de volta", cam.map_or(String::new(), |c| format!("DESTROY_CAM {c:#x}, "))));
+        self.estado = Estado::Livre;
+    }
+
+    fn posicao_do_jogador(j: &mut dyn Jogo) -> Option<V3> {
+        let me = j.chamar(PLAYER_PED_ID, &[]);
+        if (me[0], me[1]) == (0, 0) {
+            return None;
+        }
+        let p = j.chamar(GET_ENTITY_COORDS, &[me[0], me[1], 1]);
+        let v = vetor(p[0], p[1]);
+        (finito(v) && v != [0.0; 3]).then_some(v)
+    }
+
+    /// Primeiro quadro e modo de um pedido de câmera. None = não dá (sem alvo).
+    fn modo_de(p: &Pedido, j: &mut dyn Jogo) -> Option<(Modo, Quadro, f32, V3)> {
+        match p {
+            Pedido::Cinematica(o) => Some((Modo::Orbita(o.clone()), orbita_em(o, 0), o.fov, o.centro)),
+            Pedido::Descida(d) => {
+                let alvo = d.alvo.or_else(|| Self::posicao_do_jogador(j))?;
+                let (_, q) = descida_em(d, alvo, 0)?;
+                Some((Modo::Descida { d: d.clone(), alvo, plano: usize::MAX }, q, d.fov, alvo))
+            }
+            Pedido::Parar { .. } => None,
+        }
+    }
+
+    fn mover(j: &mut dyn Jogo, cam: i32, q: Quadro) {
+        let p = celulas(q.pos);
+        j.chamar(SET_CAM_COORD, &[cam as u32 as u64, p[0], p[1], 0]);
+        let o = celulas(q.olha);
+        j.chamar(POINT_CAM_AT_COORD, &[cam as u32 as u64, o[0], o[1]]);
+    }
+
+    /// Um passo. Chamado do gancho de scripts (~1 vez por quadro).
+    pub fn tick(&mut self, agora: u64, j: &mut dyn Jogo) -> Vec<String> {
+        let mut log = Vec::new();
+        // pedidos novos
+        while !self.fila.is_empty() {
+            let p = self.fila.remove(0);
+            let estado = std::mem::replace(&mut self.estado, Estado::Livre);
+            match (p, estado) {
+                (Pedido::Parar { suave_ms }, Estado::Rodando { cam, .. }) => self.soltar(j, cam, suave_ms, agora, &mut log),
+                (Pedido::Parar { .. }, e @ Estado::Soltando { .. }) => self.estado = e,
+                (Pedido::Parar { .. }, Estado::Criando { .. }) => log.push("camera: parar antes de criar: pedido cancelado".into()),
+                (p, Estado::Criando { desde, esperas, .. }) => self.estado = Estado::Criando { pedido: p, desde, esperas },
+                (Pedido::Parar { .. }, _) => log.push("camera: parar sem camera ativa; nada a fazer".into()),
+                (p, Estado::Rodando { cam, tipo, .. }) => match Self::modo_de(&p, j) {
+                    // já tem câmera: corta direto para o novo movimento
+                    Some((modo, q, fov, centro)) => {
+                        j.chamar(SET_CAM_FOV, &[cam as u32 as u64, fov.to_bits() as u64]);
+                        Self::mover(j, cam, q);
+                        self.foco(j, centro, &mut log);
+                        log.push(format!("camera: {} na mesma camera {cam:#x}", self.descr_modo(&modo)));
+                        self.estado = Estado::Rodando { cam, tipo, modo, inicio: agora, conferido: true, ultima_existe: agora };
+                    }
+                    None => {
+                        log.push("camera: descida sem alvo (posicao do jogador nao lida); camera solta".into());
+                        self.soltar(j, cam, 0, agora, &mut log);
+                    }
+                },
+                (p, Estado::Soltando { cam, .. }) => {
+                    // ainda voltando: destrói a antiga agora e cria outra
+                    j.chamar(DESTROY_CAM, &[cam as u32 as u64, 1]);
+                    self.estado = Estado::Criando { pedido: p, desde: agora, esperas: 0 };
+                }
+                (p, _) => self.estado = Estado::Criando { pedido: p, desde: agora, esperas: 0 },
+            }
+        }
+        let estado = std::mem::replace(&mut self.estado, Estado::Livre);
+        self.estado = match estado {
+            Estado::Livre => Estado::Livre,
+            Estado::Criando { pedido, desde, esperas } => {
+                if agora.saturating_sub(desde) > ESPERA_MAX_MS {
+                    log.push(format!("camera: DESISTI: {esperas} ticks sem um script com handler em {} s; o jogo segue com a camera normal", ESPERA_MAX_MS / 1000));
+                    Estado::Livre
+                } else {
+                    let h = j.handler_atual();
+                    if h == 0 {
+                        if esperas == 0 {
+                            log.push("camera: esperando um script com handler para criar a camera".into());
+                        }
+                        Estado::Criando { pedido, desde, esperas: esperas + 1 }
+                    } else {
+                        log.push(format!("camera: script com handler {h:#x} depois de {esperas} ticks; criando"));
+                        self.criar(pedido, agora, j, &mut log)
+                    }
+                }
+            }
+            Estado::Rodando { cam, tipo, modo, inicio, conferido, ultima_existe } => self.rodar(cam, tipo, modo, inicio, conferido, ultima_existe, agora, j, &mut log),
+            Estado::Soltando { cam, ate } => {
+                if agora >= ate {
+                    self.limpar(j, Some(cam), &mut log);
+                    Estado::Livre
+                } else {
+                    Estado::Soltando { cam, ate }
+                }
+            }
+        };
+        log
+    }
+
+    fn descr_modo(&self, m: &Modo) -> String {
+        match m {
+            Modo::Orbita(o) => format!("cinematica em volta de ({:.1}, {:.1}, {:.1})", o.centro[0], o.centro[1], o.centro[2]),
+            Modo::Descida { d, alvo, .. } => {
+                format!("descida sobre ({:.1}, {:.1}, {:.1}) em {} planos, {} ms", alvo[0], alvo[1], alvo[2], d.alturas.len(), duracao_descida(d))
+            }
+        }
+    }
+
+    fn criar(&mut self, pedido: Pedido, agora: u64, j: &mut dyn Jogo, log: &mut Vec<String>) -> Estado {
+        let Some((modo, q, fov, centro)) = Self::modo_de(&pedido, j) else {
+            log.push("camera: descida sem alvo (posicao do jogador nao lida); nada feito".into());
+            return Estado::Livre;
+        };
+        let mut tipos: Vec<u32> = self.aceito.into_iter().collect();
+        tipos.extend(self.cfg.tipos.iter().copied().filter(|t| Some(*t) != self.aceito && !self.recusados.contains(t)));
+        if tipos.is_empty() {
+            log.push("camera: todos os tipos de camera ja foram recusados nesta sessao; nada feito (ver camera_tipo)".into());
+            return Estado::Livre;
+        }
+        let p = celulas(q.pos);
+        for tipo in tipos {
+            // (tipo, pos, rot 0, fov, ativar 1, ordem 2)
+            let r = j.chamar(CREATE_CAMERA_WITH_PARAMS, &[tipo as u64, p[0], p[1], 0, 0, fov.to_bits() as u64, 1, 2]);
+            let cam = r[0] as u32 as i32;
+            let existe = cam >= 0 && j.chamar(DOES_CAM_EXIST, &[cam as u32 as u64])[0] & 0xFF != 0;
+            if !existe {
+                log.push(format!("camera: tipo {tipo:#010x} ({}) recusado (CREATE_CAMERA_WITH_PARAMS devolveu {cam})", nome_tipo(tipo)));
+                self.recusados.push(tipo);
+                continue;
+            }
+            self.aceito = Some(tipo);
+            let o = celulas(q.olha);
+            j.chamar(POINT_CAM_AT_COORD, &[cam as u32 as u64, o[0], o[1]]);
+            j.chamar(RENDER_SCRIPT_CAMS, &[1, 0, 0, 1, 0, 0]);
+            log.push(format!("camera: criada {cam:#x} tipo {tipo:#010x} ({}); RENDER_SCRIPT_CAMS ligado; {}", nome_tipo(tipo), self.descr_modo(&modo)));
+            self.foco(j, centro, log);
+            return Estado::Rodando { cam, tipo, modo, inicio: agora, conferido: false, ultima_existe: agora };
+        }
+        log.push("camera: NENHUM tipo de camera aceito; sem camera (o jogo segue normal). Tente camera_tipo = 0xHASH no sixm.ini".into());
+        Estado::Livre
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn rodar(&mut self, cam: i32, tipo: u32, modo: Modo, inicio: u64, mut conferido: bool, mut ultima_existe: u64, agora: u64, j: &mut dyn Jogo, log: &mut Vec<String>) -> Estado {
+        let t = agora.saturating_sub(inicio);
+        if agora.saturating_sub(ultima_existe) >= CONFERE_MS {
+            ultima_existe = agora;
+            if j.chamar(DOES_CAM_EXIST, &[cam as u32 as u64])[0] & 0xFF == 0 {
+                log.push(format!("camera: {cam:#x} sumiu (o script dono acabou?); limpando"));
+                j.chamar(RENDER_SCRIPT_CAMS, &[0, 0, 0, 1, 0, 0]);
+                self.limpar(j, None, log);
+                return Estado::Livre;
+            }
+        }
+        let (q, modo) = match modo {
+            Modo::Orbita(o) => (orbita_em(&o, t), Modo::Orbita(o)),
+            Modo::Descida { d, alvo, plano } => match descida_em(&d, alvo, t) {
+                Some((i, q)) if t < DESCIDA_MAX_MS => {
+                    if i != plano {
+                        log.push(format!("camera: descida plano {}/{} altura {:.0} m (t {} ms)", i + 1, d.alturas.len(), d.alturas[i], t));
+                    }
+                    (q, Modo::Descida { d, alvo, plano: i })
+                }
+                _ => {
+                    log.push(format!("camera: descida terminou ({} ms); chegando no personagem", t));
+                    self.soltar(j, cam, d.suave_ms, agora, log);
+                    return std::mem::replace(&mut self.estado, Estado::Livre);
+                }
+            },
+        };
+        Self::mover(j, cam, q);
+        if !conferido && t >= 500 {
+            conferido = true;
+            let r = j.chamar(GET_FINAL_RENDERED_CAM_COORD, &[]);
+            let v = vetor(r[0], r[1]);
+            log.push(format!(
+                "camera: conferencia: camera na tela em ({:.1}, {:.1}, {:.1}), pedida ({:.1}, {:.1}, {:.1}): {}",
+                v[0],
+                v[1],
+                v[2],
+                q.pos[0],
+                q.pos[1],
+                q.pos[2],
+                if finito(v) && dist(v, q.pos) < 25.0 { "BATE (camera de script na tela)" } else { "NAO bate (a tela nao esta mostrando a nossa camera)" }
+            ));
+        }
+        Estado::Rodando { cam, tipo, modo, inicio, conferido, ultima_existe }
+    }
+}
+
+/// Confere os handlers na imagem viva (`movabs rcx, <hash>`).
+pub fn conferir(mem: &dyn crate::mem::Mem, base: u64, n: &Nat) -> bool {
+    crate::cru::conferir_hash(mem, base, n.rva, n.hash)
+}
+
+/// True depois de um `iniciar` que deu certo (os scripts usam em `SixmCameraAvailable`).
+static DISPONIVEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn disponivel() -> bool {
+    DISPONIVEL.load(std::sync::atomic::Ordering::Acquire)
+}
+
+#[cfg(windows)]
+pub mod vivo {
+    use super::*;
+    use crate::hook;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::Mutex;
+    use std::time::Instant;
+
+    /// ~1 vez por quadro: o gancho é chamado por vários scripts em cada quadro.
+    const INTERVALO_MS: u64 = 12;
+
+    struct Vivo {
+        plano: Plano,
+        inicio: Instant,
+        log: Vec<String>,
+    }
+
+    static LIGADO: AtomicBool = AtomicBool::new(false);
+    static OCUPADO: AtomicBool = AtomicBool::new(false);
+    static ULTIMO_MS: AtomicU64 = AtomicU64::new(0);
+    static ESTADO: Mutex<Option<Vivo>> = Mutex::new(None);
+
+    struct Real {
+        base: u64,
+    }
+    impl Jogo for Real {
+        fn handler_atual(&mut self) -> u64 {
+            // SAFETY: bytes de 0x00A54D90 conferidos por `iniciar`; sem argumentos, só lê o TLS e o mapa de threads.
+            let fun: unsafe extern "system" fn() -> u64 = unsafe { std::mem::transmute((self.base + crate::blip::HANDLER_ATUAL as u64) as usize) };
+            unsafe { fun() }
+        }
+        fn chamar(&mut self, n: Nat, celulas: &[u64]) -> [u64; 4] {
+            // SAFETY: handler conferido por `iniciar`; células como lidas do handler no arquivo; thread de script.
+            // CREATE_CAMERA_WITH_PARAMS só sai do plano com handler_atual() != 0 neste mesmo tick.
+            unsafe { hook::call_native(self.base, n.rva, celulas) }
+        }
+    }
+
+    pub fn iniciar(cfg: &Config, mem: &dyn crate::mem::Mem, base: u64) -> (bool, Vec<String>) {
+        LIGADO.store(false, Ordering::Release);
+        DISPONIVEL.store(false, Ordering::Release);
+        let mut linhas = vec![format!("camera: {} (experimental, nunca rodou no jogo)", cfg.descrever())];
+        if let Some(n) = TODAS.iter().find(|n| !conferir(mem, base, n)) {
+            linhas.push(format!("camera: PARADO: o codigo em {:#010x} nao tem o hash de {}; sem camera de script", n.rva, n.nome));
+            return (false, linhas);
+        }
+        if !crate::blip::conferir_handler_atual(mem, base) {
+            linhas.push(format!("camera: PARADO: os bytes em {:#010x} (handler do script atual) nao sao os do arquivo", crate::blip::HANDLER_ATUAL));
+            return (false, linhas);
+        }
+        let nomes: Vec<String> = TODAS.iter().map(|n| format!("{} {:#010x}", n.nome, n.rva)).collect();
+        linhas.push(format!("camera: nativas conferidas: {}", nomes.join(", ")));
+        match ESTADO.lock() {
+            Ok(mut e) => *e = Some(Vivo { plano: Plano::novo(cfg.clone()), inicio: Instant::now(), log: Vec::new() }),
+            Err(_) => return (false, linhas),
+        }
+        DISPONIVEL.store(true, Ordering::Release);
+        (true, linhas)
+    }
+
+    pub fn ligar(sim: bool) {
+        LIGADO.store(sim, Ordering::Release);
+    }
+
+    pub fn pronto() -> bool {
+        ESTADO.lock().map(|e| e.is_some()).unwrap_or(false)
+    }
+
+    pub fn pedir(p: Pedido) {
+        if let Ok(mut e) = ESTADO.lock() {
+            if let Some(v) = e.as_mut() {
+                let l = v.plano.pedir(p);
+                v.log.push(l);
+                OCUPADO.store(true, Ordering::Release);
+            }
+        }
+    }
+
+    pub fn drenar() -> Vec<String> {
+        ESTADO.try_lock().ok().and_then(|mut e| e.as_mut().map(|v| std::mem::take(&mut v.log))).unwrap_or_default()
+    }
+
+    /// Do gancho de scripts. Fora de uso (nenhum pedido, nenhuma câmera) sai só com dois atômicos.
+    pub fn script_tick(base: u64) {
+        if !LIGADO.load(Ordering::Acquire) || !OCUPADO.load(Ordering::Acquire) {
+            return;
+        }
+        let Ok(mut g) = ESTADO.try_lock() else { return };
+        let Some(v) = g.as_mut() else { return };
+        let agora = v.inicio.elapsed().as_millis() as u64 + INTERVALO_MS;
+        let ult = ULTIMO_MS.load(Ordering::Relaxed);
+        // em Criando o próximo tick é outro script (pode ter handler): sem esperar o intervalo
+        let criando = v.plano.estado_txt() == "criando";
+        if !criando && agora < ult + INTERVALO_MS {
+            return;
+        }
+        ULTIMO_MS.store(agora, Ordering::Relaxed);
+        let linhas = v.plano.tick(agora, &mut Real { base });
+        if v.log.len() < 512 {
+            v.log.extend(linhas);
+        }
+        OCUPADO.store(v.plano.ocupado(), Ordering::Release);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct Falso {
+        handler: u64,
+        /// tipos que o "jogo" aceita
+        aceitos: Vec<u32>,
+        cams: Vec<i32>,
+        render: bool,
+        foco: bool,
+        pos_cam: V3,
+        jogador: Option<V3>,
+        feitas: Vec<(&'static str, Vec<u64>)>,
+    }
+    impl Jogo for Falso {
+        fn handler_atual(&mut self) -> u64 {
+            self.handler
+        }
+        fn chamar(&mut self, n: Nat, c: &[u64]) -> [u64; 4] {
+            self.feitas.push((n.nome, c.to_vec()));
+            match n.nome {
+                "CREATE_CAMERA_WITH_PARAMS" => {
+                    assert_ne!(self.handler, 0, "CREATE sem handler = crash no jogo");
+                    assert_eq!(c.len(), 8);
+                    if self.aceitos.contains(&(c[0] as u32)) {
+                        let h = 0x100 + self.cams.len() as i32;
+                        self.cams.push(h);
+                        self.pos_cam = vetor(c[1], c[2]);
+                        [h as u64, 0, 0, 0]
+                    } else {
+                        [u64::MAX, 0, 0, 0]
+                    }
+                }
+                "DOES_CAM_EXIST" => [self.cams.contains(&(c[0] as u32 as i32)) as u64, 0, 0, 0],
+                "DESTROY_CAM" => {
+                    assert_eq!(c[1], 1, "DESTROY_CAM sempre com 1 (não passa pelo handler)");
+                    self.cams.retain(|x| *x != c[0] as u32 as i32);
+                    [0; 4]
+                }
+                "RENDER_SCRIPT_CAMS" => {
+                    self.render = c[0] == 1;
+                    [0; 4]
+                }
+                "SET_CAM_COORD" => {
+                    self.pos_cam = vetor(c[1], c[2]);
+                    [0; 4]
+                }
+                "SET_FOCUS_POS_AND_VEL" => {
+                    self.foco = true;
+                    [0; 4]
+                }
+                "CLEAR_FOCUS" => {
+                    self.foco = false;
+                    [0; 4]
+                }
+                "GET_FINAL_RENDERED_CAM_COORD" => {
+                    let p = celulas(if self.render { self.pos_cam } else { [0.0; 3] });
+                    [p[0], p[1], 0, 0]
+                }
+                "PLAYER_PED_ID" => [if self.jogador.is_some() { 7 } else { 0 }, 0, 0, 0],
+                "GET_ENTITY_COORDS" => {
+                    let p = celulas(self.jogador.unwrap_or([0.0; 3]));
+                    [p[0], p[1], 0, 0]
+                }
+                _ => [0; 4],
+            }
+        }
+    }
+
+    fn nomes(f: &Falso) -> Vec<&'static str> {
+        f.feitas.iter().map(|x| x.0).collect()
+    }
+
+    fn lua(tipo: &str, j: &str) -> Pedido {
+        Pedido::do_lua(tipo, &serde_json::from_str(j).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn tabela_sem_repeticao_e_sem_nativas_proibidas() {
+        for n in TODAS {
+            assert!(n.rva >= crate::game::BUILD.text_rva.0 && n.rva < crate::game::BUILD.text_rva.1, "{}", n.nome);
+            assert_eq!(TODAS.iter().filter(|m| m.rva == n.rva || m.hash == n.hash).count(), 1, "{}", n.nome);
+            assert_ne!(n.rva, 0x022D_3120, "PLAYER_ID derruba o jogo");
+        }
+        // bate com o catálogo/tabela medida onde ela já tem a nativa
+        for n in TODAS {
+            if let Some(t) = crate::natives_table::NATIVES.iter().find(|t| t.1 == n.hash) {
+                assert_eq!(t.2, n.rva, "{}", n.nome);
+            }
+        }
+        assert_eq!(PLAYER_PED_ID.rva, crate::game::native::PLAYER_PED_ID);
+        assert_eq!(GET_ENTITY_COORDS.rva, crate::game::native::GET_ENTITY_COORDS);
+        assert_eq!(joaat("DEFAULT_ANIMATED_CAMERA"), 0x397E_D48C, "joaat bate com o hash medido pela VISE");
+    }
+
+    #[test]
+    fn vetor_ida_e_volta() {
+        let v = [-59.35, -1873.96, 5.0];
+        let c = celulas(v);
+        assert_eq!(vetor(c[0], c[1]), v);
+        assert_eq!(c[1] >> 32, 0);
+    }
+
+    #[test]
+    fn orbita_gira_em_volta_do_centro() {
+        let o = Orbita { centro: [100.0, 200.0, 10.0], raio: 300.0, altura: 150.0, fov: 45.0, giro: 90.0, angulo: 0.0 };
+        let q0 = orbita_em(&o, 0);
+        assert!((q0.pos[0] - 400.0).abs() < 0.01 && (q0.pos[1] - 200.0).abs() < 0.01 && q0.pos[2] == 160.0);
+        assert_eq!(q0.olha, o.centro);
+        let q1 = orbita_em(&o, 1000); // 90 graus depois
+        assert!((q1.pos[0] - 100.0).abs() < 0.01 && (q1.pos[1] - 500.0).abs() < 0.01);
+        for t in [0, 333, 5000, 120_000] {
+            let q = orbita_em(&o, t);
+            let r = ((q.pos[0] - 100.0).powi(2) + (q.pos[1] - 200.0).powi(2)).sqrt();
+            assert!((r - 300.0).abs() < 0.05, "raio fica igual");
+        }
+    }
+
+    #[test]
+    fn descida_corta_de_cima_para_baixo_e_acaba() {
+        let d = Descida { alvo: None, alturas: vec![900.0, 300.0, 90.0], primeiro_ms: 1000, passo_ms: 500, suave_ms: 800, fov: 50.0 };
+        let alvo = [10.0, 20.0, 5.0];
+        assert_eq!(duracao_descida(&d), 2000);
+        let (i, q) = descida_em(&d, alvo, 0).unwrap();
+        assert_eq!(i, 0);
+        assert!((q.pos[2] - 905.0).abs() < 0.01);
+        assert_eq!(q.olha, alvo);
+        // dentro do plano desce devagar até 82%
+        let (_, q) = descida_em(&d, alvo, 999).unwrap();
+        assert!(q.pos[2] < 905.0 && q.pos[2] > 900.0 * APROXIMA + 5.0 - 1.0);
+        // corte para o plano 2 e 3
+        assert_eq!(descida_em(&d, alvo, 1000).unwrap().0, 1);
+        assert!((descida_em(&d, alvo, 1000).unwrap().1.pos[2] - 305.0).abs() < 0.01);
+        assert_eq!(descida_em(&d, alvo, 1500).unwrap().0, 2);
+        assert!(descida_em(&d, alvo, 2000).is_none());
+        // nunca olha reto para baixo (POINT_CAM_AT_COORD com vetor paralelo ao "para cima")
+        for t in (0..2000).step_by(50) {
+            let (_, q) = descida_em(&d, alvo, t).unwrap();
+            assert!((q.pos[1] - alvo[1]).abs() >= 0.5);
+            assert!(q.pos[2] > alvo[2]);
+        }
+        // as alturas sempre caem de um plano para o outro
+        let mut ult = f32::MAX;
+        for t in [0, 999, 1000, 1499, 1500, 1999] {
+            let z = descida_em(&d, alvo, t).unwrap().1.pos[2];
+            assert!(z <= ult);
+            ult = z;
+        }
+    }
+
+    #[test]
+    fn pedidos_do_lua() {
+        let p = lua("cinematica", r#"{"x":1,"y":2,"z":3,"raio":100,"giro":2.5}"#);
+        assert_eq!(p, Pedido::Cinematica(Orbita { centro: [1.0, 2.0, 3.0], raio: 100.0, giro: 2.5, ..Orbita::default() }));
+        let p = lua("descida", r#"{"x":1,"y":2,"z":3,"alturas":[500,100],"passo":400,"suave":0}"#);
+        assert_eq!(p, Pedido::Descida(Descida { alvo: Some([1.0, 2.0, 3.0]), alturas: vec![500.0, 100.0], passo_ms: 400, suave_ms: 0, ..Descida::default() }));
+        assert_eq!(lua("descida", "{}"), Pedido::Descida(Descida::default()));
+        assert_eq!(lua("parar", r#"{"suave":700}"#), Pedido::Parar { suave_ms: 700 });
+        assert_eq!(lua("parar", "{}"), Pedido::Parar { suave_ms: 0 });
+        let e = |t: &str, j: &str| Pedido::do_lua(t, &serde_json::from_str(j).unwrap()).unwrap_err();
+        assert!(e("cinematica", r#"{"x":1}"#).contains("x, y, z"));
+        assert!(e("descida", r#"{"x":1}"#).contains("x, y, z"));
+        assert!(e("descida", r#"{"alturas":[0,-5]}"#).contains("alturas"));
+        assert!(e("voar", "{}").contains("desconhecido"));
+        // valores absurdos são limitados
+        let p = lua("cinematica", r#"{"x":0,"y":0,"z":0,"fov":999,"raio":1e9}"#);
+        let Pedido::Cinematica(o) = p else { panic!() };
+        assert_eq!((o.fov, o.raio), (120.0, 3000.0));
+    }
+
+    #[test]
+    fn ini() {
+        let mut c = Config::default();
+        assert!(!c.ligado && c.tipos.len() == TIPOS_PADRAO.len());
+        assert_eq!(c.tipos[0], joaat("DEFAULT_SCRIPTED_CAMERA"));
+        assert!(c.set("camera", "1") && c.ligado);
+        assert!(c.set("camera_tipo", "0x1234ABCD, default_scripted_camera"));
+        assert_eq!(c.tipos, vec![0x1234_ABCD, joaat("DEFAULT_SCRIPTED_CAMERA")]);
+        assert!(c.set("camera_tipo", ""));
+        assert_eq!(c.tipos, Config::default().tipos);
+        assert!(!c.set("cameras", "1"));
+    }
+
+    fn plano() -> Plano {
+        let mut c = Config::default();
+        c.ligado = true;
+        Plano::novo(c)
+    }
+
+    #[test]
+    fn sem_handler_nao_cria_e_desiste() {
+        let mut p = plano();
+        let mut j = Falso { aceitos: vec![joaat("DEFAULT_SCRIPTED_CAMERA")], ..Default::default() };
+        p.pedir(lua("cinematica", r#"{"x":0,"y":0,"z":0}"#));
+        let l = p.tick(0, &mut j);
+        assert!(l.iter().any(|l| l.contains("esperando um script com handler")));
+        for t in 1..100 {
+            p.tick(t * 50, &mut j);
+        }
+        assert!(!nomes(&j).contains(&"CREATE_CAMERA_WITH_PARAMS"));
+        let l = p.tick(ESPERA_MAX_MS + 10, &mut j);
+        assert!(l.iter().any(|l| l.contains("DESISTI")), "{l:?}");
+        assert!(!p.ocupado());
+    }
+
+    #[test]
+    fn cinematica_cria_mexe_confere_e_solta() {
+        let mut p = plano();
+        let tipo_bom = joaat("DEFAULT_SCRIPTED_FLY_CAMERA");
+        let mut j = Falso { handler: 0xABC, aceitos: vec![tipo_bom], ..Default::default() };
+        p.pedir(lua("cinematica", r#"{"x":10,"y":20,"z":5,"raio":100,"altura":50}"#));
+        let l = p.tick(0, &mut j);
+        // o primeiro tipo é recusado, o segundo aceito
+        assert!(l.iter().any(|l| l.contains("recusado")), "{l:?}");
+        assert!(l.iter().any(|l| l.contains("camera: criada 0x100")), "{l:?}");
+        assert!(j.render && j.foco && j.cams == vec![0x100]);
+        assert_eq!(p.estado_txt(), "cinematica");
+        // a mesma órbita de novo não recria
+        assert!(p.pedir(lua("cinematica", r#"{"x":10,"y":20,"z":5,"raio":100,"altura":50}"#)).contains("igual"));
+        let antes = j.pos_cam;
+        let l = p.tick(600, &mut j);
+        assert_ne!(j.pos_cam, antes, "a camera anda");
+        assert!(l.iter().any(|l| l.contains("BATE")), "{l:?}");
+        assert_eq!(nomes(&j).iter().filter(|n| **n == "CREATE_CAMERA_WITH_PARAMS").count(), 2);
+        // parar com transição: desliga o render já, destrói depois
+        p.pedir(Pedido::Parar { suave_ms: 500 });
+        p.tick(700, &mut j);
+        assert!(!j.render && j.cams == vec![0x100]);
+        p.tick(1000, &mut j);
+        assert_eq!(j.cams, vec![0x100]);
+        let l = p.tick(1400, &mut j);
+        assert!(j.cams.is_empty() && !j.foco, "{l:?}");
+        assert!(!p.ocupado());
+        // o tipo recusado não é tentado de novo; o aceito vai primeiro
+        j.feitas.clear();
+        p.pedir(lua("cinematica", r#"{"x":0,"y":0,"z":0}"#));
+        p.tick(2000, &mut j);
+        let creates: Vec<u64> = j.feitas.iter().filter(|f| f.0 == "CREATE_CAMERA_WITH_PARAMS").map(|f| f.1[0]).collect();
+        assert_eq!(creates, vec![tipo_bom as u64]);
+    }
+
+    #[test]
+    fn da_cinematica_para_a_descida_na_mesma_camera_e_volta_ao_jogo() {
+        let mut p = plano();
+        let mut j = Falso { handler: 1, aceitos: vec![joaat("DEFAULT_SCRIPTED_CAMERA")], ..Default::default() };
+        p.pedir(lua("cinematica", r#"{"x":0,"y":0,"z":0}"#));
+        p.tick(0, &mut j);
+        p.pedir(lua("descida", r#"{"x":50,"y":60,"z":4,"alturas":[800,200,40],"primeiro":1000,"passo":500,"suave":900}"#));
+        let mut log = Vec::new();
+        let mut t = 100;
+        while t < 4000 {
+            log.extend(p.tick(t, &mut j));
+            t += 16;
+        }
+        let creates = nomes(&j).iter().filter(|n| **n == "CREATE_CAMERA_WITH_PARAMS").count();
+        assert_eq!(creates, 1, "a descida usa a mesma camera");
+        for n in 1..=3 {
+            assert!(log.iter().any(|l| l.contains(&format!("descida plano {n}/3"))), "{log:?}");
+        }
+        assert!(log.iter().any(|l| l.contains("descida terminou")));
+        assert!(log.iter().any(|l| l.contains("transicao 900 ms")));
+        assert!(j.cams.is_empty() && !j.render && !j.foco, "tudo solto no fim: {log:?}");
+        assert!(!p.ocupado());
+    }
+
+    #[test]
+    fn descida_sem_alvo_usa_o_jogador_ou_nao_faz_nada() {
+        let mut p = plano();
+        let mut j = Falso { handler: 1, aceitos: vec![joaat("DEFAULT_SCRIPTED_CAMERA")], ..Default::default() };
+        p.pedir(lua("descida", "{}"));
+        let l = p.tick(0, &mut j);
+        assert!(l.iter().any(|l| l.contains("sem alvo")) && !nomes(&j).contains(&"CREATE_CAMERA_WITH_PARAMS"));
+        j.jogador = Some([5.0, 6.0, 7.0]);
+        p.pedir(lua("descida", "{}"));
+        p.tick(10, &mut j);
+        assert_eq!(p.estado_txt(), "descida");
+        assert!((j.pos_cam[2] - 907.0).abs() < 0.01 && j.pos_cam[0] == 5.0);
+    }
+
+    #[test]
+    fn nenhum_tipo_aceito_nao_trava() {
+        let mut p = plano();
+        let mut j = Falso { handler: 1, ..Default::default() };
+        p.pedir(lua("descida", r#"{"x":0,"y":0,"z":0}"#));
+        let l = p.tick(0, &mut j);
+        assert!(l.iter().any(|l| l.contains("NENHUM tipo")));
+        assert!(!j.render && !p.ocupado());
+        p.pedir(lua("descida", r#"{"x":0,"y":0,"z":0}"#));
+        let l = p.tick(10, &mut j);
+        assert!(l.iter().any(|l| l.contains("ja foram recusados")));
+    }
+
+    #[test]
+    fn camera_que_some_e_limpa() {
+        let mut p = plano();
+        let mut j = Falso { handler: 1, aceitos: vec![joaat("DEFAULT_SCRIPTED_CAMERA")], ..Default::default() };
+        p.pedir(lua("cinematica", r#"{"x":0,"y":0,"z":0}"#));
+        p.tick(0, &mut j);
+        j.cams.clear(); // o script dono acabou
+        let l = p.tick(CONFERE_MS + 5, &mut j);
+        assert!(l.iter().any(|l| l.contains("sumiu")), "{l:?}");
+        assert!(!j.render && !j.foco && !p.ocupado());
+    }
+
+    #[test]
+    fn parar_antes_de_criar_cancela() {
+        let mut p = plano();
+        let mut j = Falso { aceitos: vec![joaat("DEFAULT_SCRIPTED_CAMERA")], ..Default::default() };
+        p.pedir(lua("cinematica", r#"{"x":0,"y":0,"z":0}"#));
+        p.tick(0, &mut j);
+        p.pedir(Pedido::Parar { suave_ms: 0 });
+        // ainda criando: o parar cancela; nada é criado depois
+        j.handler = 1;
+        let l = p.tick(20, &mut j);
+        assert!(l.iter().any(|l| l.contains("cancelado")), "{l:?}");
+        p.tick(40, &mut j);
+        assert!(!nomes(&j).contains(&"CREATE_CAMERA_WITH_PARAMS"));
+        assert!(j.cams.is_empty() && !j.render && !p.ocupado());
+    }
+}

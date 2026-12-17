@@ -12,6 +12,23 @@ Config.spawn = { x = -59.35, y = -1873.96, z = 5.0, heading = 0.0 }
 Config.limboZ = -60.0
 Config.salvarPosicaoSegundos = 30 -- de quanto em quanto tempo guarda a posição de quem está jogando
 
+-- ---------- Câmera da entrada (o cliente precisa de "camera": "1" no "game" do server.json) ----------
+-- Na tela de personagem: câmera de cinema girando devagar em volta de "centro", olhando para ele.
+-- raio/altura em metros, fov em graus, giro em graus por segundo. Para achar um lugar bonito: fique nele
+-- no jogo e use /coords. Se a câmera não der certo no PC de alguém, a tela continua normal (fundo escuro).
+Config.cameraEntrada = {
+    ligada = true,
+    centro = { x = -59.35, y = -1873.96, z = 5.0 }, -- padrão: o ponto de nascer
+    raio = 320.0, altura = 170.0, fov = 45.0, giro = 1.2, angulo = 225.0,
+}
+-- Ao escolher/criar o personagem: a câmera desce do céu até onde ele nasce, em cortes (como a troca de
+-- personagem do GTA V) e volta para a câmera do jogo. alturas em metros acima do personagem, do alto para baixo;
+-- primeiro/passo = quanto tempo cada plano fica (ms); suave = transição final para a câmera do jogo (ms).
+Config.cameraDescida = {
+    ligada = true,
+    alturas = { 900, 320, 110, 35 }, primeiro = 1200, passo = 700, suave = 1100, fov = 50.0,
+}
+
 -- ---------- Contas e entrada ----------
 Config.exigirLicenca = false -- true = só entra quem vem pelo launcher (licença). false = sem licença usa o nome
 Config.whitelist = true      -- true = quem é novo fica "pendente" até um admin usar /aprovar número

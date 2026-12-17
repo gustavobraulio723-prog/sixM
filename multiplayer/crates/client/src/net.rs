@@ -53,6 +53,8 @@ pub struct Config {
     pub icones: crate::icones::Config,
     /// `clima = 0|1`, `hora_fixa`, `clima_fixo`: hora e clima do servidor (see `clima.rs`). Off by default.
     pub clima: crate::clima::Config,
+    /// `camera = 0|1`, `camera_tipo`: câmera de script da entrada (cinema + descida; see `camera.rs`). Off by default.
+    pub camera: crate::camera::Config,
     /// `hud = 0|1` + `hud_*`: HUD limpo de RP (see `hud.rs`). Off by default.
     pub hud: crate::hud::Config,
     /// `menu_sem_pausa = 0..3`, `menu_sem_pausa_foco`: menu de pausa sem parar o mundo (see `pausa.rs`). Off by default.
@@ -108,7 +110,7 @@ impl Default for LookConfig {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, walk: false, protocol: crate::link::Protocol::Lv, entrada: crate::entrada::Mode::Off, entrada_pos: None, entrada_sessao: crate::entrada::SessionMode::Off, cru: crate::cru::Config::default(), branco: crate::branco::Config::default(), branco_log: Vec::new(), combat: false, pvp: crate::pvp::Config::default(), personagem: None, auto_continuar: false, look: LookConfig::default(), blip: crate::blip::Config::default(), icones: crate::icones::Config::padrao(), clima: crate::clima::Config::default(), hud: crate::hud::Config::default(), pausa: crate::pausa::Config::default(), autosave: crate::autosave::Config::default(), primeira: crate::primeira::Config::default(), proprio: crate::proprio::Config::default(), atualizar: crate::atualizar::Config::default(), scripts_natives: 0, menu_limpo: false, perf: true, dev: crate::dev::Config::default(), carro: crate::carro::Config::default(), armas: crate::armas::Config::default(), modelo: crate::modelo::Config::default(), nascer: crate::freemode::Config::default(), zerado: crate::zerado::Config::default(), onesync: crate::onesync::Config::default() }
+        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, walk: false, protocol: crate::link::Protocol::Lv, entrada: crate::entrada::Mode::Off, entrada_pos: None, entrada_sessao: crate::entrada::SessionMode::Off, cru: crate::cru::Config::default(), branco: crate::branco::Config::default(), branco_log: Vec::new(), combat: false, pvp: crate::pvp::Config::default(), personagem: None, auto_continuar: false, look: LookConfig::default(), blip: crate::blip::Config::default(), icones: crate::icones::Config::padrao(), clima: crate::clima::Config::default(), camera: crate::camera::Config::default(), hud: crate::hud::Config::default(), pausa: crate::pausa::Config::default(), autosave: crate::autosave::Config::default(), primeira: crate::primeira::Config::default(), proprio: crate::proprio::Config::default(), atualizar: crate::atualizar::Config::default(), scripts_natives: 0, menu_limpo: false, perf: true, dev: crate::dev::Config::default(), carro: crate::carro::Config::default(), armas: crate::armas::Config::default(), modelo: crate::modelo::Config::default(), nascer: crate::freemode::Config::default(), zerado: crate::zerado::Config::default(), onesync: crate::onesync::Config::default() }
     }
 }
 
@@ -198,6 +200,9 @@ pub fn parse_ini(text: &str) -> Config {
             }
             k @ ("clima" | "hora_fixa" | "clima_fixo") => {
                 cfg.clima.set(k, v);
+            }
+            k @ ("camera" | "camera_tipo") => {
+                cfg.camera.set(k, v);
             }
             k if k == "zerado" || k.starts_with("zerado_") => {
                 cfg.zerado.set(k, v);

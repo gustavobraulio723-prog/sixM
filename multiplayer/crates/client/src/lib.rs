@@ -16,6 +16,7 @@ pub mod branco;
 pub mod canais;
 pub mod icones;
 pub mod chat;
+pub mod camera;
 pub mod clima;
 pub mod cmd;
 pub mod combat;

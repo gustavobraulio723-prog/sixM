@@ -326,6 +326,8 @@ pub struct Outbox {
     pub notes: Vec<String>,
     pub loadscreen_off: bool,
     pub selecao: Option<bool>,
+    /// Pedidos de câmera (`SixmCamera*`, camera.rs).
+    pub camera: Vec<crate::camera::Pedido>,
     pub nui_sends: Vec<String>,
     pub nui_replies: Vec<(i64, Value)>,
 }
@@ -495,6 +497,23 @@ function ShutdownLoadingScreenNui() __loadscreen_off() end
 -- sem personagem não aparece) até chamar false (personagem escolhido).
 function SetCharacterSelect(on) __selecao(on and true or false) end
 ShutdownLoadingScreen = ShutdownLoadingScreenNui
+-- Câmera da entrada (camera.rs; o cliente precisa de camera = 1). Nada bloqueia: se a câmera não der certo,
+-- o jogo segue com a câmera normal e o motivo vai para o sixm-client.log (linhas "camera:").
+-- SixmCameraCinematic(x, y, z, { raio, altura, fov, giro (graus/s), angulo }) gira devagar em volta do ponto.
+-- SixmCameraSwitchDown(x, y, z, { alturas = {900, 320, 110, 35}, primeiro, passo, suave (ms), fov }) desce do céu
+-- até o ponto em cortes (troca de personagem do GTA V) e volta para a câmera do jogo. Sem x,y,z = o jogador.
+-- SixmCameraStop(suave_ms) solta a câmera. Aceitam vector3 no lugar de x, y, z.
+function SixmCameraAvailable() return __cam_ok() end
+local function _camargs(x, y, z, o)
+    if type(x) == 'table' then o, x, y, z = y, x.x, x.y, x.z end
+    local t = {}
+    for k, v in pairs(type(o) == 'table' and o or {}) do t[k] = v end
+    t.x, t.y, t.z = x, y, z
+    return t
+end
+function SixmCameraCinematic(x, y, z, o) __cam('cinematica', _camargs(x, y, z, o)) end
+function SixmCameraSwitchDown(x, y, z, o) __cam('descida', _camargs(x, y, z, o)) end
+function SixmCameraStop(ms) __cam('parar', { suave = tonumber(ms) or 0 }) end
 function TriggerLatentServerEvent(name, bps, ...) TriggerServerEvent(name, ...) end
 "#;
 
@@ -857,6 +876,19 @@ impl Runtime {
         g.set("__loadscreen_off", lua.create_function(move |_, ()| Ok(o.borrow_mut().loadscreen_off = true))?)?;
         let o = self.out.clone();
         g.set("__selecao", lua.create_function(move |_, on: bool| Ok(o.borrow_mut().selecao = Some(on)))?)?;
+        let o = self.out.clone();
+        g.set(
+            "__cam",
+            lua.create_function(move |_, (tipo, t): (String, LuaValue)| {
+                let mut o = o.borrow_mut();
+                match crate::camera::Pedido::do_lua(&tipo, &lua_to_json(&t, 0)) {
+                    Ok(p) => o.camera.push(p),
+                    Err(e) => o.logs.push(e),
+                }
+                Ok(())
+            })?,
+        )?;
+        g.set("__cam_ok", lua.create_function(|_, ()| Ok(crate::camera::disponivel()))?)?;
         self.guarded(|lua| lua.load(PLATFORM_PRELUDE).set_name("=multisix-platform").exec())?;
         shared.borrow_mut().luas.insert(self.name.clone(), self.lua.clone());
         Ok(())
@@ -964,6 +996,8 @@ pub struct Out {
     pub logs: Vec<String>,
     /// comandos que nenhum script tem: vão para o servidor como chat "/..."
     pub server_commands: Vec<String>,
+    /// pedidos de câmera dos scripts, na ordem (win.rs entrega ao camera.rs)
+    pub camera: Vec<crate::camera::Pedido>,
 }
 
 #[derive(Default)]
@@ -1048,6 +1082,10 @@ impl Scripts {
     pub fn stop_all(&mut self) {
         if !self.runtimes.is_empty() {
             self.out.logs.push(format!("scripts: parados ({} recursos)", self.runtimes.len()));
+        }
+        if !self.runtimes.is_empty() {
+            // a câmera de script nunca fica presa: recurso parado / desconectou = solta
+            self.out.camera.push(crate::camera::Pedido::Parar { suave_ms: 0 });
         }
         self.runtimes.clear();
         self.set_pages(Vec::new());
@@ -1155,6 +1193,7 @@ impl Scripts {
             let data = if v.is_string() { v.as_str().unwrap_or("").to_string() } else { v.to_string() };
             self.html_out.push(serde_json::json!({"op": "reply", "id": id, "ok": true, "data": data}));
         }
+        self.out.camera.extend(o.camera);
         if let Some(on) = o.selecao {
             self.selecao.retain(|r| *r != name);
             if on {
@@ -1515,6 +1554,41 @@ mod tests {
         assert_eq!(s.screens.names().len(), 4, "sobram HUD (2), avisos e dica");
     }
 
+    #[test]
+    fn base_rp_camera_da_entrada() {
+        // rp-personagens de verdade: cinema na tela de personagem, descida no rp:entrou
+        use crate::camera::{Descida, Orbita, Pedido};
+        let base = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../server-data/base-rp/resources/[rp]/");
+        let rd = |p: &str| std::fs::read_to_string(format!("{base}{p}")).unwrap();
+        let cfg = rd("rp-base/config.lua");
+        assert!(cfg.contains("Config.cameraEntrada") && cfg.contains("Config.cameraDescida"));
+        let mut s = Scripts::default();
+        s.start(vec![Loaded { name: "rp-personagens".into(), scripts: vec![("client.lua".into(), rd("rp-personagens/client.lua"))] }]);
+        let out = s.poll();
+        assert!(out.logs.iter().all(|l| !l.contains("rro")), "{:?}", out.logs);
+        s.server_event(
+            "rp:personagens",
+            r#"[{"lista":[],"max":3,"camera":{"ligada":true,"centro":{"x":-59.35,"y":-1873.96,"z":5.0},"raio":320,"altura":170,"fov":45,"giro":1.2,"angulo":225}}]"#,
+        );
+        let out = s.poll();
+        assert!(out.logs.iter().all(|l| !l.contains("rro")), "{:?}", out.logs);
+        assert_eq!(
+            out.camera,
+            vec![Pedido::Cinematica(Orbita { centro: [-59.35, -1873.96, 5.0], raio: 320.0, altura: 170.0, fov: 45.0, giro: 1.2, angulo: 225.0 })]
+        );
+        // servidor sem câmera: nada pedido
+        s.server_event("rp:personagens", r#"[{"lista":[],"max":3}]"#);
+        assert!(s.poll().camera.is_empty());
+        s.server_event(
+            "rp:entrou",
+            r#"[{"id":8,"pos":{"x":-59.35,"y":-1873.96,"z":5.0},"descida":{"ligada":true,"alturas":[900,320,110,35],"primeiro":1200,"passo":700,"suave":1100,"fov":50}}]"#,
+        );
+        let out = s.poll();
+        assert!(out.logs.iter().all(|l| !l.contains("rro")), "{:?}", out.logs);
+        assert_eq!(out.camera, vec![Pedido::Descida(Descida { alvo: Some([-59.35, -1873.96, 5.0]), ..Descida::default() })]);
+        assert!(!s.screens.focused());
+    }
+
     /// Prévia das telas da Base RP com o desenho de verdade do jogo: `SIXM_PREVIA=<pasta> cargo test previa_telas_base_rp -- --ignored`
     /// grava <pasta>/<tela>.rgba (2560x1440, RGBA pré-multiplicado) para montar sobre uma foto.
     #[test]
@@ -1786,6 +1860,46 @@ mod tests {
         s.input(&Key::Escape, false, 1920.0, &mut f);
         assert!(!s.screens.focused());
         assert!(!s.input(&Key::Char('a'), false, 1920.0, &mut f));
+    }
+
+    #[test]
+    fn camera_pedidos_do_lua_chegam_na_ordem_e_param_ao_parar() {
+        use crate::camera::{Descida, Orbita, Pedido};
+        let mut s = Scripts::default();
+        s.start(vec![Loaded {
+            name: "rp".into(),
+            scripts: vec![(
+                "c.lua".into(),
+                r#"
+                disp = SixmCameraAvailable()
+                SixmCameraCinematic(1, 2, 3, { raio = 100, giro = 2 })
+                SixmCameraCinematic(vector3(4, 5, 6))
+                SixmCameraSwitchDown(7, 8, 9, { alturas = { 500, 50 }, suave = 600 })
+                SixmCameraSwitchDown()
+                SixmCameraSwitchDown('a')
+                SixmCameraStop(300)
+                "#
+                .into(),
+            )],
+        }]);
+        let out = s.poll();
+        assert_eq!(s.runtimes[0].eval("return disp").unwrap(), json!(false), "sem camera.rs iniciado");
+        assert_eq!(
+            out.camera,
+            vec![
+                Pedido::Cinematica(Orbita { centro: [1.0, 2.0, 3.0], raio: 100.0, giro: 2.0, ..Orbita::default() }),
+                Pedido::Cinematica(Orbita { centro: [4.0, 5.0, 6.0], ..Orbita::default() }),
+                Pedido::Descida(Descida { alvo: Some([7.0, 8.0, 9.0]), alturas: vec![500.0, 50.0], suave_ms: 600, ..Descida::default() }),
+                Pedido::Descida(Descida::default()),
+                Pedido::Parar { suave_ms: 300 },
+            ]
+        );
+        assert!(out.logs.iter().any(|l| l.contains("[rp]") && l.contains("SixmCameraSwitchDown")), "{:?}", out.logs);
+        // recurso parado / desconectou: a câmera é sempre solta
+        s.stop_all();
+        assert_eq!(s.poll().camera, vec![Pedido::Parar { suave_ms: 0 }]);
+        s.stop_all();
+        assert!(s.poll().camera.is_empty(), "sem recursos rodando: nada a soltar");
     }
 
     #[test]
