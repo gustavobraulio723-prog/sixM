@@ -1,17 +1,17 @@
 {
   "manifestVersion": 2,
   "channel": "stable",
-  "version": "2026.12.17.1533",
+  "version": "2026.12.17.1550",
   "baseUrl": "https://raw.githubusercontent.com/gustavobraulio723-prog/sixM/main/hosting/setup/",
   "launcher": "6M-launcher/6M.exe",
   "bootstrapper": "6M-Setup.exe",
   "gameExecutable": "game_scarlett_master.exe",
-  "clientBuild": "72da45787561",
+  "clientBuild": "3f7dbf021f96",
   "files": [
     {
       "path": "6M-Setup.exe",
       "size": 1687040,
-      "sha256": "05a10cc5f8bd2e2c2847472be14745f920d3ee39043a5058daeab3bab8a842b4"
+      "sha256": "6a820be0c152377369e1d981076bd39805c06c3fc9f93c4a6900362d565f7ff7"
     },
     {
       "path": "LEIA-ME-6M.txt",
@@ -26,7 +26,7 @@
     {
       "path": "sixm-play.exe",
       "size": 4953600,
-      "sha256": "8d12f6798ab1e61f5feaad3cc36c31e5332094e5b1f88371742d4fb2edad8b10"
+      "sha256": "55c4e2d5e5b62c279d1b59b66f9df853297c71b00eaaceca2be53fcedc20476c"
     },
     {
       "path": "vodka-launcher.exe",
@@ -41,7 +41,7 @@
     {
       "path": "6M-launcher/6M.exe",
       "size": 4109312,
-      "sha256": "552ec31086e936c37d81fc748b857aee9a528a12125625cb9d90d8c85471a436"
+      "sha256": "022b95e4d33f78bbd37533db61ec610f159c17b3dc76d5f439369edb70a12b65"
     },
     {
       "path": "6M-launcher/WebView2Loader.dll",
@@ -62,12 +62,12 @@
     {
       "path": "mods/multisix-nui.exe",
       "size": 1159168,
-      "sha256": "0c6801755ef5a6ee9b4c67e8be4aa94cbff3f885b129901d7db0d1b6da1f5920"
+      "sha256": "f4b7c3b78951b189e8fd77b1934bb66f55b827218ec5ed0e44fbc1ebef318047"
     },
     {
       "path": "mods/sixm-core.bin",
-      "size": 37455872,
-      "sha256": "72da45787561c36605e86ba275214c6798b9103dcf4846dd3a1bc1b11839ef0f"
+      "size": 37360128,
+      "sha256": "3f7dbf021f961d3bd3c830f9d875e70f774e278fc2cd5f7ffe168b3a61dfcb9f"
     },
     {
       "path": "mods/sixm.ini",
@@ -78,12 +78,12 @@
     {
       "path": "mods/sixm_client.dll",
       "size": 2079744,
-      "sha256": "dd9bd115364ecf79c419446368c409d8261d71c25b8c57a8325d4fe1c90223f7"
+      "sha256": "fb91763bc04cfdba837c068049a5862ca3ec5613bbaca04f08741286da5c1ef7"
     },
     {
       "path": "mods/sixm_voice.dll",
       "size": 1778176,
-      "sha256": "1d8af2c62c2e16819bad4a1ab1c864eee12bbefaea85137c0e41c4052b00816e"
+      "sha256": "971d76857e90a8ed094c9ac9543d42c2bfa021b271ff399b0592f017f34a7833"
     }
   ]
 }
