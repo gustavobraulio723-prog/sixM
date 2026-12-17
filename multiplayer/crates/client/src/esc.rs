@@ -1083,6 +1083,11 @@ pub mod vivo {
         }
     }
 
+    /// v101c: quantas vezes a lista de pausa (ESC) já foi vista no parser.
+    pub fn listas_vistas() -> u64 {
+        LISTAS.load(Ordering::Relaxed)
+    }
+
     pub fn estado_texto() -> String {
         let ap = ESTADO.try_lock().ok().and_then(|g| g.as_ref().map(|s| s.aplicados.len())).unwrap_or(0);
         format!(
