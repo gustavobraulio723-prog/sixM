@@ -705,6 +705,10 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     let mut tela_next_hook = Instant::now();
     let mut tela_checked = false;
     let mut tela_tags_area: Option<(u32, u32, u32, u32)> = None;
+    // v120c: onde as telas de script (e o cursor) pintaram na última entrega: só isso é limpo e entregue de novo
+    let mut tela_ui_area: Option<(u32, u32, u32, u32)> = None;
+    let mut tela_input_publicado = false; // o último "a camada quer teclado/mouse" entregue ao VODKA
+    let mut tela_canvas_limpa = false; // a imagem só tem pixels dentro das áreas guardadas (chat, nomes, telas)
     let mut look_sent: Option<crate::look::Look> = None;
     let mut look_next = Instant::now();
     let mut look_error = String::new();
@@ -754,7 +758,6 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
         );
         log.line(&format!("scripts: nativas ligadas (nivel {})", cfg.scripts_natives));
     }
-    let mut ui_shown = false;
     // v42: depois de esconder a camada, a memória compartilhada ainda tem os pixels antigos (ex.: a tela
     // PERSONAGENS); a próxima publicação tem que ser inteira, senão o T (chat, só a região do chat) mostra o resto velho.
     let mut camada_velha = false;
@@ -1080,6 +1083,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                     if loadscreen.is_none() && carregando.active() {
                         carregando.finish();
                         layer.publish(None, false, None);
+                        camada_velha = true;
                     }
                 }
             }
@@ -1122,6 +1126,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 if carregando.active() && !mostrar && now >= carregando_next {
                     carregando_next = now + Duration::from_millis(500);
                     layer.publish(None, false, None);
+                    camada_velha = true;
                 }
                 if carregando.active() && mostrar && now >= carregando_next {
                     carregando_next = now + Duration::from_millis(100);
@@ -1138,6 +1143,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                         _ => carregando.draw(cv, fonts, now),
                     }
                     layer.publish(Some(cv), false, None);
+                    tela_canvas_limpa = false; // a tela de carregamento pinta a imagem inteira
                 }
             }
             // primeira_vez_auto: antes do jogador existir (tela de brilho/calibração do jogo) nenhuma tela nossa
@@ -1164,15 +1170,46 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             };
             if !carregando.active() && (resized || tela_chat.needs_draw(now) || !tags.is_empty() || tela_tags_area.is_some() || scripts.screens.dirty || html_dirty) {
                 html_dirty = false;
+                let novo = !matches!(tela_canvas.as_ref(), Some(c) if c.w == w && c.h == h);
                 let cv = match tela_canvas.as_mut() {
                     Some(c) if c.w == w && c.h == h => c,
                     _ => tela_canvas.insert(crate::tela::Canvas::new(w, h)),
                 };
-                cv.clear();
                 let fonts = tela_fonts.get_or_insert_with(crate::tela::Fonts::load);
+                let com_html = html.as_ref().is_some_and(|x| x.frame.is_some());
+                // v120c: a imagem tem 3440x1440 = 20 MB. Limpar e entregar ela inteira a cada mexida do mouse
+                // travava o jogo. Tudo que se pinta fica no chat, nos nomes ou na área das telas: só isso é limpo
+                // (o que tinha antes) e entregue (o que tinha antes + o que tem agora). Página HTML: tudo, como antes.
+                let parcial = !novo && !resized && !camada_velha && !com_html && tela_canvas_limpa;
+                let antes = crate::tela::union(crate::tela::union(Some(crate::tela::Chat::region(w, h)), tela_tags_area), tela_ui_area);
+                // sempre: guarda o estado das telas para a próxima comparação
+                let ui_mudou = scripts.screens.damage(w, h, fonts);
+                let ui_area = scripts.screens.area(w, h, fonts);
+                // sem nomes de jogadores na tela: redesenha SÓ o que mudou (a tela que mexeu, o cursor, o chat)
+                let sem_nomes = tags.is_empty() && tela_tags_area.is_none();
+                let recorte = (parcial && sem_nomes)
+                    .then(|| crate::tela::union(tela_chat.needs_draw(now).then(|| crate::tela::Chat::region(w, h)), ui_mudou))
+                    .flatten();
+                match (recorte, parcial) {
+                    (Some(r), _) => {
+                        cv.clear_rect(r);
+                        cv.set_clip(Some(r));
+                    }
+                    // nada mudou de verdade (ex.: o mouse parado): não pinta nem entrega nada
+                    (None, true) if sem_nomes => cv.set_clip(Some((0, 0, 0, 0))), // (só o pedido de teclado pode ter mudado)
+                    (None, true) => {
+                        if let Some(r) = antes {
+                            cv.clear_rect(r);
+                        }
+                    }
+                    (None, false) => cv.clear(),
+                }
+                let quer_input = tela_chat.open || scripts.screens.focused();
+                let nada = parcial && sem_nomes && recorte.is_none() && quer_input == tela_input_publicado;
                 tela_chat.draw(cv, fonts, now);
                 let area = crate::tela::draw_tags(cv, fonts, &tags);
                 scripts.screens.draw(cv, fonts);
+                cv.set_clip(None);
                 let html_frame = html.as_ref().and_then(|x| x.frame.as_ref());
                 if let Some((fw, fh, px)) = html_frame {
                     crate::nui_html::composite(&mut cv.px, cv.w, cv.h, px, *fw, *fh);
@@ -1180,20 +1217,27 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 if let (Some((_, true)), Some((cx, cy))) = (scripts.html_focus.as_ref(), html_cursor) {
                     cv.cursor(cx as f32, cy as f32, (h as f32 / 1080.0).max(0.75));
                 }
+                tela_canvas_limpa = !com_html && scripts.html_focus.is_none();
                 let ui_now = !scripts.screens.is_empty() || scripts.screens.focused() || html_frame.is_some();
-                if tela_chat.visible(now) || area.is_some() || ui_now {
-                    // só o que mudou (chat, nomes) quando não há (nem havia) tela de script
-                    let part = (!resized && !ui_now && !ui_shown && !camada_velha)
-                        .then(|| crate::tela::union(crate::tela::union(Some(crate::tela::Chat::region(w, h)), area), tela_tags_area))
-                        .flatten();
-                    layer.publish(Some(cv), tela_chat.open || scripts.screens.focused(), part);
-                    ui_shown = ui_now;
+                if nada {
+                    // a camada já mostra exatamente isto
+                } else if tela_chat.visible(now) || area.is_some() || ui_now {
+                    let part = match (recorte, parcial) {
+                        (Some(r), _) => Some(r),
+                        (None, true) => crate::tela::union(crate::tela::union(antes, area), ui_area),
+                        (None, false) => None,
+                    };
+                    // nada pintado mas o pedido de teclado mudou: entrega 1 pixel (igual ao que já estava) só para avisar
+                    let part = if recorte.is_none() && parcial && sem_nomes { Some((0, 0, 1, 1)) } else { part };
+                    layer.publish(Some(cv), quer_input, part);
+                    tela_input_publicado = quer_input;
                     camada_velha = false;
                 } else {
                     layer.publish(None, false, None);
-                    ui_shown = false;
+                    tela_input_publicado = false;
                     camada_velha = true;
                 }
+                tela_ui_area = ui_area;
                 tela_tags_area = area;
             }
         }

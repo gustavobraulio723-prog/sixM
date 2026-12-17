@@ -27,6 +27,8 @@ pub struct Canvas {
     pub w: u32,
     pub h: u32,
     pub px: Vec<u8>,
+    /// v120c: só pinta dentro de (x0, y0, x1, y1) (None = imagem toda). Para redesenhar só o pedaço que mudou.
+    pub clip: Option<(i32, i32, i32, i32)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -34,16 +36,42 @@ pub struct Rgba(pub u8, pub u8, pub u8, pub f32);
 
 impl Canvas {
     pub fn new(w: u32, h: u32) -> Canvas {
-        Canvas { w, h, px: vec![0; w as usize * h as usize * 4] }
+        Canvas { w, h, px: vec![0; w as usize * h as usize * 4], clip: None }
     }
 
     pub fn clear(&mut self) {
         self.px.fill(0);
     }
 
+    /// Limpa só o retângulo (x, y, w, h) (v120c: a camada inteira em 3440x1440 são 20 MB por quadro).
+    pub fn clear_rect(&mut self, r: (u32, u32, u32, u32)) {
+        let (x, y) = (r.0.min(self.w), r.1.min(self.h));
+        let (w, h) = (r.2.min(self.w - x), r.3.min(self.h - y));
+        let row = self.w as usize * 4;
+        for j in y as usize..(y + h) as usize {
+            let at = j * row + x as usize * 4;
+            self.px[at..at + w as usize * 4].fill(0);
+        }
+    }
+
+    /// Os limites onde se pode pintar: (x0, y0, x1, y1), x1/y1 exclusivos.
+    fn lim(&self) -> (i32, i32, i32, i32) {
+        let (w, h) = (self.w as i32, self.h as i32);
+        match self.clip {
+            Some((x0, y0, x1, y1)) => (x0.max(0), y0.max(0), x1.min(w), y1.min(h)),
+            None => (0, 0, w, h),
+        }
+    }
+
+    /// Limita a pintura ao retângulo (x, y, w, h) (None = tudo).
+    pub fn set_clip(&mut self, r: Option<(u32, u32, u32, u32)>) {
+        self.clip = r.map(|(x, y, w, h)| (x as i32, y as i32, (x + w) as i32, (y + h) as i32));
+    }
+
     /// Mistura `c` com cobertura `cov` (0..1) no pixel (x, y): "source over".
     fn blend(&mut self, x: i32, y: i32, c: Rgba, cov: f32) {
-        if x < 0 || y < 0 || x >= self.w as i32 || y >= self.h as i32 {
+        let (lx0, ly0, lx1, ly1) = self.lim();
+        if x < lx0 || y < ly0 || x >= lx1 || y >= ly1 {
             return;
         }
         let a = (c.3 * cov).clamp(0.0, 1.0);
@@ -79,8 +107,9 @@ impl Canvas {
         };
         let (x0, y0) = ((x - 2.0 * s).floor() as i32, (y - 2.0 * s).floor() as i32);
         let (x1, y1) = ((x + 15.0 * s).ceil() as i32, (y + 23.0 * s).ceil() as i32);
-        for py in y0.max(0)..y1.min(self.h as i32) {
-            for px in x0.max(0)..x1.min(self.w as i32) {
+        let (lx0, ly0, lx1, ly1) = self.lim();
+        for py in y0.max(ly0)..y1.min(ly1) {
+            for px in x0.max(lx0)..x1.min(lx1) {
                 // 4 amostras por pixel: borda suave
                 let (mut fora, mut miolo) = (0.0f32, 0.0f32);
                 for (ox, oy) in [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)] {
@@ -110,8 +139,20 @@ impl Canvas {
         let (x0, y0) = (x.floor() as i32, y.floor() as i32);
         let (x1, y1) = ((x + w).ceil() as i32, (y + h).ceil() as i32);
         let r = r.min(w / 2.0).min(h / 2.0).max(0.0);
-        for py in y0.max(0)..y1.min(self.h as i32) {
-            for px in x0.max(0)..x1.min(self.w as i32) {
+        let (lx0, ly0, lx1, ly1) = self.lim();
+        if r <= 0.0 {
+            // v120c: canto reto (quase todas as telas): cobertura = quanto do pixel cai dentro, sem raiz quadrada
+            for py in y0.max(ly0)..y1.min(ly1) {
+                let cy = ((py as f32 + 1.0).min(y + h) - (py as f32).max(y)).clamp(0.0, 1.0);
+                for px in x0.max(lx0)..x1.min(lx1) {
+                    let cx = ((px as f32 + 1.0).min(x + w) - (px as f32).max(x)).clamp(0.0, 1.0);
+                    self.blend(px, py, c, cx * cy);
+                }
+            }
+            return;
+        }
+        for py in y0.max(ly0)..y1.min(ly1) {
+            for px in x0.max(lx0)..x1.min(lx1) {
                 let (cx, cy) = (px as f32 + 0.5, py as f32 + 0.5);
                 // distância ao retângulo de cantos arredondados (negativa dentro)
                 let qx = (cx - (x + w / 2.0)).abs() - (w / 2.0 - r);

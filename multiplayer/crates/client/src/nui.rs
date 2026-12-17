@@ -760,6 +760,32 @@ pub struct Screens {
     pub cursor: Option<(f32, f32)>,
     /// Precisa redesenhar.
     pub dirty: bool,
+    /// v120c: o que cada tela pintou na última entrega (chave, retângulo em pixels, impressão do estado) e o cursor.
+    drawn: Vec<((String, String), (u32, u32, u32, u32), u64)>,
+    drawn_cursor: Option<(u32, u32, u32, u32)>,
+}
+
+/// Retângulo (x0, y0, x1, y1) em f32 -> (x, y, w, h) em pixels de uma imagem `cw` x `ch`, com folga: as letras
+/// passam um pouco da caixa delas (medido: ~0,3 x o tamanho da fonte para baixo), então 24 unidades de 1080p.
+fn px_rect(x0: f32, y0: f32, x1: f32, y1: f32, cw: u32, ch: u32) -> Option<(u32, u32, u32, u32)> {
+    let m = 24.0 * ch as f32 / 1080.0;
+    let x0 = (x0 - m).floor().clamp(0.0, cw as f32) as u32;
+    let y0 = (y0 - m).floor().clamp(0.0, ch as f32) as u32;
+    let x1 = (x1 + m).ceil().clamp(0.0, cw as f32) as u32;
+    let y1 = (y1 + m).ceil().clamp(0.0, ch as f32) as u32;
+    (x1 > x0 && y1 > y0).then_some((x0, y0, x1 - x0, y1 - y0))
+}
+
+/// Impressão do que a tela mostra (árvore, posição, texto digitado, listas, foco, mouse por cima).
+fn impressao(sc: &Screen) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut v: Vec<_> = sc.values.iter().collect();
+    v.sort();
+    let mut l: Vec<_> = sc.lists.iter().collect();
+    l.sort();
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    format!("{:?}|{:?}|{:?}|{:?}|{:?}|{:?}", sc.root, sc.anchor, v, l, sc.focus, sc.hover).hash(&mut h);
+    h.finish()
 }
 
 impl Screens {
@@ -892,6 +918,83 @@ impl Screens {
                 draw_cursor(cv, x * s, y * s, s);
             }
         }
+    }
+
+    /// v120c: o que mudou desde a última chamada (pixels de uma imagem `cw` x `ch`): telas novas, que saíram,
+    /// que mexeram (conteúdo, digitação, lista, foco, mouse por cima) ou mudaram de ordem, e o cursor.
+    /// None = nada mudou. Guarda o estado atual para a próxima comparação.
+    pub fn damage(&mut self, cw: u32, ch: u32, f: &mut Fonts) -> Option<(u32, u32, u32, u32)> {
+        if cw == 0 || ch == 0 {
+            return None;
+        }
+        let s = ch as f32 / 1080.0;
+        let vw = cw as f32 / s;
+        let mut now = Vec::with_capacity(self.list.len());
+        for (k, sc) in &mut self.list {
+            let b = sc.bounds(vw, f);
+            let r = px_rect(b.x * s, b.y * s, (b.x + b.w) * s, (b.y + b.h) * s, cw, ch).unwrap_or((0, 0, 0, 0));
+            now.push((k.clone(), r, impressao(sc)));
+        }
+        let cursor = if self.focus_mouse {
+            self.cursor.and_then(|(x, y)| {
+                let size = (18.0 * s).max(10.0);
+                px_rect(x * s - 2.0, y * s - 2.0, x * s + size + 2.0, y * s + size + 2.0, cw, ch)
+            })
+        } else {
+            None
+        };
+        let some = |r: (u32, u32, u32, u32)| (r.2 > 0 && r.3 > 0).then_some(r);
+        let mut d: Option<(u32, u32, u32, u32)> = None;
+        let mesma_ordem = now.len() == self.drawn.len() && now.iter().zip(&self.drawn).all(|(a, b)| a.0 == b.0);
+        if !mesma_ordem {
+            // entrou, saiu ou trocou de ordem (por cima/por baixo): tudo que tinha e tem
+            for (_, r, _) in self.drawn.iter().chain(now.iter()) {
+                d = crate::tela::union(d, some(*r));
+            }
+        } else {
+            for (a, b) in now.iter().zip(&self.drawn) {
+                if a.1 != b.1 || a.2 != b.2 {
+                    d = crate::tela::union(crate::tela::union(d, some(a.1)), some(b.1));
+                }
+            }
+        }
+        if cursor != self.drawn_cursor {
+            d = crate::tela::union(crate::tela::union(d, cursor), self.drawn_cursor);
+        }
+        self.drawn = now;
+        self.drawn_cursor = cursor;
+        d
+    }
+
+    /// v120c: o retângulo (pixels de uma imagem `cw` x `ch`) que as telas e o cursor ocupam agora; None = nada.
+    /// Com folga de alguns pixels (borda suavizada). Serve para limpar e entregar só esse pedaço da camada.
+    pub fn area(&mut self, cw: u32, ch: u32, f: &mut Fonts) -> Option<(u32, u32, u32, u32)> {
+        if cw == 0 || ch == 0 {
+            return None;
+        }
+        let s = ch as f32 / 1080.0;
+        let vw = cw as f32 / s;
+        let mut r: Option<(f32, f32, f32, f32)> = None;
+        let mut add = |x0: f32, y0: f32, x1: f32, y1: f32| {
+            r = Some(match r {
+                None => (x0, y0, x1, y1),
+                Some(a) => (a.0.min(x0), a.1.min(y0), a.2.max(x1), a.3.max(y1)),
+            });
+        };
+        for (_, sc) in &mut self.list {
+            let b = sc.bounds(vw, f);
+            if b.w > 0.0 && b.h > 0.0 {
+                add(b.x * s, b.y * s, (b.x + b.w) * s, (b.y + b.h) * s);
+            }
+        }
+        if self.focus_mouse {
+            if let Some((x, y)) = self.cursor {
+                let size = (18.0 * s).max(10.0);
+                add(x * s - 2.0, y * s - 2.0, x * s + size + 2.0, y * s + size + 2.0);
+            }
+        }
+        let (x0, y0, x1, y1) = r?;
+        px_rect(x0, y0, x1, y1, cw, ch)
     }
 
     pub fn screen_mut(&mut self, res: &str, name: &str) -> Option<&mut Screen> {
@@ -1095,6 +1198,59 @@ mod tests {
         assert_eq!(all.names(), vec![("b".to_string(), "hud".to_string())]);
         all.clear();
         assert!(all.is_empty() && !all.focused());
+    }
+
+    #[test]
+    fn area_cobre_tudo_que_e_desenhado() {
+        // v120c: tudo que as telas (e o cursor) pintam fica dentro de area(); damage() diz só o que mudou e
+        // redesenhar só esse pedaço (limpo e com recorte) dá a mesma imagem que redesenhar tudo
+        let mut f = Fonts::load();
+        let mut all = Screens::default();
+        all.set("a", "hud", &json!({"tipo": "coluna", "posicao": "baixo-direita", "x": -28, "y": -28, "padding": 16, "fundo": "#080706c8",
+            "1": {"tipo": "texto", "texto": "$ 1.500 carteira", "tamanho": 24}})).unwrap();
+        all.set("a", "inv", &menu()).unwrap();
+        all.set_focus(true, true);
+        all.cursor = Some((300.0, 300.0));
+        let (w, h) = (3440u32, 1440u32);
+        let s = h as f32 / 1080.0;
+        let mut cv = Canvas::new(w, h);
+        all.draw(&mut cv, &mut f);
+        let (ax, ay, aw, ah) = all.area(w, h, &mut f).unwrap();
+        for y in 0..h {
+            for x in 0..w {
+                let i = ((y * w + x) * 4) as usize;
+                if cv.px[i + 3] != 0 {
+                    assert!(x >= ax && x < ax + aw && y >= ay && y < ay + ah, "pixel ({x},{y}) fora de area() {:?}", (ax, ay, aw, ah));
+                }
+            }
+        }
+        all.damage(w, h, &mut f);
+        assert_eq!(all.damage(w, h, &mut f), None, "nada mudou");
+        let parcial = |all: &mut Screens, cv: &mut Canvas, f: &mut Fonts| -> (u32, u32, u32, u32) {
+            let r = all.damage(w, h, f).unwrap();
+            cv.clear_rect(r);
+            cv.set_clip(Some(r));
+            all.draw(cv, f);
+            cv.set_clip(None);
+            r
+        };
+        // só o cursor mexeu: pedaço pequeno
+        all.cursor = Some((310.0, 306.0));
+        let (_, _, dw, dh) = parcial(&mut all, &mut cv, &mut f);
+        assert!(dw * dh < w * h / 8, "cursor: {dw}x{dh}");
+        // digitar no inventário: o HUD lá embaixo fica fora do pedaço
+        all.key(UiKey::Char('x'));
+        let (dx, dy, dw, dh) = parcial(&mut all, &mut cv, &mut f);
+        let hud = all.list[0].1.bounds(w as f32 / s, &mut f);
+        assert!(((hud.x * s) as u32) >= dx + dw || ((hud.y * s) as u32) >= dy + dh, "o HUD não entra no pedaço redesenhado");
+        let mut cheio = Canvas::new(w, h);
+        all.draw(&mut cheio, &mut f);
+        assert!(cv.px == cheio.px, "redesenho por pedaços = desenho inteiro");
+        let mut c2 = Canvas::new(8, 8);
+        c2.px.fill(9);
+        c2.clear_rect((2, 2, 3, 3));
+        assert_eq!(c2.px[((3 * 8 + 3) * 4) as usize], 0);
+        assert_eq!(c2.px[0], 9);
     }
 
     #[test]
