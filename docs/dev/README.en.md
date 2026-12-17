@@ -25,7 +25,7 @@ The old `server.json` keeps working unchanged; the API below is enabled with `"p
 - KVP: `SetResourceKvp(Int/Float)`, `GetResourceKvp*`, `DeleteResourceKvp`, `StartFindKvp/FindKvp/EndFindKvp`.
 - HTTP: `PerformHttpRequest` (http:// only, no TLS), `SetHttpHandler` at `http://ip:port/<resource>/...` (request bodies not read yet).
 - Deferrals: `playerConnecting(name, setKickReason, deferrals)` with `defer/update/done`; `update` text goes to the server log only; 120 s limit.
-- Routing buckets: `Set/GetPlayerRoutingBucket`, `Set/GetEntityRoutingBucket` filter what each player receives.
+- Routing buckets: `Set/GetPlayerRoutingBucket`, `Set/GetEntityRoutingBucket` (implemented by sync v2, `authority.h`).
 - Natives (client): `Citizen.InvokeNative(hash, ..., Citizen.ResultAs*())`, only for the measured table; the player enables `scripts_natives = 1|2`. Unknown hashes raise a clear error.
 - NUI (client): `SetUi`, `RemoveUi`, `SetNuiFocus`, `RegisterNUICallback`, `SendNUIMessage` → `AddNuiMessageHandler`. No browser in game: pages are declarative.
 

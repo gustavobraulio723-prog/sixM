@@ -59,7 +59,7 @@ Arquivos de cliente são baixados com SHA-256 e guardados em cache (`mods\sixm-c
 | KVP | `SetResourceKvp(Int/Float)`, `GetResourceKvpString/Int/Float`, `DeleteResourceKvp`, `StartFindKvp/FindKvp/EndFindKvp` (servidor: `kvp/<recurso>.json`; cliente: no PC do jogador) |
 | HTTP | `PerformHttpRequest(url, cb, método, corpo, cabeçalhos)` — só `http://` (sem TLS; use um proxy local para https). `SetHttpHandler(function(req, res) res.send('oi') end)` responde em `http://ip:porta/<recurso>/...` (o corpo de POST não é lido ainda) |
 | Conexão | `AddEventHandler('playerConnecting', function(nome, setKickReason, deferrals) deferrals.defer() ... deferrals.done([motivo]) end)` — `update` vai para o log do servidor (o cliente ainda não mostra o texto); limite 120 s |
-| Routing buckets | `SetPlayerRoutingBucket`, `GetPlayerRoutingBucket`, `SetEntityRoutingBucket`, `GetEntityRoutingBucket` — cada um só vê jogadores e entidades do mesmo bucket. `SetRoutingBucketPopulationEnabled/EntityLockdownMode` são aceitos sem efeito |
+| Routing buckets | `SetPlayerRoutingBucket`, `GetPlayerRoutingBucket`, `SetEntityRoutingBucket`, `GetEntityRoutingBucket` — implementados pelo sync v2 (`authority.h`; com `"sync": 2`) |
 | Nativas (cliente) | `Citizen.InvokeNative(hash, ..., Citizen.ResultAsInteger/Float/Vector/Entity/Bool())` — só as da tabela medida; o jogador liga com `scripts_natives = 1` (ou 2). Hash desconhecido = erro claro |
 | NUI (cliente) | `SetUi`, `RemoveUi`, `SetNuiFocus`, `RegisterNUICallback`, `SendNUIMessage` (vai para `AddNuiMessageHandler` do próprio recurso). Dentro do jogo não há navegador: a página é declarativa (ver `docs/scripts-nui.md`) |
 
