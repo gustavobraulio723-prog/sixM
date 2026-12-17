@@ -1413,6 +1413,59 @@ mod tests {
     }
 
     #[test]
+    fn base_rp_tela_nativa_de_personagens() {
+        // v120c: o rp-personagens de verdade (tela nativa, como o chat) junto com o client do rp-base
+        use crate::tela::Key;
+        let mut f = crate::tela::Fonts::load();
+        let base = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../server-data/base-rp/resources/[rp]/");
+        let rd = |p: &str| std::fs::read_to_string(format!("{base}{p}")).unwrap();
+        let mut s = Scripts::default();
+        s.start(vec![
+            Loaded {
+                name: "rp-base".into(),
+                scripts: vec![
+                    ("config.lua".into(), rd("rp-base/config.lua")),
+                    ("shared/regras.lua".into(), rd("rp-base/shared/regras.lua")),
+                    ("client/main.lua".into(), rd("rp-base/client/main.lua")),
+                ],
+            },
+            Loaded { name: "rp-personagens".into(), scripts: vec![("client.lua".into(), rd("rp-personagens/client.lua"))] },
+        ]);
+        let out = s.poll();
+        assert!(out.logs.iter().all(|l| !l.contains("rro")), "{:?}", out.logs);
+        // personagem que já existe: a lista aparece com o foco; seta e Enter entram com ele
+        s.server_event("rp:personagens", r#"[{"lista":[{"id":7,"nome":"Ian","sobrenome":"Oliveira","idade":20,"sexo":"M","dinheiro":1500,"grupos":["Admin"]}],"max":3}]"#);
+        let out = s.poll();
+        assert!(out.logs.iter().all(|l| !l.contains("rro")), "{:?}", out.logs);
+        assert!(!s.screens.is_empty() && s.screens.focused(), "tela nativa aberta com o foco");
+        assert!(s.input(&Key::Down, false, 1920.0, &mut f));
+        assert!(s.input(&Key::Enter, false, 1920.0, &mut f));
+        let ev = s.poll().server_events;
+        assert!(ev.contains(&("rp:escolherPersonagem".to_string(), "[7]".to_string())), "{ev:?}");
+        // sem personagem: abre a criação; digita, Tab entre os campos, Enter na idade cria
+        s.server_event("rp:personagens", r#"[{"lista":[],"max":3}]"#);
+        s.poll();
+        for (texto, tab) in [("Lu", true), ("Reis", true), ("25", false)] {
+            if s.screens.focused() {
+                for c in texto.chars() {
+                    assert!(s.input(&Key::Char(c), false, 1920.0, &mut f));
+                }
+            }
+            if tab {
+                s.input(&Key::Tab, false, 1920.0, &mut f);
+            }
+        }
+        s.input(&Key::Enter, false, 1920.0, &mut f);
+        let ev = s.poll().server_events;
+        let criar = ev.iter().find(|(n, _)| n == "rp:criarPersonagem").unwrap_or_else(|| panic!("{ev:?}"));
+        assert!(criar.1.contains("\"nome\":\"Lu\"") && criar.1.contains("\"sobrenome\":\"Reis\"") && criar.1.contains("\"idade\":25"), "{}", criar.1);
+        // entrou: a tela sai e o teclado volta para o jogo
+        s.server_event("rp:entrou", r#"[{"id":8}]"#);
+        s.poll();
+        assert!(s.screens.is_empty() && !s.screens.focused());
+    }
+
+    #[test]
     fn paths_are_checked() {
         assert!(safe_path("client.lua") && safe_path("html/a b.lua"));
         for bad in ["", "../x.lua", "a/../../x", "/etc/passwd", "C:/x", "a\\b", "a//b", "./a"] {

@@ -2,12 +2,6 @@
 local jogando = false
 local aberto = nil -- 'personagens' | 'inventario' | 'banco'
 
--- tela de personagem do 6M (v116c): fundo escuro por baixo das páginas até escolher; a câmera do jogo
--- (atrás de um personagem que ainda não existe) não aparece. Clientes antigos não têm: só pula.
-local function selecao(on)
-    if SetCharacterSelect then SetCharacterSelect(on) end
-end
-
 local function abrir(tela, dados)
     if aberto == tela then
         -- já aberta: só atualiza (sem reabrir, sem pedir o foco de novo, sem reanimar)
@@ -15,7 +9,6 @@ local function abrir(tela, dados)
         return
     end
     aberto = tela
-    if tela == 'personagens' then selecao(true) end
     SendNUIMessage({ tipo = tela, dados = dados })
     SetNuiFocus(true, true)
 end
@@ -26,11 +19,10 @@ local function fechar()
 end
 
 -- ---------- servidor -> tela ----------
-RegisterNetEvent('rp:personagens', function(d) if not jogando then abrir('personagens', d) end end)
+-- v120c: escolher/criar personagem agora é a tela nativa do recurso rp-personagens (desenhada como o chat).
 RegisterNetEvent('rp:entrou', function(d)
     jogando = true
-    fechar()
-    selecao(false)
+    if aberto then fechar() end
     SendNUIMessage({ tipo = 'identidade', dados = d })
 end)
 RegisterNetEvent('rp:hud', function(d) SendNUIMessage({ tipo = 'hud', dados = d }) end)
@@ -107,15 +99,5 @@ CreateThread(function()
                 SendNUIMessage({ tipo = 'dica', dados = b and { tecla = 'E', texto = b.nome } or nil })
             end
         end
-    end
-end)
-
--- pede a lista de personagens se a tela abriu antes do servidor mandar
--- (o primeiro aviso do servidor pode chegar antes deste script baixar): tenta de novo até a tela abrir
-CreateThread(function()
-    for _ = 1, 20 do
-        Wait(3000)
-        if jogando or aberto == 'personagens' then return end
-        TriggerServerEvent('rp:pedirPersonagens')
     end
 end)

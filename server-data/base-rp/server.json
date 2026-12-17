@@ -21,6 +21,7 @@
   "resourcesDir": "resources",
   "resources": [
     "rp-base",
+    "rp-personagens",
     "rp-exemplo"
   ],
   "admins": [
