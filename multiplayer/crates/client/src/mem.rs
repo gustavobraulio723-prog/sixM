@@ -29,7 +29,7 @@ pub trait Mem {
 /// Test double: a set of readable regions.
 #[derive(Default)]
 pub struct FakeMem {
-    regions: Vec<(u64, Vec<u8>)>,
+    pub regions: Vec<(u64, Vec<u8>)>,
 }
 
 impl FakeMem {

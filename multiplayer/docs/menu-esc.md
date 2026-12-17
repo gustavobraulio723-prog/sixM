@@ -98,3 +98,9 @@ rode no `data.rpf` (localmente, saída FORA da pasta do jogo) para achar o arqui
 Primeira execução do filtro em jogo. O log terminou em `esc: lista de pausa reduzida: linhas mantidas [0, 5]; 1 escrita(s) de ponteiro`
 e o jogo caiu logo depois. Conclusão: reescrever o ponteiro da lista deixou a interface inconsistente. **Manter desligado** (padrão já é 0)
 até o filtro ser refeito; a leitura (`menu_esc_medir = 1`) não causou problema. Qual linha é Mapa e qual é Configurações continua não confirmado.
+
+### Causa provável do crash (medida nos despejos de 16/12)
+`sixm-out-esc-fonte-1.txt` (visto aos 139 s) NÃO era a lista do ESC: linhas `UIRectangle`, `UIImage`, `rage__fwuiGrid`... com 7 filhos e o 7º
+`rage__fwuiStackPanel`, o que o filtro antigo aceitava. As listas reais (`fonte-2/3`, vistas ao abrir o ESC aos 421 s e 423 s) têm 6 linhas
+`rage__fwuiPanel` idênticas, cada uma com `uiScreenSelectableBehavior`. Agora `forma_pausa` exige isso (`linha_de_menu`). Ordem na tela
+informada pelo usuário: Mapa, Jogo, Loja, Ajuda, Estúdio de fotos, Configurações (suposto = ordem da lista; 0 e 5). Não verificado em jogo.

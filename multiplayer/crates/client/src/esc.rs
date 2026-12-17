@@ -81,6 +81,10 @@ pub const HASH_APP_MAPA: u32 = 0x8646_B488;
 /// joaat("settings"): PALPITE de que a linha Configurações também traga o app `settings` (não medido).
 pub const HASH_APP_CONFIG: u32 = 0xA4FE_B6F7;
 pub const TIPO_PILHA: &str = "rage__fwuiStackPanel";
+/// MEDIDO em 16/12 (sixm-out-esc-fonte-2/3.txt, ESC aberto): as 6 linhas reais do ESC são `rage__fwuiPanel` e cada uma tem um
+/// `uiScreenSelectableBehavior` na sub-árvore. Outro layout de 7 filhos (UIRectangle, UIImage, fwuiGrid... visto em fonte-1) NÃO é o menu.
+pub const TIPO_LINHA: &str = "rage__fwuiPanel";
+pub const TIPO_SELECIONAVEL: &str = "uiScreenSelectableBehavior";
 
 /// Código do jogo conferido antes de instalar o gancho: (rva, bytes em hex).
 pub const CODIGO: [(u32, &str); 7] = [
@@ -326,6 +330,15 @@ pub struct ListaPausa {
     pub pilha: u64,
 }
 
+/// A linha tem a forma de um item de menu selecionável (medido): tipo `rage__fwuiPanel` e um `uiScreenSelectableBehavior` até 4 níveis abaixo.
+pub fn linha_de_menu(mem: &dyn Mem, linha: u64) -> bool {
+    let tipo_ok = atributos(mem, linha).into_iter().any(|a| a.nome == "type" && a.valor == Valor::Texto(TIPO_LINHA.to_string()));
+    tipo_ok
+        && subarvore(mem, linha, 4, NOS_MAX)
+            .into_iter()
+            .any(|(_, _, at)| at.iter().any(|a| a.nome == "type" && a.valor == Valor::Texto(TIPO_SELECIONAVEL.to_string())))
+}
+
 /// Filtro do gancho (barato: só passa para as leituras caras se há exatamente 7 filhos).
 pub fn forma_pausa(mem: &dyn Mem, no: u64) -> Option<ListaPausa> {
     if !plausivel(no) {
@@ -340,6 +353,9 @@ pub fn forma_pausa(mem: &dyn Mem, no: u64) -> Option<ListaPausa> {
     }
     let tipo = atributos(mem, f[6]).into_iter().find(|a| a.nome == "type")?;
     if tipo.valor != Valor::Texto(TIPO_PILHA.to_string()) {
+        return None;
+    }
+    if !f[..6].iter().all(|l| linha_de_menu(mem, *l)) {
         return None;
     }
     Some(ListaPausa { no, linhas: f[..6].try_into().ok()?, pilha: f[6] })
@@ -1059,6 +1075,16 @@ mod tests {
         m.put(vet, ent);
     }
 
+    /// Executa `f` e faz o que ele escreveu valer por cima do que já existia.
+    fn sobrepor(m: &mut FakeMem, f: impl FnOnce(&mut FakeMem)) {
+        let antes = m.regions.len();
+        f(m);
+        let novas = m.regions.split_off(antes);
+        for (i, r) in novas.into_iter().enumerate() {
+            m.regions.insert(i, r);
+        }
+    }
+
     fn fonte(map_hash: u32, cfg_hash: u32) -> Fonte {
         fonte_tipo(map_hash, cfg_hash, TIPO_PILHA)
     }
@@ -1077,9 +1103,11 @@ mod tests {
                 5 => cfg_hash,
                 _ => 0x1111_0000 + i as u32,
             };
-            no(&mut m, folha, &[("label", Valor::Dword(h))], 0, 0, &mut sp);
             let irmao = if i < 5 { linhas[i + 1] } else { pilha };
-            no(&mut m, *l, &[("type", Valor::Texto("rage__fwuiRow".into()))], folha, irmao, &mut sp);
+            let sel = l + 0x900;
+            no(&mut m, sel, &[("type", Valor::Texto(TIPO_SELECIONAVEL.into()))], 0, 0, &mut sp);
+            no(&mut m, folha, &[("label", Valor::Dword(h))], 0, sel, &mut sp);
+            no(&mut m, *l, &[("type", Valor::Texto(TIPO_LINHA.into()))], folha, irmao, &mut sp);
         }
         let folha_p = pilha + 0x800;
         no(&mut m, folha_p, &[], 0, 0, &mut sp);
@@ -1102,6 +1130,32 @@ mod tests {
     fn nao_confunde_outra_lista_de_7() {
         // 7 filhos, mas o 7º não é o painel de pilha: não é a lista de pausa
         let f = fonte_tipo(HASH_APP_MAPA, HASH_CONFIG, "rage__fwuiRow");
+        assert!(forma_pausa(&f.m, f.no).is_none());
+    }
+
+    #[test]
+    fn layout_de_7_filhos_que_nao_e_menu_e_recusado() {
+        // fonte-1 de 16/12: 7 filhos e o 7º é o painel de pilha, mas as linhas são UIRectangle/UIImage/grid, não itens selecionáveis.
+        let mut f = fonte(HASH_APP_MAPA, HASH_CONFIG);
+        let mut sp = 0xA0000u64;
+        let irmao = f.m.u64(f.linhas[2] + OFF_IRMAO).unwrap();
+        let filho = f.m.u64(f.linhas[2] + OFF_FILHO).unwrap();
+        let l2 = f.linhas[2];
+        sobrepor(&mut f.m, |m| no(m, l2, &[("type", Valor::Texto("UIImage".into()))], filho, irmao, &mut sp));
+        assert!(forma_pausa(&f.m, f.no).is_none());
+    }
+
+    #[test]
+    fn linha_sem_selecionavel_e_recusada() {
+        let mut f = fonte(HASH_APP_MAPA, HASH_CONFIG);
+        let mut sp = 0xA0000u64;
+        let irmao = f.m.u64(f.linhas[4] + OFF_IRMAO).unwrap();
+        let folha = f.linhas[4] + 0x800;
+        let l4 = f.linhas[4];
+        sobrepor(&mut f.m, |m| {
+            no(m, folha, &[("label", Valor::Dword(1))], 0, 0, &mut sp);
+            no(m, l4, &[("type", Valor::Texto(TIPO_LINHA.into()))], folha, irmao, &mut sp);
+        });
         assert!(forma_pausa(&f.m, f.no).is_none());
     }
 
