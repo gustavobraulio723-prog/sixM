@@ -104,3 +104,11 @@ até o filtro ser refeito; a leitura (`menu_esc_medir = 1`) não causou problema
 `rage__fwuiStackPanel`, o que o filtro antigo aceitava. As listas reais (`fonte-2/3`, vistas ao abrir o ESC aos 421 s e 423 s) têm 6 linhas
 `rage__fwuiPanel` idênticas, cada uma com `uiScreenSelectableBehavior`. Agora `forma_pausa` exige isso (`linha_de_menu`). Ordem na tela
 informada pelo usuário: Mapa, Jogo, Loja, Ajuda, Estúdio de fotos, Configurações (suposto = ordem da lista; 0 e 5). Não verificado em jogo.
+
+### 2º CRASH (16/12, 21:2x) — com a lista REAL: tirar linhas do encadeamento NÃO funciona
+Com o filtro estrito (`67367fa`), o gancho viu a lista real (`fonte-1`: 6 `rage__fwuiPanel` com `uiScreenSelectableBehavior`), escreveu 1 ponteiro
+(`linha0.+0x30 := linha5`) e o jogo caiu ~50 ms depois (log: `lista de pausa reduzida: linhas mantidas [0, 5]; 1 escrita(s) de ponteiro` e fim).
+Conclusão medida: **cortar as linhas 1..4 do encadeamento-fonte derruba o jogo**, mesmo na lista certa. A causa exata não é conhecida (sem crash log).
+Hipótese não testada: algo no UI espera 6 linhas (navegação/índices/contagem). Por isso `menu_esc_so_mapa_config` agora só age com o valor `2`;
+`1` não faz nada. Próximos caminhos (nenhum medido): esconder as linhas depois de construídas (precisa achar o flag de visibilidade do widget) ou
+tirar a entrada pelo lado do jogo (condição por nome, `uiConditionStore` 0x008CD740). Antes disso, rodar `N esc` com o ESC aberto para ler os widgets vivos.

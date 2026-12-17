@@ -177,7 +177,9 @@ impl Config {
     pub fn set(&mut self, k: &str, v: &str) {
         match k {
             "menu_esc_medir" => self.medir = v == "1",
-            "menu_esc_so_mapa_config" => self.acao = v == "1",
+            // TRAVA (16/12): com a lista REAL do ESC, tirar linhas do encadeamento derrubou o jogo 2 vezes (~50 ms depois da escrita).
+            // Só age com `menu_esc_so_mapa_config = 2` (aceito o risco de crash); `1` fica como "desligado" para ninguém cair por engano.
+            "menu_esc_so_mapa_config" => self.acao = v == "2",
             "menu_esc_manter" => self.manter = v.split(',').filter_map(valor_hash).collect(),
             "menu_esc_manter_linhas" => {
                 self.linhas = v.split(',').filter_map(|x| x.trim().parse::<u8>().ok()).filter(|n| *n < 6).collect();
@@ -1244,7 +1246,7 @@ mod tests {
     #[test]
     fn config_do_ini() {
         let mut c = Config::default();
-        c.set("menu_esc_so_mapa_config", "1");
+        c.set("menu_esc_so_mapa_config", "2");
         c.set("menu_esc_medir", "1");
         c.set("menu_esc_manter", "0x8646B488, 123, MAP_NAME");
         c.set("menu_esc_manter_linhas", "0, 5, 7");
