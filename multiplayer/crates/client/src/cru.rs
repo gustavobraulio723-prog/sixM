@@ -354,6 +354,13 @@ pub const PERMITIR_PADRAO: &[&str] = &[
     "0xf024c932",
 ];
 
+/// v91c: entram na lista branca MESMO com `cru_permitir` do servidor (que antes substituía o padrão e
+/// deixava 0xf024c932 de fora). Medido (logs v90c 2026-12-17, sixm-client-2..7): story000 no caminho
+/// "continuar" com 0 saves lança 0xf024c932 ~1 vez/s; a lista branca recusava (ou matava em 101 ms) em
+/// TODAS as sessões e a tela ficava preta sem nenhum _INITIATE_SCREEN_FADE_OUT. O story000 só segue
+/// (mostra o mundo) quando esse script roda.
+pub const SEMPRE_PERMITIDOS: &[u32] = &[0x5B5E_EFFE /* story000 */, 0xF024_C932];
+
 pub fn permitir_padrao() -> Vec<u32> {
     parse_matar(&PERMITIR_PADRAO.join(",")).unwrap_or_default()
 }
@@ -476,12 +483,13 @@ impl Config {
         self.bloquear >= 4
     }
 
-    /// The allowlist in use (`cru_permitir` or the default), always with story000.
+    /// The allowlist in use (`cru_permitir` or the default), always with `SEMPRE_PERMITIDOS`.
     pub fn permitidos(&self) -> Vec<u32> {
         let mut v = if self.permitir.is_empty() { permitir_padrao() } else { self.permitir.clone() };
-        let s = joaat("story000");
-        if !v.contains(&s) {
-            v.push(s);
+        for s in SEMPRE_PERMITIDOS {
+            if !v.contains(s) {
+                v.push(*s);
+            }
         }
         v
     }
@@ -2450,7 +2458,7 @@ pub mod vivo {
         }
         linhas.extend(aviso_tempo);
         if cfg.lista_branca() {
-            linhas.push("cru: cru_bloquear 4 = LISTA BRANCA: so scripts de cru_permitir rodam (story000 sempre); N scripts / N permitir <nome>".into());
+            linhas.push("cru: cru_bloquear 4 = LISTA BRANCA: so scripts de cru_permitir rodam (story000 e 0xf024c932 sempre, v91c: sem 0xf024c932 o story000 fica na tela preta); N scripts / N permitir <nome>".into());
         } else if cfg.bloquear >= 1 && (cfg.matar.is_empty() || cfg.matar_modo == 0) {
             linhas.push("cru: cru_bloquear 1 so age com cru_matar preenchido e cru_matar_modo >= 1 (o 2/3 so registra/recusa)".into());
         }

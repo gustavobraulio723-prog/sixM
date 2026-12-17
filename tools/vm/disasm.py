@@ -79,7 +79,7 @@ class Disasm:
         elif h.get('cat') == 'native':
             ins.note = f'native campo {ins.fields[0]:#x} args={ins.fields[1]} rets={ins.fields[2]} (sem prog+0x10/+0x24: rode com dump)'
         if h['handler'] == SWITCH_HANDLER and self.pool is not None:
-            n, off = ins.fields[0], ins.fields[1]
+            n, off = int.from_bytes(ins.dec[0:4], 'little'), int.from_bytes(ins.dec[4:8], 'little')
             ts = []
             for v in range(min(n, 4096)):
                 b = self.pool[off + 4 * v: off + 4 * v + 4]
@@ -172,10 +172,11 @@ class Mem:
         return None
 
     def block_at(self, addr):
+        best = None
         for a, b in self.blocks:
-            if a <= addr < a + len(b):
-                return b[addr - a:]
-        return None
+            if a <= addr < a + len(b) and (best is None or len(b) - (addr - a) > len(best)):
+                best = b[addr - a:]
+        return best
 
     def q(self, addr):
         b = self.read(addr, 8)
