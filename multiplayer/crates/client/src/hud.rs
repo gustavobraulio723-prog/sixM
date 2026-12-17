@@ -365,11 +365,10 @@ impl Plano {
                     log.push("hud: mapa inteiro: SET_MINIMAP_HIDE_FOW(1) + _SET_PAUSEMAP_ZONE_OVERRIDE_ACTIVE(0) + _CLEAR_PAUSEMAP_COORDS a cada 1 s".into());
                 }
             }
-            if self.cfg.gps_off && agora < GPS_OFF_MS {
+            // v98c: UMA vez ao nascer (rota da história); depois nunca mais, para a marca do jogador ficar (v97c apagava a cada 1 s).
+            if self.cfg.gps_off && primeira {
                 j.chamar(GPS_OFF, &[]);
-                if primeira {
-                    log.push(format!("hud: SET_WAYPOINT_OFF a cada 1 s nos primeiros {} s", GPS_OFF_MS / 1000));
-                }
+                log.push("hud: SET_WAYPOINT_OFF uma vez (rota da historia); marcas do jogador ficam".into());
             }
             if self.cfg.pausa {
                 let f = j.chamar(PAUSA, &[])[0] as u8;
@@ -600,7 +599,7 @@ mod tests {
             vec![("SET_MINIMAP_HIDE_FOW", vec![1]), ("_SET_PAUSEMAP_ZONE_OVERRIDE_ACTIVE", vec![0]), ("_CLEAR_PAUSEMAP_COORDS", vec![]), ("SET_WAYPOINT_OFF", vec![])]
         );
         j.feitas.clear();
-        p.tick(GPS_OFF_MS + 1, &mut j);
+        p.tick(1500, &mut j);
         assert!(j.feitas.iter().all(|f| f.0 != "SET_WAYPOINT_OFF"));
         assert!(j.feitas.iter().any(|f| f.0 == "SET_MINIMAP_HIDE_FOW"));
     }

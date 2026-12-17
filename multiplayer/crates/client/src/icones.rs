@@ -40,6 +40,12 @@ pub const B_INICIADO: u64 = 0x14B;
 
 pub const SET_BLIP_SCALE: Nat = crate::blip::SET_BLIP_SCALE;
 pub const BUSSOLA: [u32; 2] = [0xA41C_8E01, 0xD981_9535];
+/// v98c: estilos que NUNCA são escondidos: BLIP_STYLE_WAYPOINT 0x85C4987B (marca que o jogador põe no mapa; VISE e
+/// `N estilos` v97c: estilo vivo 593 = 0x85c4987b). A seta do jogador vem por GET_BLIP_FROM_ENTITY (abaixo).
+pub const SEMPRE: [u32; 1] = [0x85C4_987B];
+/// [file] GET_BLIP_FROM_ENTITY 0x044CC350: entidade em 16 bytes @0 (células 0/1, como devolve PLAYER_PED_ID) + dword @0x10
+/// (célula 2) -> 0x044D1690; int no resultado. Busca de 4 níveis NÃO chega no handler de script (0x00A54D90/0x04F61E80/0x04F61F00).
+pub const BLIP_DA_ENTIDADE: Nat = Nat { nome: "GET_BLIP_FROM_ENTITY", hash: 0x4292_902F_92D3_BE57, rva: 0x044C_C350 };
 
 /// Bytes de `0x00C1A900..` até `cmp byte [rdx+0x14a],0` (conferidos na imagem viva antes de ler).
 pub const ACHAR_BYTES: [u8; 0x76] = [
@@ -252,7 +258,7 @@ pub fn diagnostico(mem: &dyn crate::mem::Mem, base: u64) -> String {
 pub fn escolher(itens: &[Item], cfg: &Config, nossos: &[i32]) -> Vec<i32> {
     itens
         .iter()
-        .filter(|i| !BUSSOLA.contains(&i.estilo) && !cfg.manter.contains(&i.estilo) && !nossos.contains(&i.handle))
+        .filter(|i| !BUSSOLA.contains(&i.estilo) && !SEMPRE.contains(&i.estilo) && !cfg.manter.contains(&i.estilo) && !nossos.contains(&i.handle))
         .map(|i| i.handle)
         .collect()
 }
@@ -437,6 +443,9 @@ pub fn conferir(mem: &dyn crate::mem::Mem, base: u64) -> Result<(), String> {
     if !crate::blip::conferir(mem, base, &crate::blip::REMOVE_BLIP) || !crate::blip::conferir_handler_atual(mem, base) {
         return Err("REMOVE_BLIP ou handler do script atual nao batem com o arquivo".into());
     }
+    if !crate::blip::conferir(mem, base, &BLIP_DA_ENTIDADE) || !crate::blip::conferir(mem, base, &crate::zerado::PLAYER_PED_ID) {
+        return Err("GET_BLIP_FROM_ENTITY/PLAYER_PED_ID nao batem com o arquivo".into());
+    }
     if !crate::blip::conferir(mem, base, &SET_BLIP_COORDS) || !crate::blip::conferir(mem, base, &GET_BLIP_COORDS) {
         return Err("SET_BLIP_COORDS nao bate com o arquivo".into());
     }
@@ -462,6 +471,8 @@ pub mod vivo {
         fila: Vec<i32>,
         movidos: std::collections::HashSet<i32>,
         rapidos: Vec<i32>,
+        /// v98c: máscara +0xA9 original de cada blip que trocamos (para devolver a quem passa a ser mantido).
+        originais: std::collections::HashMap<i32, u8>,
         voltas: std::collections::BTreeMap<u32, usize>,
         resumo: String,
         tentados: u64,
@@ -503,7 +514,7 @@ pub mod vivo {
             }
         }
         if let Ok(mut g) = ESTADO.lock() {
-            *g = Some(Vivo { cfg: cfg.clone(), inicio: Instant::now(), log: Vec::new(), passadas: 0, ultimo_n: usize::MAX, fila: Vec::new(), tentados: 0, removidos: 0, movidos: Default::default(), rapidos: Vec::new(), voltas: Default::default(), resumo: String::new() });
+            *g = Some(Vivo { cfg: cfg.clone(), inicio: Instant::now(), log: Vec::new(), passadas: 0, ultimo_n: usize::MAX, fila: Vec::new(), tentados: 0, removidos: 0, movidos: Default::default(), rapidos: Vec::new(), originais: Default::default(), voltas: Default::default(), resumo: String::new() });
         }
         (true, linhas)
     }
@@ -563,7 +574,25 @@ pub mod vivo {
                 return;
             }
         };
-        let nossos = crate::blip::vivo::handles();
+        let mut nossos = crate::blip::vivo::handles();
+        // v98c: a seta do jogador nunca sai (v97c: sumia do minimapa com icones_canais = 0).
+        // SAFETY: PLAYER_PED_ID e GET_BLIP_FROM_ENTITY conferidos em `iniciar`; sem handler; thread de script.
+        let ped = unsafe { crate::hook::call_native(base, crate::zerado::PLAYER_PED_ID.rva, &[]) };
+        let seta = if ped[0] != 0 { let r = unsafe { crate::hook::call_native(base, BLIP_DA_ENTIDADE.rva, &[ped[0], ped[1], 0]) }; r[0] as u32 as i32 } else { 0 };
+        if seta != 0 {
+            nossos.push(seta);
+        }
+        let manter: Vec<i32> = itens.iter().filter(|i| nossos.contains(&i.handle) || SEMPRE.contains(&i.estilo)).map(|i| i.handle).collect();
+        v.rapidos.retain(|h| !manter.contains(h));
+        for h in &manter {
+            v.movidos.remove(h);
+            if let (Some(o), Some(it)) = (v.originais.remove(h), itens.iter().find(|i| i.handle == *h)) {
+                // SAFETY: como na troca de canais abaixo (blip vivo do pool, 1 byte atômico).
+                let w = unsafe { &*((it.addr + crate::canais::B_CANAIS) as *const std::sync::atomic::AtomicU8) };
+                w.store(o, Ordering::SeqCst);
+                v.log.push(format!("icones: {h:#x} (seta/marca do jogador) mantido; canais devolvidos {o:#04x}"));
+            }
+        }
         let alvo = escolher(&itens, &v.cfg, &nossos);
         if v.passadas == 0 {
             v.log.push(format!("icones: despejo (10 blips):\n{}", despejo(&crate::win::SelfMem, &itens, 10).trim_end()));
@@ -640,6 +669,7 @@ pub mod vivo {
                 let atual = w.load(Ordering::SeqCst);
                 let novo = crate::canais::nova_mascara(atual, m);
                 if novo != atual {
+                    v.originais.entry(*h).or_insert(atual);
                     w.store(novo, Ordering::SeqCst);
                     n += 1;
                     if mudou.len() < 4 {
