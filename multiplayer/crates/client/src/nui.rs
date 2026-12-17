@@ -940,7 +940,7 @@ impl Screens {
             self.dirty |= s.mouse_move(x, y, vw, f);
             over = s.hover.is_some() || s.bounds(vw, f).contains(x, y);
         }
-        // v122c: a seta é a do Windows; mexer o mouse só redesenha quando muda o que está embaixo dele
+        self.dirty = true; // a seta mudou de lugar (só o pedacinho dela é redesenhado: damage())
     }
 
     pub fn click(&mut self, x: f32, y: f32, vw: f32, f: &mut Fonts) -> Option<(String, Action)> {
@@ -990,7 +990,13 @@ impl Screens {
         for (_, s) in &mut self.list {
             s.draw(cv, f);
         }
-        // v122c: sem seta desenhada por nós: o cursor do Windows já aparece por cima do jogo (pedido do dono)
+        // v124c: a seta volta (o jogo esconde o cursor do Windows por cima da imagem); a de contorno escuro
+        if self.focus_mouse {
+            if let Some((x, y)) = self.cursor {
+                let s = cv.h as f32 / 1080.0;
+                cv.cursor(x * s, y * s, s.max(0.75));
+            }
+        }
     }
 
     /// v120c: o que mudou desde a última chamada (pixels de uma imagem `cw` x `ch`): telas novas, que saíram,
@@ -1008,7 +1014,12 @@ impl Screens {
             let r = px_rect(b.x * s, b.y * s, (b.x + b.w) * s, (b.y + b.h) * s, cw, ch).unwrap_or((0, 0, 0, 0));
             now.push((k.clone(), r, impressao(sc)));
         }
-        let cursor: Option<(u32, u32, u32, u32)> = None; // v122c: a seta é a do Windows (não pintamos)
+        // a seta (Canvas::cursor pinta de -2 a +15 em x e de -2 a +23 em y, em unidades de 1080p)
+        let cursor = if self.focus_mouse {
+            self.cursor.and_then(|(x, y)| px_rect(x * s - 2.0 * s, y * s - 2.0 * s, x * s + 15.0 * s, y * s + 23.0 * s, cw, ch))
+        } else {
+            None
+        };
         let some = |r: (u32, u32, u32, u32)| (r.2 > 0 && r.3 > 0).then_some(r);
         let mut d: Option<(u32, u32, u32, u32)> = None;
         let mesma_ordem = now.len() == self.drawn.len() && now.iter().zip(&self.drawn).all(|(a, b)| a.0 == b.0);
@@ -1051,6 +1062,11 @@ impl Screens {
             let b = sc.bounds(vw, f);
             if b.w > 0.0 && b.h > 0.0 {
                 add(b.x * s, b.y * s, (b.x + b.w) * s, (b.y + b.h) * s);
+            }
+        }
+        if self.focus_mouse {
+            if let Some((x, y)) = self.cursor {
+                add(x * s - 2.0 * s, y * s - 2.0 * s, x * s + 15.0 * s, y * s + 23.0 * s);
             }
         }
         let (x0, y0, x1, y1) = r?;
@@ -1318,9 +1334,10 @@ mod tests {
             cv.set_clip(None);
             r
         };
-        // só o mouse mexeu, fora das telas: nada para redesenhar (a seta é a do Windows)
+        // só o mouse mexeu: só o pedacinho da seta (antes e agora)
         all.cursor = Some((310.0, 306.0));
-        assert_eq!(all.damage(w, h, &mut f), None);
+        let (_, _, dw, dh) = parcial(&mut all, &mut cv, &mut f);
+        assert!(dw * dh < w * h / 50, "seta: {dw}x{dh}");
         // digitar no inventário: o HUD lá embaixo fica fora do pedaço
         all.key(UiKey::Char('x'));
         let (dx, dy, dw, dh) = parcial(&mut all, &mut cv, &mut f);

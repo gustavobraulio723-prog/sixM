@@ -510,11 +510,35 @@ void Server::step(int waitMs) {
     receive();
     now = nowMs();
     if (res_) res_->tick(now);
+    recarregarVersao(now);
     if (now >= nextTick_) {
         tick();
         nextTick_ += 1000 / cfg_.tickRate;
         if (now - nextTick_ > 1000) nextTick_ = now; // ficou muito para trás (máquina travou): não tenta compensar
     }
+}
+
+// v124c: a cada 5 s confere se o server.json mudou; se mudou, lê de novo só o "requiredClient" (versão do cliente
+// que pode entrar). Assim uma atualização do multiSIX não obriga a reiniciar o servidor.
+void Server::recarregarVersao(int64_t now) {
+    if (cfgPath_.empty() || now < cfgCheckAt_) return;
+    cfgCheckAt_ = now + 5000;
+    std::error_code ec;
+    auto t = std::filesystem::last_write_time(cfgPath_, ec);
+    if (ec) return;
+    long long stamp = (long long)t.time_since_epoch().count();
+    if (cfgStamp_ == 0) { cfgStamp_ = stamp; return; }
+    if (stamp == cfgStamp_) return;
+    cfgStamp_ = stamp;
+    std::ifstream in(cfgPath_, std::ios::binary);
+    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    nlohmann::json j = nlohmann::json::parse(text, nullptr, false);
+    if (j.is_discarded() || !j.is_object() || !j.contains("requiredClient") || !j["requiredClient"].is_string()) return;
+    std::string novo = clientBuildOf(j["requiredClient"].get<std::string>());
+    if (novo == cfg_.requiredClient) return;
+    log("config: versao do cliente exigida trocou de " + (cfg_.requiredClient.empty() ? std::string("(nenhuma)") : cfg_.requiredClient) +
+         " para " + (novo.empty() ? std::string("(nenhuma)") : novo) + " (" + cfgPath_ + " mudou; sem reiniciar)");
+    cfg_.requiredClient = novo;
 }
 
 void Server::run(const std::atomic<bool>& stop) {

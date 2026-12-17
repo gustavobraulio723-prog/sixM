@@ -147,6 +147,8 @@ public:
     std::string status();
     bool kick(uint16_t id, const std::string& reason);
     void say(const std::string& text);
+    // v124c: o arquivo de config (server.json) para reler a versão exigida do cliente sem reiniciar
+    void setConfigPath(const std::string& path) { cfgPath_ = path; }
 
     std::string infoJson();
     std::string playersJson();
@@ -278,6 +280,10 @@ private:
     nlohmann::json v2ConfigJson();
 
     Config cfg_;
+    std::string cfgPath_;
+    int64_t cfgCheckAt_ = 0;
+    long long cfgStamp_ = 0;
+    void recarregarVersao(int64_t now);
     LogFn log_;
     lvnet::UdpSocket udp_;
     lvnet::TcpListener tcp_;

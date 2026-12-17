@@ -64,6 +64,7 @@ int main(int argc, char** argv) {
     if (portOverride > 0 && portOverride < 65536) cfg.port = (uint16_t)portOverride;
 
     lvserver::Server server(say);
+    if (!isCfg) server.setConfigPath(cfgPath); // v124c: troca de versão do cliente sem reiniciar
     if (!server.start(cfg, &err)) {
         say("erro: " + err);
         return 1;
