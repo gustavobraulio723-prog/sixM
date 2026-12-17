@@ -57,7 +57,8 @@
     "hud_mensagens": "2",
     "hud_parar": "todos",
     "hud_conversas": "1",
-    "menu_esc_medir": "1"
+    "menu_esc_medir": "1",
+    "menu_esc_manter_linhas": "0, 5"
   },
   "requiredClient": "9a2b7d85e177"
 }

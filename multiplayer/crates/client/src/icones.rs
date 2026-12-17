@@ -42,7 +42,9 @@ pub const SET_BLIP_SCALE: Nat = crate::blip::SET_BLIP_SCALE;
 pub const BUSSOLA: [u32; 2] = [0xA41C_8E01, 0xD981_9535];
 /// v98c: estilos que NUNCA são escondidos: BLIP_STYLE_WAYPOINT 0x85C4987B (marca que o jogador põe no mapa; VISE e
 /// `N estilos` v97c: estilo vivo 593 = 0x85c4987b). A seta do jogador vem por GET_BLIP_FROM_ENTITY (abaixo).
-pub const SEMPRE: [u32; 1] = [0x85C4_987B];
+/// v100c: 0x3EA0A440 = seta do jogador (MEDIDO v99c: blip 0x801 com este estilo sempre voltava e estava na posição exata
+/// do jogador, -59.3,-1874.0 aos 36.7 s; GET_BLIP_FROM_ENTITY não casou com ele).
+pub const SEMPRE: [u32; 2] = [0x85C4_987B, 0x3EA0_A440];
 /// [file] GET_BLIP_FROM_ENTITY 0x044CC350: entidade em 16 bytes @0 (células 0/1, como devolve PLAYER_PED_ID) + dword @0x10
 /// (célula 2) -> 0x044D1690; int no resultado. Busca de 4 níveis NÃO chega no handler de script (0x00A54D90/0x04F61E80/0x04F61F00).
 pub const BLIP_DA_ENTIDADE: Nat = Nat { nome: "GET_BLIP_FROM_ENTITY", hash: 0x4292_902F_92D3_BE57, rva: 0x044C_C350 };
@@ -586,9 +588,16 @@ pub mod vivo {
         v.rapidos.retain(|h| !manter.contains(h));
         for h in &manter {
             v.movidos.remove(h);
-            if let (Some(o), Some(it)) = (v.originais.remove(h), itens.iter().find(|i| i.handle == *h)) {
-                // SAFETY: como na troca de canais abaixo (blip vivo do pool, 1 byte atômico).
+            let orig = v.originais.remove(h);
+            if let Some(it) = itens.iter().find(|i| i.handle == *h) {
+                // SAFETY: blip vivo do pool (lido agora); 1 byte atômico em +0xA9.
                 let w = unsafe { &*((it.addr + crate::canais::B_CANAIS) as *const std::sync::atomic::AtomicU8) };
+                let atual = w.load(Ordering::SeqCst);
+                // Sem original guardado (ex.: trocado numa abertura anterior): todos os canais 0..4 de volta (blip nasce 0xFF).
+                let o = orig.unwrap_or(if atual & crate::canais::MASCARA_CANAIS == 0 { crate::canais::nova_mascara(atual, 0x1F) } else { atual });
+                if o == atual {
+                    continue;
+                }
                 w.store(o, Ordering::SeqCst);
                 v.log.push(format!("icones: {h:#x} (seta/marca do jogador) mantido; canais devolvidos {o:#04x}"));
             }
