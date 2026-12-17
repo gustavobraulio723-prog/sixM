@@ -14,7 +14,12 @@ personagem genérico onde o recurso base mandar; se o base não mandar nada, num
   jogador e tenta até 16: IS_MODEL_VALID + IS_MODEL_A_PED -> REQUEST_MODEL/HAS_MODEL_LOADED -> cria o ped
   (`spawn::create`) -> IS_PED_HUMAN (bicho é escondido e pula) -> `_CHANGE_PLAYER_TO_PED` (se o jogo recusar, ex.: ped
   sem a flag "pode ser jogador", esconde e pula). Nenhum serviu = fica o personagem da história (log).
-- `SET_PLAYER_MODEL` não serve (fila que ninguém lê, VISE + nosso modelo.rs).
+- `SET_PLAYER_MODEL` não serve. Conferido por nós no exe (v100m): stub 0x044FCDC0 -> 0x0451BDA0 só grava num anel de
+  16 em 0x06D31698 (cauda 0x06D31818, contagem 0x06D31820); varredura RIP-relativa do .text: só 0x0451BDA0 e 0x0451D160
+  tocam esses endereços, e os dois só ESCREVEM (ninguém lê/esvazia). Chamar não faz nada.
+- v100m: com `thread_proprio = 1` o personagem roda no gancho do script REAL (o nosso thread não tem programa, por isso
+  "nenhum script criou o ped"). O crash que fez o v94c desfazer isso era o PLAYER_ID do primeira.rs (larp+0x22D3143,
+  corrigido no v99c), não a criação do ped.
 
 ## Nascer padrão (`freemode.rs`)
 - Se em `spawn_espera` s (padrão 10) depois de o jogador existir o servidor não mandou `__lv:teleport` nem

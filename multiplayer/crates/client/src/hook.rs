@@ -187,6 +187,14 @@ unsafe extern "system" fn detour(a: usize, b: usize, c: usize, d: usize) -> u64 
     crate::proprio::vivo::do_gancho(base, a as u64);
     if !crate::proprio::vivo::ativo() {
         modulos(base, a as u64);
+    } else if a != 0 {
+        // v100m: com o nosso thread ligado, SÓ o personagem (modelo.rs) roda aqui, no tick do script real:
+        // criar ped precisa do token de tarefa do programa deste script (o nosso thread não tem programa:
+        // "nenhum script criou o ped"). Antes de qualquer pedido o tick sai logo (LIGADO=0 ou fila vazia).
+        // O crash atribuído ao v93c (crashes-10.log, 13:13 UTC) é larp+0x22D3143 = PLAYER_ID chamado
+        // pelo primeira.rs (corrigido no v99c); o +0x1852c69 é de 14/12 (SET_ENTITY_AS_MISSION_ENTITY
+        // dos bonecos antigos). O carro (carro.rs) continua fora daqui.
+        timed(13, || crate::modelo::vivo::script_tick(base, a as u64));
     }
     // SAFETY: the trampoline holds the original first bytes and jumps back into the function.
     let original: unsafe extern "system" fn(usize, usize, usize, usize) -> u64 =
@@ -211,7 +219,11 @@ pub fn modulos(base: u64, a: u64) {
     // v94c: voltou a rodar só aqui (o v93c rodava no tick do script real e crashava ao abrir: nativa
     // 0x03C12F42 lendo 0 vinda do gancho 0x03DE2054, crashes-10.log).
     timed(12, || crate::carro::vivo::script_tick(base, a as u64));
-    timed(13, || crate::modelo::vivo::script_tick(base, a as u64));
+    // Com o nosso thread ligado o personagem roda no gancho do script real (detour acima), nunca aqui:
+    // o nosso thread não tem programa, então criar o ped daria NoToken para sempre.
+    if !crate::proprio::vivo::ativo() {
+        timed(13, || crate::modelo::vivo::script_tick(base, a as u64));
+    }
     timed(14, || crate::armas::vivo::script_tick(base));
     timed(15, || crate::autosave::vivo::script_tick(base));
     timed(16, || crate::primeira::vivo::script_tick(base));
