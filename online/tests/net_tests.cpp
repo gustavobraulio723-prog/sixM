@@ -1179,6 +1179,28 @@ AddEventHandler('lv:playerRespawned', function(id) print('RENASCEU', GetEntityHe
         CHECK(d.net.status() == Client::Status::Connected);
     });
 
+    test("versao obrigatoria do cliente: build no Hello, recusa com 'atualize o multiSIX', info.json", [] {
+        CHECK(lvserver::clientBuildOf("1.0.0+5F20C664DFD4") == "5f20c664dfd4");
+        CHECK(lvserver::clientBuildOf("5f20c664dfd420ab") == "5f20c664dfd4");
+        CHECK(lvserver::clientBuildOf("1.0.0").empty() && lvserver::clientBuildOf("1.0.0+zz").empty());
+        CHECK(lvserver::clientVersionMessage("1.0.0+aaaaaaaaaaaa", "bbbbbbbbbbbb").size() < 255);
+        lvserver::Config cfg;
+        cfg.requiredClient = "5f20c664dfd4";
+        Harness h(cfg);
+        CHECK(h.server->infoJson().find("\"clientVersion\":\"5f20c664dfd4\"") != std::string::npos);
+        Player a; // o cliente C++ de teste manda so "1.0.0" (sem build): versao antiga
+        std::string err;
+        a.net.connect("127.0.0.1", h.port, "Ana", &err);
+        pump({&a}, 600);
+        CHECK(a.net.status() == Client::Status::Disconnected && a.net.statusText().find("atualize o multiSIX") != std::string::npos);
+        Harness h2(lvserver::Config{}); // sem versao obrigatoria: entra
+        Player b;
+        b.net.connect("127.0.0.1", h2.port, "Bia", &err);
+        pump({&b}, 500);
+        CHECK(b.net.status() == Client::Status::Connected);
+        CHECK(h2.server->infoJson().find("\"clientVersion\":\"\"") != std::string::npos);
+    });
+
     test("admin: ban pelo console derruba, impede a volta e unban libera", [] {
         Harness h(lvserver::Config{});
         Player a;

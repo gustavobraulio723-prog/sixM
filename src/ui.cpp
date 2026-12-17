@@ -23,6 +23,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <shellapi.h>
 #include <mmsystem.h>
 
 #include <algorithm>
@@ -94,6 +95,8 @@ struct App {
     bool hideOff = false, hideEmpty = false, focusPlayer = false;
     int sort = 0;
     std::vector<std::function<void()>> later;
+    std::string autoConnect; // "host:porta" de --connect (o 6M-Setup reabre o launcher assim depois de atualizar)
+    bool updatedForServer = false; // --updated: o 6M-Setup já atualizou; não manda atualizar de novo (sem laço)
 
     // tela de carregamento (depois de Conectar, até o cliente do jogo dizer que conectou)
     lv::ServerInfo loadTarget;
@@ -435,7 +438,42 @@ void doPlay(lv::ServerInfo target) {
                             " arquivo(s)). Clique em Verificar em Configurações.");
         if (lv::checkStatus(man, dir) != lv::InstallStatus::Ready)
             throw lv::Error("O cliente online precisa ser instalado/atualizado primeiro.");
-        if (lv::findVodkaDir(lv::exeDir(), lv::localAppDataDir()).empty()) throw lv::Error(lv::kVodkaMissingMsg);
+        fs::path vodka = lv::findVodkaDir(lv::exeDir(), lv::localAppDataDir());
+        if (vodka.empty()) throw lv::Error(lv::kVodkaMissingMsg);
+        // Versão (como o FiveM): o servidor diz no info.json qual cliente aceita. Diferente: o 6M-Setup
+        // atualiza tudo e reabre o launcher já conectando neste servidor.
+        if (auto q = lv::queryServer(target.host, target.port, 2500); !q.info.empty()) target.applyLive(q.info);
+        std::string mine = lv::installedClientBuild(vodka);
+        if (!lv::clientVersionOk(target.clientVersion, mine)) {
+            bool updated;
+            { std::lock_guard lk(A->m); updated = A->updatedForServer; }
+            if (!updated && lv::runBootstrapper({L"--update", L"--connect", lv::widen(target.key())})) {
+                std::lock_guard lk(A->m);
+                A->launching = false;
+                A->status = "Atualizando o multiSIX para a versão do servidor…";
+                A->later.push_back([] { plat::close(); });
+                wakeUi();
+                return;
+            }
+            throw lv::Error("Este servidor usa outra versão do multiSIX (servidor " + target.clientVersion + ", você " +
+                            (mine.empty() ? std::string("sem cliente") : mine) +
+                            "). Já atualizei e continua diferente: o servidor ainda não atualizou ou está em outro canal (beta).");
+        }
+        // Primeira vez: sem save da história o jogo abre o prólogo. Explica o que fazer (nunca copia save).
+        if (!lv::playerHasStorySave()) {
+            std::lock_guard lk(A->m);
+            A->launching = false;
+            A->error = lv::kNoSaveMsg;
+            A->later.push_back([vodka] {
+                std::wstring msg = lv::widen(lv::kNoSaveMsg) + L"\n\nAbrir o modo história agora?";
+                if (MessageBoxW(nullptr, msg.c_str(), L"multiSIX - primeira vez", MB_YESNO | MB_ICONINFORMATION) == IDYES) {
+                    fs::path exe = vodka / L"vodka-launcher.exe";
+                    ShellExecuteW(nullptr, L"open", exe.c_str(), nullptr, vodka.c_str(), SW_SHOWNORMAL);
+                }
+            });
+            wakeUi();
+            return;
+        }
         proc = lv::launchGame(dir, man, target, args, player, gamePath, extras);
     } catch (const std::exception& e) {
         err = e.what();
@@ -1454,25 +1492,9 @@ void startLoading(const lv::ServerInfo& target) {
         plat::setTopmost(false);
         plat::minimize();
     });
+    // Regra do produto: o launcher NÃO tem tela de carregamento. Depois de Conectar, tudo o que o jogador vê
+    // é do servidor (loadscreen do servidor, dentro do jogo). Sem chave para voltar.
     (void)target;
-    return;
-    clearLoadArt();
-    if (!target.loading.empty() || !target.loadingUrl.empty()) {
-        A->loadArt = std::make_shared<App::LoadArt>();
-        A->loadLs = target.loading;
-        std::thread(fetchLoadArt, A->loadArt, target).detach();
-    }
-    A->loadTarget = target;
-    A->loadStart = now();
-    A->loadPoll = 0;
-    A->loadSince = (int64_t)time(nullptr);
-    A->loadStage = 0;
-    A->loadShown = 0;
-    A->page = Page::Loading;
-    A->later.push_back([] {
-        if (!plat::isMaximized()) plat::toggleMaximize();
-        plat::setTopmost(true);
-    });
 }
 
 void endLoading(bool connected) {
@@ -3029,9 +3051,11 @@ void setupStyle() {
 
 // ================================================================== API
 
-void init() {
+void init(const std::string& autoConnect, bool updated) {
     lv::cleanupSelfUpdate();
     A = new App();
+    A->autoConnect = autoConnect;
+    A->updatedForServer = updated;
     H = new HostState();
     A->cfgPath = lv::exeDir() / L"launcher.config.json";
     A->cfg = lv::LauncherConfig::load(A->cfgPath, &A->cfgError);
@@ -3071,7 +3095,13 @@ void frame() {
                      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoNav |
                      ImGuiWindowFlags_NoBackground);
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    if (A->page == Page::Loading) {
+    if (!A->autoConnect.empty() && A->st == St::Ready && !A->jobRunning && !A->launching) { // --connect
+        snprintf(A->direct, sizeof A->direct, "%s", A->autoConnect.c_str());
+        A->autoConnect.clear();
+        A->later.push_back([] { std::lock_guard lk2(A->m); connectDirect(); });
+    }
+    if (A->page == Page::Loading) A->page = Page::Home; // página de carregamento removida de vez
+    if (false) {
         pageLoading(dl, W);
         toastDraw(ImGui::GetForegroundDrawList(), W);
         ImGui::End();

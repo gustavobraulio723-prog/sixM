@@ -69,3 +69,12 @@ Limites honestos:
 - O loader (`sixm_client.dll`) não é conferido por aqui.
 - Tudo isso (WinHTTP, `TerminateProcess`, caixa de mensagem) foi compilado e a LÓGICA testada com rede falsa e contra o release real;
   **nunca executado no Windows**. Se travar o jogo por engano: ponha `versao_obrigatoria = 0` no `sixm.ini` (ou apague `sixm-gate.txt`).
+
+## Bootstrapper (6M-Setup.exe) - 17/12
+- O atalho "6M" aponta para `%LOCALAPPDATA%\VODKA\6M-Setup.exe`. Toda abertura: baixa `hosting/setup-manifest[-beta].json`,
+  confere a assinatura ECDSA P-256 (`.sig`), se atualiza, confere o SHA-256 de cada arquivo e conserta, e abre o `6M.exe --from-setup`.
+  O 6M.exe aberto direto (atalho velho) passa pelo setup. Canal: `--channel beta` (fica gravado em `channel.txt`).
+- Publicar: `scripts/release.sh [stable|beta]` (compila tudo, pega o sixm-core.bin do core-latest, gera e assina a lista). Commit + push.
+- Servidor: `"requiredClient": "<12 hex>"` no server.json (o release.sh imprime). Versão diferente = recusa "atualize o multiSIX";
+  o launcher lê `clientVersion` no info.json antes de abrir o jogo, roda o setup `--update --connect host:porta` e reconecta.
+- Sem save da história: o launcher explica e oferece abrir o modo história; o sixm-play recusa -connect. Save nunca é copiado.

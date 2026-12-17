@@ -135,6 +135,7 @@ struct ServerInfo {
     std::vector<std::string> tags;
     bool needsPassword = false;  // info.json "password": true -> o launcher pergunta a senha antes de abrir o jogo
     bool requireLicense = false; // info.json "requireLicense": true -> só entra quem vem pelo launcher (licença)
+    std::string clientVersion;   // info.json "clientVersion": build obrigatório (12 hex do SHA-256 do sixm-core.bin); vazio = qualquer
     LoadingScreen loading;   // do info.json ("loadingScreen" objeto)
     std::string loadingUrl;  // ou URL HTTPS de um JSON com o mesmo formato
 
@@ -223,5 +224,27 @@ bool isVodkaDir(const fs::path& d);
 fs::path findVodkaDir(const fs::path& launcherDir, const fs::path& localAppData);
 fs::path localAppDataDir();
 extern const char* const kVodkaMissingMsg;
+
+// ---------------------------------------------------------------- bootstrapper (6M-Setup) e primeira vez
+
+// Build do cliente instalado: 12 primeiros hex do SHA-256 de <vodka>\mods\sixm-core.bin ("" se não existe).
+// É o mesmo texto que o cliente manda no Hello ("1.0.0+<12 hex>") e que o servidor anuncia em "clientVersion".
+std::string installedClientBuild(const fs::path& vodkaDir);
+// O cliente instalado serve para este servidor? (servidor sem "clientVersion" aceita qualquer um)
+bool clientVersionOk(const std::string& required, const std::string& installed);
+
+// Pastas onde o VODKA guarda os saves da história (o jogo conta SARC* em 7952987A\saves ao abrir):
+// %APPDATA%\app.skuza.vodka\data\7952987A\saves e a mesma coisa em %LOCALAPPDATA%.
+std::vector<fs::path> storySaveDirs(const fs::path& appData, const fs::path& localAppData);
+// Tem algum SARC* (pasta ou arquivo) até 4 níveis abaixo de dir?
+bool hasStorySave(const fs::path& dir, int depth = 4);
+// Algum save da história neste PC (nas pastas acima)? Nunca copia save de ninguém: só olha.
+bool playerHasStorySave();
+extern const char* const kNoSaveMsg;
+
+// Onde fica o 6M-Setup.exe instalado (%LOCALAPPDATA%\VODKA\6M-Setup.exe). Vazio se não existe.
+fs::path installedBootstrapper();
+// Abre o 6M-Setup.exe com estes argumentos (ele confere/atualiza tudo e reabre o launcher). false se não deu.
+bool runBootstrapper(const std::vector<std::wstring>& args);
 
 } // namespace lv

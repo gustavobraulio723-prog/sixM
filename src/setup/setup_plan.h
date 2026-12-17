@@ -2,6 +2,7 @@
 // 6M-Setup: lê hosting/setup-manifest.json e decide o que fazer com cada arquivo (sem rede, testável).
 #include "core/common.h"
 #include <nlohmann/json.hpp>
+#include <cctype>
 
 namespace lv::setup {
 
@@ -11,9 +12,25 @@ struct File {
     bool keep = false; // true = arquivo do jogador (sixm.ini, launcher.config.json): nunca sobrescreve
 };
 
+// Canais de atualização (como o production/beta do FiveM). Cada canal tem a sua lista assinada:
+// stable -> hosting/setup-manifest.json, beta -> hosting/setup-manifest-beta.json (+ ".sig" ao lado).
+inline bool validChannel(const std::string& c) { return c == "stable" || c == "beta"; }
+inline std::string manifestFileFor(const std::string& channel) {
+    return channel == "stable" ? "setup-manifest.json" : "setup-manifest-" + channel + ".json";
+}
+constexpr int kManifestFormat = 2; // "manifestVersion" que este 6M-Setup entende
+
 struct Manifest {
     std::string version, baseUrl, launcher, gameExecutable;
+    std::string channel = "stable", bootstrapper; // bootstrapper: caminho do próprio 6M-Setup.exe na lista (opcional)
+    std::string clientBuild;                      // 12 hex do SHA-256 do sixm-core.bin (o que o servidor exige)
+    int manifestVersion = 1;
     std::vector<File> files;
+    const File* find(const std::string& p) const {
+        for (auto& f : files)
+            if (f.path == p) return &f;
+        return nullptr;
+    }
     int64_t totalBytes() const {
         int64_t t = 0;
         for (auto& f : files) t += f.size;
@@ -35,6 +52,13 @@ inline Manifest parseManifest(const std::string& text) {
     m.baseUrl = j.value("baseUrl", "");
     m.launcher = j.value("launcher", "");
     m.gameExecutable = j.value("gameExecutable", "game_scarlett_master.exe");
+    m.channel = j.value("channel", "stable");
+    m.bootstrapper = j.value("bootstrapper", "");
+    m.clientBuild = j.value("clientBuild", "");
+    m.manifestVersion = j.value("manifestVersion", 1);
+    if (m.manifestVersion > kManifestFormat)
+        throw Error("Este 6M-Setup é antigo demais para a lista nova. Baixe o 6M-Setup.exe de novo.");
+    if (!validChannel(m.channel)) throw Error("Canal desconhecido na lista: " + m.channel);
     checkUrl(m.baseUrl);
     if (m.baseUrl.empty() || m.baseUrl.back() != '/') throw Error("baseUrl precisa terminar com /");
     if (!j.contains("files") || !j["files"].is_array() || j["files"].empty()) throw Error("Lista de arquivos vazia.");
@@ -50,7 +74,36 @@ inline Manifest parseManifest(const std::string& text) {
         m.files.push_back(f);
     }
     if (m.launcher.empty()) throw Error("Falta \"launcher\" na lista.");
+    if (!m.bootstrapper.empty() && !m.find(m.bootstrapper)) throw Error("O 6M-Setup.exe não está na lista: " + m.bootstrapper);
     return m;
+}
+
+// Versão da lista: "AAAA.MM.DD.HHMM" (mesmo tamanho), então comparar texto = comparar data.
+// Recusa voltar para uma lista mais velha do mesmo canal (alguém servindo arquivo antigo).
+inline bool isRollback(const std::string& installedVersion, const std::string& installedChannel, const Manifest& m) {
+    return !installedVersion.empty() && installedChannel == m.channel && installedVersion.size() == m.version.size() &&
+           m.version < installedVersion;
+}
+
+// "a1b2..." -> bytes. Vazio se não for hex de tamanho par.
+inline std::string unhex(const std::string& h) {
+    auto v = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
+    };
+    std::string out;
+    std::string t;
+    for (char c : h)
+        if (!std::isspace((unsigned char)c)) t += c;
+    if (t.size() % 2) return "";
+    for (size_t i = 0; i < t.size(); i += 2) {
+        int a = v(t[i]), b = v(t[i + 1]);
+        if (a < 0 || b < 0) return "";
+        out += (char)(a * 16 + b);
+    }
+    return out;
 }
 
 enum class Action { Download, SkipSame, KeepPlayer };

@@ -8,6 +8,7 @@
 #include <ctime>
 #include <cwchar>
 #include <windows.h>
+#include <shellapi.h>
 
 #include <nlohmann/json.hpp>
 
@@ -364,6 +365,16 @@ void ServerInfo::applyLive(const std::string& text) {
     }
     if (auto it = j.find("password"); it != j.end() && it->is_boolean()) needsPassword = it->get<bool>();
     if (auto it = j.find("requireLicense"); it != j.end() && it->is_boolean()) requireLicense = it->get<bool>();
+    if (j.contains("clientVersion")) {
+        std::string v = str(j, "clientVersion");
+        if (size_t plus = v.find('+'); plus != std::string::npos) v = v.substr(plus + 1);
+        clientVersion.clear();
+        for (char c : v) {
+            if (!std::isxdigit((unsigned char)c)) { clientVersion.clear(); break; }
+            if (clientVersion.size() < 12) clientVersion += (char)std::tolower((unsigned char)c);
+        }
+        if (clientVersion.size() < 12) clientVersion.clear(); // texto estranho = não exige nada (o servidor recusa se precisar)
+    }
     if (auto it = j.find("loadingScreen"); it != j.end()) {
         loading = {};
         loadingUrl.clear();
@@ -861,5 +872,60 @@ fs::path localAppDataDir() {
 const char* const kVodkaMissingMsg =
     "O VODKA do 6M não está instalado neste PC (falta a pasta %LOCALAPPDATA%\\VODKA com o vodka.exe). "
     "Feche o launcher e rode o 6M-Setup.exe: ele baixa e instala tudo sozinho.";
+
+std::string installedClientBuild(const fs::path& vodkaDir) {
+    fs::path core = vodkaDir / L"mods" / L"sixm-core.bin";
+    if (vodkaDir.empty() || fileSize(core) <= 0) return "";
+    try { return toLower(sha256File(core)).substr(0, 12); } catch (...) { return ""; }
+}
+
+bool clientVersionOk(const std::string& required, const std::string& installed) {
+    return required.empty() || toLower(required) == toLower(installed);
+}
+
+std::vector<fs::path> storySaveDirs(const fs::path& appData, const fs::path& local) {
+    std::vector<fs::path> out;
+    for (auto& base : {appData, local})
+        if (!base.empty()) out.push_back(base / L"app.skuza.vodka" / L"data" / L"7952987A" / L"saves");
+    return out;
+}
+
+bool hasStorySave(const fs::path& dir, int depth) {
+    std::error_code ec;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        std::wstring n = it->path().filename().wstring();
+        if (n.rfind(L"SARC", 0) == 0) return true;
+        if (depth > 0 && it->is_directory(ec) && hasStorySave(it->path(), depth - 1)) return true;
+    }
+    return false;
+}
+
+bool playerHasStorySave() {
+    for (auto& d : storySaveDirs(appDataDir(), localAppDataDir()))
+        if (hasStorySave(d)) return true;
+    return false;
+}
+
+const char* const kNoSaveMsg =
+    "Primeira vez? Falta o save da história do GTA VI neste PC.\n\n"
+    "O multiSIX entra no servidor a partir do seu save. Faça isto uma vez só:\n"
+    "1. Clique em \"Abrir o modo história\" (ou abra o atalho \"GTA VI (história)\" na área de trabalho).\n"
+    "2. Jogue a introdução até o jogo salvar sozinho pela primeira vez (o ícone de salvar aparece no canto).\n"
+    "3. Feche o jogo e clique em Jogar de novo aqui.\n\n"
+    "Não copie o save de outra pessoa: o jogo recusa.";
+
+fs::path installedBootstrapper() {
+    fs::path p = localAppDataDir() / L"VODKA" / L"6M-Setup.exe";
+    return localAppDataDir().empty() || fileSize(p) <= 0 ? fs::path() : p;
+}
+
+bool runBootstrapper(const std::vector<std::wstring>& args) {
+    fs::path exe = installedBootstrapper();
+    if (exe.empty()) return false;
+    std::wstring cmd;
+    for (auto& a : args) cmd += (cmd.empty() ? L"" : L" ") + quoteArg(a);
+    HINSTANCE r = ShellExecuteW(nullptr, L"open", exe.c_str(), cmd.c_str(), exe.parent_path().c_str(), SW_SHOWNORMAL);
+    return (INT_PTR)r > 32;
+}
 
 } // namespace lv

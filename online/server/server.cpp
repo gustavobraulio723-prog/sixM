@@ -35,6 +35,7 @@ std::string Config::defaultJson() {
                {"motd", c.motd},
                {"tags", c.tags},
                {"version", c.version},
+               {"requiredClient", c.requiredClient},
                {"website", c.website},
                {"discord", c.discord},
                {"port", c.port},
@@ -131,6 +132,8 @@ Config Config::load(const std::string& path, std::string* error) {
     str("description", c.description);
     str("motd", c.motd);
     str("version", c.version);
+    str("requiredClient", c.requiredClient);
+    c.requiredClient = clientBuildOf(c.requiredClient);
     str("website", c.website);
     str("discord", c.discord);
     str("master", c.master);
@@ -706,6 +709,8 @@ void Server::handleHello(const Address& from, Reader& r) {
         udp_.send(from, w.data(), (int)w.size());
         log("recusado " + from.str() + ": " + why);
     };
+    if (!cfg_.requiredClient.empty() && clientBuildOf(version) != cfg_.requiredClient)
+        return reject(clientVersionMessage(version, cfg_.requiredClient));
     std::string clean = sanitizeName(name);
     if (clean.empty()) return reject("Nome inválido (use 3 a 20 letras, números, espaço, - ou _)");
     if (!license.empty() && !isValidLicense(license)) return reject("Licença inválida (apague o arquivo de licença do launcher)");
@@ -1357,7 +1362,7 @@ std::string Server::infoJson() {
     return "{\"name\":\"" + jsonEscape(cfg_.name) + "\",\"description\":\"" + jsonEscape(cfg_.description) +
            "\",\"players\":" + std::to_string(clients_.size()) + ",\"maxPlayers\":" + std::to_string(cfg_.maxPlayers) +
            ",\"tags\":[" + tags + "],\"version\":\"" + jsonEscape(cfg_.version) + "\",\"website\":\"" + jsonEscape(cfg_.website) + "\",\"discord\":\"" + jsonEscape(cfg_.discord) +
-           "\",\"protocol\":" + std::to_string(kProtocol) +
+           "\",\"protocol\":" + std::to_string(kProtocol) + ",\"clientVersion\":\"" + jsonEscape(cfg_.requiredClient) + "\"" +
            ",\"tickRate\":" + std::to_string(cfg_.tickRate) + ",\"resources\":" + std::to_string(res_ ? res_->revision() : 0) +
            ",\"password\":" + (admin_.config().password.empty() ? "false" : "true") + // o launcher pergunta a senha antes de abrir o jogo
            ",\"requireLicense\":" + (cfg_.requireLicense ? "true" : "false") +

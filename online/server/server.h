@@ -1,4 +1,5 @@
 #pragma once
+#include <cctype>
 // Servidor de sincronização do Leonida VI Online.
 // Autoritativo sobre quem está conectado e o que cada um vê: recebe o estado dos jogadores,
 // valida, e envia a cada tick só o que mudou (delta) e só quem está perto (culling por raio).
@@ -34,12 +35,34 @@ struct WorldEntity {
 };
 constexpr uint16_t kFirstWorldEntity = 1024;
 
+// Build do cliente a partir do texto de versão do Hello ("1.0.0+<12 hex>" -> "<12 hex>"; "<hex>" -> "<12 hex>").
+// Sem build (cliente antigo) -> "". Sempre minúsculo.
+inline std::string clientBuildOf(const std::string& v) {
+    std::string b = v.substr(v.find('+') == std::string::npos ? 0 : v.find('+') + 1), out;
+    for (char c : b) {
+        if (!std::isxdigit((unsigned char)c)) return "";
+        out += (char)std::tolower((unsigned char)c);
+    }
+    return out.size() >= 12 ? out.substr(0, 12) : "";
+}
+// Texto do Reject (cabe em str8) quando a versão do cliente não é a do servidor.
+inline std::string clientVersionMessage(const std::string& got, const std::string& want) {
+    std::string mine = clientBuildOf(got);
+    return "Versao diferente do servidor: atualize o multiSIX (feche o jogo e abra o 6M de novo, ele se atualiza sozinho). "
+           "Servidor: " + want + ", voce: " + (mine.empty() ? std::string("antiga") : mine);
+}
+
 struct Config {
     std::string name = "Meu servidor Leonida VI";
     std::string description = "Servidor do Leonida VI Online.";
     std::string motd = "Bem-vindo! Respeite os outros jogadores.";
     std::vector<std::string> tags{"freeroam", "pt-br"};
     std::string version = "1.0.0";
+    // Versão obrigatória do cliente do jogo (como o FiveM recusa build diferente). Vazio = aceita qualquer uma.
+    // Formato: os 12 primeiros hex do SHA-256 do sixm-core.bin (o cliente manda "1.0.0+<12 hex>" no Hello),
+    // ou "1.0.0+<12 hex>". O scripts/release.sh imprime o valor certo. Vai no info.json em "clientVersion":
+    // o launcher compara antes de abrir o jogo e se atualiza sozinho.
+    std::string requiredClient;
     std::string website;  // https://… (opcional) — vira botão na presença do Discord
     std::string discord;  // convite https://discord.gg/… (opcional) — idem
     uint16_t port = 30120;

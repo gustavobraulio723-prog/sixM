@@ -14,12 +14,11 @@
 //!    with `-mods`, `-vodka` and `-gamepath`. It is a separate window that reads `mods\sixm-chat.txt`
 //!    and writes `mods\sixm-cmd.txt`; it does not touch the game process.
 //!
-//! 5. `save_base = 1` in sixm.ini (off by default): when VODKA's data folder has no story save
-//!    (`SARC*` under `<data>\7952987A\saves`), copies the 6M base save from `mods\sixm-save\`
-//!    (same tree as `saves`) before the game starts. The game counts saves at start-up
-//!    (0x01B6B6B0, see docs/entrada-direta.md) and with a save boots story000 "continue" straight to
-//!    the map, which was seen in the game; with none it asks for a new game (prologue). Never
-//!    overwrites anything. See `docs/entrar-sem-save.md`.
+//! 5. Story save: the game counts saves at start-up (0x01B6B6B0, see docs/entrada-direta.md); with a
+//!    save it boots story000 "continue" straight to the map, with none it plays the prologue. A save
+//!    copied from another player is rejected by the game (seen in the 2-player test), so saves are
+//!    NEVER copied (`save_base` is gone). When VODKA's data folder is found and has no `SARC*` under
+//!    `7952987A\saves`, `-connect` stops with a message: play the story intro once until it saves.
 //!
 //! 6. VODKA's `bindings.ini` (in the `-gamepath` folder, and in VODKA's data folder if one is
 //!    there) gets `DpadUp = none` (arrow-up = d-pad up opens the GTA VI phone) and `Right` removed from
@@ -220,11 +219,16 @@ fn run(args: &[String]) -> Result<String, String> {
     write_password(&mods, args.password.as_deref())?;
     let ini_text = std::fs::read_to_string(&ini).unwrap_or_default();
     let env_data = std::env::var_os("LARP_DATA_DIR").map(PathBuf::from);
-    let save_line = seed_base_save(&ini_text, &mods, &vodka, local.as_deref(), env_data.as_deref());
-    let _ = std::fs::write(mods.join("sixm-play-save.txt"), format!("{save_line}\r\n"));
+    let roaming = std::env::var_os("APPDATA").map(PathBuf::from);
     let given_data = ini_value(&ini_text, "save_base_dados").filter(|v| !v.is_empty()).map(PathBuf::from);
+    let data_dir = find_data_dir(given_data.as_deref(), env_data.as_deref(), &vodka, local.as_deref(), roaming.as_deref());
+    let (has_save, save_line) = story_save(data_dir.as_deref());
+    let _ = std::fs::write(mods.join("sixm-play-save.txt"), format!("{save_line}\r\n"));
+    if has_save == Some(false) && args.server.is_some() {
+        return Err(NO_SAVE_MSG.into());
+    }
     let mut bind_dirs: Vec<PathBuf> = args.gamepath.iter().cloned().collect();
-    bind_dirs.extend(find_data_dir(given_data.as_deref(), env_data.as_deref(), &vodka, local.as_deref()));
+    bind_dirs.extend(data_dir);
     let bind_line = bind_dirs.iter().map(|d| fix_bindings_file(d)).collect::<Vec<_>>().join("; ");
     let _ = std::fs::write(mods.join("sixm-play-bindings.txt"), format!("{bind_line}\r\n"));
     std::process::Command::new(vodka.join("vodka-launcher.exe"))
@@ -306,11 +310,12 @@ fn ini_value<'a>(ini: &'a str, key: &str) -> Option<&'a str> {
 /// VODKA's data folder (VODKA README: `LARP_DATA_DIR`, else a `data` folder beside vodka.exe, else
 /// `%LOCALAPPDATA%\larp\data`; `app.skuza.vodka\data` is also tried because the app id names it).
 /// Only a folder that already has the game's `7952987A` folder counts: nothing is guessed.
-fn find_data_dir(given: Option<&Path>, env: Option<&Path>, vodka: &Path, local: Option<&Path>) -> Option<PathBuf> {
+fn find_data_dir(given: Option<&Path>, env: Option<&Path>, vodka: &Path, local: Option<&Path>, roaming: Option<&Path>) -> Option<PathBuf> {
     let mut c: Vec<PathBuf> = Vec::new();
     c.extend(given.map(Path::to_path_buf));
     c.extend(env.map(Path::to_path_buf));
     c.push(vodka.join("data"));
+    c.extend(roaming.map(|r| r.join("app.skuza.vodka").join("data"))); // %APPDATA% (where the saves were seen)
     c.extend(local.map(|l| l.join("app.skuza.vodka").join("data")));
     c.extend(local.map(|l| l.join("larp").join("data")));
     c.into_iter().find(|d| d.join("7952987A").is_dir())
@@ -325,43 +330,19 @@ fn has_story_save(dir: &Path, depth: u32) -> bool {
     })
 }
 
-/// Copies `from` into `to` (folders created), never replacing an existing file. Returns files copied.
-fn copy_tree(from: &Path, to: &Path) -> std::io::Result<u32> {
-    std::fs::create_dir_all(to)?;
-    let mut n = 0;
-    for e in std::fs::read_dir(from)? {
-        let e = e?;
-        let target = to.join(e.file_name());
-        if e.file_type()?.is_dir() {
-            n += copy_tree(&e.path(), &target)?;
-        } else if !target.exists() {
-            std::fs::copy(e.path(), &target)?;
-            n += 1;
-        }
-    }
-    Ok(n)
-}
+pub const NO_SAVE_MSG: &str = "Primeira vez? Falta o save da historia do GTA VI neste PC.\n\n\
+Abra o atalho \"GTA VI (historia)\" na area de trabalho, jogue a introducao ate o jogo salvar sozinho \
+pela primeira vez, feche o jogo e entre no servidor de novo pelo 6M.\n\nNao copie o save de outra pessoa: o jogo recusa.";
 
-/// `save_base = 1`: puts the base save in place when the player has no story save. Returns a log line.
-fn seed_base_save(ini: &str, mods: &Path, vodka: &Path, local: Option<&Path>, env: Option<&Path>) -> String {
-    if ini_value(ini, "save_base") != Some("1") {
-        return "save_base: off".into();
-    }
-    let source = mods.join("sixm-save");
-    if !has_story_save(&source, 4) {
-        return format!("save_base: no SARC* save in {} (put the base save there)", source.display());
-    }
-    let given = ini_value(ini, "save_base_dados").filter(|v| !v.is_empty()).map(PathBuf::from);
-    let Some(data) = find_data_dir(given.as_deref(), env, vodka, local) else {
-        return "save_base: VODKA data folder not found (no 7952987A folder; run `vodka.exe config` and set save_base_dados)".into();
-    };
+/// Does the player have a story save? `Some(false)` only when VODKA's data folder was found and has
+/// no `SARC*`; `None` when the data folder is unknown (nothing is guessed). Never copies anything.
+fn story_save(data: Option<&Path>) -> (Option<bool>, String) {
+    let Some(data) = data else { return (None, "save: VODKA data folder not found (not checked)".into()) };
     let saves = data.join("7952987A").join("saves");
     if has_story_save(&saves, 4) {
-        return format!("save_base: the player already has a save in {}", saves.display());
-    }
-    match copy_tree(&source, &saves) {
-        Ok(n) => format!("save_base: copied {n} files of the base save into {}", saves.display()),
-        Err(e) => format!("save_base: copy failed: {e}"),
+        (Some(true), format!("save: story save found in {}", saves.display()))
+    } else {
+        (Some(false), format!("save: no story save in {} (play the intro once; saves are never copied)", saves.display()))
     }
 }
 
@@ -517,24 +498,19 @@ mod tests {
     }
 
     #[test]
-    fn base_save_only_when_missing() {
+    fn story_save_is_only_checked_never_copied() {
         let root = std::env::temp_dir().join(format!("sixm-play-save-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let (vodka, local) = (root.join("vodka"), root.join("local"));
-        let mods = vodka.join("mods");
-        let slot = Path::new("0009000000000001").join("u").join("SARC0000~ab").join("v1");
-        std::fs::create_dir_all(mods.join("sixm-save").join(&slot)).unwrap();
-        std::fs::write(mods.join("sixm-save").join(&slot).join("0"), b"base").unwrap();
-        assert_eq!(seed_base_save("", &mods, &vodka, Some(&local), None), "save_base: off");
-        assert!(seed_base_save("save_base = 1", &mods, &vodka, Some(&local), None).contains("not found"), "no data folder: nothing guessed");
-        let data = local.join("larp").join("data");
-        std::fs::create_dir_all(data.join("7952987A")).unwrap();
-        let line = seed_base_save("save_base = 1", &mods, &vodka, Some(&local), None);
-        assert!(line.contains("copied 1 files"), "{line}");
-        assert_eq!(std::fs::read(data.join("7952987A").join("saves").join(&slot).join("0")).unwrap(), b"base");
-        std::fs::write(mods.join("sixm-save").join(&slot).join("0"), b"new").unwrap();
-        assert!(seed_base_save("save_base = 1", &mods, &vodka, Some(&local), None).contains("already has a save"));
-        assert_eq!(std::fs::read(data.join("7952987A").join("saves").join(&slot).join("0")).unwrap(), b"base", "never overwritten");
+        let (vodka, local, roaming) = (root.join("vodka"), root.join("local"), root.join("roaming"));
+        assert_eq!(find_data_dir(None, None, &vodka, Some(&local), Some(&roaming)), None, "nothing guessed");
+        assert_eq!(story_save(None).0, None);
+        let data = roaming.join("app.skuza.vodka").join("data");
+        std::fs::create_dir_all(data.join("7952987A").join("saves")).unwrap();
+        assert_eq!(find_data_dir(None, None, &vodka, Some(&local), Some(&roaming)), Some(data.clone()));
+        assert_eq!(story_save(Some(&data)).0, Some(false));
+        let slot = data.join("7952987A").join("saves").join("0009000000000001").join("u").join("SARC0000~ab");
+        std::fs::create_dir_all(&slot).unwrap();
+        assert_eq!(story_save(Some(&data)).0, Some(true));
         let _ = std::fs::remove_dir_all(&root);
     }
 

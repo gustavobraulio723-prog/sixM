@@ -18,6 +18,7 @@
 #include "art.h"
 #include "platform.h"
 #include "ui.h"
+#include "core/launcher.h"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
 
@@ -149,6 +150,22 @@ static LRESULT WINAPI WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
+    // Como o FiveM: toda abertura passa pelo bootstrapper (6M-Setup.exe em %LOCALAPPDATA%\VODKA), que confere a
+    // lista assinada, atualiza/repara VODKA, launcher, cliente, play e voz e reabre o launcher com --from-setup.
+    // Atalho antigo apontando direto para o 6M.exe também passa por ele. --no-setup pula (desenvolvimento).
+    std::string autoConnect;
+    bool fromSetup = false, updated = false;
+    for (int i = 1; i < __argc; i++) {
+        std::wstring a = __wargv[i];
+        if (a == L"--from-setup" || a == L"--no-setup") fromSetup = true;
+        else if (a == L"--updated") updated = true;
+        else if (a == L"--connect" && i + 1 < __argc) autoConnect = lv::narrow(__wargv[++i]);
+    }
+    if (!fromSetup) {
+        std::vector<std::wstring> fwd;
+        if (!autoConnect.empty()) fwd = {L"--connect", lv::widen(autoConnect)};
+        if (lv::runBootstrapper(fwd)) return 0;
+    }
     // uma instância só: se já estiver aberto, traz para a frente
     SetLastError(0);
     HANDLE mutex = CreateMutexW(nullptr, TRUE, L"LeonidaVIOnline.Launcher");
@@ -210,7 +227,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     ImGui_ImplWin32_Init(hwnd);
     ImGui_ImplDX11_Init(g_dev, g_ctx);
     art::loadBackground(g_dev);
-    ui::init();
+    ui::init(autoConnect, updated);
 
     ShowWindow(hwnd, SW_SHOWDEFAULT);
     UpdateWindow(hwnd);
