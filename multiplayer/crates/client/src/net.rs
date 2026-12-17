@@ -65,6 +65,9 @@ pub struct Config {
     pub proprio: crate::proprio::Config,
     /// `auto_update = 0..2`, `auto_update_intervalo`: o cliente se atualiza pelo GitHub (crate `sixm-update`). Off by default. `versao_obrigatoria` (default ON): only the official build may play (win.rs `portao_versao`).
     pub atualizar: crate::atualizar::Config,
+    /// `scripts_natives = 0|1|2`: Citizen.InvokeNative nos client_script. 0 (padrão) desligado; 1 só nativas
+    /// já chamadas no jogo; 2 também as só conferidas no arquivo. Tabela: natives_table.rs / docs/NATIVES.md.
+    pub scripts_natives: u8,
     /// `menu_limpo = 0|1`: comandos de teste do uiConditionStore (see `menu.rs`). Off by default.
     pub menu_limpo: bool,
     /// `perf = 0|1` (default 1): one `perf:` line every 10 s in the log (loop and script-hook times).
@@ -105,7 +108,7 @@ impl Default for LookConfig {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, walk: false, protocol: crate::link::Protocol::Lv, entrada: crate::entrada::Mode::Off, entrada_pos: None, entrada_sessao: crate::entrada::SessionMode::Off, cru: crate::cru::Config::default(), branco: crate::branco::Config::default(), branco_log: Vec::new(), combat: false, pvp: crate::pvp::Config::default(), personagem: None, auto_continuar: false, look: LookConfig::default(), blip: crate::blip::Config::default(), icones: crate::icones::Config::padrao(), clima: crate::clima::Config::default(), hud: crate::hud::Config::default(), pausa: crate::pausa::Config::default(), autosave: crate::autosave::Config::default(), primeira: crate::primeira::Config::default(), proprio: crate::proprio::Config::default(), atualizar: crate::atualizar::Config::default(), menu_limpo: false, perf: true, dev: crate::dev::Config::default(), carro: crate::carro::Config::default(), armas: crate::armas::Config::default(), modelo: crate::modelo::Config::default(), nascer: crate::freemode::Config::default(), zerado: crate::zerado::Config::default(), onesync: crate::onesync::Config::default() }
+        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, walk: false, protocol: crate::link::Protocol::Lv, entrada: crate::entrada::Mode::Off, entrada_pos: None, entrada_sessao: crate::entrada::SessionMode::Off, cru: crate::cru::Config::default(), branco: crate::branco::Config::default(), branco_log: Vec::new(), combat: false, pvp: crate::pvp::Config::default(), personagem: None, auto_continuar: false, look: LookConfig::default(), blip: crate::blip::Config::default(), icones: crate::icones::Config::padrao(), clima: crate::clima::Config::default(), hud: crate::hud::Config::default(), pausa: crate::pausa::Config::default(), autosave: crate::autosave::Config::default(), primeira: crate::primeira::Config::default(), proprio: crate::proprio::Config::default(), atualizar: crate::atualizar::Config::default(), scripts_natives: 0, menu_limpo: false, perf: true, dev: crate::dev::Config::default(), carro: crate::carro::Config::default(), armas: crate::armas::Config::default(), modelo: crate::modelo::Config::default(), nascer: crate::freemode::Config::default(), zerado: crate::zerado::Config::default(), onesync: crate::onesync::Config::default() }
     }
 }
 
@@ -132,6 +135,7 @@ pub fn parse_ini(text: &str) -> Config {
             "entrada_pos" => cfg.entrada_pos = crate::entrada::parse_pos(v),
             "entrada_sessao" => cfg.entrada_sessao = crate::entrada::SessionMode::parse(v).unwrap_or(cfg.entrada_sessao),
             "combat" => cfg.combat = v == "1",
+            "scripts_natives" => cfg.scripts_natives = v.parse::<u8>().unwrap_or(0).min(2),
             "auto_continuar" => {
                 cfg.auto_continuar = v == "1";
                 continuar_dito = true;

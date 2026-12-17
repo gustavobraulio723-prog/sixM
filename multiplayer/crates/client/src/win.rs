@@ -666,6 +666,11 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
         rx
     });
     let mut carregando_conectou: Option<Instant> = None;
+    // Tela de carregamento SÓ se um recurso do servidor declarar `loadscreen` (como no FiveM). Sem isso: nenhuma camada.
+    let mut loadscreen: Option<crate::carregando::Loadscreen> = None;
+    if cfg.server.is_none() {
+        carregando.finish();
+    }
     let ja_entrou_antes = dir.join("sixm-ja-entrou.txt").exists();
     let mut ja_entrou = ja_entrou_antes;
     if !ja_entrou_antes {
@@ -674,6 +679,14 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     let mut carregando_next = Instant::now();
     // Scripts de cliente e telas dos scripts (scripts.rs, nui.rs): baixados do servidor ao conectar.
     let mut scripts = crate::scripts::Scripts::default();
+    if cfg.scripts_natives > 0 {
+        // Citizen.InvokeNative dos client_script: só a tabela medida (natives_table.rs), pelo mesmo gancho do console.
+        scripts.set_natives(
+            cfg.scripts_natives,
+            std::rc::Rc::new(move |rva: u32, args: &[u64]| hook::run_native(base, rva, args, 1, 1, Duration::from_millis(500)).map(|r| r.results)),
+        );
+        log.line(&format!("scripts: nativas ligadas (nivel {})", cfg.scripts_natives));
+    }
     let mut ui_shown = false;
     // v42: depois de esconder a camada, a memória compartilhada ainda tem os pixels antigos (ex.: a tela
     // PERSONAGENS); a próxima publicação tem que ser inteira, senão o T (chat, só a região do chat) mostra o resto velho.
@@ -812,11 +825,16 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             }
             crate::tela::win::set_open(tela_chat.open);
             if let Some(rx) = carregando_rx.as_ref() {
-                if let Ok((info, image, linhas)) = rx.try_recv() {
+                if let Ok((info, image, linhas, ls)) = rx.try_recv() {
                     for l in linhas {
                         log.line(&l);
                     }
                     carregando.set_server(info, image);
+                    loadscreen = ls;
+                    if loadscreen.is_none() && carregando.active() {
+                        carregando.finish();
+                        layer.publish(None, false, None);
+                    }
                 }
             }
             if carregando.active() {
@@ -830,7 +848,10 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                     let t = *carregando_conectou.get_or_insert(now);
                     carregando.advance(Stage::Personagem, now);
                     let since = now.duration_since(t);
-                    if (since > Duration::from_secs(3) && server_tp.is_none()) || since > Duration::from_secs(90) {
+                    // loadscreen_manual_shutdown: espera ShutdownLoadingScreenNui() (no máximo 120 s, para nunca prender o jogador)
+                    let manual = loadscreen.as_ref().is_some_and(|l| l.manual);
+                    let pronto = if manual { since > Duration::from_secs(120) } else { (since > Duration::from_secs(3) && server_tp.is_none()) || since > Duration::from_secs(90) };
+                    if pronto || std::mem::take(&mut scripts.loadscreen_shutdown) {
                         carregando.advance(Stage::Pronto, now);
                     }
                 } else if cfg.server.is_none() && had_player {
@@ -850,8 +871,8 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                     let _ = write_output(dir, "sixm-ja-entrou.txt", b"1");
                     log.line("carregando: primeira entrada neste PC registrada (proxima vez a tela aparece)");
                 }
-                // Tela de carregamento DESLIGADA por enquanto (pedido do Ian, 16/12): nunca desenha.
-                let mostrar = false && ja_entrou_antes && (crate::tela::win::any_input() || had_player || now.duration_since(tela_started) > Duration::from_secs(180));
+                // Só desenha com loadscreen de recurso do servidor, e nunca na primeira vez neste PC (calibração do jogo).
+                let mostrar = loadscreen.is_some() && ja_entrou_antes && (crate::tela::win::any_input() || had_player || now.duration_since(tela_started) > Duration::from_secs(180));
                 if carregando.active() && !mostrar && now >= carregando_next {
                     carregando_next = now + Duration::from_millis(500);
                     layer.publish(None, false, None);

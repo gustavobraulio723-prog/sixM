@@ -271,7 +271,170 @@ pub struct Outbox {
     pub keymaps: Vec<(String, String)>,
     pub exec: Vec<String>,
     pub notes: Vec<String>,
+    pub loadscreen_off: bool,
 }
+
+/// Estado compartilhado por todos os recursos do cliente (state bags e convars replicados pelo servidor,
+/// pasta do KVP, nativas, exports entre recursos).
+pub type NativeCaller = Rc<dyn Fn(u32, &[u64]) -> Result<[u64; 4], String>>;
+
+#[derive(Default)]
+pub struct Shared {
+    pub bags: Map<String, Value>,
+    pub convars: Map<String, Value>,
+    pub kvp_dir: Option<PathBuf>,
+    pub natives: Option<(u8, NativeCaller)>,
+    pub luas: HashMap<String, Lua>,
+}
+
+/// Procura a nativa pelo hash na tabela gerada. Erro claro se não existe, está bloqueada ou acima do nível.
+pub fn native_lookup(hash: u64, level: u8) -> Result<(&'static str, u32), String> {
+    let Some(&(name, _, rva, lvl, why)) = crate::natives_table::NATIVES.iter().find(|n| n.1 == hash) else {
+        return Err(format!("Citizen.InvokeNative(0x{hash:016X}): nativa desconhecida no multiSIX (só existem as medidas; veja docs/NATIVES.md)"));
+    };
+    if lvl == 0 {
+        return Err(format!("{name} está bloqueada para scripts: {why}"));
+    }
+    if level == 0 {
+        return Err("nativas desligadas neste cliente (scripts_natives = 0 no sixm.ini)".into());
+    }
+    if lvl > level {
+        return Err(format!("{name} só foi conferida no arquivo; precisa de scripts_natives = 2 no sixm.ini"));
+    }
+    Ok((name, rva))
+}
+
+/// Lua da plataforma (rodado depois do PRELUDE): nativas, exports, state bags, convars, KVP, NUI, loadscreen.
+const PLATFORM_PRELUDE: &str = r#"
+-- Citizen.InvokeNative(hash, args..., Citizen.ResultAsInteger()) — só nativas da tabela medida
+local function _f32bits(x) return (string.unpack('<I4', string.pack('<f', x))) end
+local function _bitsf32(b) return (string.unpack('<f', string.pack('<I4', b & 0xFFFFFFFF))) end
+local _marker = {}
+local function _rk(k) return setmetatable({ __result = k }, _marker) end
+Citizen.ResultAsInteger = function() return _rk('int') end
+Citizen.ResultAsFloat = function() return _rk('float') end
+Citizen.ResultAsVector = function() return _rk('vector') end
+Citizen.ResultAsEntity = function() return _rk('entity') end
+Citizen.ResultAsBool = function() return _rk('bool') end
+Citizen.ResultAsCells = function() return _rk('cells') end
+Citizen.PointerValueInt = function() error('ponteiros não são aceitos (nenhuma nativa liberada usa ponteiro)', 2) end
+Citizen.PointerValueFloat = Citizen.PointerValueInt
+Citizen.PointerValueVector = Citizen.PointerValueInt
+function Citizen.InvokeNative(hash, ...)
+    local cells, kind = {}, 'int'
+    for i = 1, select('#', ...) do
+        local a = select(i, ...)
+        local t = type(a)
+        if t == 'table' and getmetatable(a) == _marker then kind = a.__result
+        elseif t == 'boolean' then cells[#cells + 1] = a and 1 or 0
+        elseif t == 'number' then
+            if math.type(a) == 'integer' then cells[#cells + 1] = a else cells[#cells + 1] = _f32bits(a) end
+        elseif t == 'table' and a.__cells then cells[#cells + 1] = a.__cells[1] cells[#cells + 1] = a.__cells[2]
+        elseif t == 'table' and a.x and a.y and a.z then
+            cells[#cells + 1] = _f32bits(a.x) | (_f32bits(a.y) << 32)
+            cells[#cells + 1] = _f32bits(a.z)
+        elseif t == 'nil' then cells[#cells + 1] = 0
+        else error('Citizen.InvokeNative: argumento ' .. i .. ' do tipo ' .. t .. ' não é aceito', 2) end
+        if #cells > 16 then error('Citizen.InvokeNative: no máximo 16 células', 2) end
+    end
+    local r = __invoke(math.tointeger(hash) or error('hash precisa ser inteiro', 2), cells)
+    if kind == 'float' then return _bitsf32(r[1])
+    elseif kind == 'vector' then return vector3(_bitsf32(r[1]), _bitsf32(r[1] >> 32), _bitsf32(r[2]))
+    elseif kind == 'entity' then return { __cells = { r[1], r[2] } }
+    elseif kind == 'bool' then return (r[1] & 0xFF) ~= 0
+    elseif kind == 'cells' then return r end
+    return r[1]
+end
+InvokeNative = Citizen.InvokeNative
+
+-- exports
+do
+    local mine = {}
+    __exports_tbl = mine
+    local cache = {}
+    exports = setmetatable({}, {
+        __call = function(_, name, fn) mine[name] = fn end,
+        __newindex = function(_, name, fn) mine[name] = fn end,
+        __index = function(_, res)
+            local p = cache[res]
+            if p then return p end
+            p = setmetatable({}, { __index = function(t, fname)
+                return function(self, ...)
+                    if self == t then return __xcall(res, fname, table.pack(...)) end
+                    return __xcall(res, fname, table.pack(self, ...))
+                end
+            end })
+            cache[res] = p
+            return p
+        end,
+    })
+end
+
+-- state bags (cópia do que o servidor replica; escrever aqui só muda localmente)
+do
+    local function bag(name)
+        return setmetatable({}, {
+            __index = function(_, k)
+                if k == 'set' then return function(self, key, v) __sbset(name, key, v) end end
+                if k == 'bag' then return name end
+                return __sbget(name, k)
+            end,
+            __newindex = function(_, k, v) __sbset(name, k, v) end,
+        })
+    end
+    GlobalState = bag('global')
+    function Player(src)
+        if src == -1 or src == nil then src = __world().id end
+        return { state = bag('player:' .. tostring(src)) }
+    end
+    function Entity(e) return { state = bag('entity:' .. tostring(e)) } end
+    LocalPlayer = setmetatable({}, { __index = function(_, k) if k == 'state' then return Player(-1).state end end })
+    function GetPlayerFromStateBagName(n) return tonumber((tostring(n):match('^player:(%d+)$'))) or 0 end
+    function GetEntityFromStateBagName(n) return tonumber((tostring(n):match('^entity:(%d+)$'))) or 0 end
+    local hs, nid = {}, 0
+    function AddStateBagChangeHandler(key, bagName, fn) nid = nid + 1 hs[nid] = { key = key, bag = bagName, fn = fn } return nid end
+    function RemoveStateBagChangeHandler(id) hs[id] = nil end
+    AddEventHandler('__lv:sbchange', function(b, k, v, rep)
+        for _, h in pairs(hs) do
+            if (h.key == nil or h.key == '' or h.key == k) and (h.bag == nil or h.bag == '' or h.bag == b) then h.fn(b, k, v, 0, rep) end
+        end
+    end)
+end
+
+-- convars replicados (setr / SetConvarReplicated no servidor)
+function GetConvar(k, d) local v = __convar(tostring(k)) if v == nil then return d end return tostring(v) end
+function GetConvarInt(k, d) local v = tonumber(__convar(tostring(k))) if v == nil then return d end return math.tointeger(v) or math.floor(v) end
+function GetConvarFloat(k, d) local v = tonumber(__convar(tostring(k))) if v == nil then return d end return v + 0.0 end
+
+-- KVP local (arquivo por recurso, no PC do jogador)
+function SetResourceKvp(k, v) __kvpset(tostring(k), tostring(v)) end
+function SetResourceKvpInt(k, v) __kvpset(tostring(k), math.tointeger(v) or math.floor(tonumber(v) or 0)) end
+function SetResourceKvpFloat(k, v) __kvpset(tostring(k), (tonumber(v) or 0) + 0.0) end
+SetResourceKvpNoSync, SetResourceKvpIntNoSync, SetResourceKvpFloatNoSync = SetResourceKvp, SetResourceKvpInt, SetResourceKvpFloat
+function GetResourceKvpString(k) local v = __kvpget(tostring(k)) if v == nil then return nil end return tostring(v) end
+function GetResourceKvpInt(k) return math.tointeger(tonumber(__kvpget(tostring(k))) or 0) or 0 end
+function GetResourceKvpFloat(k) return (tonumber(__kvpget(tostring(k))) or 0) + 0.0 end
+function DeleteResourceKvp(k) __kvpset(tostring(k), nil) end
+DeleteResourceKvpNoSync = DeleteResourceKvp
+do
+    local finds, nf = {}, 0
+    function StartFindKvp(prefix) nf = nf + 1 finds[nf] = { keys = __kvpkeys(tostring(prefix or '')), i = 0 } return nf end
+    function FindKvp(h) local f = finds[h] if not f then return nil end f.i = f.i + 1 return f.keys[f.i] end
+    function EndFindKvp(h) finds[h] = nil end
+end
+
+-- NUI: a página do recurso é a tela declarativa (SetUi). SendNUIMessage entrega a mensagem aos
+-- handlers do próprio recurso (AddNuiMessageHandler), que atualizam a tela.
+do
+    local hs = {}
+    function AddNuiMessageHandler(fn) hs[#hs + 1] = fn end
+    function SendNUIMessage(msg) for _, f in ipairs(hs) do _run_pub(f, msg) end end
+    function SendNuiMessage(text) SendNUIMessage(json.decode(text)) end
+end
+function ShutdownLoadingScreenNui() __loadscreen_off() end
+ShutdownLoadingScreen = ShutdownLoadingScreenNui
+function TriggerLatentServerEvent(name, bps, ...) TriggerServerEvent(name, ...) end
+"#;
 
 const PRELUDE: &str = r#"
 local _handlers, _net, _cmds, _nui, _threads = {}, {}, {}, {}, {}
@@ -288,6 +451,7 @@ function Wait(ms)
     coroutine.yield(ms or 0)
 end
 function CreateThread(fn) _run(fn) end
+_run_pub = _run
 function SetTimeout(ms, fn) _run(function() Wait(ms) fn() end) end
 Citizen = { Wait = Wait, CreateThread = CreateThread, SetTimeout = SetTimeout }
 function __tick(now)
@@ -338,7 +502,6 @@ function SetNuiFocus(k, m) __focus(k and true or false, m and true or false) end
 function IsNuiFocused() return __focused() end
 local _warned = {}
 local function _missing(n) return function() if not _warned[n] then _warned[n] = true _log(n .. ' não existe no 6M (veja docs/scripts-nui.md)') end end end
-SendNUIMessage = _missing('SendNUIMessage (use SetUi)')
 DrawText2D = _missing('DrawText2D (use SetUi)')
 local vmt = {}
 vmt.__index = vmt
@@ -496,6 +659,137 @@ impl Runtime {
         Ok(rt)
     }
 
+    /// Liga a API de plataforma (nativas, exports, state bags, convars, KVP, NUI, loadscreen).
+    pub fn attach(&self, shared: Rc<RefCell<Shared>>) -> mlua::Result<()> {
+        let lua = &self.lua;
+        let g = lua.globals();
+        let sh = shared.clone();
+        g.set(
+            "__invoke",
+            lua.create_function(move |lua, (hash, cells): (i64, Table)| {
+                let (level, caller) = match &sh.borrow().natives {
+                    Some((l, c)) => (*l, Some(c.clone())),
+                    None => (0, None),
+                };
+                let (name, rva) = native_lookup(hash as u64, level).map_err(mlua::Error::runtime)?;
+                let caller = caller.ok_or_else(|| mlua::Error::runtime("nativas desligadas"))?;
+                let args: Vec<u64> = cells.sequence_values::<i64>().filter_map(Result::ok).map(|c| c as u64).take(16).collect();
+                let r = caller(rva, &args).map_err(|e| mlua::Error::runtime(format!("{name}: {e}")))?;
+                lua.create_sequence_from(r.iter().map(|c| *c as i64))
+            })?,
+        )?;
+        let sh = shared.clone();
+        g.set(
+            "__xcall",
+            lua.create_function(move |lua, (res, name, args): (String, String, Table)| {
+                let other = sh.borrow().luas.get(&res).cloned().ok_or_else(|| mlua::Error::runtime(format!("o recurso {res} não está rodando neste cliente")))?;
+                let n: usize = args.get("n").unwrap_or(0);
+                let jargs: Vec<Value> = (1..=n).map(|i| lua_to_json(&args.raw_get(i).unwrap_or(LuaValue::Nil), 0)).collect();
+                let tbl: Table = other.globals().get("__exports_tbl")?;
+                let f: Function = tbl.get(name.as_str()).map_err(|_| mlua::Error::runtime(format!("{res} não tem o export {name}")))?;
+                let mut mv = Vec::new();
+                for a in &jargs {
+                    mv.push(json_to_lua(&other, a)?);
+                }
+                let out: MultiValue = f.call(MultiValue::from_iter(mv))?;
+                let mut back = Vec::new();
+                for v in out.iter() {
+                    back.push(json_to_lua(lua, &lua_to_json(v, 0))?);
+                }
+                Ok(MultiValue::from_iter(back))
+            })?,
+        )?;
+        let sh = shared.clone();
+        g.set(
+            "__sbget",
+            lua.create_function(move |lua, (bag, key): (String, String)| match sh.borrow().bags.get(&bag).and_then(|b| b.get(&key)) {
+                Some(v) => json_to_lua(lua, v),
+                None => Ok(LuaValue::Nil),
+            })?,
+        )?;
+        let sh = shared.clone();
+        let o = self.out.clone();
+        g.set(
+            "__sbset",
+            lua.create_function(move |_, (bag, key, v): (String, String, LuaValue)| {
+                let j = lua_to_json(&v, 0);
+                let mut s = sh.borrow_mut();
+                let b = s.bags.entry(bag.clone()).or_insert_with(|| Value::Object(Map::new()));
+                if let Value::Object(m) = b {
+                    if j.is_null() {
+                        m.remove(&key);
+                    } else {
+                        m.insert(key.clone(), j.clone());
+                    }
+                }
+                o.borrow_mut().local_events.push(("__lv:sbchange".into(), Value::Array(vec![bag.into(), key.into(), j, false.into()])));
+                Ok(())
+            })?,
+        )?;
+        let sh = shared.clone();
+        g.set(
+            "__convar",
+            lua.create_function(move |lua, k: String| match sh.borrow().convars.get(&k) {
+                Some(v) => json_to_lua(lua, v),
+                None => Ok(LuaValue::Nil),
+            })?,
+        )?;
+        let file = shared.borrow().kvp_dir.as_ref().map(|d| d.join(format!("{}.json", self.name)));
+        let kvp: Rc<RefCell<Map<String, Value>>> = Rc::new(RefCell::new(
+            file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default(),
+        ));
+        let k2 = kvp.clone();
+        g.set(
+            "__kvpset",
+            lua.create_function(move |_, (k, v): (String, LuaValue)| {
+                if k.is_empty() || k.len() > 255 {
+                    return Err(mlua::Error::runtime("KVP: chave vazia ou maior que 255"));
+                }
+                let j = lua_to_json(&v, 0);
+                if j.to_string().len() > 64 * 1024 {
+                    return Err(mlua::Error::runtime("KVP: valor maior que 64 KB"));
+                }
+                let mut m = k2.borrow_mut();
+                if j.is_null() {
+                    m.remove(&k);
+                } else {
+                    if !m.contains_key(&k) && m.len() >= 10_000 {
+                        return Err(mlua::Error::runtime("KVP: limite de 10000 chaves"));
+                    }
+                    m.insert(k, j);
+                }
+                if let Some(f) = &file {
+                    if let Some(d) = f.parent() {
+                        let _ = std::fs::create_dir_all(d);
+                    }
+                    let _ = std::fs::write(f, Value::Object(m.clone()).to_string());
+                }
+                Ok(())
+            })?,
+        )?;
+        let k2 = kvp.clone();
+        g.set(
+            "__kvpget",
+            lua.create_function(move |lua, k: String| match k2.borrow().get(&k) {
+                Some(v) => json_to_lua(lua, v),
+                None => Ok(LuaValue::Nil),
+            })?,
+        )?;
+        g.set(
+            "__kvpkeys",
+            lua.create_function(move |lua, p: String| {
+                let mut keys: Vec<String> = kvp.borrow().keys().filter(|k| k.starts_with(&p)).cloned().collect();
+                keys.sort();
+                lua.create_sequence_from(keys)
+            })?,
+        )?;
+        let o = self.out.clone();
+        g.set("__loadscreen_off", lua.create_function(move |_, ()| Ok(o.borrow_mut().loadscreen_off = true))?)?;
+        self.guarded(|lua| lua.load(PLATFORM_PRELUDE).set_name("=multisix-platform").exec())?;
+        shared.borrow_mut().luas.insert(self.name.clone(), self.lua.clone());
+        Ok(())
+    }
+
     /// Roda `f` com o limite de tempo ligado.
     fn guarded<R>(&self, f: impl FnOnce(&Lua) -> mlua::Result<R>) -> mlua::Result<R> {
         self.deadline.store(ms_since(self.epoch) + CALL_LIMIT.as_millis() as u64, Ordering::Relaxed);
@@ -605,11 +899,20 @@ pub struct Scripts {
     download: Option<Receiver<Result<(Vec<Loaded>, Vec<String>), String>>>,
     pending: Vec<(String, Value)>,
     out: Out,
+    /// Um script chamou ShutdownLoadingScreenNui()/ShutdownLoadingScreen() (win.rs tira a tela de carregamento).
+    pub loadscreen_shutdown: bool,
+    pub shared: Rc<RefCell<Shared>>,
 }
 
 impl Scripts {
     /// Baixa os scripts do servidor em segundo plano; `poll` os inicia quando chegarem.
+    /// Liga Citizen.InvokeNative (nível 1 ou 2; ver `native_lookup`).
+    pub fn set_natives(&mut self, level: u8, caller: NativeCaller) {
+        self.shared.borrow_mut().natives = Some((level, caller));
+    }
+
     pub fn start_download(&mut self, server: SocketAddr, cache: PathBuf) {
+        self.shared.borrow_mut().kvp_dir = Some(cache.join("kvp"));
         let (tx, rx) = channel();
         self.download = Some(rx);
         std::thread::spawn(move || {
@@ -624,6 +927,7 @@ impl Scripts {
             self.out.logs.push(format!("scripts: parados ({} recursos)", self.runtimes.len()));
         }
         self.runtimes.clear();
+        self.shared.borrow_mut().luas.clear();
         self.commands.clear();
         self.keymaps.clear();
         self.screens.clear();
@@ -639,7 +943,7 @@ impl Scripts {
     pub fn start(&mut self, loaded: Vec<Loaded>) {
         self.stop_all();
         for l in loaded {
-            let rt = match Runtime::new(&l.name, self.world.clone(), self.focus_flag.clone()) {
+            let rt = match Runtime::new(&l.name, self.world.clone(), self.focus_flag.clone()).and_then(|rt| rt.attach(self.shared.clone()).map(|_| rt)) {
                 Ok(rt) => rt,
                 Err(e) => {
                     self.out.logs.push(format!("scripts: [{}] não iniciou: {e}", l.name));
@@ -713,6 +1017,9 @@ impl Scripts {
         if let Some((k, m)) = o.focus {
             self.screens.set_focus(k, m);
         }
+        if o.loadscreen_off {
+            self.loadscreen_shutdown = true;
+        }
         for n in o.notes {
             self.out.chat.push(format!("6M: {n}"));
         }
@@ -750,6 +1057,43 @@ impl Scripts {
     /// Evento do servidor (TriggerClientEvent).
     pub fn server_event(&mut self, name: &str, args_json: &str) {
         let args: Value = serde_json::from_str(args_json).unwrap_or(Value::Array(Vec::new()));
+        // replicação da plataforma (state bags e convars do servidor)
+        match name {
+            "__lv:sb" => {
+                if let Some([Value::String(bag), Value::String(key), v]) = args.as_array().map(Vec::as_slice) {
+                    {
+                        let mut s = self.shared.borrow_mut();
+                        let b = s.bags.entry(bag.clone()).or_insert_with(|| Value::Object(Map::new()));
+                        if let Value::Object(m) = b {
+                            if v.is_null() {
+                                m.remove(key);
+                            } else {
+                                m.insert(key.clone(), v.clone());
+                            }
+                        }
+                    }
+                    self.pending.push(("__lv:sbchange".into(), Value::Array(vec![bag.clone().into(), key.clone().into(), v.clone(), true.into()])));
+                    self.settle();
+                }
+                return;
+            }
+            "__lv:sbsync" => {
+                if let Some(Value::Object(all)) = args.get(0) {
+                    self.shared.borrow_mut().bags = all.clone();
+                }
+                return;
+            }
+            "__lv:convars" => {
+                if let Some(Value::Object(c)) = args.get(0) {
+                    let mut s = self.shared.borrow_mut();
+                    for (k, v) in c {
+                        s.convars.insert(k.clone(), v.clone());
+                    }
+                }
+                return;
+            }
+            _ => {}
+        }
         for i in 0..self.runtimes.len() {
             let r = self.runtimes[i].dispatch(name, &args, true);
             self.after(i, r);
@@ -1121,5 +1465,76 @@ mod tests {
         s.input(&Key::Escape, false, 1920.0, &mut f);
         assert!(!s.screens.focused());
         assert!(!s.input(&Key::Char('a'), false, 1920.0, &mut f));
+    }
+
+    #[test]
+    fn plataforma_exports_bags_convars_kvp_nui_loadscreen() {
+        let mut s = Scripts::default();
+        let dir = std::env::temp_dir().join(format!("multisix-kvp-{}", std::process::id()));
+        s.shared.borrow_mut().kvp_dir = Some(dir.clone());
+        s.start(vec![
+            Loaded { name: "banco".into(), scripts: vec![("c.lua".into(), "exports('Soma', function(a, b) return a + b, 'ok' end)".into())] },
+            Loaded {
+                name: "app".into(),
+                scripts: vec![(
+                    "c.lua".into(),
+                    r#"
+                    local a, b = exports.banco:Soma(2, 3)
+                    soma = a .. b
+                    mudou = nil
+                    AddStateBagChangeHandler('dinheiro', '', function(bag, key, value) mudou = bag .. '=' .. tostring(value) end)
+                    SetResourceKvp('nome', 'Lu') SetResourceKvpInt('n', 7)
+                    AddNuiMessageHandler(function(m) ultima = m.tipo end)
+                    SendNUIMessage({ tipo = 'abrir' })
+                    ShutdownLoadingScreenNui()
+                    "#
+                    .into(),
+                )],
+            },
+        ]);
+        let app = &s.runtimes[1];
+        assert_eq!(app.eval("return soma").unwrap(), json!("5ok"));
+        assert_eq!(app.eval("return ultima").unwrap(), json!("abrir"));
+        assert!(s.loadscreen_shutdown);
+        s.server_event("__lv:sb", r#"["player:3","dinheiro",50]"#);
+        s.server_event("__lv:convars", r#"[{"mundo":"leonida"}]"#);
+        let app = &s.runtimes[1];
+        assert_eq!(app.eval("return mudou").unwrap(), json!("player:3=50"));
+        assert_eq!(app.eval("return Player(3).state.dinheiro").unwrap(), json!(50));
+        assert_eq!(app.eval("return GetConvar('mundo', 'x') .. GetConvar('nada', 'x')").unwrap(), json!("leonidax"));
+        assert_eq!(app.eval("return GetResourceKvpString('nome') .. GetResourceKvpInt('n')").unwrap(), json!("Lu7"));
+        assert_eq!(app.eval("local h = StartFindKvp('n') local k = FindKvp(h) EndFindKvp(h) return k").unwrap(), json!("n"));
+        assert!(dir.join("app.json").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn nativas_so_da_tabela() {
+        let mut s = Scripts::default();
+        let calls = Rc::new(RefCell::new(Vec::<(u32, Vec<u64>)>::new()));
+        let c2 = calls.clone();
+        s.set_natives(1, Rc::new(move |rva, a: &[u64]| {
+            c2.borrow_mut().push((rva, a.to_vec()));
+            Ok([0x0000_0001_0000_0002, 0, 0, 0])
+        }));
+        s.start(vec![Loaded { name: "n".into(), scripts: vec![("c.lua".into(), String::new())] }]);
+        let rt = &s.runtimes[0];
+        // PLAYER_PED_ID (nível 1): vai para o RVA da tabela
+        let e = rt.eval("local e = Citizen.InvokeNative(0x6471F11FF69D8A77, Citizen.ResultAsEntity()) return e.__cells[1]").unwrap();
+        assert_eq!(e, json!(0x0000_0001_0000_0002u64 as i64));
+        assert_eq!(calls.borrow()[0].0, 0x0450_4480);
+        // vetor vira 2 células, bool vira 0/1
+        rt.eval("Citizen.InvokeNative(0x8A3BB2FCB3507760, 5, vector3(1.0, 2.0, 3.0), true)").unwrap();
+        let a = calls.borrow()[1].1.clone();
+        assert_eq!(a.len(), 4);
+        assert_eq!(a[1] & 0xFFFF_FFFF, 1.0f32.to_bits() as u64);
+        assert_eq!(a[1] >> 32, 2.0f32.to_bits() as u64);
+        assert_eq!(a[3], 1);
+        // desconhecida, bloqueada e nível 2
+        let err = |src: &str| rt.eval(src).unwrap_err().to_string();
+        assert!(err("Citizen.InvokeNative(0x1234)").contains("desconhecida"));
+        assert!(err("Citizen.InvokeNative(0x0565F19B487129C6)").contains("bloqueada"));
+        assert!(err("Citizen.InvokeNative(0x6DEF2C9A2589560C)").contains("scripts_natives = 2"));
+        assert_eq!(calls.borrow().len(), 2);
     }
 }

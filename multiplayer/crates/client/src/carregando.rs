@@ -176,20 +176,89 @@ pub fn decode_image(bytes: &[u8]) -> Result<Image, String> {
     Err("não é PNG nem JPEG".into())
 }
 
+/// Tela de carregamento declarada por um recurso do servidor (`loadscreen 'arquivo'` no fxmanifest),
+/// lida do campo `loadscreen` do `/resources.json`. Sem isso o cliente não desenha camada nenhuma
+/// durante a entrada (as telas do próprio jogo, como a calibração da primeira vez, ficam visíveis).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Loadscreen {
+    pub resource: String,
+    pub file: String,
+    /// `loadscreen_manual_shutdown 'yes'`: só sai quando um script chama `ShutdownLoadingScreenNui()`.
+    pub manual: bool,
+}
+
+/// Campo `loadscreen` do `/resources.json` (null = nenhum recurso tem tela de carregamento).
+pub fn parse_loadscreen_index(body: &str) -> Option<Loadscreen> {
+    let j: serde_json::Value = serde_json::from_str(body).ok()?;
+    let l = j.get("loadscreen")?.as_object()?;
+    let resource = l.get("resource")?.as_str()?.to_string();
+    let file = l.get("file")?.as_str()?.to_string();
+    if !crate::scripts::safe_path(&resource) || resource.contains('/') || !crate::scripts::safe_path(&file) {
+        return None;
+    }
+    Some(Loadscreen { resource, file, manual: l.get("manualShutdown").and_then(|v| v.as_bool()).unwrap_or(false) })
+}
+
+/// Conteúdo de uma tela `.json` (title, text, rules[], color, image) por cima do que veio do info.json.
+/// `image` relativa ("fundo.png") vira `/files/<recurso>/fundo.png` (o arquivo precisa estar em `files`).
+pub fn apply_loadscreen_json(info: &mut Info, ls: &Loadscreen, body: &str) -> bool {
+    let Ok(j) = serde_json::from_str::<serde_json::Value>(body) else { return false };
+    let Some(o) = j.as_object() else { return false };
+    let s = |k: &str| o.get(k).and_then(|v| v.as_str()).map(str::to_string);
+    if let Some(t) = s("title") {
+        info.title = clip(&t, 80);
+    }
+    if let Some(t) = s("text") {
+        info.text = clip(&t, 1200);
+    }
+    if let Some(c) = s("color").as_deref().and_then(parse_color) {
+        info.color = Some(c);
+    }
+    if let Some(r) = o.get("rules").and_then(|v| v.as_array()) {
+        info.rules = r.iter().filter_map(|v| v.as_str()).take(20).map(|t| clip(t, 200)).collect();
+    }
+    if let Some(img) = s("image") {
+        info.image_ref = if img.starts_with('/') || img.starts_with("http://") || img.starts_with("https://") {
+            img
+        } else if crate::scripts::safe_path(&img) {
+            format!("/files/{}/{}", ls.resource, img)
+        } else {
+            String::new()
+        };
+    }
+    true
+}
+
 /// Busca tudo do servidor (rode numa linha de execução separada).
-/// Devolve as informações (se o servidor respondeu), a imagem e linhas para o registro.
-pub fn fetch(server: SocketAddr) -> (Option<Info>, Option<Image>, Vec<String>) {
+/// Devolve as informações (se o servidor respondeu), a imagem, linhas para o registro e a
+/// tela de carregamento do servidor (None = o servidor não tem: nada é desenhado).
+pub fn fetch(server: SocketAddr) -> (Option<Info>, Option<Image>, Vec<String>, Option<Loadscreen>) {
     let mut log = Vec::new();
     let Some(body) = http_get(&server.to_string(), "/info.json", MAX_JSON) else {
-        log.push(format!("carregando: {server} nao respondeu o info.json; tela padrao"));
-        return (None, None, log);
+        log.push(format!("carregando: {server} nao respondeu o info.json; sem tela de carregamento"));
+        return (None, None, log, None);
     };
-    let Some(info) = parse_info(&String::from_utf8_lossy(&body)) else {
-        log.push("carregando: info.json invalido; tela padrao".into());
-        return (None, None, log);
+    let Some(mut info) = parse_info(&String::from_utf8_lossy(&body)) else {
+        log.push("carregando: info.json invalido; sem tela de carregamento".into());
+        return (None, None, log, None);
     };
+    let ls = http_get(&server.to_string(), "/resources.json", 4 << 20).and_then(|b| parse_loadscreen_index(&String::from_utf8_lossy(&b)));
+    match &ls {
+        None => log.push("carregando: o servidor nao tem recurso com loadscreen; nenhuma camada sera desenhada".into()),
+        Some(l) => {
+            log.push(format!("carregando: loadscreen {}/{}{}", l.resource, l.file, if l.manual { " (manual_shutdown)" } else { "" }));
+            if l.file.ends_with(".json") {
+                match http_get(&server.to_string(), &format!("/files/{}/{}", l.resource, l.file), MAX_JSON) {
+                    Some(b) if apply_loadscreen_json(&mut info, l, &String::from_utf8_lossy(&b)) => {}
+                    _ => log.push("carregando: o arquivo do loadscreen nao baixou ou nao e JSON valido; uso o texto do info.json".into()),
+                }
+            } else {
+                log.push("carregando: loadscreen HTML nao e desenhado dentro do jogo (sem navegador); uso o desenho nativo com o texto do info.json".into());
+            }
+        }
+    }
     let mut image = None;
-    if !info.image_ref.is_empty() {
+    if ls.is_some() && !info.image_ref.is_empty() {
         match image_location(&info.image_ref, server) {
             None => log.push(format!(
                 "carregando: imagem \"{}\" nao baixada (dentro do jogo so http:// ou /files/<recurso>/<arquivo>)",
@@ -205,8 +274,7 @@ pub fn fetch(server: SocketAddr) -> (Option<Info>, Option<Image>, Vec<String>) {
             },
         }
     }
-    log.push(format!("carregando: info do servidor \"{}\" lida", if info.title.is_empty() { &info.name } else { &info.title }));
-    (Some(info), image, log)
+    (Some(info), image, log, ls)
 }
 
 // ---------------------------------------------------------------- tela
@@ -288,6 +356,11 @@ impl Loading {
     /// Ainda deve aparecer na tela?
     pub fn active(&self) -> bool {
         !self.finished
+    }
+
+    /// Termina na hora (sem loadscreen no servidor, ou `ShutdownLoadingScreenNui()` de um script).
+    pub fn finish(&mut self) {
+        self.finished = true;
     }
 
     /// Quanto da tela aparece (1 = toda; cai a 0 no fim).
@@ -648,5 +721,24 @@ mod tests {
         let mut e = png::Encoder::new(&mut f, 1920, 1080);
         e.set_color(png::ColorType::Rgba);
         e.write_header().unwrap().write_image_data(&cv.px).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod loadscreen_tests {
+    use super::*;
+
+    #[test]
+    fn loadscreen_index_and_json() {
+        assert_eq!(parse_loadscreen_index(r#"{"revision":1,"resources":[],"loadscreen":null}"#), None);
+        let l = parse_loadscreen_index(r#"{"resources":[],"loadscreen":{"resource":"tela","file":"tela.json","manualShutdown":true}}"#).unwrap();
+        assert_eq!(l, Loadscreen { resource: "tela".into(), file: "tela.json".into(), manual: true });
+        assert_eq!(parse_loadscreen_index(r#"{"loadscreen":{"resource":"..","file":"a.json"}}"#), None);
+        let mut info = Info::default();
+        assert!(apply_loadscreen_json(&mut info, &l, r##"{"title":"Cidade","text":"oi","rules":["a"],"color":"#ff8800","image":"fundo.png"}"##));
+        assert_eq!(info.title, "Cidade");
+        assert_eq!(info.rules, vec!["a".to_string()]);
+        assert_eq!(info.color, Some((255, 136, 0)));
+        assert_eq!(info.image_ref, "/files/tela/fundo.png");
     }
 }

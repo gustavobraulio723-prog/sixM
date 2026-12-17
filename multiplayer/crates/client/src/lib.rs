@@ -49,6 +49,7 @@ pub mod probe;
 pub mod pvp;
 pub mod pvpraio;
 pub mod scripts;
+pub mod natives_table;
 pub mod spawn;
 pub mod sync2;
 pub mod tela;

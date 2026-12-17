@@ -46,15 +46,17 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         if ((a == "--config" || a == "-c") && i + 1 < argc) cfgPath = argv[++i];
+        else if (a == "+exec" && i + 1 < argc) cfgPath = argv[++i]; // como no FiveM: +exec server.cfg
         else if ((a == "--port" || a == "-p") && i + 1 < argc) portOverride = std::atoi(argv[++i]);
         else if (a == "--help" || a == "-h") {
-            say("Uso: leonida-server [--config server.json] [--port 30120]\n"
+            say("Uso: leonida-server [--config server.json|server.cfg] [+exec server.cfg] [--port 30120]\n"
                 "Na primeira execução cria o server.json com os padrões. Abra a porta em UDP e TCP no firewall.");
             return 0;
         }
     }
     std::string err;
-    lvserver::Config cfg = lvserver::Config::load(cfgPath, &err);
+    bool isCfg = cfgPath.size() > 4 && cfgPath.substr(cfgPath.size() - 4) == ".cfg";
+    lvserver::Config cfg = isCfg ? lvserver::Config::loadCfg(cfgPath, &err) : lvserver::Config::load(cfgPath, &err);
     if (!err.empty()) {
         say("erro: " + err);
         return 1;

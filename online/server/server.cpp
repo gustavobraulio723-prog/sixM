@@ -121,6 +121,11 @@ Config Config::load(const std::string& path, std::string* error) {
             out << text;
         }
     }
+    return fromText(text, path, error);
+}
+
+Config Config::fromText(const std::string& text, const std::string& path, std::string* error) {
+    Config c;
     ojson j = ojson::parse(text, nullptr, false);
     if (j.is_discarded() || !j.is_object()) {
         if (error) *error = path + " não é um JSON válido";
@@ -262,6 +267,8 @@ Config Config::load(const std::string& path, std::string* error) {
             if (k.find_first_of("=\n\"") == std::string::npos && s.find_first_of("\n\"") == std::string::npos) c.game[k] = s;
         }
     str("accountsFile", c.accountsFile);
+    if (j.contains("platform") && j["platform"].is_boolean()) c.platform = j["platform"].get<bool>();
+    str("kvpDir", c.kvpDir);
     num("saveIntervalSeconds", c.saveIntervalSeconds, 5, 3600);
     if (j.contains("requireLicense") && j["requireLicense"].is_boolean()) c.requireLicense = j["requireLicense"].get<bool>();
     num("maxCharacters", c.maxCharacters, 1, 50);
@@ -810,6 +817,12 @@ void Server::handleHello(const Address& from, Reader& r) {
         }
         if (badPassword_.size() > 4096) badPassword_.clear();
     }
+    if (Platform* pf = res_ ? res_->platform() : nullptr) { // deferrals (playerConnecting)
+        std::string why;
+        auto g = pf->connecting(from, nonce, clean, ids, why);
+        if (g == Platform::Gate::Reject) return reject(why);
+        if (g == Platform::Gate::Wait) return; // o cliente manda o Hello de novo a cada 500 ms
+    }
     if ((int)clients_.size() >= cfg_.maxPlayers) return reject("Servidor cheio (" + std::to_string(cfg_.maxPlayers) + " jogadores)");
     uint16_t id = 1;
     while (clients_.count(id)) id++;
@@ -841,6 +854,7 @@ void Server::handleHello(const Address& from, Reader& r) {
     if (res_->randomSpawn(sp)) teleportPlayer(id, sp.x, sp.y, sp.z, sp.heading);
     sendEventTo(id, "__lv:resources", json::array({res_->revision()}).dump());
     sendEventTo(id, "__lv:voice", json::array({{{"enabled", cfg_.voiceEnabled}, {"ranges", cfg_.voiceRanges}}}).dump());
+    if (Platform* pf = res_->platform()) pf->onJoin(id);
     res_->trigger("playerJoining", json::array({id}), id);
 }
 
@@ -928,6 +942,7 @@ void Server::removeClient(uint16_t id, const std::string& reason, bool notify) {
     it = clients_.find(id);
     if (it == clients_.end()) return;
     clients_.erase(it);
+    if (Platform* pf = res_ ? res_->platform() : nullptr) pf->onDrop(id);
     combat_.leave(id);
     if (uint16_t veh = auth_.leave(id); veh != lvnet::sync2::kNoVehicle) v2Unseated(id, veh);
     sync_.playerLeft(id);
@@ -1143,6 +1158,7 @@ uint16_t Server::createEntity(const WorldEntity& e) {
 }
 
 bool Server::deleteEntity(uint16_t id) {
+    if (Platform* pf = res_ ? res_->platform() : nullptr) pf->onEntityDeleted(id);
     auth_.dropBag("entity:" + std::to_string(id));
     return world_.erase(id) > 0; // assentos: v2Tick vê que o veículo sumiu e faz todos descerem
 }
@@ -1363,6 +1379,11 @@ std::string Server::console(const std::string& line) {
         std::string out = adminCommand(0, line, &handled);
         if (handled) return out;
     }
+    if (Platform* pf = res_ ? res_->platform() : nullptr) { // set/sets/setr/add_ace/add_principal/test_ace
+        bool handled = false;
+        std::string out = pf->console(line, &handled);
+        if (handled) return out;
+    }
     if (cmd == "help" || cmd == "ajuda")
         return "comandos do console:\n  start/stop/restart/ensure <recurso>\n  refresh (procura recursos novos)\n  resources (lista)\n  entities\n  save, accounts, money, give (contas)\n  adminhelp (administração)\n"
                "  e qualquer comando registrado por recursos (RegisterCommand)";
@@ -1564,10 +1585,25 @@ void Server::serveHttp(intptr_t c) {
     std::string line = tcpReadRequestLine(c, 4000);
     std::string path;
     if (line.rfind("GET ", 0) == 0) path = line.substr(4, line.find(' ', 4) - 4);
+    std::string anyPath; // qualquer método (POST/PUT...) só vai para SetHttpHandler
+    if (size_t sp = line.find(' '); sp != std::string::npos) anyPath = line.substr(sp + 1, line.find(' ', sp + 1) - sp - 1);
     std::string body, status = "200 OK", type = "application/json; charset=utf-8";
     if (path == "/info.json") body = infoJson();
     else if (path == "/players.json") body = playersJson();
     else if (path == "/resources.json") body = resourcesJson();
+    else if (path == "/convars.json") { // convars replicados (setr): o cliente aplica as sixm_* ao entrar
+        std::lock_guard lk(m_);
+        json cv = json::object();
+        for (auto& k : cfg_.replicatedConvars)
+            if (auto it = cfg_.convars.find(k); it != cfg_.convars.end()) cv[k] = it->second;
+        body = cv.dump();
+    }
+    else if (Platform* pf = res_ ? res_->platform() : nullptr; pf && pf->httpWants(anyPath)) { // SetHttpHandler
+        std::string method = line.substr(0, line.find(' '));
+        tcpSendAll(c, pf->httpServe(method, anyPath, "")); // o mutex do servidor não é travado aqui: a resposta vem do tick
+        tcpClose(c);
+        return;
+    }
     else if (auto lf = cfg_.loadingFiles.find(path); lf != cfg_.loadingFiles.end()) {
         // arquivo da tela de carregamento citado no server.json (só os citados; nada mais da pasta)
         std::ifstream in(std::filesystem::u8path(lf->second), std::ios::binary);
@@ -1696,7 +1732,11 @@ std::vector<std::string> Server::identifiersFor(uint16_t id) {
 
 std::vector<std::string> Server::identifiersOf(uint16_t id) {
     auto it = clients_.find(id);
-    if (it == clients_.end()) return {};
+    if (it == clients_.end()) {
+        std::vector<std::string> ids; // conexão ainda em deferrals (id temporário)
+        if (Platform* pf = res_ ? res_->platform() : nullptr) pf->pendingInfo(id, nullptr, &ids);
+        return ids;
+    }
     std::string a = it->second.addr.str();
     std::vector<std::string> ids;
     if (!it->second.license.empty()) ids.push_back("license:" + AccountStore::keyOf(it->second.license)); // primeiro, como no FiveM

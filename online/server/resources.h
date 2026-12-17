@@ -8,6 +8,7 @@
 // O servidor roda os server_script/shared_script de cada recurso iniciado num Lua 5.4 isolado,
 // cria as entidades dos mapas e serve aos clientes os client_script, shared_script, files e stream/.
 #include "../script/runtime.h"
+#include "platform.h"
 
 #include <atomic>
 #include <functional>
@@ -34,7 +35,8 @@ struct SpawnPoint {
 };
 
 struct Resource {
-    std::string name, dir, uiPage; // ui_page: página da NUI (HTML/CSS/JS)
+    std::string name, dir, uiPage, loadscreen; // loadscreen: arquivo da tela de carregamento (FiveM: loadscreen 'x')
+    bool loadscreenManual = false;             // loadscreen_manual_shutdown 'yes' // ui_page: página da NUI (HTML/CSS/JS)
     lvscript::json manifest; // diretiva -> lista de valores
     std::vector<std::string> serverScripts, clientScripts, sharedScripts, maps, dependencies;
     std::vector<ResourceFile> files; // o que os clientes baixam
@@ -79,11 +81,14 @@ public:
 
     // usados pelos natives
     Server& server() { return srv_; }
+    Platform* platform() { return platform_.get(); } // nullptr se "platform" estiver desligado
     void defer(std::function<void()> fn) { pending_.push_back(std::move(fn)); }
     bool isAdmin(int source, const std::string& perm);
     void addCommand(const std::string& name, lvscript::Runtime* rt, int ref, bool restricted);
 
 private:
+    friend class Platform;
+    std::unique_ptr<Platform> platform_;
     struct Command {
         std::string resource;
         lvscript::Runtime* rt = nullptr;

@@ -111,10 +111,21 @@ struct Config {
     combat::Settings combat;                     // "combat": {...} no server.json (vida, colete, respawn, armas)
     onesync::Config onesync;                     // "onesync": true ou {...} no server.json (desligado por padrão; ver onesync.h)
     authority::Config sync;                      // "sync": 2 ou {"version": 2, ...}: servidor autoritativo (ver authority.h); liga o OneSync
+    // API de plataforma estilo FiveM (platform.h): state bags, KVP, PerformHttpRequest, deferrals,
+    // routing buckets, SetHttpHandler, SetConvar/setr, ACE em tempo real. Desligado por padrão
+    // ("platform": true no server.json, ou automaticamente ao usar um server.cfg).
+    bool platform = false;
+    std::string kvpDir = "kvp";                  // KVP dos recursos: <kvpDir>/<recurso>.json
+    std::set<std::string> replicatedConvars;     // "setr": vão também para os clientes
 
     static std::string defaultJson();
     // Lê o arquivo; se não existir, cria com os padrões. error recebe a mensagem se o JSON for inválido.
     static Config load(const std::string& path, std::string* error);
+    // Igual a load, mas a partir do texto JSON (path só serve de base para caminhos relativos).
+    static Config fromText(const std::string& text, const std::string& path, std::string* error);
+    // server.cfg no estilo do FiveM (platform.cpp): set/sets/setr, ensure/start, add_ace, add_principal,
+    // sv_hostname, sv_maxclients, endpoint_add_udp, exec. Liga "platform".
+    static Config loadCfg(const std::string& path, std::string* error);
 };
 
 // "loading/fundo.jpg": caminho relativo seguro (sem .., sem barra inicial, sem esquema)
@@ -124,6 +135,7 @@ class Server {
 public:
     using LogFn = std::function<void(const std::string&)>;
     friend class ResourceManager;
+    friend class Platform;
     explicit Server(LogFn log = {});
     ~Server();
 

@@ -137,9 +137,14 @@ static json directive(const json& m, std::initializer_list<const char*> keys) {
 
 // ------------------------------------------------------------------ gerenciador
 
-ResourceManager::ResourceManager(Server& srv, std::string dir, LogFn log) : srv_(srv), dir_(std::move(dir)), log_(std::move(log)) {}
+ResourceManager::ResourceManager(Server& srv, std::string dir, LogFn log) : srv_(srv), dir_(std::move(dir)), log_(std::move(log)) {
+    if (srv_.cfg_.platform) platform_ = std::make_unique<Platform>(srv_, *this);
+}
 
-ResourceManager::~ResourceManager() { stopAll(); }
+ResourceManager::~ResourceManager() {
+    stopAll();
+    platform_.reset();
+}
 
 Resource* ResourceManager::find(const std::string& name) {
     for (auto& r : res_)
@@ -265,6 +270,21 @@ end })
             r.uiPage = pg;
         }
     }
+    {
+        json ls = directive(m, {"loadscreen"});
+        r.loadscreen.clear();
+        if (!ls.empty() && ls[0].is_string()) {
+            std::string file = ls[0].get<std::string>().substr(0, ls[0].get<std::string>().find_first_of("?#"));
+            if (!safeRelPath(file)) {
+                *err = "loadscreen inválido: " + file;
+                return false;
+            }
+            if (std::find(all.begin(), all.end(), file) == all.end()) log_("[" + r.name + "] aviso: loadscreen " + file + " não existe");
+            r.loadscreen = file;
+        }
+        json lm = directive(m, {"loadscreen_manual_shutdown"});
+        r.loadscreenManual = !lm.empty() && lm[0].is_string() && (lm[0] == "yes" || lm[0] == "true" || lm[0] == "1");
+    }
     for (auto& d : directive(m, {"dependency", "dependencies"}))
         if (d.is_string()) r.dependencies.push_back(d.get<std::string>());
     for (auto* l : {&server, &client, &shared, &maps})
@@ -282,6 +302,7 @@ end })
     for (auto& f : r.sharedScripts) add(f);
     for (auto& f : r.clientScripts) add(f);
     if (!r.uiPage.empty()) add(r.uiPage.substr(0, r.uiPage.find_first_of("?#"))); // a página entra sozinha; CSS/JS/imagens vão em files
+    if (!r.loadscreen.empty()) add(r.loadscreen);
     for (auto& f : expand(all, files)) add(f);
     for (auto& f : all)
         if (f.rfind("stream/", 0) == 0) add(f);
@@ -377,7 +398,9 @@ bool ResourceManager::startInner(const std::string& name, std::string* err, std:
         return t->rt->callExport(fn, args, out, e);
     };
     registerNatives(rt);
+    if (platform_) platform_->registerNatives(rt);
     rt.finishSetup();
+    if (platform_) rt.runChunk(Platform::prelude(), "multisix/platform.lua");
     r->started = true;
     startOrder_.push_back(name);
     for (auto* list : {&r->sharedScripts, &r->serverScripts})
@@ -417,6 +440,7 @@ bool ResourceManager::stop(const std::string& name, std::string* err) {
         if (e.owner == name) owned.push_back(id);
     for (auto id : owned) srv_.deleteEntity(id);
     r->rt.reset();
+    if (platform_) platform_->onResourceStop(name);
     r->started = false;
     r->spawns.clear();
     startOrder_.erase(std::remove(startOrder_.begin(), startOrder_.end(), name), startOrder_.end());
@@ -444,6 +468,7 @@ void ResourceManager::tick(int64_t nowMs) {
     now_ = nowMs;
     for (auto& n : std::vector<std::string>(startOrder_))
         if (Resource* r = find(n); r && r->rt) r->rt->tick(nowMs);
+    if (platform_) platform_->tick(nowMs);
     while (!pending_.empty()) {
         auto p = std::move(pending_);
         pending_.clear();
@@ -572,6 +597,7 @@ void ResourceManager::loadMap(Resource& r, const std::string& rel) {
 
 void ResourceManager::rebuildIndex() {
     json arr = json::array();
+    json loadscreen = nullptr; // o primeiro recurso iniciado com loadscreen (como no FiveM: só um vale)
     std::map<std::string, std::string> files;
     for (auto& n : startOrder_) {
         Resource* r = find(n);
@@ -592,10 +618,12 @@ void ResourceManager::rebuildIndex() {
                        {"uiPage", r->uiPage},
                        {"clientExports", directive(r->manifest, {"export", "exports", "client_export", "client_exports"})},
                        {"files", fl}});
+        if (!r->loadscreen.empty() && loadscreen.is_null())
+            loadscreen = {{"resource", r->name}, {"file", r->loadscreen}, {"manualShutdown", r->loadscreenManual}};
     }
     {
         std::lock_guard lk(idxMu_);
-        indexJson_ = json({{"revision", revision_ + 1}, {"resources", arr}}).dump();
+        indexJson_ = json({{"revision", revision_ + 1}, {"resources", arr}, {"loadscreen", loadscreen}}).dump();
         indexFiles_ = std::move(files);
     }
     revision_++;

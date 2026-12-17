@@ -23,7 +23,7 @@ for f in third_party/opus/celt/*.c third_party/opus/silk/*.c third_party/opus/si
 done
 NET="online/net/protocol.cpp online/net/socket.cpp online/net/client.cpp online/net/discord.cpp"
 SCRIPT="online/script/runtime.cpp"
-SERVER="online/server/server.cpp online/server/resources.cpp online/server/accounts.cpp online/server/admin.cpp online/server/combat.cpp"
+SERVER="online/server/server.cpp online/server/resources.cpp online/server/platform.cpp online/server/accounts.cpp online/server/admin.cpp online/server/combat.cpp"
 MASTER="online/master/master.cpp"
 $CXX $FLAGS $NET $SCRIPT $SERVER online/server/main.cpp "${LUA_OBJS[@]}" -o "$OUT/leonida-server"
 $CXX $FLAGS $NET $MASTER online/master/main.cpp -o "$OUT/leonida-master"
@@ -32,6 +32,7 @@ $CXX $FLAGS $NET $SCRIPT $SERVER $MASTER online/tests/net_tests.cpp "${LUA_OBJS[
 $CXX $FLAGS $NET $SCRIPT $SERVER online/script/client_resources.cpp online/tests/script_tests.cpp "${LUA_OBJS[@]}" -o "$OUT/script_tests"
 $CXX $FLAGS $NET $SCRIPT $SERVER online/voice/voice_settings.cpp online/voice/voice_codec.cpp online/tests/voice_tests.cpp "${LUA_OBJS[@]}" "${OPUS_OBJS[@]}" -o "$OUT/voice_tests"
 $CXX $FLAGS $NET $SCRIPT $SERVER online/tests/base6m_tests.cpp "${LUA_OBJS[@]}" -o "$OUT/base6m_tests"
+$CXX $FLAGS $NET $SCRIPT $SERVER online/tests/platform_tests.cpp "${LUA_OBJS[@]}" -o "$OUT/platform_tests"
 $CXX $FLAGS online/tests/chat_tests.cpp -o "$OUT/chat_tests"
 $CXX $FLAGS online/tests/onesync_tests.cpp online/net/protocol.cpp -o "$OUT/onesync_tests"
 $CXX $FLAGS $NET $SCRIPT $SERVER online/tests/authority_tests.cpp "${LUA_OBJS[@]}" -o "$OUT/authority_tests"
