@@ -359,6 +359,12 @@ pub struct Config {
     /// v48 `cru_sonda = segundos` (0..120, 0 = off): after load/`N reload`, logs every input action
     /// "just pressed" on pads 0..2 and every change of the phone state, to find the phone key.
     pub sonda: u8,
+    /// v100 `cru_celular_jogador = 0|1` (server key): 1 = the story phone is closed on the SAME tick it shows up
+    /// (no 3 s wait, no give-up), unless the player himself pressed INPUT_PHONE (0x25418315, the action his own
+    /// VODKA binding sends) on pad 0..2 in the last `CELULAR_JOGADOR_MS`; a phone the player opened stays open
+    /// until it closes. Uses only IS_CONTROL_JUST_PRESSED / _IS_PED_MOBILE_PHONE_ACTIVE /
+    /// _DESTROY_MOBILE_PHONE_FOR_PED (hash-checked like every native here).
+    pub celular_jogador: bool,
     /// `cru_tempo = 0|1|2` (TAB/weapon-wheel slow motion; see `game::tempo`). 0 (default) = off,
     /// 1 = only log when one of the game's time-scale slots goes below 1.0, 2 = also put every slot
     /// and the combined value back to 1.0 (the same values the game's own reset writes).
@@ -491,13 +497,14 @@ impl Config {
                 _ => false,
             };
         }
-        if resto == "controles_pad" || resto == "celular_fechar" || resto == "sonda" {
+        if resto == "controles_pad" || resto == "celular_fechar" || resto == "sonda" || resto == "celular_jogador" {
             let max = if resto == "sonda" { 120 } else if resto == "controles_pad" { 2 } else { 1 };
             return match valor.parse::<u8>() {
                 Ok(v) if v <= max => {
                     match resto {
                         "controles_pad" => self.controles_pad = v,
                         "celular_fechar" => self.celular_nao_fechar = v == 0,
+                        "celular_jogador" => self.celular_jogador = v == 1,
                         _ => self.sonda = v,
                     }
                     true
@@ -591,7 +598,7 @@ impl Config {
     pub fn descrever(&self) -> String {
         let partes: Vec<String> = RECURSOS.iter().map(|(r, n)| format!("{n}={}", self.nivel(*r))).collect();
         format!(
-            "cru={} {} matar={:x?} matar_modo={} matar_jeito={} bloquear={} missao_flag={} controles={:x?} tempo={} permitir={:x?}",
+            "cru={} {} matar={:x?} matar_modo={} matar_jeito={} bloquear={} missao_flag={} controles={:x?} celular_jogador={} tempo={} permitir={:x?}",
             self.cru as u8,
             partes.join(" "),
             self.matar,
@@ -600,6 +607,7 @@ impl Config {
             self.bloquear,
             self.missao_flag,
             self.controles,
+            self.celular_jogador as u8,
             self.tempo,
             if self.lista_branca() { self.permitidos() } else { self.permitir.clone() }
         )
@@ -960,6 +968,9 @@ const CELULAR_DESISTE: usize = 4;
 const CELULAR_JANELA_MS: u64 = 20_000;
 /// v48: at most this many `cru: sonda:` lines per load.
 const SONDA_MAX_LINHAS: u32 = 400;
+/// v100 `cru_celular_jogador`: a press of INPUT_PHONE this recent lets the phone open (the hand animation
+/// takes a moment after the key).
+pub const CELULAR_JOGADOR_MS: u64 = 2000;
 const CELULAR_CADA_MS: u64 = 0; // todo tick: medido no jogo (2026-12-15) que a cada 250 ms o celular chega a aparecer na mao
 const PROCURADO_CADA_MS: u64 = 1000;
 const SCRIPTS_CADA_MS: u64 = 5000;
@@ -996,6 +1007,9 @@ pub struct Plano {
     celular_fechado: u32,
     celular_vezes: Vec<u64>,
     celular_desistiu: bool,
+    /// v100: last INPUT_PHONE press by the player (ms) and "the open phone is the player's".
+    celular_tecla: Option<u64>,
+    celular_do_jogador: bool,
     pausa_ult: Option<u8>,
     mortos: u32,
     controles_logado: bool,
@@ -1033,6 +1047,8 @@ impl Plano {
             celular_fechado: 0,
             celular_vezes: Vec::new(),
             celular_desistiu: false,
+            celular_tecla: None,
+            celular_do_jogador: false,
             pausa_ult: None,
             mortos: 0,
             controles_logado: false,
@@ -1090,6 +1106,9 @@ impl Plano {
                 }
                 if *r == Recurso::Celular && !self.cfg.controles.is_empty() {
                     out.push(id::DISABLE_CONTROL_ACTION);
+                }
+                if *r == Recurso::Celular && self.cfg.celular_jogador && !self.cfg.celular_nao_fechar {
+                    out.push(id::IS_CONTROL_JUST_PRESSED);
                 }
                 if *r == Recurso::Celular && self.cfg.celular_nao_fechar {
                     out.retain(|i| *i != id::DESTROY_MOBILE_PHONE_FOR_PED);
@@ -1306,7 +1325,41 @@ impl Plano {
             None => false,
         };
 
-        if self.passo(Recurso::Celular) && !self.cfg.celular_nao_fechar && !self.celular_desistiu && agora_ms >= self.prox_celular {
+        // v100 `cru_celular_jogador`: never the story's phone; only the one the player opens with his own key.
+        let celular_jogador = self.passo(Recurso::Celular) && self.cfg.celular_jogador && !self.cfg.celular_nao_fechar;
+        if celular_jogador {
+            for pad in 0..3u64 {
+                if self.chamar(jogo, id::IS_CONTROL_JUST_PRESSED, &[pad, 0x2541_8315])[0] & 0xff != 0 {
+                    if self.celular_tecla.map_or(true, |t| agora_ms.saturating_sub(t) > CELULAR_JOGADOR_MS) {
+                        log.push(format!("cru: celular: jogador apertou INPUT_PHONE (pad {pad}); o celular pode abrir"));
+                    }
+                    self.celular_tecla = Some(agora_ms);
+                }
+            }
+            if let Some(j) = pegar(self, jogo) {
+                match self.chamar(jogo, id::IS_PED_MOBILE_PHONE_ACTIVE, &[j.0, j.1])[0] {
+                    0 => self.celular_do_jogador = false,
+                    1 => {
+                        if !self.celular_do_jogador && self.celular_tecla.is_some_and(|t| agora_ms.saturating_sub(t) <= CELULAR_JOGADOR_MS) {
+                            self.celular_do_jogador = true;
+                            log.push("cru: celular aberto pelo jogador: fica".into());
+                        }
+                        if !self.celular_do_jogador {
+                            self.chamar(jogo, id::DESTROY_MOBILE_PHONE_FOR_PED, &[j.0, j.1, 0, 0]);
+                            self.celular_fechado += 1;
+                            if self.celular_fechado <= 3 || self.celular_fechado % 50 == 0 {
+                                log.push(format!("cru: celular da historia -> _DESTROY_MOBILE_PHONE_FOR_PED no mesmo tick ({} vez(es))", self.celular_fechado));
+                            }
+                        }
+                    }
+                    v => {
+                        self.parar(format!("_IS_PED_MOBILE_PHONE_ACTIVE devolveu {v:#x}, que nao e 0 nem 1"), &mut log);
+                        return log;
+                    }
+                }
+            }
+        }
+        if !celular_jogador && self.passo(Recurso::Celular) && !self.cfg.celular_nao_fechar && !self.celular_desistiu && agora_ms >= self.prox_celular {
             self.prox_celular = agora_ms + CELULAR_CADA_MS;
             if let Some(j) = pegar(self, jogo) {
                 match self.chamar(jogo, id::IS_PED_MOBILE_PHONE_ACTIVE, &[j.0, j.1])[0] {
@@ -1672,6 +1725,42 @@ mod tests {
         let mut c = Config::default();
         assert!(c.set("cru_controles", "INPUT_PHONE"));
         assert!(Plano::novo(c).usadas().is_empty());
+    }
+
+    #[test]
+    fn celular_jogador_fecha_o_da_historia_e_deixa_o_do_jogador() {
+        let mut c = so("celular", "1");
+        assert!(c.set("cru_celular_jogador", "1"));
+        assert!(!c.set("cru_celular_jogador", "2"));
+        let mut p = Plano::novo(c);
+        assert!(p.usadas().contains(&id::IS_CONTROL_JUST_PRESSED));
+        let mut j = jogo();
+        // historia abre: fecha no mesmo tick, todo tick, sem desistir
+        j.celular = 1;
+        for t in 0..10u64 {
+            j.chamadas.clear();
+            p.tick(t * 10, &mut j);
+            assert!(j.chamadas.iter().any(|c| c.0.contains("DESTROY")), "tick {t}");
+        }
+        // jogador aperta a tecla dele: o celular aberto fica
+        j.celular = 0;
+        p.tick(200, &mut j);
+        j.apertado = Some((0, 0x2541_8315));
+        let log = p.tick(210, &mut j);
+        assert!(log.iter().any(|l| l.contains("jogador apertou")), "{log:?}");
+        j.apertado = None;
+        j.celular = 1;
+        j.chamadas.clear();
+        p.tick(600, &mut j);
+        p.tick(5000, &mut j);
+        assert!(!j.chamadas.iter().any(|c| c.0.contains("DESTROY")));
+        // fechou; depois a historia abre sem tecla: fecha
+        j.celular = 0;
+        p.tick(5010, &mut j);
+        j.celular = 1;
+        j.chamadas.clear();
+        p.tick(9000, &mut j);
+        assert!(j.chamadas.iter().any(|c| c.0.contains("DESTROY")));
     }
 
     #[test]
