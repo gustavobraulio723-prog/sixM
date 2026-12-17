@@ -27,6 +27,34 @@ pub const NATIVAS: [(&str, u32, [u8; 8]); 9] = [
 
 pub const RET: u8 = 0xC3;
 
+/// v106 `mundo_branco_blips = 1`: os ícones que o story000 cria no mapa/radar. MEDIDO NO ARQUIVO (exe e95020b2):
+/// o story000 só cria blip por estas 2 nativas (used.json do dump 5b5eeffe: _BLIP_ADD_FOR_STYLE 21 lugares, estilos
+/// 0x6cd4a9af 0xcd9e909b 0x21cc972f 0xca06c0c9 0xfbe1b64e 0xc8a4c90e 0x35fa3557 0xd5287ecc + 3 variáveis;
+/// BLIP_ADD_FOR_ENTITY 12 lugares, estilo 0xdb06a0d3). A seta do jogador (0x3ea0a440) não aparece no story000 e a
+/// bússola (0xa41c8e01/0xd9819535) é criada pelo motor (0x05845DB0), não por nativa. Nenhum `call`/`jmp` direto no
+/// .text e nenhum ponteiro absoluto: só a tabela de nativas. Os dois handlers devolvem o handle em `[[rcx+8]]` (qword).
+/// Troca: os 12 primeiros bytes viram `mov rax,[rcx+8]; mov qword [rax],0; ret` = "nenhum blip" (handle 0).
+/// Handle 0 é seguro depois: BLIP_ADD_MODIFIER (0x044F8BA0) e _BLIP_SET_STYLE (0x05AAC6F0) buscam o blip por
+/// 0x00C1A900, que devolve nulo para handle <= 0 (`test edi,edi; jle`), e os dois testam o nulo.
+/// Escrito com todas as outras linhas de execução paradas (hook::write_code). Os blips do 6M usam BLIP_ADD_FOR_COORDS.
+/// NÃO medido: efeito visível; se algum outro script liberado (regions) usa estas nativas.
+pub const BLIPS: [(&str, u32, [u8; 12]); 2] = [
+    ("_BLIP_ADD_FOR_STYLE", 0x044B_C230, [0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x83, 0x79, 0x10, 0x00, 0x48, 0x89]),
+    ("BLIP_ADD_FOR_ENTITY", 0x044B_C040, [0x56, 0x57, 0x48, 0x83, 0xEC, 0x58, 0x83, 0x79, 0x10, 0x00, 0x48, 0x89]),
+];
+
+/// mov rax, qword ptr [rcx+8]; mov qword ptr [rax], 0; ret
+pub const STUB_ZERO: [u8; 12] = [0x48, 0x8B, 0x41, 0x08, 0x48, 0xC7, 0x00, 0x00, 0x00, 0x00, 0x00, 0xC3];
+
+pub fn estado_blip(mem: &dyn Mem, base: u64, i: usize) -> Estado {
+    let (_, rva, orig) = BLIPS[i];
+    match mem.bytes(base + rva as u64, 12) {
+        Some(b) if b == orig => Estado::Original,
+        Some(b) if b == STUB_ZERO => Estado::Patchado,
+        _ => Estado::Desconhecido,
+    }
+}
+
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum Estado {
     Original,
@@ -84,6 +112,43 @@ pub mod vivo {
         format!("atividades: ligado ({n} nativas desligadas: areas de loja/casa, interacoes, locais, eventos do mundo)")
     }
 
+    static BLIPS_ESCRITO: AtomicU64 = AtomicU64::new(0);
+
+    /// v106: tudo ou nada, como `aplicar`.
+    pub fn aplicar_blips(mem: &dyn Mem, base: u64) -> String {
+        let est: Vec<Estado> = (0..BLIPS.len()).map(|i| estado_blip(mem, base, i)).collect();
+        if let Some(i) = est.iter().position(|e| *e == Estado::Desconhecido) {
+            return format!("blips_historia: PARADO, {} nao bate com o exe medido; nada escrito", BLIPS[i].0);
+        }
+        let mut n = 0;
+        for (i, e) in est.iter().enumerate() {
+            if *e == Estado::Original {
+                if let Err(err) = crate::hook::write_code((base + BLIPS[i].1 as u64) as *mut u8, &STUB_ZERO) {
+                    BLIPS_ESCRITO.store(base, Ordering::Release);
+                    restaurar_blips(mem);
+                    return format!("blips_historia: escrita falhou em {} ({err}); desfeito", BLIPS[i].0);
+                }
+                n += 1;
+            }
+        }
+        BLIPS_ESCRITO.store(base, Ordering::Release);
+        format!("blips_historia: ligado ({n} nativas: _BLIP_ADD_FOR_STYLE e BLIP_ADD_FOR_ENTITY devolvem 0; o story000 nao cria mais icones)")
+    }
+
+    pub fn restaurar_blips(mem: &dyn Mem) -> Option<String> {
+        let base = BLIPS_ESCRITO.swap(0, Ordering::AcqRel);
+        if base == 0 {
+            return None;
+        }
+        let mut n = 0;
+        for i in 0..BLIPS.len() {
+            if estado_blip(mem, base, i) == Estado::Patchado && crate::hook::write_code((base + BLIPS[i].1 as u64) as *mut u8, &BLIPS[i].2).is_ok() {
+                n += 1;
+            }
+        }
+        Some(format!("blips_historia: {n} nativas devolvidas ao original"))
+    }
+
     pub fn restaurar(mem: &dyn Mem) -> Option<String> {
         let base = ESCRITO.swap(0, Ordering::AcqRel);
         if base == 0 {
@@ -109,5 +174,38 @@ mod testes {
         v.dedup();
         assert_eq!(v.len(), NATIVAS.len());
         assert!(NATIVAS.iter().all(|n| n.2[0] == 0x56));
+    }
+
+    #[test]
+    fn blips_tabela() {
+        assert_ne!(BLIPS[0].1, BLIPS[1].1);
+        assert!(BLIPS.iter().all(|b| b.2[..2] == [0x56, 0x57] && b.2[6..10] == [0x83, 0x79, 0x10, 0x00]));
+        assert!(BLIPS.iter().all(|b| !NATIVAS.iter().any(|n| n.1 == b.1)));
+        assert_eq!(STUB_ZERO[11], RET);
+    }
+
+    /// Memória com um pedaço só: (endereço inicial, bytes).
+    struct M(Vec<(u64, Vec<u8>)>);
+    impl Mem for M {
+        fn read(&self, a: u64, out: &mut [u8]) -> bool {
+            for (ini, b) in &self.0 {
+                if a >= *ini && a + out.len() as u64 <= ini + b.len() as u64 {
+                    let o = (a - ini) as usize;
+                    out.copy_from_slice(&b[o..o + out.len()]);
+                    return true;
+                }
+            }
+            false
+        }
+    }
+
+    #[test]
+    fn estado_dos_blips() {
+        let base = 0x1000u64;
+        let m = M(vec![(base + BLIPS[0].1 as u64, BLIPS[0].2.to_vec()), (base + BLIPS[1].1 as u64, STUB_ZERO.to_vec())]);
+        assert_eq!(estado_blip(&m, base, 0), Estado::Original);
+        assert_eq!(estado_blip(&m, base, 1), Estado::Patchado);
+        let m2 = M(vec![(base + BLIPS[0].1 as u64, vec![0xC3; 12])]);
+        assert_eq!(estado_blip(&m2, base, 0), Estado::Desconhecido);
     }
 }

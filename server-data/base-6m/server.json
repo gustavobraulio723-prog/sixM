@@ -46,6 +46,8 @@
     "icones_modo": "longe",
     "icones_canais": "0",
     "mundo_branco_atividades": "1",
+    "mundo_branco_atividades_cedo": "1",
+    "mundo_branco_blips": "1",
     "zerado_troca": "2",
     "zerado_habilidade": "1",
     "zerado_controles": "1",

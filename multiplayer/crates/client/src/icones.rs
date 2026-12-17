@@ -479,6 +479,8 @@ pub mod vivo {
         resumo: String,
         tentados: u64,
         removidos: u64,
+        /// v106: (handle, estilo) já escritos no log como `blip novo` (só leitura, para saber quem cria cada ícone).
+        vistos: std::collections::HashSet<(i32, u32)>,
     }
 
     static LIGADO: AtomicBool = AtomicBool::new(false);
@@ -516,7 +518,7 @@ pub mod vivo {
             }
         }
         if let Ok(mut g) = ESTADO.lock() {
-            *g = Some(Vivo { cfg: cfg.clone(), inicio: Instant::now(), log: Vec::new(), passadas: 0, ultimo_n: usize::MAX, fila: Vec::new(), tentados: 0, removidos: 0, movidos: Default::default(), rapidos: Vec::new(), originais: Default::default(), voltas: Default::default(), resumo: String::new() });
+            *g = Some(Vivo { cfg: cfg.clone(), inicio: Instant::now(), log: Vec::new(), passadas: 0, ultimo_n: usize::MAX, fila: Vec::new(), tentados: 0, removidos: 0, movidos: Default::default(), rapidos: Vec::new(), originais: Default::default(), voltas: Default::default(), resumo: String::new(), vistos: Default::default() });
         }
         (true, linhas)
     }
@@ -576,6 +578,16 @@ pub mod vivo {
                 return;
             }
         };
+        // v106: cada blip que aparece (handle + estilo novo) vai uma vez para o log, com o tempo. Só leitura.
+        let t = v.inicio.elapsed().as_secs_f32();
+        for it in &itens {
+            if v.vistos.len() < 4096 && v.vistos.insert((it.handle, it.estilo)) && v.vistos.len() <= 400 {
+                v.log.push(format!(
+                    "icones: blip novo {:#x} estilo {:#010x} sprite {:#010x} nome {:#010x} (t {t:.1} s desde o inicio dos icones)",
+                    it.handle, it.estilo, it.sprite, it.nome
+                ));
+            }
+        }
         let mut nossos = crate::blip::vivo::handles();
         // v98c: a seta do jogador nunca sai (v97c: sumia do minimapa com icones_canais = 0).
         // SAFETY: PLAYER_PED_ID e GET_BLIP_FROM_ENTITY conferidos em `iniciar`; sem handler; thread de script.

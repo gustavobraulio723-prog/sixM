@@ -69,3 +69,16 @@ Efeito visual de tudo acima: NÃO medido no jogo.
 - Desconhecido: se o celular chega a desenhar 1 quadro antes de fechar; se `IS_CONTROL_JUST_PRESSED` vê a tecla que o VODKA manda;
   impedir o celular de abrir ANTES (sem nativa medida: `_SET_PLAYER_MOBILE_PHONE_MODE`/`_SET_MOBILE_PHONE_STATE_FOR_PED` sem
   significado medido, ficam desligadas); `CLEAR_FLOATING_HELP` (id sem significado medido, desligada); tipos de mensagem além do 4.
+
+## v106 (branch limpar-tudo): auditoria do que ainda é da história
+Fonte: logs v97c..v105c + dump do story000 (vmout/used.json, 806 nativas).
+- Scripts: com a lista branca só rodam story000, regions e o nosso thread (0xd65ed092). A abertura 0xf024c932 é
+  encerrada ~7 s depois do jogador; nieauthored é recusado. Nada mais tentou largar. Toda largada já sai no log (`cru: largada`).
+- Ícones: no começo só a bússola (0xa41c8e01/0xd9819535, motor) e a seta (0x3ea0a440). Depois o pool fica em 11..13
+  blips que entram e saem a cada passada: são os do story000 (só cria por `_BLIP_ADD_FOR_STYLE` e `BLIP_ADD_FOR_ENTITY`).
+  Novo `mundo_branco_blips = 1`: os dois handlers devolvem 0 (atividades.rs, BLIPS; medido no arquivo).
+- Atividades (lojas, interações, locais, eventos): entravam 50..60 s depois da abertura, porque `primeira` nunca dava
+  "pronto" (cai nos 60 s). Novo `mundo_branco_atividades_cedo = 1`: entram 3 s depois de a abertura ser encerrada.
+- Novo log só leitura: `icones: blip novo <handle> estilo .. sprite .. nome ..` uma vez por blip, com o tempo.
+- Ficam sem nativa medida (só log): prompts "segure para usar" já registrados antes do patch, colecionáveis
+  (`_COLLECTABLE_*`, só leitura/contagem no story000), `_SUBMIT_SCRIPT_EVENT` (44 lugares), pesca.
