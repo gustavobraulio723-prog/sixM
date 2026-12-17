@@ -43,7 +43,7 @@ pub const CHAVES: &[&str] = &[
     "mundo_branco", "mundo_branco_", "cru", "cru_", "zerado", "sem_autosave", "primeira_vez_auto", "thread_proprio",
     "thread_proprio_story", "sem_save", "entrada", "entrada_pos", "entrada_sessao", "combat", "combate_", "pvp", "pvp_",
     "clima", "clima_", "hora", "blips", "blip_", "icones", "icones_", "armas", "carros", "carro_", "modelo", "modelo_", "personagem",
-    "spawn", "spawn_padrao", "spawn_espera", "spawn_pontos", "puppets", "walk", "menu_esc_", "pausa", "pausa_", "hud", "hud_", "onesync", "onesync_",
+    "zerado_", "spawn", "spawn_padrao", "spawn_espera", "spawn_pontos", "puppets", "walk", "menu_esc_", "pausa", "pausa_", "hud", "hud_", "onesync", "onesync_",
 ];
 
 pub fn do_servidor(k: &str) -> bool {
@@ -99,6 +99,11 @@ pub fn juntar(jogador: &str, servidor: Option<&str>) -> String {
 pub fn aplicar_ao_vivo(linhas: &[(String, String)]) -> Vec<String> {
     let mut log = Vec::new();
     for (k, v) in linhas {
+        if k == "cru_procurado" {
+            if let Ok(n) = v.parse::<i32>() {
+                log.push(crate::cru::definir_procurado(n));
+            }
+        }
         if k == "cru_transito" || k == "mundo_branco_transito" {
             if let Ok(n) = v.parse::<i32>() {
                 log.push(crate::cru::definir_transito(n));

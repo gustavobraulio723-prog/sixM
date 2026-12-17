@@ -152,6 +152,7 @@ pub const TABELA: &[Nativa] = &[
     Nativa { nome: "MISC::CLEAR_AREA_OF_PEDS", hash: 0x13EF4B1E67AE2185, rva: 0x04BC77D0, recurso: Recurso::Transito, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "(Vector3: 2 células, float raio, BOOL, BOOL, BOOL)", nota: "PROIBIDA: apaga peds por área, inclusive os bonecos dos outros jogadores" },
     Nativa { nome: "POPULATION::_CLEAR_ALL_AMBIENT_POPULATION_OF_TYPE", hash: 0x7AF79158288C46A1, rva: 0x044FCF70, recurso: Recurso::Transito, estado: Estado::Incerto, risco: Risco::Nenhum, celulas: "(int tipo 0..3)", nota: "(tipo) para os tipos 0..3 a cada 2 s; no arquivo (núcleo 0x0451BBF0): só marca 1 byte global de limpeza pendente por tipo; apagaria a população AMBIENTE que já existe (medido no jogo em 2026-12-15 que sem isto ainda passa um carro ou outro); não foi visto se poupa peds criados por script (os bonecos com spawn = 1)" },
     Nativa { nome: "PAD::IS_CONTROL_JUST_PRESSED", hash: 0xE224B6D0A7FBE8EF, rva: 0x04BCF540, recurso: Recurso::Celular, estado: Estado::Desconhecido, risco: Risco::Nenhum, celulas: "(int pad, Hash ação) -> BOOL", nota: "só com cru_sonda: lê as 858 ações nos pads 0..2 para achar a tecla do celular. No arquivo usa o mesmo mapa hash->ação (0x00B1B050) que DISABLE_CONTROL_ACTION" },
+    Nativa { nome: "PLAYER::SET_PLAYER_WANTED_LEVEL", hash: 0x88C97E5E37D82C5F, rva: 0x03E91DB0, recurso: Recurso::Policia, estado: Estado::Confirmado, risco: Risco::Nenhum, celulas: "(Ped: 2 células, int nível)", nota: "só com procurado do servidor (__lv:procurado / procurado = n). No arquivo: lê [args] ped e [args+0x10] u32 e chama 0x03E952C0; busca 4 níveis sem 0x00A54D90/0x04F61E80" },
 ];
 
 /// Índices em `TABELA`.
@@ -226,6 +227,7 @@ pub mod id {
     pub const CLEAR_AREA_OF_PEDS: usize = 67;
     pub const CLEAR_ALL_AMBIENT_POPULATION_OF_TYPE: usize = 68;
     pub const IS_CONTROL_JUST_PRESSED: usize = 69;
+    pub const SET_PLAYER_WANTED_LEVEL: usize = 70;
 }
 
 /// Script names seen in ragetools/vi-natives' notes (names of the scripts' source files). Used
@@ -267,6 +269,47 @@ pub fn evento_transito(nome: &str, args: &str) -> Option<String> {
     let v = args.trim().trim_start_matches('[').trim_end_matches(']').split(',').next()?.trim().trim_matches('"').to_string();
     let n = v.parse::<f64>().ok()? as i32;
     Some(definir_transito(n))
+}
+
+pub fn ler_evento_procurado(nome: &str, args: &str) -> Option<i32> {
+    if nome != "__lv:procurado" {
+        return None;
+    }
+    let v = args.trim().trim_start_matches('[').trim_end_matches(']').split(',').next()?.trim().trim_matches('"').to_string();
+    Some(v.parse::<f64>().ok()? as i32)
+}
+
+pub fn evento_procurado(nome: &str, args: &str) -> Option<String> {
+    ler_evento_procurado(nome, args).map(definir_procurado)
+}
+
+/// Procurado mandado pelo dono do servidor (`procurado = n` no `game` / evento `__lv:procurado [n]`).
+/// -1 = jogo branco: ninguém fica procurado, polícia ignora o jogador (cru_policia normal).
+/// 0..6 = o servidor manda: o cru mantém o nível do jogador IGUAL a n (crime do jogo não muda nada, porque
+/// incidentes continuam suprimidos), a polícia deixa de ignorar o jogador e o máximo vira 6 (valor do jogo,
+/// medido no log: "nivel maximo de procurado era 6"). Só vale com `cru_policia >= 1`.
+pub static PROCURADO_SERVIDOR: std::sync::atomic::AtomicI8 = std::sync::atomic::AtomicI8::new(-1);
+
+pub fn definir_procurado(n: i32) -> String {
+    let novo = if n < 0 { -1 } else { n.min(6) as i8 };
+    PROCURADO_SERVIDOR.store(novo, std::sync::atomic::Ordering::Relaxed);
+    if novo < 0 { "policia: servidor devolveu ao jogo branco (sem procurado)".into() } else { format!("policia: servidor manda no procurado: nivel {novo}") }
+}
+
+fn procurado_servidor() -> Option<i32> {
+    let v = PROCURADO_SERVIDOR.load(std::sync::atomic::Ordering::Relaxed);
+    (v >= 0).then_some(v as i32)
+}
+
+/// Com procurado do servidor, os ajustes de polícia que travam o procurado mudam de valor (ou não rodam).
+/// `None` = não chama neste modo.
+fn args_policia_servidor(nativa: usize) -> Option<&'static [Arg]> {
+    match nativa {
+        id::SET_MAX_WANTED_LEVEL => Some(&[Arg::Int(6)]),
+        id::SET_POLICE_IGNORE_PLAYER | id::SET_ALL_POLICE_IGNORE_PED => Some(&[Arg::Jogador, Arg::Int(0)]),
+        id::SET_WANTED_SUPPRESSED => Some(&[Arg::Int(0)]),
+        _ => None,
+    }
 }
 
 pub fn definir_transito(n: i32) -> String {
@@ -320,6 +363,9 @@ pub struct Config {
     /// 1 = only log when one of the game's time-scale slots goes below 1.0, 2 = also put every slot
     /// and the combined value back to 1.0 (the same values the game's own reset writes).
     pub tempo: u8,
+    /// `cru_procurado = -1|0..6` (server key): None/-1 = blank (no wanted). 0..6 = the server owns the
+    /// player's wanted level (`PROCURADO_SERVIDOR`). Also live: event `__lv:procurado [n]`.
+    pub procurado: Option<i8>,
     /// `cru_bloquear = 0|1|2|3` (needs `cru_matar` + `cru_matar_modo >= 1` for 1, and
     /// `cru_missoes >= 1`). 0 (default) = the thread list is checked every 5 s. 1 = every tick, so a
     /// script of `cru_matar` is ended as soon as it appears. 2 = also put our function in the game's
@@ -426,6 +472,15 @@ impl Config {
                     _ => false,
                 };
             }
+        }
+        if resto == "procurado" {
+            return match valor.parse::<i8>() {
+                Ok(v) if (-1..=6).contains(&v) => {
+                    self.procurado = Some(v);
+                    true
+                }
+                _ => false,
+            };
         }
         if resto == "tempo" {
             return match valor.parse::<u8>() {
@@ -757,7 +812,7 @@ const PASSOS: &[(Recurso, &[usize])] = &[
             id::GET_ID_OF_THIS_THREAD,
         ],
     ),
-    (Recurso::Policia, &[id::GET_MAX_WANTED_LEVEL, id::GET_PLAYER_WANTED_LEVEL, id::CLEAR_PLAYER_WANTED_LEVEL]),
+    (Recurso::Policia, &[id::GET_MAX_WANTED_LEVEL, id::GET_PLAYER_WANTED_LEVEL, id::CLEAR_PLAYER_WANTED_LEVEL, id::SET_PLAYER_WANTED_LEVEL]),
 ];
 
 /// Level a feature must have for a native of this state to be called.
@@ -963,6 +1018,9 @@ pub struct Plano {
 
 impl Plano {
     pub fn novo(cfg: Config) -> Plano {
+        if let Some(v) = cfg.procurado {
+            definir_procurado(v as i32);
+        }
         Plano {
             cfg,
             proximo: vec![0; AJUSTES.len()],
@@ -1192,10 +1250,19 @@ impl Plano {
             if !self.ativa(a.nativa) || agora_ms < self.proximo[k] {
                 continue;
             }
+            let mut args = a.args;
+            if TABELA[a.nativa].recurso == Recurso::Policia && procurado_servidor().is_some() {
+                match a.nativa {
+                    id::SET_MAX_WANTED_LEVEL | id::SET_POLICE_IGNORE_PLAYER | id::SET_ALL_POLICE_IGNORE_PED | id::SET_WANTED_SUPPRESSED => {
+                        args = args_policia_servidor(a.nativa).unwrap_or(a.args)
+                    }
+                    _ => {}
+                }
+            }
             let mut celulas = [0u64; 8];
             let mut n = 0;
             let mut falta_jogador = false;
-            for arg in a.args {
+            for arg in args {
                 match *arg {
                     Arg::Int(v) => {
                         celulas[n] = v as u32 as u64;
@@ -1363,9 +1430,13 @@ impl Plano {
                     self.parar(format!("GET_PLAYER_WANTED_LEVEL devolveu {v}, fora de 0..6"), &mut log);
                     return log;
                 }
-                if v > 0 {
+                let alvo = procurado_servidor().unwrap_or(0);
+                if v != alvo && alvo == 0 {
                     self.chamar(jogo, id::CLEAR_PLAYER_WANTED_LEVEL, &[j.0, j.1]);
                     log.push(format!("cru: policia: procurado nivel {v} -> CLEAR_PLAYER_WANTED_LEVEL"));
+                } else if v != alvo {
+                    self.chamar(jogo, id::SET_PLAYER_WANTED_LEVEL, &[j.0, j.1, alvo as u32 as u64]);
+                    log.push(format!("cru: policia: procurado nivel {v} -> {alvo} (servidor)"));
                 }
             }
         }

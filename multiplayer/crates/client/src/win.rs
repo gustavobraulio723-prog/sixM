@@ -1635,6 +1635,9 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             if let Some(l) = crate::cru::evento_transito(name, args) {
                 log.line(&l);
             }
+            if let Some(l) = crate::cru::evento_procurado(name, args) {
+                log.line(&l);
+            }
             if let Some(linhas) = crate::servidor_cfg::parse_evento(name, args) {
                 let texto = crate::servidor_cfg::arquivo(&linhas);
                 let antes = std::fs::read_to_string(dir.join(crate::servidor_cfg::ARQUIVO)).unwrap_or_default();

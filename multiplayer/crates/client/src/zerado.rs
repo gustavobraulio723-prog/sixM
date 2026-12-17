@@ -59,8 +59,10 @@ pub const CLEAR_PED_BLOOD_DAMAGE: Nat = Nat { nome: "CLEAR_PED_BLOOD_DAMAGE", ha
 pub const CLEAR_PED_WETNESS: Nat = Nat { nome: "CLEAR_PED_WETNESS", hash: 0x255B_C181_638D_F889, rva: 0x04BC_8650 };
 pub const CLEAR_PLAYER_WANTED_LEVEL: Nat = Nat { nome: "CLEAR_PLAYER_WANTED_LEVEL", hash: 0x6D73_8559_B1B4_6693, rva: 0x03E8_3400 };
 pub const DISABLE_CONTROL_ACTION: Nat = Nat { nome: "DISABLE_CONTROL_ACTION", hash: 0xF863_0943_0166_4992, rva: 0x04BC_94F0 };
+/// [file] handler 0x03C17330 sem argumentos; busca 4 níveis sem 0x00A54D90/0x04F61E80/0x04F61F00.
+pub const ANIMPOSTFX_STOP_ALL: Nat = Nat { nome: "ANIMPOSTFX_STOP_ALL", hash: 0xB39B_02DE_99A9_F5F2, rva: 0x03C1_7330 };
 
-pub const TODAS: [Nat; 17] = [
+pub const TODAS: [Nat; 18] = [
     PLAYER_PED_ID,
     IS_ENTITY_DEAD,
     GET_ENTITY_MAX_HEALTH,
@@ -78,6 +80,7 @@ pub const TODAS: [Nat; 17] = [
     CLEAR_PED_WETNESS,
     CLEAR_PLAYER_WANTED_LEVEL,
     DISABLE_CONTROL_ACTION,
+    ANIMPOSTFX_STOP_ALL,
 ];
 
 pub const DESARMADO: u32 = 0x5595_784F;
@@ -123,6 +126,8 @@ pub struct Config {
     pub troca: u8,
     /// `zerado_vida = 0|1`: vida cheia, sem sangue/molhado, sem procurado ao nascer.
     pub vida: bool,
+    /// `zerado_efeitos = 0|1`: efeitos de tela da história desligados (ANIMPOSTFX_STOP_ALL a cada 1 s).
+    pub efeitos: bool,
 }
 
 impl Default for Config {
@@ -135,6 +140,7 @@ impl Default for Config {
             habilidade: true,
             troca: 1,
             vida: true,
+            efeitos: false,
         }
     }
 }
@@ -197,6 +203,10 @@ impl Config {
                 Some(x) => self.vida = x,
                 None => return false,
             },
+            "zerado_efeitos" => match b(v) {
+                Some(x) => self.efeitos = x,
+                None => return false,
+            },
             _ => return false,
         }
         true
@@ -204,13 +214,14 @@ impl Config {
 
     pub fn descrever(&self) -> String {
         format!(
-            "zerado: armas {} tipos {:?} controles {} habilidade {} troca {} vida {}",
+            "zerado: armas {} tipos {:?} controles {} habilidade {} troca {} vida {} efeitos {}",
             self.armas,
             self.tipos,
             self.controles.len(),
             self.habilidade as u8,
             self.troca,
-            self.vida as u8
+            self.vida as u8,
+            self.efeitos as u8
         )
     }
 }
@@ -229,6 +240,7 @@ pub struct Zerado {
     nasceu: Option<(u64, usize)>,
     prox_lento: u64,
     prox_armas: u64,
+    prox_efeitos: u64,
     troca_ult: Option<(bool, bool)>,
     pub nascimentos: u32,
     pub log: Vec<String>,
@@ -240,7 +252,7 @@ fn f(v: f32) -> u64 {
 
 impl Zerado {
     pub fn novo(cfg: Config) -> Zerado {
-        Zerado { cfg, ped: None, morto: false, nasceu: None, prox_lento: 0, prox_armas: 0, troca_ult: None, nascimentos: 0, log: Vec::new() }
+        Zerado { cfg, ped: None, morto: false, nasceu: None, prox_lento: 0, prox_armas: 0, prox_efeitos: 0, troca_ult: None, nascimentos: 0, log: Vec::new() }
     }
 
     /// `N zerar`: zera agora (e repete como num nascimento).
@@ -334,6 +346,13 @@ impl Zerado {
                     self.log.push("zerado: STOP_PLAYER_SWITCH".into());
                 }
             }
+        }
+        if self.cfg.efeitos && agora >= self.prox_efeitos {
+            if self.prox_efeitos == 0 {
+                self.log.push("zerado: efeitos de tela: ANIMPOSTFX_STOP_ALL a cada 1 s".into());
+            }
+            self.prox_efeitos = agora + 1000;
+            j.chamar(ANIMPOSTFX_STOP_ALL, &[]);
         }
         if self.cfg.armas >= 2 && agora >= self.prox_armas {
             self.prox_armas = agora + ARMAS_CADA_MS;
@@ -500,6 +519,7 @@ mod tests {
         assert!(!c.set("zerado_controles", "INPUT_NADA"));
         assert!(c.set("zerado_controles", "0") && c.controles.is_empty());
         assert!(c.set("zerado_troca", "2") && c.troca == 2);
+        assert!(!c.efeitos && c.set("zerado_efeitos", "1") && c.efeitos);
         assert!(!c.set("outra", "1"));
     }
 

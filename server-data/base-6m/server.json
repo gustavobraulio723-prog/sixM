@@ -45,7 +45,13 @@
     "icones": "1",
     "icones_modo": "longe",
     "icones_canais": "0",
-    "mundo_branco_atividades": "1"
+    "mundo_branco_atividades": "1",
+    "zerado_troca": "2",
+    "zerado_habilidade": "1",
+    "zerado_controles": "1",
+    "zerado_efeitos": "1",
+    "cru_tempo": "2",
+    "cru_procurado": "-1"
   },
   "requiredClient": "4f6b5b2e5ab7"
 }
