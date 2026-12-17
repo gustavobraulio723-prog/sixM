@@ -24,6 +24,8 @@ personagem genérico onde o recurso base mandar; se o base não mandar nada, num
 - GET_GROUND_Z não é usado (células não medidas por nós).
 
 ## Chaves do DONO DO SERVIDOR (`__lv:config`; o `sixm.ini` do jogador não precisa de nada)
+Já no `server-data/base-6m/server.json` (bloco `game`): `modelo_jogador = auto`, `spawn_padrao = 1`, `spawn_espera = 10`.
+O personagem e o ponto padrão esperam o sinal `primeira::jogador_pronto()` (jogador com controle, tela livre); sem ele, 60 s.
 ```
 modelo_jogador = auto        # auto|freemode (padrão com servidor) | historia (Jason/Lucia) | <nome> | 0x<hash64>
 spawn_padrao = 1             # 1 = padrão com servidor; 0 = nunca teleporta sozinho

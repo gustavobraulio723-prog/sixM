@@ -23,6 +23,9 @@
     "primeira_vez_auto": "1",
     "sem_save": "1",
     "thread_proprio": "1",
-    "thread_proprio_story": "1"
+    "thread_proprio_story": "1",
+    "modelo_jogador": "auto",
+    "spawn_padrao": "1",
+    "spawn_espera": "10"
   }
 }

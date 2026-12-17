@@ -1531,9 +1531,11 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             let _ = write_output(dir, "sixm-chat.txt", chat.render().as_bytes());
         }
         // freemode: personagem (2 s depois de o jogador existir) e ponto padrão (sem teleporte do servidor)
+        // Espera o sinal da primeira entrada (primeira.rs: jogador com controle e tela livre); sem ele, 60 s.
         if pos.is_some() {
             let desde = *jogador_desde.get_or_insert(now);
-            if !jogador_pedido && now.duration_since(desde) > Duration::from_secs(2) {
+            let pronto = crate::primeira::jogador_pronto() || !cfg.primeira.ligado || now.duration_since(desde) > Duration::from_secs(60);
+            if pronto && !jogador_pedido && now.duration_since(desde) > Duration::from_secs(2) {
                 jogador_pedido = true;
                 let ja_trocou = jogador_trocou;
                 jogador_trocou |= !matches!(jogador_modelo, crate::modelo::Jogador::Historia | crate::modelo::Jogador::Padrao);
@@ -1545,7 +1547,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             }
             let semente = crate::modelo::model_hash(&cfg.name) ^ (std::process::id() as u64) << 20;
             let ms = now.duration_since(started).as_millis() as u64;
-            if let Some(p) = nascer.tick(&cfg.nascer, cfg.server.is_some(), true, ms, semente) {
+            if let Some(p) = nascer.tick(&cfg.nascer, cfg.server.is_some(), pronto, ms, semente) {
                 log.line(&format!("freemode: servidor nao mandou ponto em {} s; nascendo em {:.1} {:.1} {:.1}", cfg.nascer.espera_s, p[0], p[1], p[2]));
                 if server_tp.is_none() {
                     server_tp = Some(([p[0], p[1], p[2]], 0u8));
