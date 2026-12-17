@@ -187,12 +187,6 @@ unsafe extern "system" fn detour(a: usize, b: usize, c: usize, d: usize) -> u64 
     crate::proprio::vivo::do_gancho(base, a as u64);
     if !crate::proprio::vivo::ativo() {
         modulos(base, a as u64);
-    } else {
-        // v93c: criar ped/carro precisa de um thread de script DE VERDADE (programa com o token de
-        // tarefa e o thread no TLS do jogo). O nosso thread não tem programa (log v92c: "0 script
-        // program(s) seen"), então esses dois rodam aqui, no tick do script real que o jogo está rodando.
-        timed(12, || crate::carro::vivo::script_tick(base, a as u64));
-        timed(13, || crate::modelo::vivo::script_tick(base, a as u64));
     }
     // SAFETY: the trampoline holds the original first bytes and jumps back into the function.
     let original: unsafe extern "system" fn(usize, usize, usize, usize) -> u64 =
@@ -214,10 +208,10 @@ pub fn modulos(base: u64, a: u64) {
     timed(9, || crate::clima::vivo::script_tick(base));
     timed(10, || crate::hud::vivo::script_tick(base));
     timed(11, || crate::pausa::vivo::script_tick(base));
-    if !crate::proprio::vivo::ativo() {
-        timed(12, || crate::carro::vivo::script_tick(base, a as u64));
-        timed(13, || crate::modelo::vivo::script_tick(base, a as u64));
-    }
+    // v94c: voltou a rodar só aqui (o v93c rodava no tick do script real e crashava ao abrir: nativa
+    // 0x03C12F42 lendo 0 vinda do gancho 0x03DE2054, crashes-10.log).
+    timed(12, || crate::carro::vivo::script_tick(base, a as u64));
+    timed(13, || crate::modelo::vivo::script_tick(base, a as u64));
     timed(14, || crate::armas::vivo::script_tick(base));
     timed(15, || crate::autosave::vivo::script_tick(base));
     timed(16, || crate::primeira::vivo::script_tick(base));
