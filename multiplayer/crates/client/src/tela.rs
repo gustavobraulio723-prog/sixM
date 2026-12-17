@@ -59,6 +59,52 @@ impl Canvas {
         p[3] = (255.0 * a + f32::from(p[3]) * keep).round() as u8;
     }
 
+    /// Seta do mouse (ponta em `x`,`y`) para as páginas HTML com o foco do mouse: o jogo esconde o cursor do Windows.
+    /// `s` = escala (1.0 em 1080p). Branca com contorno escuro, sem sombra nem brilho.
+    pub fn cursor(&mut self, x: f32, y: f32, s: f32) {
+        // contorno da seta em unidades de 1080p (ponta em 0,0)
+        const P: [(f32, f32); 7] = [(0.0, 0.0), (0.0, 17.0), (4.2, 13.2), (7.2, 20.0), (9.8, 18.9), (6.9, 12.3), (12.2, 12.3)];
+        let dentro = |px: f32, py: f32| -> bool {
+            let mut c = false;
+            let mut j = P.len() - 1;
+            for i in 0..P.len() {
+                let (xi, yi) = P[i];
+                let (xj, yj) = P[j];
+                if (yi > py) != (yj > py) && px < (xj - xi) * (py - yi) / (yj - yi) + xi {
+                    c = !c;
+                }
+                j = i;
+            }
+            c
+        };
+        let (x0, y0) = ((x - 2.0 * s).floor() as i32, (y - 2.0 * s).floor() as i32);
+        let (x1, y1) = ((x + 15.0 * s).ceil() as i32, (y + 23.0 * s).ceil() as i32);
+        for py in y0.max(0)..y1.min(self.h as i32) {
+            for px in x0.max(0)..x1.min(self.w as i32) {
+                // 4 amostras por pixel: borda suave
+                let (mut fora, mut miolo) = (0.0f32, 0.0f32);
+                for (ox, oy) in [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)] {
+                    let (ux, uy) = ((px as f32 + ox - x) / s, (py as f32 + oy - y) / s);
+                    if dentro(ux, uy) {
+                        // miolo: dentro mesmo depois de encolher 1.4 unidades para todos os lados
+                        let d = 1.4;
+                        if dentro(ux - d * 0.35, uy - d * 0.9) && dentro(ux, uy + d) && dentro(ux - d, uy) && dentro(ux + d * 0.7, uy - d * 0.2) {
+                            miolo += 0.25;
+                        } else {
+                            fora += 0.25;
+                        }
+                    }
+                }
+                if fora > 0.0 {
+                    self.blend(px, py, Rgba(18, 16, 12, 1.0), fora + miolo);
+                }
+                if miolo > 0.0 {
+                    self.blend(px, py, Rgba(250, 246, 238, 1.0), miolo / (fora + miolo).max(0.25));
+                }
+            }
+        }
+    }
+
     /// Retângulo com cantos arredondados (raio `r`), bordas suavizadas.
     pub fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, c: Rgba) {
         let (x0, y0) = (x.floor() as i32, y.floor() as i32);
@@ -492,6 +538,8 @@ pub mod win {
         fn GetCursorPos(p: *mut [i32; 2]) -> i32;
         fn ScreenToClient(hwnd: isize, p: *mut [i32; 2]) -> i32;
         fn GetClientRect(hwnd: isize, r: *mut [i32; 4]) -> i32;
+        fn GetAsyncKeyState(vk: i32) -> i16;
+        fn ClipCursor(r: *const [i32; 4]) -> i32;
     }
 
     const PAGE_READWRITE: u32 = 0x04;
@@ -624,6 +672,19 @@ pub mod win {
 
     fn watched(vk: usize) -> bool {
         vk < 256 && WATCH[vk / 64].load(Ordering::Relaxed) & (1 << (vk % 64)) != 0
+    }
+
+    /// Botão esquerdo do mouse apertado agora (lido direto do Windows, não depende de qual janela recebe
+    /// as mensagens: o VODKA tem mais de uma e pode ficar com o clique).
+    pub fn mouse_esquerdo() -> bool {
+        // SAFETY: chamada simples do Win32.
+        unsafe { GetAsyncKeyState(0x01) as u16 & 0x8000 != 0 }
+    }
+
+    /// Solta o cursor preso pelo jogo (o jogo prende o mouse no meio da janela para a câmera).
+    pub fn soltar_cursor() {
+        // SAFETY: NULL = sem limite.
+        unsafe { ClipCursor(std::ptr::null()) };
     }
 
     /// Onde está o cursor dentro da área da janela do jogo (0..1 em x e y), se estiver nela.
@@ -980,6 +1041,18 @@ mod preview {
 #[cfg(test)]
 mod tag_tests {
     use super::*;
+
+    #[test]
+    fn cursor_desenha_seta() {
+        let mut c = Canvas::new(64, 64);
+        c.cursor(10.0, 10.0, 1.0);
+        let a = |x: usize, y: usize| c.px[(y * 64 + x) * 4 + 3];
+        assert!(a(12, 20) > 200, "miolo da seta pintado");
+        assert!(c.px[(20 * 64 + 12) * 4] > 200, "miolo claro");
+        assert_eq!(a(30, 12), 0, "fora da seta nada");
+        assert_eq!(a(5, 5), 0, "antes da ponta nada");
+        c.cursor(62.0, 62.0, 2.0); // na borda: não passa do tamanho
+    }
 
     #[test]
     fn tags_draw_and_report_their_area() {

@@ -58,6 +58,14 @@ function Conexao.pendentes()
     return l
 end
 
+-- conexão ainda esperando (id temporário): confere os identificadores dela nas permissões do servidor
+function Conexao.ehAdminNaEntrada(src)
+    for _, id in ipairs(GetPlayerIdentifiers(src) or {}) do
+        if IsPrincipalAceAllowed('identifier.' .. id, 'rp.admin') then return true end
+    end
+    return false
+end
+
 AddEventHandler('playerConnecting', function(nome, setKickReason, deferrals)
     local src = source
     deferrals.defer()
@@ -71,6 +79,16 @@ AddEventHandler('playerConnecting', function(nome, setKickReason, deferrals)
     end
     local b = Conexao.ban(lic)
     if b then return deferrals.done(Conexao.textoBan(b)) end
+    -- admin do server.json ("admins") ou de ACE entra sempre: o dono nunca fica preso na própria whitelist
+    if Conexao.ehAdminNaEntrada(src) then
+        local w = DB.get('whitelist', lic)
+        if not w or w.status ~= 'aprovado' then
+            DB.set('whitelist', lic, { codigo = w and w.codigo or DB.proximo('pedido'), nome = nome, status = 'aprovado', quando = os.time() })
+            DB.salvar()
+            print(('rp-base: %s é admin: whitelist aprovada sozinha'):format(nome))
+        end
+        return deferrals.done()
+    end
     local estado, codigo = Conexao.whitelist(lic, nome)
     if estado ~= 'aprovado' then
         return deferrals.done(('Whitelist: seu pedido nº %d está esperando aprovação. Peça a um admin: /aprovar %d'):format(codigo, codigo))

@@ -69,6 +69,7 @@ function personagens(d) {
     li.innerHTML = `<div><div class="nome">${esc(p.nome)} ${esc(p.sobrenome)}</div>
       <div class="meta">${p.idade} anos · ${p.sexo === 'F' ? 'Feminino' : 'Masculino'} · ${dinheiro(p.dinheiro)}${grupos}</div></div>
       <span class="entrar">Entrar →</span>`;
+    li.tabIndex = 0;
     li.onclick = () => enviar('escolher', { id: p.id });
     lista.appendChild(li);
   });
@@ -77,6 +78,11 @@ function personagens(d) {
   $('#pers-cont').textContent = `${n} de ${d.max}`;
   $('#pers-form').classList.toggle('cheio', n >= d.max);
   $('#pers-erro').textContent = d.erro || (n >= d.max ? 'Você chegou no limite de personagens.' : '');
+  // dá para fazer tudo pelo teclado: já começa no primeiro campo (ou no primeiro personagem)
+  setTimeout(() => {
+    const alvo = n >= d.max ? lista.querySelector('li') : (d.erro ? null : $('#pers-form input[name="nome"]'));
+    if (alvo && !document.activeElement?.matches('#pers-form input')) alvo.focus();
+  }, 60);
 }
 document.querySelectorAll('.sexo button').forEach((b) => b.onclick = () => {
   sexo = b.dataset.sexo;
@@ -138,7 +144,9 @@ function detalhe() {
 let aba = 'depositar';
 const nomesAba = { depositar: 'Depositar', sacar: 'Sacar', transferir: 'Transferir' };
 function banco(d) {
+  const novo = $('#banco').classList.contains('oculto');
   mostrar($('#banco'), true);
+  if (novo) setTimeout(() => $('#banco-form input[name="valor"]').focus(), 60);
   $('#banco-agencia').textContent = d.agencia;
   $('#banco-conta').textContent = '· nº ' + d.conta;
   $('#banco-saldo').textContent = dinheiro(d.banco);
@@ -173,8 +181,37 @@ function fecharTela(tela) {
   if (tela === 'inventario') invSel = null;
 }
 document.querySelectorAll('[data-fechar]').forEach((b) => b.onclick = () => enviar('fechar'));
+// ---------- teclado (o jogo manda as teclas para a página: Tab, setas, Enter, Esc) ----------
+function telaAberta() {
+  return ['#personagens', '#inventario', '#banco'].map((q) => $(q)).find((el) => !el.classList.contains('oculto'));
+}
+function focaveis(tela) {
+  return [...tela.querySelectorAll('li[tabindex], input:not(.oculto input), button, select')]
+    .filter((el) => el.offsetParent !== null && !el.disabled);
+}
+function mover(passo) {
+  const tela = telaAberta();
+  if (!tela) return;
+  const l = focaveis(tela);
+  if (!l.length) return;
+  const i = l.indexOf(document.activeElement);
+  l[(i + passo + l.length) % l.length].focus();
+}
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && $('#personagens').classList.contains('oculto')) enviar('fechar');
+  const el = document.activeElement;
+  if (e.key === 'Escape') {
+    if ($('#personagens').classList.contains('oculto')) enviar('fechar');
+  } else if (e.key === 'Tab') {
+    e.preventDefault();
+    mover(e.shiftKey ? -1 : 1);
+  } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    if (el && el.tagName === 'SELECT') return;
+    e.preventDefault();
+    mover(e.key === 'ArrowDown' ? 1 : -1);
+  } else if (e.key === 'Enter' && el && (el.tagName === 'LI' || (el.tagName === 'BUTTON' && !e.isTrusted))) {
+    e.preventDefault();
+    el.click(); // Enter num personagem entra; Enter vindo do jogo não "clica" botão sozinho
+  }
 });
 
 const acoes = {

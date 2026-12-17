@@ -732,6 +732,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     let mut html_size = (0u32, 0u32);
     let mut html_dirty = false;
     let mut html_cursor: Option<(i32, i32)> = None;
+    let mut html_botao = false; // botão esquerdo apertado (página HTML com o mouse)
     let mut loadscreen_html: Option<String> = None; // recurso do loadscreen HTML aberto no multisix-nui.exe
     let mut loadscreen_rx: Option<std::sync::mpsc::Receiver<Result<crate::scripts::Page, String>>> = None;
     let mut loadscreen_next = Instant::now();
@@ -913,13 +914,27 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                     html_dirty = true;
                 }
                 if let Some((_, true)) = scripts.html_focus {
+                    // o jogo prende e esconde o cursor do Windows: solta a cada volta e desenha a nossa seta (tela.rs)
+                    crate::tela::win::soltar_cursor();
                     if let Some((fx, fy)) = crate::tela::win::cursor() {
                         let c = ((fx * w as f32) as i32, (fy * h as f32) as i32);
                         if html_cursor != Some(c) {
                             html_cursor = Some(c);
+                            html_dirty = true; // redesenha a seta
                             hst.send(&serde_json::json!({"op": "mouse", "kind": "move", "x": c.0, "y": c.1}));
                         }
                     }
+                    // clique lido direto do Windows (a mensagem pode ir para outra janela do VODKA)
+                    let apertado = crate::tela::win::mouse_esquerdo();
+                    if apertado != html_botao {
+                        html_botao = apertado;
+                        let (cx, cy) = html_cursor.unwrap_or((0, 0));
+                        let kind = if apertado { "down" } else { "up" };
+                        hst.send(&serde_json::json!({"op": "mouse", "kind": kind, "x": cx, "y": cy, "button": 0}));
+                    }
+                } else if html_cursor.take().is_some() {
+                    html_dirty = true; // tira a seta
+                    html_botao = false;
                 }
                 if let Some(res) = loadscreen_html.clone() {
                     if !carregando.active() {
@@ -962,10 +977,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                         Key::Up => vk(38).to_vec(),
                         Key::Down => vk(40).to_vec(),
                         Key::Tab => vk(9).to_vec(),
-                        Key::MouseLeft if mouse => vec![
-                            serde_json::json!({"op": "mouse", "kind": "down", "x": cx, "y": cy, "button": 0}),
-                            serde_json::json!({"op": "mouse", "kind": "up", "x": cx, "y": cy, "button": 0}),
-                        ],
+                        Key::MouseLeft if mouse => continue, // o clique já foi pelo GetAsyncKeyState (acima)
                         Key::Wheel(n) if mouse => vec![serde_json::json!({"op": "mouse", "kind": "wheel", "x": cx, "y": cy, "delta": n * 120})],
                         _ => Vec::new(),
                     };
@@ -1114,6 +1126,9 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 let html_frame = html.as_ref().and_then(|x| x.frame.as_ref());
                 if let Some((fw, fh, px)) = html_frame {
                     crate::nui_html::composite(&mut cv.px, cv.w, cv.h, px, *fw, *fh);
+                }
+                if let (Some((_, true)), Some((cx, cy))) = (scripts.html_focus.as_ref(), html_cursor) {
+                    cv.cursor(cx as f32, cy as f32, (h as f32 / 1080.0).max(0.75));
                 }
                 let ui_now = !scripts.screens.is_empty() || scripts.screens.focused() || html_frame.is_some();
                 if tela_chat.visible(now) || area.is_some() || ui_now {

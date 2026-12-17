@@ -163,3 +163,10 @@ kbd { font-family: var(--fonte-titulo); background: var(--ouro); color: var(--ti
 #banco-extrato .v { font-family: var(--fonte-titulo); font-variant-numeric: tabular-nums; }
 #banco-extrato .v.mais { color: var(--verde); }
 #banco-extrato small { display: block; color: var(--fraco); font-size: 12px; margin-top: 2px; }
+
+/* foco pelo teclado (Tab / setas) */
+#pers-lista li:focus { outline: none; padding-left: 12px; }
+#pers-lista li:focus .nome { color: var(--ouro-claro); }
+#pers-lista li:focus .entrar { opacity: 1; transform: none; }
+button:focus-visible, select:focus-visible, .sexo button:focus { outline: 1px solid var(--ouro); outline-offset: 2px; }
+.teclas { font-size: 12px; margin: 14px 0 0; text-align: center; }

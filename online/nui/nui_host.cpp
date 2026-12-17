@@ -184,7 +184,9 @@ struct Host {
             if (k == "char") {
                 nui.script(focusRes, "(()=>{const t=" + json(c.value("ch", "")).dump() +
                                          ";const e=document.activeElement;document.dispatchEvent(new KeyboardEvent('keydown',{key:t,bubbles:true}));"
-                                         "if(e&&(e.isContentEditable||'value' in e))document.execCommand('insertText',false,t);"
+                                         "if(e&&(e.isContentEditable||'value' in e)&&!document.execCommand('insertText',false,t)&&'value' in e){"
+                                         "try{const a=e.selectionStart??e.value.length,b=e.selectionEnd??a;e.value=e.value.slice(0,a)+t+e.value.slice(b);"
+                                         "e.selectionStart=e.selectionEnd=a+t.length;}catch(_){e.value+=t;}e.dispatchEvent(new Event('input',{bubbles:true}));}"
                                          "document.dispatchEvent(new KeyboardEvent('keyup',{key:t,bubbles:true}));})()");
             } else {
                 static const std::map<int, const char*> names{{8, "Backspace"}, {9, "Tab"}, {13, "Enter"}, {27, "Escape"}, {37, "ArrowLeft"},
@@ -193,7 +195,7 @@ struct Host {
                 auto it = names.find(vk);
                 std::string key = it == names.end() ? std::string(1, (char)vk) : it->second;
                 std::string type = k == "down" ? "keydown" : "keyup";
-                std::string extra = (k == "down" && vk == 8) ? "if(e&&'value' in e)document.execCommand('delete');" : "";
+                std::string extra = (k == "down" && vk == 8) ? "if(e&&'value' in e&&!document.execCommand('delete')){e.value=e.value.slice(0,-1);e.dispatchEvent(new Event('input',{bubbles:true}));}" : "";
                 nui.script(focusRes, "(()=>{const e=document.activeElement;" + extra + "(e||document).dispatchEvent(new KeyboardEvent('" + type +
                                          "',{key:" + json(key).dump() + ",keyCode:" + std::to_string(vk) + ",which:" + std::to_string(vk) +
                                          ",bubbles:true}));if('" + type + "'==='keydown'&&" + std::to_string(vk) +

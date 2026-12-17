@@ -79,4 +79,11 @@ CreateThread(function()
 end)
 
 -- pede a lista de personagens se a tela abriu antes do servidor mandar
-SetTimeout(3000, function() if not jogando and aberto ~= 'personagens' then TriggerServerEvent('rp:pedirPersonagens') end end)
+-- (o primeiro aviso do servidor pode chegar antes deste script baixar): tenta de novo até a tela abrir
+CreateThread(function()
+    for _ = 1, 20 do
+        Wait(3000)
+        if jogando or aberto == 'personagens' then return end
+        TriggerServerEvent('rp:pedirPersonagens')
+    end
+end)

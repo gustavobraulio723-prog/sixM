@@ -240,14 +240,19 @@ int main(int argc, char** argv) {
             CHECK(h.logs.has("rp-base carregado: 4 grupos, 7 itens, 2 bancos, 0 contas, 0 personagens, whitelist ligada"));
             CHECK(!h.logs.has("erro") && !h.logs.has("ERRO"));
         });
-        test("whitelist: novo fica pendente, admin aprova pelo console, aí entra", &h, [&] {
-            CHECK(recusado(h, chefe, "Oliveira", "pedido nº 1"));
-            CHECK(h.logs.has("pedido de whitelist nº 1 de Oliveira"));
-            h.server->console("aprovar 1");
-            CHECK(until({}, [&] { return h.logs.has("whitelist nº 1 (Oliveira) aprovada por console"); }));
-            chefe.g = Game{};
-            join(h, chefe, "Oliveira");
+        test("whitelist: admin entra direto; novo fica pendente e o console aprova", &h, [&] {
+            join(h, chefe, "Oliveira"); // está em "admins" do server.json: nunca fica preso na whitelist
+            CHECK(until({}, [&] { return h.logs.has("Oliveira é admin: whitelist aprovada sozinha"); }));
             CHECK(until({&chefe}, [&] { return chefe.g.got("rp:personagens [{") && chefe.g.got("\"max\":3"); }));
+            Player bia;
+            CHECK(recusado(h, bia, "Bia", "pedido nº 2"));
+            CHECK(h.logs.has("pedido de whitelist nº 2 de Bia"));
+            h.server->console("aprovar 2");
+            CHECK(until({&chefe}, [&] { return h.logs.has("whitelist nº 2 (Bia) aprovada por console"); }));
+            Player bia2;
+            join(h, bia2, "Bia");
+            CHECK(until({&bia2, &chefe}, [&] { return bia2.g.got("rp:personagens [{"); }));
+            bia2.c.disconnect();
         });
         test("personagem: valida, cria, nasce no spawn do config e recebe HUD", &h, [&] {
             CHECK(ev(chefe, "rp:criarPersonagem", R"([{"nome":"An4","sobrenome":"Silva","idade":30,"sexo":"F"}])", "só com letras"));
@@ -259,9 +264,9 @@ int main(int argc, char** argv) {
             CHECK(ev(chefe, "rp:criarPersonagem", R"([{"nome":"Bia","sobrenome":"Silva","idade":30,"sexo":"F"}])", "Você já está jogando"));
         });
         test("admin aprova pelo chat; quem não é admin não usa comando de staff", &h, [&] {
-            CHECK(recusado(h, ze, "Zeca", "pedido nº 2"));
-            CHECK(cmd(chefe, "/pendentes", "nº 2 Zeca"));
-            CHECK(cmd(chefe, "/aprovar 2", "Whitelist nº 2 (Zeca) aprovada"));
+            CHECK(recusado(h, ze, "Zeca", "pedido nº 3"));
+            CHECK(cmd(chefe, "/pendentes", "nº 3 Zeca"));
+            CHECK(cmd(chefe, "/aprovar 3", "Whitelist nº 3 (Zeca) aprovada"));
             ze.g = Game{};
             join(h, ze, "Zeca");
             CHECK(ev(ze, "rp:criarPersonagem", R"([{"nome":"José","sobrenome":"Souza","idade":40,"sexo":"M"}])", "rp:entrou", {&chefe}));
@@ -277,7 +282,7 @@ int main(int argc, char** argv) {
             CHECK(cmd(chefe, "/dardinheiro " + idZe + " 1000", "Agora: carteira $ 1.500, banco $ 2.000", {&ze}));
             CHECK(cmd(chefe, "/grupo " + idZe + " policia", "Grupo alterado", {&ze}));
             CHECK(until({&ze, &chefe}, [&] { return ze.g.got("Você entrou em: Polícia"); }));
-            CHECK(cmd(ze, "/meusdados", "José Souza · conta #2 · passaporte #2 · carteira 1500 · banco 2000 · polícia: sim", {&chefe}));
+            CHECK(cmd(ze, "/meusdados", "José Souza · conta #3 · passaporte #2 · carteira 1500 · banco 2000 · polícia: sim", {&chefe}));
             CHECK(cmd(chefe, "/car carroteste", "Veículo carroteste criado", {&ze}));
             CHECK(until({&chefe, &ze}, [&] { return chefe.g.vehicles == 1; }));
             CHECK(cmd(chefe, "/tp 10 20 30", "Teleportado para 10.0 20.0 30.0", {&ze}));
@@ -331,11 +336,11 @@ int main(int argc, char** argv) {
         test("banimento: /banir derruba e barra; /desbanir libera", &h, [&] {
             chefe.c.sendChat("/banir " + idZe + " 0 teste de ban");
             CHECK(until({&ze, &chefe}, [&] { return ze.c.status() == Client::Status::Disconnected; }));
-            CHECK(h.logs.has("usuário #2 banido por Oliveira: teste de ban"));
+            CHECK(h.logs.has("usuário #3 banido por Oliveira: teste de ban"));
             Player ze2;
             CHECK(recusado(h, ze2, "Zeca", "Você está banido para sempre. Motivo: teste de ban"));
-            CHECK(cmd(chefe, "/banidos", "#2 teste de ban"));
-            CHECK(cmd(chefe, "/desbanir 2", "Usuário #2 desbanido"));
+            CHECK(cmd(chefe, "/banidos", "#3 teste de ban"));
+            CHECK(cmd(chefe, "/desbanir 3", "Usuário #3 desbanido"));
             Player ze3;
             join(h, ze3, "Zeca");
             CHECK(until({&ze3, &chefe}, [&] { return ze3.g.got("\"nome\":\"José\""); }));
@@ -359,7 +364,7 @@ int main(int argc, char** argv) {
         Harness h(cfg);
         Player chefe;
         test("depois de reiniciar: conta, whitelist, dinheiro, itens e grupo voltam; limbo não é usado", &h, [&] {
-            CHECK(h.logs.has("2 contas, 2 personagens"));
+            CHECK(h.logs.has("3 contas, 2 personagens"));
             join(h, chefe, "Oliveira");
             CHECK(until({&chefe}, [&] { return chefe.g.got("rp:personagens") && chefe.g.got("\"nome\":\"Ana\""); }));
             CHECK(ev(chefe, "rp:escolherPersonagem", "[2]", "Personagem não encontrado"));
