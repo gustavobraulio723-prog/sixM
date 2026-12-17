@@ -1299,6 +1299,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 if let Some(t) = crate::hud::ler_tipos(mem, base) {
                     crate::hud::vivo::set_tipos(t);
                 }
+                crate::hud::vivo::set_conversa_mgr(crate::hud::ler_conversa_mgr(mem, base));
             }
             for l in crate::hud::vivo::drenar() {
                 log.line(&l);

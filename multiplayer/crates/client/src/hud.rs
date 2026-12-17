@@ -58,6 +58,21 @@ pub const GPS_OFF_MS: u64 = 90_000;
 
 pub const TODAS: [Nat; 12] = [MINIMAPA, PARAR_MSG, OBJETIVO, LISTA, NOTIFICACAO, FEED_IDENTIDADE, LIMPAR_OBJETIVO, PAUSA, ESCONDER_FOW, ZONA_PAUSEMAP, LIMPAR_PAUSEMAP, GPS_OFF];
 
+/// [file] Conversas de script (ligações da história, diálogo com legenda). Handlers lidos no exe:
+/// - _IS_ANY_SCRIPTED_CONVERSATION_ONGOING 0x04BF53A0: célula 0 BOOL -> 0x04C07940: com 0 NÃO lê o script atual
+///   (id 0 = qualquer script) -> 0x02AA6C70(gerente, id). Resultado BOOL (`movzx eax, al`).
+/// - _STOP_ALL_SCRIPTED_CONVERSIONS 0x04BF0670: células 0..2 BOOL -> 0x04C10CA0(c0, c1, c2): com c0 = 0 o id fica 0
+///   (sem 0x04F61E80) -> 0x05A507B0(gerente, c1, c2, 0): para cada conversa em gerente+0xA58 (qtd +0xB78) com dono
+///   != 0 chama 0x01CF05D0(conversa, c1, c2, 0x10). c1/c2: significado NÃO medido; usamos 0.
+/// - Gerente = u64 em RVA 0x0AB739C0 (lido nos dois caminhos). 0x05A507B0 lê +0xB78 sem testar nulo: só chamamos
+///   com o gerente != 0 (lido da memória no laço principal).
+pub const CONVERSA_ALGUMA: Nat = Nat { nome: "_IS_ANY_SCRIPTED_CONVERSATION_ONGOING", hash: 0xF9B4_2C6F_01A3_9E88, rva: 0x04BF_53A0 };
+pub const CONVERSA_PARAR: Nat = Nat { nome: "_STOP_ALL_SCRIPTED_CONVERSIONS", hash: 0x4877_AC4C_C9AA_6EB7, rva: 0x04BF_0670 };
+pub const CONVERSA_MGR: u32 = 0x0AB7_39C0;
+/// Intervalo da leitura "tem conversa?".
+pub const CONVERSA_MS: u64 = 250;
+
+
 /// [file] Gerente de mensagens do HUD e a lista de mensagens ativas (ver o topo).
 pub const MSG_MGR: u32 = 0x09E2_49B0;
 pub const MSG_CONTAGEM: u64 = 0x143C;
@@ -124,11 +139,13 @@ pub struct Config {
     pub mapa: bool,
     /// `hud_gps_off = 0|1` (v96c): SET_WAYPOINT_OFF a cada 1 s só nos primeiros 90 s (tira a rota/marca da história).
     pub gps_off: bool,
+    /// `hud_conversas = 0|1`: para toda conversa de script (ligação/diálogo/legenda) assim que aparece.
+    pub conversas: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { ligado: false, radar: -1, missao: false, feed: false, mensagens: 0, parar: Parar::Nenhum, pausa: false, mapa: false, gps_off: false }
+        Config { ligado: false, radar: -1, missao: false, feed: false, mensagens: 0, parar: Parar::Nenhum, pausa: false, mapa: false, gps_off: false, conversas: false }
     }
 }
 
@@ -178,14 +195,18 @@ impl Config {
             "hud_pausa" => self.pausa = b,
             "hud_mapa" => self.mapa = b,
             "hud_gps_off" => self.gps_off = b,
+            "hud_conversas" => match v.trim() {
+                "0" | "1" => self.conversas = b,
+                _ => return false,
+            },
             _ => return false,
         }
         true
     }
     pub fn descrever(&self) -> String {
         format!(
-            "hud={} radar={} missao={} feed={} mensagens={} parar={:?} pausa={} mapa={} gps_off={}",
-            self.ligado as u8, self.radar, self.missao as u8, self.feed as u8, self.mensagens, self.parar, self.pausa as u8, self.mapa as u8, self.gps_off as u8
+            "hud={} radar={} missao={} feed={} mensagens={} parar={:?} pausa={} mapa={} gps_off={} conversas={}",
+            self.ligado as u8, self.radar, self.missao as u8, self.feed as u8, self.mensagens, self.parar, self.pausa as u8, self.mapa as u8, self.gps_off as u8, self.conversas as u8
         )
     }
 }
@@ -234,11 +255,15 @@ pub struct Plano {
     ultimo_lento: Option<u64>,
     pausa: Option<u8>,
     paradas: u64,
+    /// Gerente de conversas != 0 (lido no laço principal). Sem isso as nativas de conversa não são chamadas.
+    conversa_mgr: bool,
+    ultimo_conversa: Option<u64>,
+    conversas_paradas: u64,
 }
 
 impl Plano {
     pub fn novo(cfg: Config) -> Plano {
-        Plano { cfg, tipos: Vec::new(), ultimo_rapido: None, ultimo_lento: None, pausa: None, paradas: 0 }
+        Plano { cfg, tipos: Vec::new(), ultimo_rapido: None, ultimo_lento: None, pausa: None, paradas: 0, conversa_mgr: false, ultimo_conversa: None, conversas_paradas: 0 }
     }
 
     /// Tipos vistos agora (lidos da memória no laço principal). Devolve linha de log quando muda.
@@ -249,6 +274,10 @@ impl Plano {
         let l = (self.cfg.mensagens >= 1).then(|| format!("hud: tipos de mensagem na tela agora: {:?} (antes {:?})", t, self.tipos));
         self.tipos = t;
         l
+    }
+
+    pub fn set_conversa_mgr(&mut self, ok: bool) {
+        self.conversa_mgr = ok;
     }
 
     pub fn pedir(&mut self, p: Pedido) -> String {
@@ -278,6 +307,16 @@ impl Plano {
         let mut log = Vec::new();
         let rapido = self.ultimo_rapido.map_or(true, |t| agora >= t + RAPIDO_MS);
         let lento = self.ultimo_lento.map_or(true, |t| agora >= t + LENTO_MS);
+        if self.cfg.conversas && self.conversa_mgr && self.ultimo_conversa.map_or(true, |t| agora >= t + CONVERSA_MS) {
+            self.ultimo_conversa = Some(agora);
+            if j.chamar(CONVERSA_ALGUMA, &[0])[0] & 0xFF == 1 {
+                j.chamar(CONVERSA_PARAR, &[0, 0, 0]);
+                self.conversas_paradas += 1;
+                if self.conversas_paradas <= 5 || self.conversas_paradas % 100 == 0 {
+                    log.push(format!("hud: conversa de script na tela -> _STOP_ALL_SCRIPTED_CONVERSIONS(0,0,0) (vez {})", self.conversas_paradas));
+                }
+            }
+        }
         if rapido {
             self.ultimo_rapido = Some(agora);
             if self.cfg.mensagens >= 2 {
@@ -348,6 +387,21 @@ pub fn conferir(mem: &dyn crate::mem::Mem, base: u64, n: &Nat) -> bool {
     crate::cru::conferir_hash(mem, base, n.rva, n.hash)
 }
 
+/// `mov rsi, [rip+disp32]` (48 8B 35) em `rva` aponta para `alvo`.
+pub fn conferir_rip(mem: &dyn crate::mem::Mem, base: u64, rva: u32, alvo: u32) -> bool {
+    let mut b = [0u8; 7];
+    if !mem.read(base + rva as u64, &mut b) || b[..3] != [0x48, 0x8B, 0x35] {
+        return false;
+    }
+    let disp = i32::from_le_bytes([b[3], b[4], b[5], b[6]]) as i64;
+    rva as i64 + 7 + disp == alvo as i64
+}
+
+/// Gerente de conversas existe (u64 != 0 em RVA CONVERSA_MGR).
+pub fn ler_conversa_mgr(mem: &dyn crate::mem::Mem, base: u64) -> bool {
+    mem.u64(base + CONVERSA_MGR as u64).map_or(false, |p| p != 0)
+}
+
 #[cfg(windows)]
 pub mod vivo {
     use super::*;
@@ -382,8 +436,19 @@ pub mod vivo {
             linhas.push(format!("hud: PARADO: o codigo em {:#010x} nao tem o hash de {}", n.rva, n.nome));
             return (false, linhas);
         }
+        let mut cfg = cfg.clone();
+        if cfg.conversas {
+            // Handlers + as duas leituras do gerente (`mov rsi,[rip+..]` em 0x04C10CA8 e 0x04C07946) conferidos.
+            let ok = [CONVERSA_ALGUMA, CONVERSA_PARAR].iter().all(|n| conferir(mem, base, n))
+                && conferir_rip(mem, base, 0x04C1_0CA8, CONVERSA_MGR)
+                && conferir_rip(mem, base, 0x04C0_7946, CONVERSA_MGR);
+            if !ok {
+                cfg.conversas = false;
+                linhas.push("hud: conversas DESLIGADO: bytes do exe nao batem".into());
+            }
+        }
         match ESTADO.lock() {
-            Ok(mut e) => *e = Some(Vivo { plano: Plano::novo(cfg.clone()), inicio: Instant::now(), log: Vec::new() }),
+            Ok(mut e) => *e = Some(Vivo { plano: Plano::novo(cfg), inicio: Instant::now(), log: Vec::new() }),
             Err(_) => return (false, linhas),
         }
         (true, linhas)
@@ -413,6 +478,14 @@ pub mod vivo {
                 if let Some(l) = v.plano.set_tipos(t) {
                     v.log.push(l);
                 }
+            }
+        }
+    }
+
+    pub fn set_conversa_mgr(ok: bool) {
+        if let Ok(mut e) = ESTADO.lock() {
+            if let Some(v) = e.as_mut() {
+                v.plano.set_conversa_mgr(ok);
             }
         }
     }

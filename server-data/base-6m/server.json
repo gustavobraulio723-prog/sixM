@@ -51,7 +51,12 @@
     "zerado_controles": "1",
     "zerado_efeitos": "1",
     "cru_tempo": "2",
-    "cru_procurado": "-1"
+    "cru_procurado": "-1",
+    "cru_celular": "1",
+    "sem_autosave": "2",
+    "hud_mensagens": "2",
+    "hud_parar": "todos",
+    "hud_conversas": "1"
   },
   "requiredClient": "4f6b5b2e5ab7"
 }
