@@ -283,6 +283,9 @@ fn run(generation: u32) -> bool {
     if cfg.look != net::LookConfig::default() {
         log.line(&format!("config: aparencia {:?} (look.rs; experimental, never run in the game)", cfg.look));
     }
+    for l in &cfg.branco_log {
+        log.line(l);
+    }
     if cfg.entrada != entrada::Mode::Off {
         log.line(&format!("config: entrada {:?}, entrada_pos {:?} (experimental, never run in the game)", cfg.entrada, cfg.entrada_pos));
     }
@@ -926,6 +929,12 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                         cru_pronto = false;
                         log.line(&format!("cru: PARADO (script hook failed: {e})"));
                     }
+                }
+            }
+            // mundo_branco: take the start slot before the player exists (branco.rs).
+            if cfg.branco.ligado && cfg.branco.cedo >= 1 {
+                if let Some(l) = cru::vivo::largada_cedo(base, cfg.branco.cedo >= 2) {
+                    log.line(&l);
                 }
             }
             // Only while the local player exists: nothing is called in menus or loading.

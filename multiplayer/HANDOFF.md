@@ -737,3 +737,8 @@ Receita (uma sessão): `cru_sonda = 30`, `cru_celular_fechar = 0`, `cru_controle
 - Código: gancho de 14 bytes no prólogo de 0x04062610 (trampolim, threads suspensas, 7 trechos + 4 vtables conferidos). `menu_esc_medir = 1` só despeja a fonte (`sixm-out-esc-fonte-N.txt`); `menu_esc_so_mapa_config = 1` reescreve só ponteiros de irmão para pular as linhas que não são Mapa (nome/hash `map`) e Configurações (linha 5); recusa se não achar exatamente essas duas. Reload devolve os ponteiros e tira o gancho.
 - Console: `N esc` (ESC aberto, parado) despeja widgets-linha vivos e rótulos; `N esc estado`; `N esc volta`. Ferramenta `tools/rpf_ui_scan.py` (somente leitura) varre RPF atrás de streams zlib com marcas de UI (data.rpf tem 481 MB: a ferramenta de leitura do ambiente só entrega até 400 MB, então NÃO foi lido).
 - Receita de teste: ver `docs/menu-esc.md` §5. Quem lê o log: procurar `esc:` (lista VISTA? RECUSADO? reduzida?) e o arquivo `sixm-out-esc-fonte-1.txt`.
+
+## 2026-12-16 — mundo branco (`branco.rs`, `mundo_branco = 0` por padrão, cliente v80w) — NADA rodou no jogo
+- Preset que liga junto: lista branca de scripts (`cru_bloquear = 4`), cru (celular/missões/blips/HUD/eventos/polícia/trânsito), zerado, sem_autosave 2.
+- Novo: `cru::vivo::largada_cedo` toma o slot de largada (0x06C32278) assim que o jogo grava 0x029DE990, antes do jogador (`mundo_branco_cedo` 0|1|2; 1 = só log antes do jogador).
+- Desconhecidos e receitas (thread próprio P6, calar story000, trânsito pelo servidor): `docs/mundo-branco.md`.

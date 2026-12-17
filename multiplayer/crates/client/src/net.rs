@@ -27,6 +27,10 @@ pub struct Config {
     pub entrada_sessao: crate::entrada::SessionMode,
     /// `cru = 0|1` and the `cru_*` keys: the "raw game" switches (see `cru.rs`). Off by default.
     pub cru: crate::cru::Config,
+    /// `mundo_branco = 0|1` and `mundo_branco_*`: blank world preset (see `branco.rs`). Off by default.
+    pub branco: crate::branco::Config,
+    /// Lines `branco::aplicar` wrote, logged at start.
+    pub branco_log: Vec<String>,
     /// Report the local player's death to the server and obey the server's respawn position
     /// (experimental; uses only natives that were called live, see `game::combat`).
     pub combat: bool,
@@ -95,7 +99,7 @@ impl Default for LookConfig {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, walk: false, protocol: crate::link::Protocol::Lv, entrada: crate::entrada::Mode::Off, entrada_pos: None, entrada_sessao: crate::entrada::SessionMode::Off, cru: crate::cru::Config::default(), combat: false, pvp: crate::pvp::Config::default(), personagem: None, auto_continuar: false, look: LookConfig::default(), blip: crate::blip::Config::default(), icones: crate::icones::Config::padrao(), clima: crate::clima::Config::default(), hud: crate::hud::Config::default(), pausa: crate::pausa::Config::default(), autosave: crate::autosave::Config::default(), atualizar: crate::atualizar::Config::default(), menu_limpo: false, perf: true, dev: crate::dev::Config::default(), carro: crate::carro::Config::default(), armas: crate::armas::Config::default(), modelo: crate::modelo::Config::default(), zerado: crate::zerado::Config::default(), onesync: crate::onesync::Config::default() }
+        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, walk: false, protocol: crate::link::Protocol::Lv, entrada: crate::entrada::Mode::Off, entrada_pos: None, entrada_sessao: crate::entrada::SessionMode::Off, cru: crate::cru::Config::default(), branco: crate::branco::Config::default(), branco_log: Vec::new(), combat: false, pvp: crate::pvp::Config::default(), personagem: None, auto_continuar: false, look: LookConfig::default(), blip: crate::blip::Config::default(), icones: crate::icones::Config::padrao(), clima: crate::clima::Config::default(), hud: crate::hud::Config::default(), pausa: crate::pausa::Config::default(), autosave: crate::autosave::Config::default(), atualizar: crate::atualizar::Config::default(), menu_limpo: false, perf: true, dev: crate::dev::Config::default(), carro: crate::carro::Config::default(), armas: crate::armas::Config::default(), modelo: crate::modelo::Config::default(), zerado: crate::zerado::Config::default(), onesync: crate::onesync::Config::default() }
     }
 }
 
@@ -182,6 +186,9 @@ pub fn parse_ini(text: &str) -> Config {
             k if k == "dev" || k.starts_with("dev_") || k.starts_with("noclip_") => {
                 cfg.dev.set(k, v);
             }
+            k if k == "mundo_branco" || k.starts_with("mundo_branco_") => {
+                cfg.branco.set(k, v);
+            }
             k if k == "cru" || k.starts_with("cru_") => {
                 cfg.cru.set(k, v);
             }
@@ -191,6 +198,9 @@ pub fn parse_ini(text: &str) -> Config {
             _ => {}
         }
     }
+    // mundo_branco (branco.rs): preset sobre cru/zerado/autosave, depois de ler todas as chaves
+    let b = cfg.branco;
+    cfg.branco_log = crate::branco::aplicar(&b, &mut cfg.cru, &mut cfg.zerado, &mut cfg.autosave);
     // a sessão lv (lv.rs) lê daqui ao conectar
     crate::onesync::publish(cfg.onesync);
     crate::esc::publish(esc);

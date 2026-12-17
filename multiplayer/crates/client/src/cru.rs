@@ -2064,6 +2064,12 @@ pub mod vivo {
     /// The game's function that was in the slot (0 = ours is not in it).
     static ORIG: AtomicU64 = AtomicU64::new(0);
     static SLOT: AtomicU64 = AtomicU64::new(0);
+    /// mundo_branco: false = the slot was taken before the player exists and only LOGS (boot set
+    /// measurement); `ligar(true)` turns refusing on. True in every other path (old behaviour).
+    static IMPOR: AtomicBool = AtomicBool::new(true);
+    /// mundo_branco early install: 0 = not tried, 1 = waiting for the game to write the slot, 2 = done/gave up.
+    static CEDO: AtomicU32 = AtomicU32::new(0);
+    static CEDO_ESPERAS: AtomicU32 = AtomicU32::new(0);
     const ANEL: usize = 256;
     static ANEL_V: [AtomicU64; ANEL] = [const { AtomicU64::new(0) }; ANEL];
     static ANEL_ESCRITO: AtomicUsize = AtomicUsize::new(0);
@@ -2076,7 +2082,7 @@ pub mod vivo {
         let n = LISTA_N.load(Ordering::Acquire).min(LISTA_MAX);
         let na_lista = LISTA[..n].iter().any(|h| h.load(Ordering::Relaxed) == hash);
         let orig = ORIG.load(Ordering::Acquire);
-        let recusar = if BRANCA.load(Ordering::Acquire) { !na_lista && hash != STORY000 } else { na_lista && RECUSAR.load(Ordering::Acquire) };
+        let recusar = IMPOR.load(Ordering::Acquire) && if BRANCA.load(Ordering::Acquire) { !na_lista && hash != STORY000 } else { na_lista && RECUSAR.load(Ordering::Acquire) };
         let (id, recusada) = if recusar || orig == 0 {
             (0, true)
         } else {
@@ -2147,8 +2153,62 @@ pub mod vivo {
         unsafe { &*((base + crate::game::scripts::START_SLOT as u64) as *const AtomicU64) }
     }
 
+    /// mundo_branco (`branco.rs`): takes the start slot from the client thread as soon as the game has
+    /// written its function there, before any script tick with a player. Same checks as the tick path
+    /// (`conferir_largada`: call site -> slot, first 8 bytes of 0x029DE990, slot == the real function).
+    /// `impor` false = only log until `ligar(true)`. Call every loop; returns a log line when something happens.
+    pub fn largada_cedo(base: u64, impor: bool) -> Option<String> {
+        if CEDO.load(Ordering::Acquire) >= 2 || !BRANCA.load(Ordering::Acquire) || LISTA_N.load(Ordering::Acquire) == 0 {
+            return None;
+        }
+        CEDO.store(1, Ordering::Release);
+        let nosso = largada as *const () as u64;
+        match conferir_largada(&crate::win::SelfMem, base, nosso) {
+            Ok(Slot::Cedo) => {
+                CEDO_ESPERAS.fetch_add(1, Ordering::Relaxed);
+                None
+            }
+            Ok(Slot::Pronto) => {
+                if !impor && !LIGADO.load(Ordering::Acquire) {
+                    IMPOR.store(false, Ordering::Release);
+                }
+                let real = base + crate::game::scripts::START_REAL as u64;
+                ORIG.store(real, Ordering::Release);
+                let a = slot_atomico(base);
+                CEDO.store(2, Ordering::Release);
+                if a.compare_exchange(real, nosso, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+                    SLOT.store(a as *const AtomicU64 as u64, Ordering::Release);
+                    Some(format!(
+                        "mundo_branco: largada CEDO: nossa funcao no slot {:#x} (o slot estava vazio em {} conferencias antes; 0 = o cliente chegou depois do jogo gravar). {}",
+                        a as *const AtomicU64 as u64,
+                        CEDO_ESPERAS.load(Ordering::Relaxed),
+                        if IMPOR.load(Ordering::Acquire) { "Recusa ja ligada." } else { "So LOG ate existir jogador." }
+                    ))
+                } else {
+                    IMPOR.store(true, Ordering::Release);
+                    Some("mundo_branco: largada CEDO: o slot mudou durante a troca; fica para o tick".into())
+                }
+            }
+            Ok(Slot::Nosso) => {
+                CEDO.store(2, Ordering::Release);
+                None
+            }
+            Ok(Slot::Estranho(v)) => {
+                CEDO.store(2, Ordering::Release);
+                Some(format!("mundo_branco: largada CEDO: o slot tem {v:#x}, nem o jogo nem nos; nao mexo"))
+            }
+            Err(e) => {
+                CEDO.store(2, Ordering::Release);
+                Some(format!("mundo_branco: largada CEDO: {e}; nao mexo"))
+            }
+        }
+    }
+
     /// Puts the game's function back in the slot (reload). Does nothing when ours is not there.
     pub fn soltar() -> Option<String> {
+        IMPOR.store(true, Ordering::Release);
+        CEDO.store(0, Ordering::Release);
+        CEDO_ESPERAS.store(0, Ordering::Release);
         let slot = SLOT.load(Ordering::Acquire);
         let orig = ORIG.load(Ordering::Acquire);
         if slot == 0 || orig == 0 {
@@ -2394,6 +2454,13 @@ pub mod vivo {
 
     /// The worker turns this on while the local player exists and the hook is installed.
     pub fn ligar(sim: bool) {
+        if sim && !IMPOR.swap(true, Ordering::AcqRel) {
+            if let Ok(mut g) = ESTADO.try_lock() {
+                if let Some(v) = g.as_mut() {
+                    v.log.push("mundo_branco: jogador existe; a lista branca passa a RECUSAR largadas (as de antes estao acima, so no log)".into());
+                }
+            }
+        }
         LIGADO.store(sim, Ordering::Release);
     }
 

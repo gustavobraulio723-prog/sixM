@@ -9,6 +9,7 @@ pub mod armas;
 pub use sixm_update as atualizar;
 pub mod autosave;
 pub mod blip;
+pub mod branco;
 pub mod canais;
 pub mod icones;
 pub mod chat;
