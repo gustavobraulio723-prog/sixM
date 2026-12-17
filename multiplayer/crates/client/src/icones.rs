@@ -73,6 +73,10 @@ pub struct Config {
     pub sujo: bool,
     /// `icones_longe = x,y,z` (padrão 0,-60000,0).
     pub longe: [f32; 3],
+    /// `icones_canais = 0..0x1f` (hex ou decimal): nos blips que VOLTAM depois de movidos (o dono recoloca a posição a cada
+    /// quadro: ~161 em 16/12), troca os bits 0..4 de +0xA9 (canais radar/pausemap/canal2/compass/legend, ver `canais.rs`)
+    /// por esta máscara; 0 = nenhum canal. Medido só no arquivo; NÃO rodou no jogo. Ausente = desligado.
+    pub canais: Option<u8>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -95,7 +99,7 @@ pub const B_BANDEIRAS: u64 = 0x114;
 
 impl Config {
     pub fn padrao() -> Config {
-        Config { ligado: false, manter: Vec::new(), escala: 0.0, intervalo_ms: 3000, modo: Modo::Escala, sujo: false, longe: [0.0, -60000.0, 0.0] }
+        Config { ligado: false, manter: Vec::new(), escala: 0.0, intervalo_ms: 3000, modo: Modo::Escala, sujo: false, longe: [0.0, -60000.0, 0.0], canais: None }
     }
     pub fn set(&mut self, k: &str, v: &str) -> bool {
         let v = v.trim();
@@ -126,6 +130,16 @@ impl Config {
                 }
             }
             "icones_sujo" => self.sujo = v == "1",
+            "icones_canais" => {
+                let n = match v.strip_prefix("0x").or_else(|| v.strip_prefix("0X")) {
+                    Some(h) => u8::from_str_radix(h, 16).ok(),
+                    None => v.parse::<u8>().ok(),
+                };
+                match n {
+                    Some(n) if n <= 0x1F => self.canais = Some(n),
+                    _ => return false,
+                }
+            }
             "icones_longe" => {
                 let p: Vec<f32> = v.split(',').filter_map(|s| s.trim().parse().ok()).collect();
                 if p.len() != 3 || p.iter().any(|x| !x.is_finite()) {
@@ -143,7 +157,7 @@ impl Config {
     }
     pub fn descrever(&self) -> String {
         let m: Vec<String> = self.manter.iter().map(|h| format!("{h:#010x}")).collect();
-        format!("icones={} icones_modo={:?} icones_sujo={} icones_longe={:?} icones_manter=[{}] icones_escala={} icones_intervalo={}", self.ligado as u8, self.modo, self.sujo as u8, self.longe, m.join(","), self.escala, self.intervalo_ms)
+        format!("icones={} icones_modo={:?} icones_sujo={} icones_longe={:?} icones_manter=[{}] icones_escala={} icones_canais={:?} icones_intervalo={}", self.ligado as u8, self.modo, self.sujo as u8, self.longe, m.join(","), self.escala, self.canais, self.intervalo_ms)
     }
 }
 
@@ -470,6 +484,14 @@ pub mod vivo {
             }
             return (false, linhas);
         }
+        let mut cfg = cfg.clone();
+        if cfg.canais.is_some() {
+            if let Err(e) = crate::canais::conferir(mem, base) {
+                linhas.push(format!("icones: icones_canais DESLIGADO: {e}"));
+                cfg.canais = None;
+            }
+        }
+        let cfg = &cfg;
         match ler(mem, base) {
             Ok(v) => {
                 linhas.push(format!("icones: pool ok, {} blips agora", v.len()));
@@ -607,6 +629,28 @@ pub mod vivo {
                 }
             }
         }
+        if let (Some(m), Modo::Longe) = (v.cfg.canais, v.cfg.modo) {
+            let mut n = 0usize;
+            let mut mudou = Vec::new();
+            for h in v.rapidos.iter().take(512) {
+                let Some(a) = por_h.get(h) else { continue };
+                // SAFETY: item do pool lido nesta passada (vivo, +0x14A == 0) + 0xA9, dentro dos 0x150 bytes; 1 byte é atômico
+                // e o jogo só o lê por quadro (classificador) e grava ao aplicar estilo (bytes conferidos em `iniciar`).
+                let w = unsafe { &*((a + crate::canais::B_CANAIS) as *const std::sync::atomic::AtomicU8) };
+                let atual = w.load(Ordering::SeqCst);
+                let novo = crate::canais::nova_mascara(atual, m);
+                if novo != atual {
+                    w.store(novo, Ordering::SeqCst);
+                    n += 1;
+                    if mudou.len() < 4 {
+                        mudou.push(format!("{h:#x} {atual:#04x}->{novo:#04x}"));
+                    }
+                }
+            }
+            if n > 0 {
+                v.log.push(format!("icones: canais {m:#04x}: {n} blip(s) que voltam tiveram +0xA9 trocado (ex.: {})", mudou.join(", ")));
+            }
+        }
         v.passadas += 1;
         if v.cfg.modo == Modo::Longe {
             let vs: Vec<String> = v.voltas.iter().map(|(e, n)| format!("{e:#010x}={n}")).collect();
@@ -625,6 +669,19 @@ pub mod vivo {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn icones_canais_ini() {
+        let mut c = Config::default();
+        assert_eq!(c.canais, None);
+        assert!(c.set("icones_canais", "0"));
+        assert_eq!(c.canais, Some(0));
+        assert!(c.set("icones_canais", "0x13"));
+        assert_eq!(c.canais, Some(0x13));
+        assert!(!c.set("icones_canais", "0x20"));
+        assert!(!c.set("icones_canais", "abc"));
+        assert_eq!(c.canais, Some(0x13));
+    }
+
     use super::*;
     use crate::mem::FakeMem;
 
