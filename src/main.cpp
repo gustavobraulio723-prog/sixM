@@ -205,7 +205,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     MONITORINFO mi{sizeof mi};
     GetMonitorInfoW(mon, &mi);
     RECT work = mi.rcWork;
-    HWND hwnd = CreateWindowExW(WS_EX_APPWINDOW, wc.lpszClassName, L"6M", WS_OVERLAPPEDWINDOW, work.left, work.top,
+    HWND hwnd = CreateWindowExW(WS_EX_APPWINDOW, wc.lpszClassName, L"multiSIX", WS_OVERLAPPEDWINDOW, work.left, work.top,
                                 1280, 720, nullptr, nullptr, inst, nullptr);
     float scale = dpiScale(hwnd);
     art::S = scale;

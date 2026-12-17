@@ -26,6 +26,7 @@ if [[ "${1:-release}" == tests ]]; then
 fi
 
 build_setup() { # instalador pequeno que baixa tudo (hosting/setup-manifest.json)
+  python3 scripts/gen-setup-ui.py "$OUT/setup-ui/setup.html"   # página única do instalador (embutida)
   (cd res && $WINDRES setup.rc -O coff -o "../$OUT/obj/setup.res.o")
   $CXX $CXXFLAGS src/setup/setup.cpp src/webui.cpp $CORE "$OUT/obj/setup.res.o" -o "$OUT/6M-Setup.exe" $LDFLAGS -mwindows -municode $LIBS -lcomctl32 -luser32 -lgdiplus -lshlwapi
 }

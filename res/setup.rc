@@ -1,10 +1,9 @@
 #include <winres.h>
 1 ICON "app.ico"
 1 24 "app.manifest"
-// sistema Ouro (docs/design/SISTEMA.md): fontes e logotipo da janela do instalador
-201 RCDATA "../design/ouro/fonts/InstrumentSerif-Regular.ttf"
-202 RCDATA "../design/ouro/fonts/InstrumentSerif-Italic.ttf"
-203 RCDATA "BarlowCondensed-SemiBold.ttf"
-204 RCDATA "BarlowCondensed-Bold.ttf"
+// tela nativa mínima (só sem WebView2): fonte e logotipo
 205 RCDATA "Inter-Regular.ttf"
 210 RCDATA "logo.png"
+// v119c: tudo que o instalador precisa vai dentro do .exe (roda sozinho de Downloads)
+220 RCDATA "../third_party/webview2/x64/WebView2Loader.dll"
+230 RCDATA "../build-mingw/setup-ui/setup.html"

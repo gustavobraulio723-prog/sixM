@@ -1,0 +1,195 @@
+<!-- 6M-Setup: telas do instalador por cima do splash aprovado (scripts/gen-setup-ui.py junta com res/launcher-ui/splash.html) -->
+<style>
+@font-face{font-family:"ArchivoX";src:url(data:font/woff;base64,__ARCHIVO__) format("woff");font-weight:100 900;font-stretch:62% 125%;font-style:normal}
+@font-face{font-family:"ArchivoX";src:url(data:font/woff;base64,__ARCHIVO_ITALIC__) format("woff");font-weight:100 900;font-stretch:62% 125%;font-style:italic}
+:root{--ease:cubic-bezier(.16,1,.3,1);--metal:linear-gradient(102deg,#b28230 0%,#d9ad55 14%,#f8e7b2 34%,#e3ba62 48%,#b78733 70%,#dcb25c 88%,#c2913c 100%);
+  --bone:#efe8da;--sand:#a99c86;--dust:#6f6656;--bad:#e0644a}
+#palco{transform-origin:640px 289px;transition:transform 1.1s var(--ease)}
+#linhas{transition:opacity 1s ease}
+body.alto #palco{transform:translateY(-112px) scale(.5)}
+body.alto #linhas{opacity:.42}
+body:not(.prog) .status{opacity:0}
+.status{transition:opacity .5s ease}
+.pct.txt{letter-spacing:.14em;text-transform:uppercase;font-size:max(11px,1.6vh)}
+
+.ui{position:fixed;left:50%;top:50%;width:1280px;height:720px;transform-origin:50% 50%;font-family:"ArchivoX",system-ui,sans-serif;color:var(--bone);pointer-events:none}
+.ui *{box-sizing:border-box}
+:where(.ui button){font:inherit;color:inherit;background:none;border:0;border-radius:0;cursor:pointer}
+.drag{position:absolute;left:0;right:92px;top:0;height:64px;pointer-events:auto}
+.winbar{position:absolute;right:0;top:0;display:flex;pointer-events:auto}
+.winbar button{width:46px;height:32px;display:grid;place-items:center;color:rgba(255,255,255,.45);transition:background-color .15s,color .15s}
+.winbar button:hover{background:rgba(255,255,255,.1);color:#fff}
+.winbar button.x:hover{background:#c42b1c}
+.winbar svg{width:11px;height:11px}
+.tag{position:absolute;left:40px;top:28px;font-size:11px;font-weight:600;letter-spacing:.16em;text-transform:uppercase;color:var(--dust);animation:fadeIn 1.2s ease .6s both}
+.tag b{color:#b99a5e;font-weight:600}
+
+.scr{position:absolute;left:0;right:0;visibility:hidden;text-align:center}
+.scr.on{visibility:visible;pointer-events:auto}
+.scr>*{opacity:0}
+.scr.on>*{animation:up .8s var(--ease) calc(.25s + var(--n,0)*90ms) both}
+.scr.out{visibility:visible}
+.scr.out>*{animation:outDown .35s ease-in both}
+@keyframes up{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:none}}
+@keyframes outDown{from{opacity:1}to{opacity:0;transform:translateY(-8px)}}
+@keyframes fadeIn{from{opacity:0}to{opacity:1}}
+
+.kick{font-size:11px;font-weight:600;letter-spacing:.18em;text-transform:uppercase;color:#c9a55c;display:flex;align-items:center;justify-content:center;gap:14px}
+.kick::before,.kick::after{content:"";width:28px;height:1px;background:currentColor;opacity:.6}
+.kick.bad{color:var(--bad)}
+.h{font-style:italic;font-weight:900;font-stretch:62%;text-transform:uppercase;font-size:68px;line-height:.92;letter-spacing:-.005em;margin-top:12px}
+.h em{font-style:italic;background:var(--metal);-webkit-background-clip:text;background-clip:text;color:transparent;padding-right:.02em}
+.lede{font-size:16px;line-height:1.55;color:var(--sand);max-width:560px;margin:14px auto 0}
+.row{display:flex;justify-content:center;align-items:center;gap:12px;margin-top:26px}
+
+.cta{position:relative;overflow:hidden;display:flex;align-items:center;justify-content:center;gap:18px;height:60px;min-width:280px;padding:0 30px;background:var(--metal);color:#120c02;
+  box-shadow:inset 0 1px 0 rgba(255,246,214,.7),inset 0 -1px 0 rgba(60,38,6,.55),0 18px 40px -18px rgba(226,185,95,.55);transition:filter .2s,transform .2s var(--ease)}
+.cta span{font-style:italic;font-weight:900;font-stretch:62%;font-size:34px;line-height:1;text-transform:uppercase;padding-top:2px}
+.cta i{display:block;width:22px;height:2px;background:#120c02;position:relative;transition:transform .35s var(--ease)}
+.cta i::after{content:"";position:absolute;right:0;top:-4px;width:8px;height:8px;border-right:2px solid #120c02;border-top:2px solid #120c02;transform:rotate(45deg)}
+.cta::after{content:"";position:absolute;top:0;bottom:0;left:-40%;width:28%;background:linear-gradient(100deg,transparent,rgba(255,250,232,.8),transparent);transform:skewX(-12deg) translateX(-220%)}
+.cta:hover{filter:brightness(1.06)}
+.cta:hover::after{animation:sheen 1.1s ease}
+.cta:hover i{transform:translateX(5px)}
+.cta:active{transform:scale(.985);filter:brightness(.85)}
+@keyframes sheen{to{transform:skewX(-12deg) translateX(620%)}}
+.ghost{height:60px;padding:0 26px;border:1px solid rgba(255,255,255,.32)!important;font-size:13px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;transition:border-color .2s,background-color .2s}
+.ghost:hover{border-color:#fff!important;background:rgba(255,255,255,.08)}
+.link{font-size:12px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--dust);margin-top:18px;padding:6px 10px;transition:color .2s}
+.link:hover{color:var(--bone)}
+.where{margin-top:18px;font-size:12px;color:var(--dust);letter-spacing:.02em}
+.where b{font-weight:500;color:var(--sand)}
+
+/* boas-vindas: abaixo do logo inteiro */
+#s-welcome{top:548px}
+#s-welcome .lede{margin-top:0;font-size:15px;color:#b8ab93}
+#s-welcome .row{margin-top:20px}
+
+/* telas com o logo em cima */
+#s-game,#s-error,#s-done{top:338px}
+.field{display:flex;align-items:stretch;width:640px;margin:22px auto 0;text-align:left;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.14)}
+.field .bar{width:3px;flex:none;background:rgba(255,255,255,.18);transition:background .3s}
+.field.ok .bar{background:var(--metal)}
+.field.bad .bar{background:var(--bad)}
+.field .in{flex:1;min-width:0;padding:12px 16px}
+.field small{display:block;font-size:10.5px;font-weight:600;letter-spacing:.16em;text-transform:uppercase;color:var(--dust)}
+.field.ok small{color:#c9a55c}.field.bad small{color:var(--bad)}
+.field p{font-size:14.5px;color:var(--bone);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:3px;direction:rtl;text-align:left}
+.field p span{direction:ltr;unicode-bidi:bidi-override}
+.field .pick{flex:none;padding:0 20px;border-left:1px solid rgba(255,255,255,.14)!important;font-size:12px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;transition:background-color .2s}
+.field .pick:hover{background:rgba(255,255,255,.08)}
+.cta:disabled{filter:grayscale(.8) brightness(.5);cursor:default}
+.msg{font-size:14.5px;line-height:1.6;color:var(--bone);max-width:640px;margin:16px auto 0;max-height:70px;overflow:hidden}
+
+.confirm{position:absolute;inset:0;display:grid;place-items:center;background:rgba(7,6,5,.72);opacity:0;visibility:hidden;transition:opacity .3s,visibility .3s;pointer-events:none}
+.confirm.on{opacity:1;visibility:visible;pointer-events:auto}
+.confirm .box{text-align:center;transform:translateY(10px);transition:transform .4s var(--ease)}
+.confirm.on .box{transform:none}
+.confirm .h{font-size:52px}
+@media (prefers-reduced-motion:reduce){.scr.on>*,.scr.out>*,.tag{animation:none!important;opacity:1}#palco,#linhas{transition:none}}
+</style>
+
+<div class="ui" id="ui">
+  <div class="drag" id="drag"></div>
+  <div class="winbar">
+    <button id="b-min" aria-label="Minimizar"><svg viewBox="0 0 10 10"><path d="M0 5h10" stroke="currentColor" stroke-width="1.1"/></svg></button>
+    <button class="x" id="b-x" aria-label="Fechar"><svg viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10" stroke="currentColor" stroke-width="1.1"/></svg></button>
+  </div>
+  <p class="tag">multiSIX <b>·</b> instalador</p>
+
+  <section class="scr" id="s-welcome" aria-label="Boas-vindas">
+    <p class="lede" style="--n:0">O multiplayer do GTA VI. Um clique e vem tudo: VODKA, launcher, voz e o cliente.</p>
+    <div class="row" style="--n:1"><button class="cta" id="b-install"><span>Instalar</span><i></i></button></div>
+    <p class="where" style="--n:2">Vai para <b id="w-dest">%LOCALAPPDATA%\VODKA</b></p>
+  </section>
+
+  <section class="scr" id="s-game" aria-label="Pasta do GTA VI">
+    <p class="kick" style="--n:0">Último passo</p>
+    <h2 class="h" style="--n:1">Onde está o <em>GTA VI</em>?</h2>
+    <div class="field" id="g-field" style="--n:2">
+      <span class="bar"></span>
+      <div class="in"><small id="g-state">Procurando…</small><p><span id="g-path">—</span></p></div>
+      <button class="pick" id="b-browse">Procurar…</button>
+    </div>
+    <div class="row" style="--n:3"><button class="cta" id="b-usegame" disabled><span>Continuar</span><i></i></button></div>
+    <button class="link" id="b-skip" style="--n:4">Escolher depois</button>
+  </section>
+
+  <section class="scr" id="s-error" aria-label="Erro">
+    <p class="kick bad" style="--n:0">Não foi desta vez</p>
+    <h2 class="h" style="--n:1">Algo deu <em>errado</em>.</h2>
+    <p class="msg" id="e-msg" style="--n:2"></p>
+    <div class="row" style="--n:3"><button class="cta" id="b-retry"><span>Tentar de novo</span><i></i></button><button class="ghost" id="b-close">Fechar</button></div>
+  </section>
+
+  <section class="scr" id="s-done" aria-label="Pronto">
+    <p class="kick" style="--n:0">Instalado</p>
+    <h2 class="h" style="--n:1">Tudo <em>pronto</em>.</h2>
+    <p class="lede" id="d-msg" style="--n:2">O atalho <b>6M</b> está na área de trabalho. Da próxima vez é só abrir por ele.</p>
+    <div class="row" style="--n:3"><button class="cta" id="b-open"><span>Abrir o multiSIX</span><i></i></button></div>
+  </section>
+
+  <div class="confirm" id="c-cancel">
+    <div class="box">
+      <p class="kick">Um momento</p>
+      <h2 class="h">Parar a <em>instalação</em>?</h2>
+      <div class="row"><button class="cta" id="c-no"><span>Continuar</span><i></i></button><button class="ghost" id="c-yes">Parar e fechar</button></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+"use strict";
+var $=function(id){return document.getElementById(id)};
+var body=document.body, ui=$("ui"), cur=null, busy=false, exe="game_scarlett_master.exe";
+function post(o){ if(window.chrome&&chrome.webview) chrome.webview.postMessage(o); }
+function fit(){ var s=Math.max(innerWidth/1280,innerHeight/720); ui.style.transform="translate(-50%,-50%) scale("+s+")"; }
+addEventListener("resize",fit); fit();
+function show(id,alto){
+  if(cur===id) return;
+  var old=cur&&$(cur); cur=id;
+  if(old){ old.classList.remove("on"); old.classList.add("out"); setTimeout(function(){old.classList.remove("out")},360); }
+  body.classList.toggle("alto",!!alto);
+  body.classList.toggle("prog",id===null);
+  if(id) setTimeout(function(){ if(cur===id) $(id).classList.add("on"); }, old?220:0);
+}
+var pctEl=document.querySelector(".pct"), rt=document.createElement("div");
+rt.className="pct txt"; rt.style.display="none"; pctEl.parentNode.appendChild(rt);
+function pctNormal(){ rt.style.display="none"; pctEl.style.display=""; }
+// drag e botões da janela
+$("drag").addEventListener("mousedown",function(e){ if(e.button===0) post({cmd:"drag"}); });
+$("b-min").onclick=function(){ post({cmd:"min"}); };
+$("b-x").onclick=function(){ if(busy) $("c-cancel").classList.add("on"); else post({cmd:"close"}); };
+$("c-no").onclick=function(){ $("c-cancel").classList.remove("on"); };
+$("c-yes").onclick=function(){ $("c-cancel").classList.remove("on"); post({cmd:"cancel"}); };
+$("b-install").onclick=function(){ post({cmd:"install"}); S.progress(0); };
+$("b-browse").onclick=function(){ post({cmd:"browse"}); };
+$("b-usegame").onclick=function(){ post({cmd:"usegame",path:$("g-path").textContent}); S.progress(1); };
+$("b-skip").onclick=function(){ post({cmd:"skipgame"}); S.progress(1); };
+$("b-retry").onclick=function(){ post({cmd:"retry"}); S.progress(0); };
+$("b-close").onclick=function(){ post({cmd:"close"}); };
+$("b-open").onclick=function(){ $("b-open").disabled=true; show(null,false); body.classList.remove("prog"); setTimeout(function(){ post({cmd:"open"}); },900); };
+
+function gameField(state,path,txt){
+  var f=$("g-field"); f.className="field "+state; $("g-state").textContent=txt; $("g-path").textContent=path||"—";
+  $("b-usegame").disabled=state!=="ok";
+}
+window.S={
+  welcome:function(dest){ if(dest) $("w-dest").textContent=dest; busy=false; show("s-welcome",false); },
+  progress:function(p){ busy=true; pctNormal(); show(null,false); if(p>0&&window.__splash) __splash.set(p); },
+  retry:function(secs,n){ busy=true; show(null,false); pctEl.style.display="none"; rt.style.display=""; rt.textContent="nova tentativa em "+secs+" s"; },
+  game:function(found,e){ busy=false; if(e) exe=e;
+    if(found) gameField("ok",found,"Achamos o jogo aqui"); else gameField("","Clique em Procurar e escolha a pasta com o "+exe,"Não achamos sozinho");
+    show("s-game",true); },
+  gameBad:function(path){ gameField("bad",path,"Nessa pasta não tem o "+exe); },
+  gameOk:function(path){ gameField("ok",path,"Pasta certa"); },
+  error:function(msg){ busy=false; $("e-msg").textContent=msg||""; show("s-error",true); },
+  done:function(msg){ busy=false; if(window.__splash) __splash.set(1); if(msg) $("d-msg").textContent=msg; $("b-open").disabled=false; show("s-done",true); },
+  idle:function(){ busy=true; show(null,false); }
+};
+// entra sem tela: o 6M-Setup chama S.welcome / S.progress logo depois do primeiro quadro
+body.classList.add("prog");
+post({cmd:"hello"});
+})();
+</script>
