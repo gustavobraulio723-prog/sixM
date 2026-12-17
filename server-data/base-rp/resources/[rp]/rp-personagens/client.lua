@@ -7,6 +7,9 @@ local OURO, BRANCO, SUAVE, APAGADO, ERRO = '#e2b95f', '#f3efe6', '#96938c', '#5b
 local estado = { lista = {}, max = 3, erro = nil, sexo = 'M' }
 local jogando, aberta = false, false
 local temUi = SetUi ~= nil
+-- câmera da entrada (multiSIX camera.rs; config no rp-base/config.lua). Sem a função no cliente = sem câmera.
+local temCamera = SixmCameraCinematic ~= nil
+local cinema = false -- câmera de cinema pedida: fundo da tela fica mais transparente para a cidade aparecer
 
 local function dinheiro(v)
     local s = tostring(math.floor(tonumber(v) or 0))
@@ -105,7 +108,7 @@ local function tela()
         cartoes,
     }
     return {
-        tipo = 'coluna', posicao = 'centro', largura = 9000, altura = 1080, padding = 56, fundo = '#060505e6',
+        tipo = 'coluna', posicao = 'centro', largura = 9000, altura = 1080, padding = 56, fundo = cinema and '#060505a6' or '#060505e6',
         { tipo = 'linha',
             { tipo = 'texto', texto = 'MULTI', fonte = 'display', tamanho = 34, cor = BRANCO },
             { tipo = 'texto', texto = 'SIX', fonte = 'display', tamanho = 34, cor = OURO },
@@ -137,6 +140,30 @@ local function fechar()
     aberta = false
 end
 
+local function numero(v) return type(v) == 'number' and v == v end
+
+-- câmera de cinema na tela de personagem (o servidor manda Config.cameraEntrada)
+local function ligarCinema(c)
+    if not temCamera or type(c) ~= 'table' or type(c.centro) ~= 'table' then return end
+    local p = c.centro
+    if not (numero(p.x) and numero(p.y) and numero(p.z)) then return end
+    SixmCameraCinematic(p.x, p.y, p.z, { raio = c.raio, altura = c.altura, fov = c.fov, giro = c.giro, angulo = c.angulo })
+    -- fundo mais transparente só quando o cliente tem a câmera ligada e conferida (camera = 1)
+    cinema = SixmCameraAvailable ~= nil and SixmCameraAvailable() or false
+end
+
+-- personagem escolhido: desce do céu até onde ele nasceu; sem config/posição, só solta a câmera
+local function descer(d)
+    if not temCamera then return end
+    local p, c = d.pos, d.descida
+    if type(c) == 'table' and type(p) == 'table' and numero(p.x) and numero(p.y) and numero(p.z) then
+        SixmCameraSwitchDown(p.x, p.y, p.z, { alturas = c.alturas, primeiro = c.primeiro, passo = c.passo, suave = c.suave, fov = c.fov })
+    elseif cinema then
+        SixmCameraStop(800)
+    end
+    cinema = false
+end
+
 RegisterNetEvent('rp:personagens', function(d)
     if jogando then return end
     d = type(d) == 'table' and d or {}
@@ -145,12 +172,14 @@ RegisterNetEvent('rp:personagens', function(d)
         TriggerEvent('chat:addMessage', { args = { 'Base', 'Este cliente não tem tela nativa; atualize o multiSIX.' } })
         return
     end
+    ligarCinema(d.camera)
     mostrar()
 end)
 
-RegisterNetEvent('rp:entrou', function()
+RegisterNetEvent('rp:entrou', function(d)
     jogando = true
     fechar()
+    descer(type(d) == 'table' and d or {})
 end)
 
 local function entrar(id)

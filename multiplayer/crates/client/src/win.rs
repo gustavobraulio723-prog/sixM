@@ -84,6 +84,17 @@ fn pedir_jogador(mem: &dyn crate::mem::Mem, base: u64, j: crate::modelo::Jogador
     }
 }
 
+/// Pedidos de câmera dos client_script (camera.rs). Sem `camera = 1` (ou parado) só vira log.
+fn pedir_camera(pedidos: &[crate::camera::Pedido], log: &mut Log) {
+    for p in pedidos {
+        if crate::camera::vivo::pronto() {
+            crate::camera::vivo::pedir(p.clone());
+        } else if !matches!(p, crate::camera::Pedido::Parar { .. }) {
+            log.line(&format!("camera: {} ignorado (camera = 0 ou parado)", p.descrever()));
+        }
+    }
+}
+
 fn dll_path() -> PathBuf {
     let mut buf = [0u16; 1024];
     // SAFETY: valid buffer; MODULE is this DLL's handle from DllMain.
@@ -404,6 +415,7 @@ fn run(generation: u32) -> bool {
         log.line(&l);
     }
     crate::clima::vivo::ligar(false);
+    crate::camera::vivo::ligar(false);
     crate::hud::vivo::ligar(false);
     crate::pausa::vivo::desligar();
     for l in crate::esc::vivo::desligar() {
@@ -569,6 +581,17 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
         for l in linhas {
             log.line(&l);
         }
+    }
+    // Câmera de script da entrada (camera.rs): conferida na imagem aqui, roda do gancho de scripts.
+    let mut camera_pronto = false;
+    if cfg.camera.ligado {
+        let (ok, linhas) = crate::camera::vivo::iniciar(&cfg.camera, mem, base);
+        camera_pronto = ok;
+        for l in linhas {
+            log.line(&l);
+        }
+    } else {
+        log.line("camera: camera = 0; pedidos de camera dos scripts so viram linha de log");
     }
     // HUD limpo (hud.rs): conferido na imagem aqui, roda do gancho de scripts.
     let mut hud_pronto = false;
@@ -1439,6 +1462,19 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             }
         }
 
+        if camera_pronto {
+            if pos.is_some() && !hook::installed() {
+                if let Err(e) = hook::install(base) {
+                    camera_pronto = false;
+                    log.line(&format!("camera: PARADO (script hook failed: {e})"));
+                }
+            }
+            crate::camera::vivo::ligar(camera_pronto && pos.is_some() && hook::installed());
+            for l in crate::camera::vivo::drenar() {
+                log.line(&l);
+            }
+        }
+
         if let Some(p) = pausa_plano.as_mut() {
             if now >= proxima_pausa {
                 proxima_pausa = now + Duration::from_millis(20);
@@ -1813,9 +1849,11 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             scripts.stop_all();
         }
         let Some(s) = session.as_mut() else {
-            for l in scripts.poll().logs {
-                log.line(&l);
+            let out = scripts.poll();
+            for l in &out.logs {
+                log.line(l);
             }
+            pedir_camera(&out.camera, log);
             continue;
         };
         if let Some(v) = voz.as_ref() {
@@ -2025,6 +2063,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
         for l in &out.logs {
             log.line(l);
         }
+        pedir_camera(&out.camera, log);
         for (name, args) in &out.server_events {
             s.send_event(name, args);
         }

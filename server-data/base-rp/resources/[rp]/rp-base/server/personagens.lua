@@ -27,7 +27,9 @@ end
 function Personagens.mandarLista(src, erro)
     local o = Core.online[src]
     if not o then return end
-    TriggerClientEvent('rp:personagens', src, { lista = Personagens.resumo(o.usuario), max = Config.personagensMax, erro = erro })
+    local cam = Config.cameraEntrada
+    TriggerClientEvent('rp:personagens', src, { lista = Personagens.resumo(o.usuario), max = Config.personagensMax, erro = erro,
+        camera = (cam and cam.ligada) and cam or nil })
 end
 
 -- guarda a posição atual (nunca a do limbo)
@@ -56,15 +58,19 @@ function Personagens.nascer(src, p)
     SetEntityCoords(ped, s.x, s.y, s.z)
     SetEntityHeading(ped, s.heading or 0.0)
     if p.vida and p.vida > 0 then SetEntityHealth(ped, p.vida) end
+    return s
 end
 
 function Personagens.entrarCom(src, p)
     local o = Core.online[src]
     o.personagem = p.id
     p.fome, p.sede = p.fome or 100, p.sede or 100
-    Personagens.nascer(src, p)
+    local s = Personagens.nascer(src, p)
     print(('rp-base: %s jogando como #%d %s %s'):format(GetPlayerName(src), p.id, p.nome, p.sobrenome))
-    TriggerClientEvent('rp:entrou', src, { id = p.id, nome = p.nome, sobrenome = p.sobrenome, idade = p.idade, sexo = p.sexo })
+    local desc = Config.cameraDescida
+    -- pos/descida: a tela de personagem (rp-personagens) faz a câmera descer até aqui
+    TriggerClientEvent('rp:entrou', src, { id = p.id, nome = p.nome, sobrenome = p.sobrenome, idade = p.idade, sexo = p.sexo,
+        pos = { x = s.x, y = s.y, z = s.z }, descida = (desc and desc.ligada) and desc or nil })
     TriggerEvent('rp:personagemEntrou', src, p.id)
     Core.notificar(src, 'sucesso', ('Bem-vindo, %s %s.'):format(p.nome, p.sobrenome))
 end

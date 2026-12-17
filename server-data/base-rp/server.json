@@ -44,6 +44,7 @@
     "walk": "1",
     "menu_esc_so_mapa_config": "2",
     "hud": "1",
+    "camera": "1",
     "hud_missao": "1",
     "hud_feed": "1",
     "hud_mapa": "1",

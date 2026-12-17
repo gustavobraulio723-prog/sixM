@@ -111,8 +111,8 @@ static PENDING: AtomicBool = AtomicBool::new(false);
 
 /// Names of the timed slots in `detour` (perf line every 10 s in the log).
 pub const PERF_NAMES: [&str; PERF_SLOTS] =
-    ["job", "puppet", "cru", "pvp", "combat", "blip", "icones", "dev", "zerado", "clima", "hud", "pausa", "carro", "modelo", "armas", "autosave", "primeira", "proprio"];
-pub const PERF_SLOTS: usize = 18;
+    ["job", "puppet", "cru", "pvp", "combat", "blip", "icones", "dev", "zerado", "clima", "hud", "pausa", "carro", "modelo", "armas", "autosave", "primeira", "proprio", "camera"];
+pub const PERF_SLOTS: usize = 19;
 static PERF_NS: [AtomicU64; PERF_SLOTS] = [const { AtomicU64::new(0) }; PERF_SLOTS];
 static PERF_MAX_NS: [AtomicU64; PERF_SLOTS] = [const { AtomicU64::new(0) }; PERF_SLOTS];
 static PERF_TICKS: AtomicU64 = AtomicU64::new(0);
@@ -195,6 +195,9 @@ unsafe extern "system" fn detour(a: usize, b: usize, c: usize, d: usize) -> u64 
         // pelo primeira.rs (corrigido no v99c); o +0x1852c69 é de 14/12 (SET_ENTITY_AS_MISSION_ENTITY
         // dos bonecos antigos). O carro (carro.rs) continua fora daqui.
         timed(13, || crate::modelo::vivo::script_tick(base, a as u64));
+        // camera.rs: CREATE_CAMERA_WITH_PARAMS precisa do handler do script atual (o nosso thread não tem):
+        // roda também no tick dos scripts reais (cria só quando 0x00A54D90 != 0 neste tick).
+        timed(18, || crate::camera::vivo::script_tick(base));
     }
     // SAFETY: the trampoline holds the original first bytes and jumps back into the function.
     let original: unsafe extern "system" fn(usize, usize, usize, usize) -> u64 =
@@ -227,6 +230,7 @@ pub fn modulos(base: u64, a: u64) {
     timed(14, || crate::armas::vivo::script_tick(base));
     timed(15, || crate::autosave::vivo::script_tick(base));
     timed(16, || crate::primeira::vivo::script_tick(base));
+    timed(18, || crate::camera::vivo::script_tick(base));
 }
 
 fn abs_jump(to: u64) -> [u8; 14] {
