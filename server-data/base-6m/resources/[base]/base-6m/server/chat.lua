@@ -25,6 +25,6 @@ local function rp(src, tipo, texto, cor, global)
 end
 local function resto(raw) return (raw:match('^%S+%s+(.*)$') or '') end
 
-RegisterCommand('me',  function(src, _, raw) rp(src, '*',     resto(raw), { 194, 140, 255 }, false) end)
-RegisterCommand('do',  function(src, _, raw) rp(src, '**',    resto(raw), { 140, 200, 255 }, false) end)
-RegisterCommand('ooc', function(src, _, raw) rp(src, '[OOC]', resto(raw), { 180, 180, 180 }, true) end)
+RegisterCommand('me',  function(src, _, raw) rp(src, '*',     resto(raw), { 233, 201, 127 }, false) end)
+RegisterCommand('do',  function(src, _, raw) rp(src, '**',    resto(raw), { 217, 174, 90 }, false) end)
+RegisterCommand('ooc', function(src, _, raw) rp(src, '[OOC]', resto(raw), { 185, 174, 155 }, true) end)

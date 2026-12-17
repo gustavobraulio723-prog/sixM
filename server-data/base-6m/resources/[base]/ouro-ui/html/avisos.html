@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="ouro/ouro.css">
+<style>
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+  #pilha { position: fixed; top: 28vh; left: 32px; display: grid; gap: 10px; }
+  .ou-toast { position: relative; overflow: hidden; }
+  .ou-toast b { display: block; font-family: var(--ou-font-label); font-weight: 700; font-size: 12px; letter-spacing: var(--ou-track-label); text-transform: uppercase; color: var(--_c, var(--ou-accent-hi)); margin-bottom: 2px; }
+  .ou-toast p { margin: 0; font-size: 15px; line-height: 1.4; }
+  .ou-toast .tempo { position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: var(--_c, var(--ou-accent)); opacity: .5; transform-origin: left; animation: tempo linear forwards; }
+  @keyframes tempo { to { transform: scaleX(0); } }
+  body.demo { background: linear-gradient(160deg, #3b4a52, #7a6a55 60%, #2c2a26); }
+</style>
+</head>
+<body class="ou">
+<div id="pilha" aria-live="polite"></div>
+<script>
+  const cor = { ok: 'ou-toast--ok', aviso: 'ou-toast--warn', erro: 'ou-toast--bad' };
+  const titulo = { info: 'Aviso', ok: 'Pronto', aviso: 'Atenção', erro: 'Erro' };
+  function aviso({ titulo: t, texto, estilo = 'info', tempo = 5000 }) {
+    const el = document.createElement('div');
+    el.className = 'ou-toast ' + (cor[estilo] || '');
+    el.innerHTML = '<div><b></b><p></p></div><i class="tempo"></i>';
+    el.querySelector('b').textContent = t || titulo[estilo] || 'Aviso';
+    el.querySelector('p').textContent = texto;
+    el.querySelector('.tempo').style.animationDuration = tempo + 'ms';
+    const pilha = document.getElementById('pilha');
+    pilha.prepend(el);
+    while (pilha.children.length > 5) pilha.lastChild.remove();
+    setTimeout(() => { el.classList.add('is-out'); el.addEventListener('animationend', () => el.remove(), { once: true }); }, tempo);
+  }
+  addEventListener('message', e => { if (e.data && e.data.tipo === 'aviso') aviso(e.data); });
+  if (location.hash === '#demo') {
+    document.body.classList.add('demo');
+    aviso({ titulo: 'Banco', texto: 'Você recebeu $ 2.500 de salário.', estilo: 'ok', tempo: 60000 });
+    setTimeout(() => aviso({ texto: 'Sua garagem fica no píer de Vice Beach.', tempo: 60000 }), 150);
+    setTimeout(() => aviso({ titulo: 'Polícia', texto: 'Você está sendo procurado.', estilo: 'erro', tempo: 60000 }), 300);
+  }
+</script>
+</body>
+</html>

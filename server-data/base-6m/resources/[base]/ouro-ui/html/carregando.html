@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="ouro/ouro.css">
+<style>
+  html, body { margin: 0; height: 100%; background: var(--ou-bg); overflow: hidden; }
+  body { display: grid; grid-template-rows: auto 1fr auto; padding: 5vh 5vw 0; position: relative; isolation: isolate; }
+  /* luz baixa de pôr do sol que respira devagar */
+  body::before { content: ""; position: absolute; inset: 35% -20% -40% 20%; z-index: -1;
+    background: radial-gradient(50% 50% at 50% 60%, rgba(195, 148, 67, .16), transparent 70%);
+    animation: deriva 18s var(--ou-ease-in-out) infinite alternate; }
+  @keyframes deriva { to { transform: translate(-8%, -4%) scale(1.08); } }
+  header { display: flex; justify-content: space-between; align-items: center; }
+  header img { height: clamp(48px, 7vh, 84px); }
+  main { align-self: end; padding-bottom: 6vh; display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 4vw; }
+  h1 { font-size: clamp(56px, 9vw, 168px); }
+  .dica { margin-top: 4vh; max-width: 46ch; min-height: 3.2em; color: var(--ou-text-2); font-size: clamp(15px, 1.1vw, 19px); }
+  .dica span { display: block; transition: opacity var(--ou-t-slow) var(--ou-ease-out), transform var(--ou-t-slow) var(--ou-ease-out); }
+  .dica span.sai { opacity: 0; transform: translateY(-8px); }
+  .pct { font-family: var(--ou-font-label); font-weight: 600; font-size: clamp(64px, 10vw, 180px); line-height: .8; color: var(--ou-accent-hi); font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+  .pct small { font-size: .3em; color: var(--ou-text-3); margin-left: .1em; }
+  footer { margin: 0 -5vw; }
+  .linha { display: flex; justify-content: space-between; padding: 14px 5vw; border-top: 1px solid var(--ou-line-neutral); }
+  .ou-progress { height: 3px; }
+  .ou-progress > i { transition: transform 1.2s var(--ou-ease-out); }
+</style>
+</head>
+<body class="ou">
+  <header>
+    <img class="ou-reveal" src="ouro/logo/multisix-logo.svg" alt="multiSIX">
+    <span class="ou-label ou-eyebrow ou-reveal" style="--i:2" id="servidor">Conectando</span>
+  </header>
+  <main>
+    <div>
+      <h1 class="ou-display">
+        <span class="ou-reveal-line"><span style="--i:2">Bem-vindo a</span></span>
+        <span class="ou-reveal-line"><span style="--i:3"><em>Leonida</em>.</span></span>
+      </h1>
+      <p class="dica ou-reveal" style="--i:6"><span id="dica"></span></p>
+    </div>
+    <div class="pct ou-reveal" style="--i:5"><span id="pct">0</span><small>%</small></div>
+  </main>
+  <footer class="ou-reveal" style="--i:7">
+    <div class="ou-progress"><i id="barra"></i></div>
+    <div class="linha ou-label ou-faint"><span id="etapa">Preparando a cidade</span><span>multiSIX</span></div>
+  </footer>
+<script>
+  const dicas = [
+    'Use /me para descrever o que seu personagem faz.',
+    'Respeite a história dos outros: aqui todo mundo está atuando.',
+    'Aperte T para falar no chat e F8 para abrir o console.',
+    'Seu dinheiro, roupas e carros ficam salvos no servidor.',
+  ];
+  const etapas = [[0, 'Preparando a cidade'], [.25, 'Baixando os recursos do servidor'], [.6, 'Carregando o mapa'], [.9, 'Quase lá']];
+  const $ = id => document.getElementById(id);
+  let alvo = 0, mostrado = 0, d = 0;
+  function trocaDica() {
+    const el = $('dica'); el.classList.add('sai');
+    setTimeout(() => { el.textContent = dicas[d++ % dicas.length]; el.classList.remove('sai'); }, 400);
+  }
+  $('dica').textContent = dicas[d++];
+  setInterval(trocaDica, 6000);
+  function quadro() { // número sobe suave até o alvo
+    mostrado += (alvo - mostrado) * 0.08;
+    if (Math.abs(alvo - mostrado) < 0.001) mostrado = alvo;
+    $('pct').textContent = Math.round(mostrado * 100);
+    $('barra').style.setProperty('--p', alvo);
+    $('etapa').textContent = etapas.filter(e => mostrado >= e[0]).pop()[1];
+    requestAnimationFrame(quadro);
+  }
+  requestAnimationFrame(quadro);
+  addEventListener('message', e => {
+    const m = e.data || {};
+    if (m.eventName === 'loadProgress') alvo = Math.max(alvo, Math.min(1, +m.loadFraction || 0));
+  });
+  if (location.hash === '#demo') setTimeout(() => alvo = 0.64, 300);
+</script>
+</body>
+</html>
