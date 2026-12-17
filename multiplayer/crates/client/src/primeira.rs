@@ -36,6 +36,14 @@ pub const TODAS: [Nat; 7] = [PLAYER_ID, CONTROLE_ON, SET_CONTROLE, TELA_PRETA, C
 /// `LIVRE_MS`. Daí em diante o modelo freemode e o ponto de nascer da base assumem.
 pub static JOGADOR_PRONTO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// v90c plano B: tela preta desde o nascer por `PLANO_B_MS` sem nunca ficar livre -> win.rs grava
+/// `PLANO_B_ARQUIVO` e avisa no chat; na próxima abertura: sem patch sem_save (jogo novo com prólogo),
+/// lista branca recusa desde o início, servidor teleporta.
+pub static PLANO_B: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub static JA_LIVRE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub const PLANO_B_MS: u64 = 45_000;
+pub const PLANO_B_ARQUIVO: &str = "sixm-planob.flag";
+
 pub fn jogador_pronto() -> bool {
     JOGADOR_PRONTO.load(std::sync::atomic::Ordering::Acquire)
 }
@@ -210,6 +218,12 @@ pub mod vivo {
                 carregando: n(base, CARREGANDO, &[]) & 0xFF != 0,
             };
             let mut linhas = Vec::new();
+            if l.controle && !l.preto {
+                JA_LIVRE.store(true, Ordering::Release);
+            }
+            if !JA_LIVRE.load(Ordering::Acquire) && l.preto && agora >= PLANO_B_MS && !PLANO_B.swap(true, Ordering::AcqRel) {
+                linhas.push(format!("primeira_vez: tela preta ha {} s sem nunca ficar livre -> PLANO B na proxima abertura", agora / 1000));
+            }
             for a in v.plano.passo(agora, l, &mut linhas) {
                 match a {
                     Acao::FecharCarregando => {
@@ -217,6 +231,9 @@ pub mod vivo {
                         n(base, SPINNER_OFF, &[]);
                     }
                     Acao::DesfazerPreto => {
+                        n(base, FECHAR_CARREGANDO, &[]);
+                        n(base, SPINNER_OFF, &[]);
+                        linhas.push("primeira_vez: SHUTDOWN_LOADING_SCREEN + BUSYSPINNER_OFF".into());
                         // v88c: revoga cada escurecimento como o thread que pediu (proprio::vivo::revogar_escuros).
                         linhas.extend(crate::proprio::vivo::revogar_escuros(base, 500));
                     }

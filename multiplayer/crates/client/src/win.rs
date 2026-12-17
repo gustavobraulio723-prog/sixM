@@ -241,6 +241,8 @@ fn parse_handover(text: &str, pid: u32) -> Vec<(u64, u64)> {
 }
 
 /// Returns true when the console asked for a reload (the loader then starts the newest client).
+static PLANO_B_GRAVADO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn run(generation: u32) -> bool {
     let dir = dll_dir();
     let path = dir.join("sixm-client.log");
@@ -260,7 +262,16 @@ fn run(generation: u32) -> bool {
     if ini_servidor.is_some() {
         log.line("servidor_cfg: usando a config do dono do servidor (sixm-servidor.ini), por cima do sixm.ini");
     }
-    let cfg = net::parse_ini(&crate::servidor_cfg::juntar(&ini_jogador, ini_servidor.as_deref()));
+    #[allow(unused_mut)]
+    let mut cfg = net::parse_ini(&crate::servidor_cfg::juntar(&ini_jogador, ini_servidor.as_deref()));
+    // v90c plano B (primeira.rs): a abertura anterior ficou preta sem nunca liberar o jogador.
+    let plano_b = dir.join(crate::primeira::PLANO_B_ARQUIVO);
+    if plano_b.exists() {
+        let _ = std::fs::remove_file(&plano_b);
+        cfg.proprio.sem_save = false;
+        crate::cru::vivo::PORTA_FECHADA.store(true, std::sync::atomic::Ordering::Release);
+        log.line("plano B: abertura anterior ficou na tela preta; agora SEM patch sem_save (jogo novo, prologo) e lista branca recusando desde o inicio; arquivo apagado (so esta abertura)");
+    }
     if let Some(recarregar) = portao_versao(&cfg.atualizar, &dir, &mut log) {
         return recarregar;
     }
@@ -1365,6 +1376,11 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             crate::primeira::vivo::ligar(primeira_pronto && pos.is_some() && hook::installed());
             for l in crate::primeira::vivo::drenar() {
                 log.line(&l);
+            }
+            if crate::primeira::PLANO_B.load(std::sync::atomic::Ordering::Acquire) && !PLANO_B_GRAVADO.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                let _ = std::fs::write(dir.join(crate::primeira::PLANO_B_ARQUIVO), b"1");
+                chat.push("[6M] Tela preta: reabra o jogo (a proxima abertura usa outro caminho).".into());
+                log.line("plano B: gravado; chat: reabra o jogo");
             }
         }
 

@@ -720,6 +720,11 @@ pub mod vivo {
         }
         // SAFETY: só este laço do cliente mexe nesta variável.
         unsafe { std::env::set_var("SIXM_CONTINUAR_PEDIDO", "1") };
+        // v90c: NÃO pede mais (com a partida já feita, recarregar a sessão encerrava todos os threads e
+        // não clareava a tela). O patch vale na próxima abertura.
+        if true {
+            return Some("sem_save: partida ja feita; _CONTINUE_STORY_MODE NAO pedido (v90c), vale na proxima abertura".into());
+        }
         if !crate::cru::conferir_hash(mem, base, CONTINUAR.rva, CONTINUAR.hash) {
             return Some("sem_save: _CONTINUE_STORY_MODE nao bate; nada pedido".into());
         }

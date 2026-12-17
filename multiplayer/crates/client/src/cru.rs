@@ -2109,6 +2109,9 @@ pub mod vivo {
     /// mundo_branco: false = the slot was taken before the player exists and only LOGS (boot set
     /// measurement); `ligar(true)` turns refusing on. True in every other path (old behaviour).
     static IMPOR: AtomicBool = AtomicBool::new(true);
+    /// v90c: até o jogador ficar livre (controle + tela clara, primeira.rs) a lista branca NÃO recusa nada:
+    /// o story000 precisa lançar o que monta o mundo / clareia a tela. `true` = plano B (recusa desde já).
+    pub static PORTA_FECHADA: AtomicBool = AtomicBool::new(false);
     /// mundo_branco early install: 0 = not tried, 1 = waiting for the game to write the slot, 2 = done/gave up.
     static CEDO: AtomicU32 = AtomicU32::new(0);
     static CEDO_ESPERAS: AtomicU32 = AtomicU32::new(0);
@@ -2124,7 +2127,8 @@ pub mod vivo {
         let n = LISTA_N.load(Ordering::Acquire).min(LISTA_MAX);
         let na_lista = LISTA[..n].iter().any(|h| h.load(Ordering::Relaxed) == hash);
         let orig = ORIG.load(Ordering::Acquire);
-        let recusar = IMPOR.load(Ordering::Acquire) && if BRANCA.load(Ordering::Acquire) { !na_lista && hash != STORY000 } else { na_lista && RECUSAR.load(Ordering::Acquire) };
+        let aberto = !PORTA_FECHADA.load(Ordering::Acquire) && !crate::primeira::jogador_pronto();
+        let recusar = !aberto && IMPOR.load(Ordering::Acquire) && if BRANCA.load(Ordering::Acquire) { !na_lista && hash != STORY000 } else { na_lista && RECUSAR.load(Ordering::Acquire) };
         let (id, recusada) = if recusar || orig == 0 {
             (0, true)
         } else {
