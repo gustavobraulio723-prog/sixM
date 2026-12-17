@@ -704,6 +704,8 @@ function endSplash() {
 }
 if (qs.has('nosplash')) { $('splash').remove(); splashGone = true; document.body.classList.remove('boot'); setTimeout(() => $('tiles').classList.add('settled'), 2800); }
 else {
+  // o 6M-Setup já mostrou o splash até o fim: começa do último quadro dele (cheio) e só faz o fade para o início
+  if (qs.has('handoff')) $('splash-frame').src = 'splash.html?full';
   $('splash-frame').addEventListener('load', feedSplash);
   $('splash-frame').addEventListener('error', endSplash);
   setInterval(feedSplash, 250);

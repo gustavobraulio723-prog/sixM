@@ -25,6 +25,7 @@ namespace Gdiplus { using std::min; using std::max; }
 #include "core/launcher.h"
 #include "core/net.h"
 #include "setup/setup_plan.h"
+#include "webui.h"
 
 #include <thread>
 
@@ -41,6 +42,8 @@ static HWND gWnd;
 static std::atomic<bool> gCancel{false};
 static bool gFinished = false, gOk = false;
 static fs::path gLauncherExe;
+static std::atomic<bool> gWebMode{false}; // a janela é o splash.html (WebView2) e não a janela GDI+
+static RECT gWebRect{};
 
 struct Opts {
     std::string manifestUrl, channel, connect;
@@ -293,6 +296,13 @@ static void openLauncher(bool afterUpdate) {
     std::vector<std::wstring> a{L"--from-setup"};
     if (!gOpt.connect.empty()) a.insert(a.end(), {L"--connect", widen(gOpt.connect)});
     if (afterUpdate) a.push_back(L"--updated");
+    if (gWebMode) { // o launcher novo abre na mesma posição, já no último quadro do splash, e só faz o fade para o início
+        a.push_back(L"--handoff");
+        a.push_back(L"--rect");
+        a.push_back(std::to_wstring(gWebRect.left) + L"," + std::to_wstring(gWebRect.top) + L"," + std::to_wstring(gWebRect.right - gWebRect.left) +
+                    L"," + std::to_wstring(gWebRect.bottom - gWebRect.top));
+    }
+    AllowSetForegroundWindow(ASFW_ANY);
     std::wstring args = joinArgs(a);
     ShellExecuteW(nullptr, L"open", gLauncherExe.c_str(), args.c_str(), gLauncherExe.parent_path().c_str(), SW_SHOWNORMAL);
 }
@@ -393,7 +403,7 @@ static void work() {
     }
     gOk = err.empty() && !quit;
     if (gOk && gameMsg.empty()) {
-        openLauncher(gOpt.update);
+        if (!gWebMode) openLauncher(gOpt.update); // no splash, a janela abre o launcher quando a animação terminar
         PostMessageW(gWnd, WM_CLOSE, 1, 0); // tudo certo: some sozinho, como o iniciador do FiveM
     } else if (quit) {
         PostMessageW(gWnd, WM_CLOSE, 1, 0);
@@ -756,29 +766,188 @@ static LRESULT CALLBACK wndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 
 } // namespace ui
 
-static int runWindow(HINSTANCE inst, int show) {
-    Gdiplus::GdiplusStartupInput gsi;
-    ULONG_PTR gtok = 0;
-    Gdiplus::GdiplusStartup(&gtok, &gsi, nullptr);
-    ui::load();
-    WNDCLASSW wc{};
-    wc.style = CS_DROPSHADOW;
-    wc.lpfnWndProc = ui::wndProc;
-    wc.hInstance = inst;
-    wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));
-    wc.hCursor = LoadCursorW(nullptr, (LPCWSTR)IDC_ARROW);
-    wc.lpszClassName = L"SixMSetup";
-    RegisterClassW(&wc);
+static HWND createClassic(HINSTANCE inst, int show) {
+    static bool reg = false;
+    if (!reg) {
+        reg = true;
+        ui::load();
+        WNDCLASSW wc{};
+        wc.style = CS_DROPSHADOW;
+        wc.lpfnWndProc = ui::wndProc;
+        wc.hInstance = inst;
+        wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));
+        wc.hCursor = LoadCursorW(nullptr, (LPCWSTR)IDC_ARROW);
+        wc.lpszClassName = L"SixMSetup";
+        RegisterClassW(&wc);
+    }
     ui::dpi = GetDpiForSystem() / 96.f;
     int w = (int)(ui::W * ui::dpi), h = (int)(ui::H * ui::dpi);
     RECT wa{};
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
-    gWnd = CreateWindowExW(WS_EX_APPWINDOW, L"SixMSetup", L"multiSIX", WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU,
-                           wa.left + (wa.right - wa.left - w) / 2, wa.top + (wa.bottom - wa.top - h) / 2, w, h, nullptr, nullptr, inst, nullptr);
+    HWND hw = CreateWindowExW(WS_EX_APPWINDOW, L"SixMSetup", L"multiSIX", WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU,
+                              wa.left + (wa.right - wa.left - w) / 2, wa.top + (wa.bottom - wa.top - h) / 2, w, h, nullptr, nullptr, inst, nullptr);
+    gWnd = hw;
     ui::t0 = ui::phaseT = GetTickCount64();
-    if (ui::motion) AnimateWindow(gWnd, 220, AW_BLEND); // aparece suave
-    ShowWindow(gWnd, show);
-    SetTimer(gWnd, 1, 16, nullptr);
+    if (ui::motion) AnimateWindow(hw, 220, AW_BLEND); // aparece suave
+    ShowWindow(hw, show);
+    SetTimer(hw, 1, 16, nullptr);
+    return hw;
+}
+
+// ================================================================== splash (o mesmo splash.html aprovado do launcher novo)
+// Quando o launcher já está instalado, o 6M-Setup não mostra a janela antiga: abre o splash.html do launcher num WebView2,
+// do tamanho e na posição do launcher, e a porcentagem é o progresso real da verificação/atualização. No fim abre o 6M.exe
+// com --handoff --rect: ele começa no último quadro do splash na mesma posição e faz o fade para o início.
+// Primeira instalação, erro, espera para tentar de novo ou pergunta da pasta do jogo: volta para a janela GDI+.
+namespace web {
+enum { WM_SPLASHDONE = WM_APP + 30, WM_HANDOFF = WM_APP + 20 };
+static HINSTANCE inst;
+static int showCmd;
+static HWND wnd;
+static bool shown = false, finishing = false, launched = false, switching = false;
+static ULONGLONG t0;
+static int lastPct = -1;
+
+static void toClassic(UINT msg, WPARAM wp, LPARAM lp) {
+    gWebMode = false;
+    switching = true;
+    HWND old = wnd;
+    createClassic(inst, showCmd);
+    webui::stop();
+    DestroyWindow(old);
+    switching = false;
+    if (msg) PostMessageW(gWnd, msg, wp, lp);
+}
+
+static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+    case WM_STATUS: {
+        std::unique_ptr<std::wstring> s((std::wstring*)lp);
+        int p = (int)wp;
+        if (p >= 0 && p != lastPct && !finishing) {
+            lastPct = p;
+            webui::exec(L"window.__splash&&__splash.set(" + std::to_wstring(std::min(p, 99) / 100.0) + L")");
+        }
+        return 0;
+    }
+    case WM_RETRY:
+    case WM_DONE: // erro / precisa do jogador: a janela GDI+ explica
+        toClassic(msg, wp, lp);
+        return 0;
+    case WM_TIMER:
+        if (wp == 1 && !shown) {
+            if (webui::painted()) {
+                shown = true;
+                ShowWindow(h, SW_SHOW);
+                SetForegroundWindow(h);
+            } else if (webui::failed() || GetTickCount64() - t0 > 5000) {
+                KillTimer(h, 1);
+                toClassic(0, 0, 0);
+            }
+        }
+        if (wp == 2) { // o splash não respondeu: abre o launcher assim mesmo
+            KillTimer(h, 2);
+            PostMessageW(h, WM_SPLASHDONE, 0, 0);
+        }
+        if (wp == 3) DestroyWindow(h); // o launcher não avisou: some assim mesmo
+        return 0;
+    case WM_CLOSE:
+        if (wp == 1 && gOk && !finishing) { // tudo certo: termina a animação (100%) e passa para o launcher
+            finishing = true;
+            if (!shown) { PostMessageW(h, WM_SPLASHDONE, 0, 0); return 0; } // nem chegou a aparecer: direto
+            webui::exec(L"if(window.__splash){__splash.onDone=function(){chrome.webview.postMessage({cmd:'splashdone'})};__splash.set(1)}"
+                        L"else chrome.webview.postMessage({cmd:'splashdone'})");
+            SetTimer(h, 2, 6000, nullptr);
+            return 0;
+        }
+        if (wp == 1 && finishing) return 0;
+        DestroyWindow(h);
+        return 0;
+    case WM_SPLASHDONE:
+        if (launched) return 0;
+        launched = true;
+        KillTimer(h, 2);
+        openLauncher(gOpt.update);
+        if (!shown) { DestroyWindow(h); return 0; }
+        SetTimer(h, 3, 20000, nullptr); // espera o launcher aparecer por cima (WM_HANDOFF)
+        return 0;
+    case WM_HANDOFF:
+        if (launched) DestroyWindow(h);
+        return 0;
+    case WM_SIZE: webui::resize(); return 0;
+    case WM_ERASEBKGND: {
+        RECT rc;
+        GetClientRect(h, &rc);
+        HBRUSH b = CreateSolidBrush(RGB(7, 6, 5));
+        FillRect((HDC)wp, &rc, b);
+        DeleteObject(b);
+        return 1;
+    }
+    case WM_DESTROY:
+        if (!switching) { webui::stop(); PostQuitMessage(0); }
+        return 0;
+    }
+    return DefWindowProcW(h, msg, wp, lp);
+}
+
+// Devolve false se não dá para usar o splash (sem launcher instalado ainda, sem WebView2Loader.dll...).
+static bool start(HINSTANCE i, int show) {
+    inst = i, showCmd = show;
+    fs::path dir = gOpt.dest / L"6M-launcher";
+    if (fileSize(dir / L"ui" / L"splash.html") <= 0 || fileSize(dir / L"WebView2Loader.dll") <= 0) return false;
+    // cópia do WebView2Loader.dll no %TEMP%: a atualização pode trocar o original enquanto o splash está aberto
+    wchar_t tmp[MAX_PATH];
+    if (!GetTempPathW(MAX_PATH, tmp)) return false;
+    {
+        WIN32_FIND_DATAW fd;
+        HANDLE f = FindFirstFileW((std::wstring(tmp) + L"6M-Setup-wv2-*.dll").c_str(), &fd);
+        if (f != INVALID_HANDLE_VALUE) {
+            do DeleteFileW((std::wstring(tmp) + fd.cFileName).c_str()); while (FindNextFileW(f, &fd));
+            FindClose(f);
+        }
+    }
+    std::wstring loader = std::wstring(tmp) + L"6M-Setup-wv2-" + std::to_wstring(GetCurrentProcessId()) + L".dll";
+    if (!CopyFileW((dir / L"WebView2Loader.dll").c_str(), loader.c_str(), FALSE)) return false;
+
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = proc;
+    wc.hInstance = i;
+    wc.hIcon = LoadIconW(i, MAKEINTRESOURCEW(1));
+    wc.hCursor = LoadCursorW(nullptr, (LPCWSTR)IDC_ARROW);
+    wc.lpszClassName = L"SixMSetupWeb";
+    RegisterClassW(&wc);
+    // mesmo tamanho e posição do launcher (1280x720 lógicos, centralizado no monitor principal)
+    float sc = GetDpiForSystem() / 96.f;
+    RECT wa{};
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
+    int w = std::min<int>((int)(1280 * sc), wa.right - wa.left), h = std::min<int>((int)(720 * sc), wa.bottom - wa.top);
+    int x = wa.left + (wa.right - wa.left - w) / 2, y = wa.top + (wa.bottom - wa.top - h) / 2;
+    gWebRect = {x, y, x + w, y + h};
+    // escondida até o splash pintar o primeiro quadro (nada de clarão branco/preto)
+    wnd = CreateWindowExW(WS_EX_APPWINDOW, L"SixMSetupWeb", L"multiSIX", WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU, x, y, w, h, nullptr, nullptr, i, nullptr);
+    if (!wnd) return false;
+    gWnd = wnd;
+    gWebMode = true;
+    if (!webui::startAt(wnd, (dir / L"ui").wstring(), L"splash.html", loader, L"webview-setup", [](const std::string& m) {
+            if (m.find("splashdone") != std::string::npos) PostMessageW(wnd, WM_SPLASHDONE, 0, 0);
+        })) {
+        gWebMode = false;
+        DestroyWindow(wnd);
+        gWnd = nullptr;
+        return false;
+    }
+    webui::resize();
+    t0 = GetTickCount64();
+    SetTimer(wnd, 1, 30, nullptr);
+    return true;
+}
+} // namespace web
+
+static int runWindow(HINSTANCE inst, int show) {
+    Gdiplus::GdiplusStartupInput gsi;
+    ULONG_PTR gtok = 0;
+    Gdiplus::GdiplusStartup(&gtok, &gsi, nullptr);
+    if (!web::start(inst, show)) createClassic(inst, show);
     std::thread(work).detach();
     MSG m;
     while (GetMessageW(&m, nullptr, 0, 0) > 0) {

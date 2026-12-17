@@ -50,8 +50,9 @@ HMODULE g_loader = nullptr;
 ICoreWebView2Environment* g_env = nullptr;
 ICoreWebView2Controller* g_ctl = nullptr;
 ICoreWebView2* g_web = nullptr;
-bool g_ready = false, g_failed = false, g_visible = true;
+bool g_ready = false, g_failed = false, g_visible = true, g_painted = false;
 std::function<void(const std::string&)> g_onMsg;
+std::wstring g_folder, g_url, g_loader_path, g_dataSub = L"webview-launcher";
 
 std::wstring exeDir() {
     wchar_t exe[MAX_PATH];
@@ -73,7 +74,7 @@ void created(ICoreWebView2Controller* c) {
     if (!g_web) { fail(); return; }
     ICoreWebView2Controller2* c2 = nullptr;
     if (SUCCEEDED(c->QueryInterface(IID_ICoreWebView2Controller2, (void**)&c2))) {
-        COREWEBVIEW2_COLOR black{255, 0, 0, 0};
+        COREWEBVIEW2_COLOR black{255, 7, 6, 5}; // o mesmo fundo do splash: nada de clarão branco/preto
         c2->put_DefaultBackgroundColor(black);
         c2->Release();
     }
@@ -96,7 +97,7 @@ void created(ICoreWebView2Controller* c) {
     }
     ICoreWebView2_3* w3 = nullptr;
     if (SUCCEEDED(g_web->QueryInterface(IID_ICoreWebView2_3, (void**)&w3))) {
-        w3->SetVirtualHostNameToFolderMapping(L"launcher.multisix", (exeDir() + L"ui").c_str(), COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW);
+        w3->SetVirtualHostNameToFolderMapping(L"launcher.multisix", g_folder.c_str(), COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW);
         w3->Release();
     } else { fail(); return; }
     EventRegistrationToken tok;
@@ -107,6 +108,7 @@ void created(ICoreWebView2Controller* c) {
                                               std::string m = U8(s);
                                               CoTaskMemFree(s);
                                               if (m.find("\"cmd\":\"hello\"") != std::string::npos) g_ready = true;
+                                              if (m.find("\"cmd\":\"painted\"") != std::string::npos) g_painted = true;
                                               if (g_onMsg) g_onMsg(m);
                                               PostMessageW(g_hwnd, WM_APP, 0, 0);
                                           }
@@ -117,24 +119,35 @@ void created(ICoreWebView2Controller* c) {
                                        [](ICoreWebView2*, ICoreWebView2NavigationCompletedEventArgs* a) -> HRESULT {
                                            BOOL ok = FALSE;
                                            a->get_IsSuccess(&ok);
-                                           if (!ok) fail(); // ui\ ausente ou quebrada: volta para o ImGui
+                                           if (!ok) { fail(); return S_OK; } // ui\ ausente ou quebrada: volta para o ImGui
+                                           // avisa quando o primeiro quadro foi pintado (a janela só aparece depois disso)
+                                           webui::exec(L"requestAnimationFrame(()=>requestAnimationFrame(()=>chrome.webview.postMessage({cmd:'painted'})))");
                                            return S_OK;
                                        }),
                                    &tok);
     webui::resize();
     c->put_IsVisible(g_visible);
-    g_web->Navigate(L"https://launcher.multisix/index.html");
+    g_web->Navigate(g_url.c_str());
 }
 
 } // namespace
 
 namespace webui {
 
-bool start(void* hwnd, std::function<void(const std::string&)> onMessage) {
+bool start(void* hwnd, std::function<void(const std::string&)> onMessage, const std::wstring& query) {
+    return startAt(hwnd, exeDir() + L"ui", L"index.html" + query, exeDir() + L"WebView2Loader.dll", L"webview-launcher", std::move(onMessage));
+}
+
+bool startAt(void* hwnd, const std::wstring& folder, const std::wstring& page, const std::wstring& loader, const std::wstring& dataSub,
+             std::function<void(const std::string&)> onMessage) {
     g_hwnd = (HWND)hwnd;
     g_onMsg = std::move(onMessage);
-    if (GetFileAttributesW((exeDir() + L"ui\\index.html").c_str()) == INVALID_FILE_ATTRIBUTES) { g_failed = true; return false; }
-    g_loader = LoadLibraryW((exeDir() + L"WebView2Loader.dll").c_str());
+    g_folder = folder;
+    g_url = L"https://launcher.multisix/" + page;
+    g_dataSub = dataSub;
+    std::wstring file = page.substr(0, page.find(L'?'));
+    if (GetFileAttributesW((folder + L"\\" + file).c_str()) == INVALID_FILE_ATTRIBUTES) { g_failed = true; return false; }
+    g_loader = LoadLibraryW(loader.c_str());
     if (!g_loader) { g_failed = true; return false; }
     using CreateFn = HRESULT(STDAPICALLTYPE*)(PCWSTR, PCWSTR, ICoreWebView2EnvironmentOptions*, ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler*);
     auto create = (CreateFn)(void*)GetProcAddress(g_loader, "CreateCoreWebView2EnvironmentWithOptions");
@@ -142,7 +155,7 @@ bool start(void* hwnd, std::function<void(const std::string&)> onMessage) {
     wchar_t* la = nullptr;
     std::wstring data;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &la)) && la) {
-        data = std::wstring(la) + L"\\LeonidaVIOnline\\webview-launcher";
+        data = std::wstring(la) + L"\\LeonidaVIOnline\\" + g_dataSub;
         CoTaskMemFree(la);
     }
     HRESULT hr = create(nullptr, data.empty() ? nullptr : data.c_str(), nullptr,
@@ -167,6 +180,8 @@ bool start(void* hwnd, std::function<void(const std::string&)> onMessage) {
 
 bool ready() { return g_ready && !g_failed; }
 bool failed() { return g_failed; }
+bool painted() { return g_painted && !g_failed; }
+void exec(const std::wstring& js) { if (g_web) g_web->ExecuteScript(js.c_str(), nullptr); }
 bool visible() { return g_visible && ready(); }
 
 void show(bool on) {
