@@ -124,3 +124,8 @@ vale 7 agora; senão RECUSA e o log diz o valor real (isso mede sem escrever). `
 agora mostra `contagem em +0x60`. Continua atrás de `menu_esc_so_mapa_config = 2`.
 **Teste:** `menu_esc_so_mapa_config = 2`, abrir o ESC. Log `lista de pausa reduzida ... 3 escrita(s)` + ESC com 2 linhas = deu certo. Log `RECUSADO ... contagem ... vale N`
 = a hipótese do +0x60 está errada para este nó (mandar o valor). Cair de novo = mandar o log; a causa então está fora do parser (widgets/navegação).
+
+## v96c: ligado pelo servidor + guarda contra crash
+`base-6m/server.json` manda `menu_esc_so_mapa_config = 2`. Antes do corte o cliente grava `sixm-esc-guarda.txt` (pasta do
+cliente) e apaga 15 s depois. Se o arquivo existe ao abrir, o jogo caiu logo depois do corte: nessa abertura o ESC fica normal
+(só mede, log `esc: GUARDA`) e a seguinte tenta de novo. Ou seja, no pior caso o jogo cai 1 vez e se desliga sozinho. Ainda NÃO testado no jogo.

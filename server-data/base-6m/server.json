@@ -35,7 +35,16 @@
     "spawn_espera": "10",
     "puppets": "1",
     "spawn": "1",
-    "walk": "1"
+    "walk": "1",
+    "menu_esc_so_mapa_config": "2",
+    "hud": "1",
+    "hud_missao": "1",
+    "hud_feed": "1",
+    "hud_mapa": "1",
+    "hud_gps_off": "1",
+    "icones": "1",
+    "icones_modo": "longe",
+    "icones_canais": "0"
   },
   "requiredClient": "4f6b5b2e5ab7"
 }

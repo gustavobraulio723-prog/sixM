@@ -148,6 +148,21 @@ fn conferir_ate(mem: &dyn Mem, base: u64, com_parser: bool) -> Result<(), String
     Ok(())
 }
 
+/// v96c: arquivo de guarda contra crash do corte (pasta do cliente). Existe ao abrir = o jogo caiu até 15 s depois do
+/// último corte: a ação fica desligada nesta abertura (só mede) e o arquivo é apagado (a próxima tenta de novo).
+pub const GUARDA_ARQUIVO: &str = "sixm-esc-guarda.txt";
+pub const GUARDA_SEGUNDOS: u64 = 15;
+
+/// Decide a ação desta abertura pela guarda. Devolve a config efetiva e a linha de log (se desligou).
+pub fn aplicar_guarda(mut cfg: Config, guarda_existia: bool) -> (Config, Option<String>) {
+    if cfg.acao && guarda_existia {
+        cfg.acao = false;
+        cfg.medir = true;
+        return (cfg, Some("esc: GUARDA: o jogo caiu logo depois do corte do ESC na ultima vez; nesta abertura o ESC fica normal (so mede). A proxima abertura tenta de novo.".into()));
+    }
+    (cfg, None)
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Ini
 // ---------------------------------------------------------------------------------------------------------------
@@ -750,6 +765,9 @@ pub mod vivo {
         recusas: u32,
         log: Vec<String>,
         arquivos: Vec<(String, String)>,
+        /// v96c guarda contra crash: arquivo gravado ANTES do corte e apagado 15 s depois (o jogo sobreviveu).
+        guarda: Option<std::path::PathBuf>,
+        corte: Option<std::time::Instant>,
     }
 
     static ESTADO: Mutex<Option<Estado>> = Mutex::new(None);
@@ -818,6 +836,15 @@ pub mod vivo {
                 return;
             }
         };
+        // Guarda (v96c): sem o arquivo gravado, não corta. Se o jogo cair logo depois, o arquivo fica e a próxima abertura
+        // desliga a ação sozinha (win.rs).
+        match &st.guarda {
+            Some(p) if std::fs::write(p, b"corte do ESC em andamento; se este arquivo existe ao abrir, o jogo caiu logo depois do corte\n").is_ok() => {}
+            _ => {
+                st.log.push("esc: RECUSADO, nao deu para gravar o arquivo de guarda contra crash".into());
+                return;
+            }
+        }
         for e in &w {
             if mem.u64(e.addr) != Some(e.antigo) {
                 st.log.push(format!("esc: RECUSADO, {:#x} mudou durante o plano", e.addr));
@@ -835,6 +862,7 @@ pub mod vivo {
             }
             st.aplicados.push(e.clone());
         }
+        st.corte = Some(std::time::Instant::now());
         st.log.push(format!("esc: lista de pausa reduzida: linhas mantidas {manter:?}; {} escrita(s) de ponteiro", w.len()));
     }
 
@@ -846,7 +874,7 @@ pub mod vivo {
         ok != 0 && w == 8
     }
 
-    pub fn iniciar(cfg: &Config, mem: &dyn Mem, base: u64) -> (bool, Vec<String>) {
+    pub fn iniciar(cfg: &Config, mem: &dyn Mem, base: u64, guarda: Option<std::path::PathBuf>) -> (bool, Vec<String>) {
         ATIVO.store(false, Ordering::Release);
         let mut linhas = vec![format!(
             "esc: menu_esc_medir {} menu_esc_so_mapa_config {} manter {:08x?} linhas {:?} (experimental, nunca rodou no jogo)",
@@ -857,7 +885,7 @@ pub mod vivo {
             return (false, linhas);
         }
         if let Ok(mut g) = ESTADO.lock() {
-            *g = Some(Estado { cfg: cfg.clone(), aplicados: vec![], vistos: vec![], recusas: 0, log: vec![], arquivos: vec![] });
+            *g = Some(Estado { cfg: cfg.clone(), aplicados: vec![], vistos: vec![], recusas: 0, log: vec![], arquivos: vec![], guarda: guarda.clone(), corte: None });
         }
         BASE.store(base, Ordering::Release);
         if let Err(e) = instalar(base) {
@@ -988,7 +1016,16 @@ pub mod vivo {
     pub fn drenar() -> (Vec<String>, Vec<(String, String)>) {
         match ESTADO.try_lock() {
             Ok(mut g) => match g.as_mut() {
-                Some(s) => (std::mem::take(&mut s.log), std::mem::take(&mut s.arquivos)),
+                Some(s) => {
+                    if let (Some(t), Some(p)) = (s.corte, &s.guarda) {
+                        if t.elapsed() >= std::time::Duration::from_secs(GUARDA_SEGUNDOS) {
+                            let _ = std::fs::remove_file(p);
+                            s.corte = None;
+                            s.log.push(format!("esc: o jogo seguiu {GUARDA_SEGUNDOS} s depois do corte; guarda apagada"));
+                        }
+                    }
+                    (std::mem::take(&mut s.log), std::mem::take(&mut s.arquivos))
+                }
                 None => (vec![], vec![]),
             },
             Err(_) => (vec![], vec![]),
@@ -1281,6 +1318,10 @@ mod tests {
     fn config_do_ini() {
         let mut c = Config::default();
         c.set("menu_esc_so_mapa_config", "2");
+        let (g, l) = aplicar_guarda(c.clone(), true);
+        assert!(!g.acao && g.medir && l.is_some());
+        let (g, l) = aplicar_guarda(c.clone(), false);
+        assert!(g.acao && l.is_none());
         c.set("menu_esc_medir", "1");
         c.set("menu_esc_manter", "0x8646B488, 123, MAP_NAME");
         c.set("menu_esc_manter_linhas", "0, 5, 7");

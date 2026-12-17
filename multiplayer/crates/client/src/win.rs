@@ -641,9 +641,17 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     }
     // Menu do ESC só com Mapa/Configurações (esc.rs): só com `menu_esc_medir = 1` ou `menu_esc_so_mapa_config = 1`.
     let mut esc_pronto = false;
-    let esc_cfg = crate::esc::config();
+    let esc_guarda = dir.join(crate::esc::GUARDA_ARQUIVO);
+    let esc_guarda_existia = esc_guarda.exists();
+    let (esc_cfg, esc_aviso) = crate::esc::aplicar_guarda(crate::esc::config(), esc_guarda_existia);
+    if esc_guarda_existia {
+        let _ = std::fs::remove_file(&esc_guarda);
+    }
+    if let Some(l) = esc_aviso {
+        log.line(&l);
+    }
     if esc_cfg.ligado() {
-        let (ok, linhas) = crate::esc::vivo::iniciar(&esc_cfg, mem, base);
+        let (ok, linhas) = crate::esc::vivo::iniciar(&esc_cfg, mem, base, Some(esc_guarda.clone()));
         esc_pronto = ok;
         for l in linhas {
             log.line(&l);

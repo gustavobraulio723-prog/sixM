@@ -50,3 +50,10 @@ mundo_branco_transito = 1   # nível de cru_transito (0 = deixa carros/pedestres
    `N scripts` mostra os threads e os recusados.
 4. Servidor manda `__lv:teleport` para o ponto de nascer.
 5. Se tudo ok: `mundo_branco_cedo = 2`, reabrir o jogo. Se travar/cair: `crashes.log` e voltar para 1.
+
+## v96c: jogo limpo pelo servidor (base-6m)
+`hud_mapa = 1`: a cada 1 s `SET_MINIMAP_HIDE_FOW(1)`, `_SET_PAUSEMAP_ZONE_OVERRIDE_ACTIVE(0)`, `_CLEAR_PAUSEMAP_COORDS` (medidos: sem
+handler de script, célula 0 BOOL, gravam bytes +0x460/+0x486 do gerente do minimapa). `hud_gps_off = 1`: `SET_WAYPOINT_OFF` só nos
+primeiros 90 s. `icones_canais = 0`: tira os blips da história de todas as vistas (mapa/radar/legenda). `_SET_OBJECTIVE_BLIP_ACTIVE`
+precisa de handler (crash) e NÃO é usado. Abas BRIEF/PROGRESSO e o dinheiro do mapa: sem nativa e sem despejo do layout do app `map`; NÃO feito.
+Efeito visual de tudo acima: NÃO medido no jogo.

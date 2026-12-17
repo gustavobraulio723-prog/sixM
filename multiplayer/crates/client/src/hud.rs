@@ -40,7 +40,23 @@ pub const FEED_IDENTIDADE: Nat = Nat { nome: "_SET_IDENTITY_DISCOVERY_FEED_ENABL
 pub const LIMPAR_OBJETIVO: Nat = Nat { nome: "_CLEAR_CACHED_OBJECTIVE", hash: 0xD884_BE07_200F_2BE8, rva: 0x044B_C7A0 };
 pub const PAUSA: Nat = Nat { nome: "_GET_PAUSE_STATE_FLAGS", hash: 0x720E_1FEE_B8C2_F549, rva: 0x03E8_6BE0 };
 
-pub const TODAS: [Nat; 8] = [MINIMAPA, PARAR_MSG, OBJETIVO, LISTA, NOTIFICACAO, FEED_IDENTIDADE, LIMPAR_OBJETIVO, PAUSA];
+/// [file] v96c (capstone, exe e95020b2...8993; busca de chamadas de 4 níveis NÃO chega em 0x00A54D90 / 0x04F61E80 /
+/// 0x04F61F00 em nenhuma das 4; a mesma busca ACHA esses alvos no REMOVE_BLIP e no _SET_OBJECTIVE_BLIP_ACTIVE, controle):
+/// - SET_MINIMAP_HIDE_FOW 0x044C2820: célula 0 = BOOL (`cmp dword [rax],0; setne cl`) -> 0x044EF310 grava o byte
+///   `[g_minimapMgr + 0x460]` (mesmo gerente 0x0178A960 do _SET_SHOW_MINIMAP_OVERRIDE). Quem lê o byte: NÃO medido.
+/// - _SET_PAUSEMAP_ZONE_OVERRIDE_ACTIVE 0x044C38B0: célula 0 = BOOL -> 0x044EDC40 grava `[g_minimapMgr + 0x486]`.
+/// - _CLEAR_PAUSEMAP_COORDS 0x044BD350: sem célula -> 0x044F7720 -> 0x022C9D50(g_minimapMgr).
+/// - SET_WAYPOINT_OFF 0x044C4050: sem célula -> 0x036BFF20.
+/// _SET_OBJECTIVE_BLIP_ACTIVE 0x044C3790 PRECISA de handler de script (0x044EDD50 -> 0x00A54D90): NÃO usado (crash sem handler).
+pub const ESCONDER_FOW: Nat = Nat { nome: "SET_MINIMAP_HIDE_FOW", hash: 0x1B95_E258_670B_3C14, rva: 0x044C_2820 };
+pub const ZONA_PAUSEMAP: Nat = Nat { nome: "_SET_PAUSEMAP_ZONE_OVERRIDE_ACTIVE", hash: 0x9398_7664_031A_ED3F, rva: 0x044C_38B0 };
+pub const LIMPAR_PAUSEMAP: Nat = Nat { nome: "_CLEAR_PAUSEMAP_COORDS", hash: 0xBFD3_57D5_8360_B320, rva: 0x044B_D350 };
+pub const GPS_OFF: Nat = Nat { nome: "SET_WAYPOINT_OFF", hash: 0xFDF2_CBC6_0573_BE17, rva: 0x044C_4050 };
+
+/// `hud_gps_off`: só nos primeiros N ms do HUD (o marcador da história), para não apagar o GPS que o jogador marcar depois.
+pub const GPS_OFF_MS: u64 = 90_000;
+
+pub const TODAS: [Nat; 12] = [MINIMAPA, PARAR_MSG, OBJETIVO, LISTA, NOTIFICACAO, FEED_IDENTIDADE, LIMPAR_OBJETIVO, PAUSA, ESCONDER_FOW, ZONA_PAUSEMAP, LIMPAR_PAUSEMAP, GPS_OFF];
 
 /// [file] Gerente de mensagens do HUD e a lista de mensagens ativas (ver o topo).
 pub const MSG_MGR: u32 = 0x09E2_49B0;
@@ -103,11 +119,16 @@ pub struct Config {
     pub parar: Parar,
     /// `hud_pausa = 0|1`: loga quando os bits de pausa mudam.
     pub pausa: bool,
+    /// `hud_mapa = 0|1` (v96c): mapa inteiro: a cada 1 s SET_MINIMAP_HIDE_FOW(1), _SET_PAUSEMAP_ZONE_OVERRIDE_ACTIVE(0) e
+    /// _CLEAR_PAUSEMAP_COORDS. Seguro (medido no arquivo); efeito na névoa/trava do prólogo NÃO medido no jogo.
+    pub mapa: bool,
+    /// `hud_gps_off = 0|1` (v96c): SET_WAYPOINT_OFF a cada 1 s só nos primeiros 90 s (tira a rota/marca da história).
+    pub gps_off: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { ligado: false, radar: -1, missao: false, feed: false, mensagens: 0, parar: Parar::Nenhum, pausa: false }
+        Config { ligado: false, radar: -1, missao: false, feed: false, mensagens: 0, parar: Parar::Nenhum, pausa: false, mapa: false, gps_off: false }
     }
 }
 
@@ -155,14 +176,16 @@ impl Config {
                 None => return false,
             },
             "hud_pausa" => self.pausa = b,
+            "hud_mapa" => self.mapa = b,
+            "hud_gps_off" => self.gps_off = b,
             _ => return false,
         }
         true
     }
     pub fn descrever(&self) -> String {
         format!(
-            "hud={} radar={} missao={} feed={} mensagens={} parar={:?} pausa={}",
-            self.ligado as u8, self.radar, self.missao as u8, self.feed as u8, self.mensagens, self.parar, self.pausa as u8
+            "hud={} radar={} missao={} feed={} mensagens={} parar={:?} pausa={} mapa={} gps_off={}",
+            self.ligado as u8, self.radar, self.missao as u8, self.feed as u8, self.mensagens, self.parar, self.pausa as u8, self.mapa as u8, self.gps_off as u8
         )
     }
 }
@@ -294,6 +317,20 @@ impl Plano {
             }
             if self.cfg.feed {
                 j.chamar(FEED_IDENTIDADE, &[0]);
+            }
+            if self.cfg.mapa {
+                j.chamar(ESCONDER_FOW, &[1]);
+                j.chamar(ZONA_PAUSEMAP, &[0]);
+                j.chamar(LIMPAR_PAUSEMAP, &[]);
+                if primeira {
+                    log.push("hud: mapa inteiro: SET_MINIMAP_HIDE_FOW(1) + _SET_PAUSEMAP_ZONE_OVERRIDE_ACTIVE(0) + _CLEAR_PAUSEMAP_COORDS a cada 1 s".into());
+                }
+            }
+            if self.cfg.gps_off && agora < GPS_OFF_MS {
+                j.chamar(GPS_OFF, &[]);
+                if primeira {
+                    log.push(format!("hud: SET_WAYPOINT_OFF a cada 1 s nos primeiros {} s", GPS_OFF_MS / 1000));
+                }
             }
             if self.cfg.pausa {
                 let f = j.chamar(PAUSA, &[])[0] as u8;
@@ -478,6 +515,21 @@ mod tests {
             vec!["_SET_MISSION_HUD_OBJECTIVE_VISIBLE", "_SET_MISSION_HUD_LIST_VISIBLE", "_SET_MISSION_HUD_NOTIFICATION_VISIBLE", "_CLEAR_CACHED_OBJECTIVE", "_SET_IDENTITY_DISCOVERY_FEED_ENABLED"]
         );
         assert!(j.feitas.iter().all(|f| f.1.iter().all(|c| *c == 0)));
+    }
+
+    #[test]
+    fn mapa_e_gps() {
+        let mut p = Plano::novo(cfg(&[("hud", "1"), ("hud_mapa", "1"), ("hud_gps_off", "1")]));
+        let mut j = Falso::default();
+        p.tick(0, &mut j);
+        assert_eq!(
+            j.feitas,
+            vec![("SET_MINIMAP_HIDE_FOW", vec![1]), ("_SET_PAUSEMAP_ZONE_OVERRIDE_ACTIVE", vec![0]), ("_CLEAR_PAUSEMAP_COORDS", vec![]), ("SET_WAYPOINT_OFF", vec![])]
+        );
+        j.feitas.clear();
+        p.tick(GPS_OFF_MS + 1, &mut j);
+        assert!(j.feitas.iter().all(|f| f.0 != "SET_WAYPOINT_OFF"));
+        assert!(j.feitas.iter().any(|f| f.0 == "SET_MINIMAP_HIDE_FOW"));
     }
 
     #[test]
