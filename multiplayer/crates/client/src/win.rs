@@ -691,9 +691,8 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     let mut dev_next_keyhook = Instant::now();
     let mut chat = crate::chat::History::default();
     // Telas dentro do jogo (tela.rs): o chat desenhado pelo VODKA do 6M por cima do quadro.
-    let tela_layer = match crate::tela::win::Layer::open() {
-        // v113c: a camada passa pelo overlay.rs (linha de execução própria para as páginas HTML)
-        Ok(l) => Some(crate::overlay::Overlay::start(l)),
+    let mut tela_layer = match crate::tela::win::Layer::open() {
+        Ok(l) => Some(l),
         Err(e) => {
             log.line(&format!("tela: memoria compartilhada nao abriu ({e}); chat na tela desligado"));
             None
@@ -741,7 +740,9 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     let mut html_reparos = 0u32;
     let mut html_proto_ruim = false;
     let mut html_size = (0u32, 0u32);
-    let mut loadscreen_html_base = false; // base vazia já entregue para a loadscreen HTML
+    let mut html_dirty = false;
+    let mut html_cursor: Option<(i32, i32)> = None;
+    let mut html_botao = false; // botão esquerdo apertado (página HTML com o mouse)
     let mut loadscreen_html: Option<String> = None; // recurso do loadscreen HTML aberto no multisix-nui.exe
     let mut loadscreen_rx: Option<std::sync::mpsc::Receiver<Result<crate::scripts::Page, String>>> = None;
     let mut loadscreen_next = Instant::now();
@@ -756,6 +757,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     let mut ui_shown = false;
     // v42: depois de esconder a camada, a memória compartilhada ainda tem os pixels antigos (ex.: a tela
     // PERSONAGENS); a próxima publicação tem que ser inteira, senão o T (chat, só a região do chat) mostra o resto velho.
+    let mut camada_velha = false;
     // voz 3D: sixm_voice.dll na mesma pasta (voz.rs); sem ele o resto segue igual
     let voz = match voz::Voz::load(dir) {
         Ok(v) => {
@@ -799,7 +801,6 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
         ));
     }
     let mut perf_next = Instant::now() + Duration::from_secs(10);
-    let mut nui_perf_next = Instant::now() + Duration::from_secs(10);
     let mut perf_prev = Instant::now();
     let (mut perf_work_ms, mut perf_worst_ms, mut perf_iters) = (0f64, 0f64, 0u64);
     let mut perf_lines = log.lines;
@@ -838,15 +839,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             perf_lines = log.lines;
             (perf_work_ms, perf_worst_ms, perf_iters) = (0.0, 0.0, 0);
         }
-        if let Some(layer) = tela_layer.as_ref() {
-            // v113c: desempenho das páginas HTML (overlay.rs), a cada 10 s enquanto o multisix-nui.exe existe
-            if now >= nui_perf_next {
-                let secs = 10.0 + now.duration_since(nui_perf_next).as_secs_f64();
-                nui_perf_next = now + Duration::from_secs(10);
-                if let Some(l) = layer.perf_line(secs) {
-                    log.line(&l);
-                }
-            }
+        if let Some(layer) = tela_layer.as_mut() {
             if now >= tela_next_hook {
                 tela_next_hook = now + Duration::from_secs(1);
                 let was = crate::tela::win::thread();
@@ -909,11 +902,8 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             if html.is_none() && !html_tentou && (!scripts.html_out.is_empty() || !scripts.pages.is_empty()) {
                 html_tentou = true;
                 match crate::nui_html::Host::start(dir, w, h) {
-                    Ok(mut hst) => {
+                    Ok(hst) => {
                         log.line("nui: multisix-nui.exe aberto (paginas HTML dos recursos)");
-                        if let Some(view) = hst.take_view() {
-                            layer.attach_html(view, hst.sender());
-                        }
                         html = Some(hst);
                     }
                     Err(e) => log.line(&format!("nui: {e}")),
@@ -954,8 +944,32 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                         }
                     }
                 }
-                // v113c: quadros, seta, clique e teclas da página vão pela linha de execução do overlay.rs
-                layer.set_focus(scripts.html_focus.as_ref().map(|x| x.1));
+                if hst.poll_frame() {
+                    html_dirty = true;
+                }
+                if let Some((_, true)) = scripts.html_focus {
+                    // o jogo prende e esconde o cursor do Windows: solta a cada volta e desenha a nossa seta (tela.rs)
+                    crate::tela::win::soltar_cursor();
+                    if let Some((fx, fy)) = crate::tela::win::cursor() {
+                        let c = ((fx * w as f32) as i32, (fy * h as f32) as i32);
+                        if html_cursor != Some(c) {
+                            html_cursor = Some(c);
+                            html_dirty = true; // redesenha a seta
+                            hst.send(&serde_json::json!({"op": "mouse", "kind": "move", "x": c.0, "y": c.1}));
+                        }
+                    }
+                    // clique lido direto do Windows (a mensagem pode ir para outra janela do VODKA)
+                    let apertado = crate::tela::win::mouse_esquerdo();
+                    if apertado != html_botao {
+                        html_botao = apertado;
+                        let (cx, cy) = html_cursor.unwrap_or((0, 0));
+                        let kind = if apertado { "down" } else { "up" };
+                        hst.send(&serde_json::json!({"op": "mouse", "kind": kind, "x": cx, "y": cy, "button": 0}));
+                    }
+                } else if html_cursor.take().is_some() {
+                    html_dirty = true; // tira a seta
+                    html_botao = false;
+                }
                 if let Some(res) = loadscreen_html.clone() {
                     if !carregando.active() {
                         hst.send(&serde_json::json!({"op": "destroy", "res": res}));
@@ -968,7 +982,6 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 }
                 if html_proto_ruim {
                     html_proto_ruim = false;
-                    layer.detach_html();
                     html = None; // Drop fecha o processo, liberando o arquivo para a troca
                     if html_reparos == 0 {
                         html_reparos += 1;
@@ -981,11 +994,10 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                         });
                         html_reparo = Some(rx);
                     } else {
-                        log.line("nui: ERRO: o multisix-nui.exe continua de outra versao depois de atualizar; paginas HTML desligadas (reinstale pelo 6M-Setup)");
+                        log.line("nui: ERRO: o multisix-nui.exe continua de outra versao depois de atualizar; paginas HTML desligadas (reinstale pelo multiSIX-Setup)");
                     }
                 } else if !hst.alive() {
                     log.line("nui: multisix-nui.exe fechou; paginas HTML desligadas");
-                    layer.detach_html();
                     html = None;
                 }
             } else {
@@ -1000,6 +1012,32 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 }
             }
             for key in crate::tela::win::take_keys() {
+                // página HTML com o foco: teclado e cliques vão para ela
+                if let (Some(hst), Some((_, mouse))) = (html.as_mut(), scripts.html_focus.clone()) {
+                    use crate::tela::Key;
+                    let (cx, cy) = html_cursor.unwrap_or((0, 0));
+                    let vk = |v: u16| {
+                        [serde_json::json!({"op": "key", "kind": "down", "vk": v}), serde_json::json!({"op": "key", "kind": "up", "vk": v})]
+                    };
+                    let cmds: Vec<serde_json::Value> = match key {
+                        Key::Char(c) => vec![serde_json::json!({"op": "key", "kind": "char", "ch": c.to_string()})],
+                        Key::Backspace => vk(8).to_vec(),
+                        Key::Enter => vk(13).to_vec(),
+                        Key::Escape => vk(27).to_vec(),
+                        Key::Up => vk(38).to_vec(),
+                        Key::Down => vk(40).to_vec(),
+                        Key::Tab => vk(9).to_vec(),
+                        Key::MouseLeft if mouse => continue, // o clique já foi pelo GetAsyncKeyState (acima)
+                        Key::Wheel(n) if mouse => vec![serde_json::json!({"op": "mouse", "kind": "wheel", "x": cx, "y": cy, "delta": n * 120})],
+                        _ => Vec::new(),
+                    };
+                    if !cmds.is_empty() {
+                        for c in &cmds {
+                            hst.send(c);
+                        }
+                        continue;
+                    }
+                }
                 if scripts.input(&key, tela_chat.open, vw, tela_fonts.get_or_insert_with(crate::tela::Fonts::load)) {
                     continue;
                 }
@@ -1041,7 +1079,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                     loadscreen = ls;
                     if loadscreen.is_none() && carregando.active() {
                         carregando.finish();
-                        layer.hide();
+                        layer.publish(None, false, None);
                     }
                 }
             }
@@ -1083,8 +1121,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 let mostrar = loadscreen.is_some() && ja_entrou_antes && (crate::tela::win::any_input() || had_player || now.duration_since(tela_started) > Duration::from_secs(180));
                 if carregando.active() && !mostrar && now >= carregando_next {
                     carregando_next = now + Duration::from_millis(500);
-                    layer.hide();
-                    loadscreen_html_base = false;
+                    layer.publish(None, false, None);
                 }
                 if carregando.active() && mostrar && now >= carregando_next {
                     carregando_next = now + Duration::from_millis(100);
@@ -1093,22 +1130,14 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                         _ => tela_canvas.insert(crate::tela::Canvas::new(w, h)),
                     };
                     let fonts = tela_fonts.get_or_insert_with(crate::tela::Fonts::load);
-                    // v118c: depois que a página apareceu uma vez, fica nela (antes um quadro vazio trocava para a tela
-                    // nativa e de volta: a tela de carregamento piscava)
-                    if loadscreen_html.is_some() && (loadscreen_html_base || layer.nui_content()) {
-                        // loadscreen HTML do servidor (a página desenha o fundo inteiro; o overlay.rs a põe por cima)
-                        layer.set_nui_on(true);
-                        if !loadscreen_html_base || layer.needs_base(w, h) {
-                            cv.clear();
-                            layer.set_base(cv, false, None, false);
-                            loadscreen_html_base = true;
+                    match (loadscreen_html.as_ref(), html.as_ref().and_then(|x| x.frame.as_ref())) {
+                        (Some(_), Some((fw, fh, px))) => {
+                            cv.clear(); // loadscreen HTML do servidor (a página desenha o fundo inteiro)
+                            crate::nui_html::composite(&mut cv.px, cv.w, cv.h, px, *fw, *fh);
                         }
-                    } else {
-                        layer.set_nui_on(false);
-                        loadscreen_html_base = false;
-                        carregando.draw(cv, fonts, now);
-                        layer.set_base(cv, false, None, true);
+                        _ => carregando.draw(cv, fonts, now),
                     }
+                    layer.publish(Some(cv), false, None);
                 }
             }
             // primeira_vez_auto: antes do jogador existir (tela de brilho/calibração do jogo) nenhuma tela nossa
@@ -1133,13 +1162,8 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             } else {
                 Vec::new()
             };
-            if !carregando.active() {
-                layer.set_nui_on(true);
-            }
-            // v116c: tela de personagem (SetCharacterSelect): fundo opaco por baixo das páginas
-            layer.set_fundo(html.is_some() && !scripts.selecao.is_empty());
-            let precisa_base = html.is_some() && layer.needs_base(w, h);
-            if !carregando.active() && (resized || precisa_base || tela_chat.needs_draw(now) || !tags.is_empty() || tela_tags_area.is_some() || scripts.screens.dirty) {
+            if !carregando.active() && (resized || tela_chat.needs_draw(now) || !tags.is_empty() || tela_tags_area.is_some() || scripts.screens.dirty || html_dirty) {
+                html_dirty = false;
                 let cv = match tela_canvas.as_mut() {
                     Some(c) if c.w == w && c.h == h => c,
                     _ => tela_canvas.insert(crate::tela::Canvas::new(w, h)),
@@ -1149,15 +1173,27 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 tela_chat.draw(cv, fonts, now);
                 let area = crate::tela::draw_tags(cv, fonts, &tags);
                 scripts.screens.draw(cv, fonts);
-                // as páginas HTML e a seta entram por cima no overlay.rs (outra linha de execução, ~1 ms)
-                let ui_now = !scripts.screens.is_empty() || scripts.screens.focused();
-                let visible = tela_chat.visible(now) || area.is_some() || ui_now;
-                // só o que mudou (chat, nomes) quando não há (nem havia) tela de script
-                let part = (!resized && !ui_now && !ui_shown)
-                    .then(|| crate::tela::union(crate::tela::union(Some(crate::tela::Chat::region(w, h)), area), tela_tags_area))
-                    .flatten();
-                layer.set_base(cv, tela_chat.open || scripts.screens.focused(), part, visible);
-                ui_shown = ui_now && visible;
+                let html_frame = html.as_ref().and_then(|x| x.frame.as_ref());
+                if let Some((fw, fh, px)) = html_frame {
+                    crate::nui_html::composite(&mut cv.px, cv.w, cv.h, px, *fw, *fh);
+                }
+                if let (Some((_, true)), Some((cx, cy))) = (scripts.html_focus.as_ref(), html_cursor) {
+                    cv.cursor(cx as f32, cy as f32, (h as f32 / 1080.0).max(0.75));
+                }
+                let ui_now = !scripts.screens.is_empty() || scripts.screens.focused() || html_frame.is_some();
+                if tela_chat.visible(now) || area.is_some() || ui_now {
+                    // só o que mudou (chat, nomes) quando não há (nem havia) tela de script
+                    let part = (!resized && !ui_now && !ui_shown && !camada_velha)
+                        .then(|| crate::tela::union(crate::tela::union(Some(crate::tela::Chat::region(w, h)), area), tela_tags_area))
+                        .flatten();
+                    layer.publish(Some(cv), tela_chat.open || scripts.screens.focused(), part);
+                    ui_shown = ui_now;
+                    camada_velha = false;
+                } else {
+                    layer.publish(None, false, None);
+                    ui_shown = false;
+                    camada_velha = true;
+                }
                 tela_tags_area = area;
             }
         }

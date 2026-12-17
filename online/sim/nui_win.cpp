@@ -1,5 +1,4 @@
 #include "nui_win.h"
-#include "nui_gpu.h"
 
 #include <dcomp.h>
 #include <windowsx.h>
@@ -143,14 +142,6 @@ static std::string bridgeScript(const std::string& resource) {
       call(name, body).then((m) => { self.readyState = 4; self.status = m.ok ? 200 : 404; self.responseText = self.response = m.data; fire('readystatechange'); fire('load'); fire('loadend'); });
     };
   };
-  // v116c: avisa quando a página está animando (multisix-nui.exe mede se a captura pela placa acompanha)
-  let animN = -1, animAt = 0;
-  setInterval(() => {
-    let n = 0;
-    try { n = document.getAnimations().filter((a) => a.playState === 'running').length; } catch (_) {}
-    const t = Date.now();
-    if (n !== animN || (n > 0 && t - animAt > 1000)) { animN = n; animAt = t; wv.postMessage({ __lv: 'anim', n }); }
-  }, 250);
 })();
 )JS";
     js.replace(js.find("%RES%"), 5, json(resource).dump());
@@ -171,9 +162,7 @@ struct Frame {
     Com<ICoreWebView2Controller> ctl;
     Com<ICoreWebView2> web;
     Com<IDCompositionVisual> visual;
-    IInspectable* wvisual = nullptr; // modo GPU: visual do Windows.UI.Composition (nui_gpu.h)
     bool loaded = false, dead = false;
-    int anim = 0; // animações rodando na página (aviso do bridgeScript, v116c)
     std::deque<std::string> queue; // SendNUIMessage antes da página terminar de carregar
     int order = 0;
 };
@@ -190,8 +179,6 @@ struct NuiManager::Impl {
     std::map<std::string, std::deque<std::string>> early;                    // SendNUIMessage antes disso
     int nextOrder = 0;
     bool tracking = false;
-    std::unique_ptr<nuigpu::Capture> gpu; // multisix-nui.exe: páginas capturadas pela placa
-    bool gpuPages = false;                // as páginas vão para visuais do Windows.UI.Composition
     NuiManager* self = nullptr;
 
     RECT client() const {
@@ -223,12 +210,6 @@ NuiManager::~NuiManager() {
 bool NuiManager::ready() const { return (bool)d_->env; }
 
 size_t NuiManager::frames() const { return d_->frames.size(); }
-
-int NuiManager::animating() const {
-    int n = 0;
-    for (auto& [k, f] : d_->frames) n += f->loaded ? f->anim : 0;
-    return n;
-}
 
 bool NuiManager::loaded(const std::string& resource) const {
     auto it = d_->frames.find(resource);
@@ -313,19 +294,11 @@ void NuiManager::Impl::makeFrame(const std::string& res, const std::string& fold
                       f->comp.reset(cc);
                       cc->QueryInterface(IID_ICoreWebView2Controller, (void**)f->ctl.put());
                       if (!f->ctl) return S_OK;
+                      d->dcomp->CreateVisual(f->visual.put());
+                      // ordem: recursos iniciados depois ficam por cima
+                      d->root->AddVisual(f->visual.p, TRUE, nullptr);
+                      cc->put_RootVisualTarget(f->visual.p);
                       RECT rc = d->client();
-                      if (d->gpuPages) {
-                          // ordem: recursos iniciados depois ficam por cima (a placa junta)
-                          f->wvisual = d->gpu->addPage(rc.right - rc.left, rc.bottom - rc.top);
-                          if (!f->wvisual || FAILED(cc->put_RootVisualTarget(f->wvisual))) {
-                              if (d->self->log) d->self->log("NUI: visual da placa falhou para " + f->resource);
-                          }
-                      } else {
-                          d->dcomp->CreateVisual(f->visual.put());
-                          // ordem: recursos iniciados depois ficam por cima
-                          d->root->AddVisual(f->visual.p, TRUE, nullptr);
-                          cc->put_RootVisualTarget(f->visual.p);
-                      }
                       f->ctl->put_Bounds(rc);
                       Com<ICoreWebView2Controller2> c2;
                       if (SUCCEEDED(f->ctl->QueryInterface(IID_ICoreWebView2Controller2, (void**)c2.put())))
@@ -359,10 +332,6 @@ void NuiManager::Impl::makeFrame(const std::string& res, const std::string& fold
                                   if (FAILED(a->get_WebMessageAsJson(&raw))) return S_OK;
                                   json m = json::parse(U8(raw), nullptr, false);
                                   CoTaskMemFree(raw);
-                                  if (m.is_object() && m.value("__lv", "") == "anim") {
-                                      f->anim = m.value("n", 0);
-                                      return S_OK;
-                                  }
                                   if (!m.is_object() || m.value("__lv", "") != "cb") return S_OK;
                                   int id = m.value("id", 0);
                                   std::string name = m.value("name", ""), body = m.value("body", "");
@@ -437,11 +406,6 @@ void NuiManager::destroy(const std::string& resource) {
     f->dead = true;
     if (f->ctl) f->ctl->Close();
     if (f->visual && d_->root) d_->root->RemoveVisual(f->visual.p);
-    if (f->wvisual) {
-        if (d_->gpu) d_->gpu->removePage(f->wvisual);
-        f->wvisual->Release();
-        f->wvisual = nullptr;
-    }
     d_->frames.erase(it);
     d_->commit();
     if (focusRes_ == resource) focus(resource, false, false);
@@ -487,31 +451,9 @@ void NuiManager::focus(const std::string& resource, bool focus, bool cursor) {
 
 void NuiManager::resize() {
     RECT rc = d_->client();
-    for (auto& [n, f] : d_->frames) {
+    for (auto& [n, f] : d_->frames)
         if (f->ctl) f->ctl->put_Bounds(rc);
-        if (f->wvisual && d_->gpu) d_->gpu->resizePage(f->wvisual, rc.right - rc.left, rc.bottom - rc.top);
-    }
-    if (d_->gpu && d_->gpu->ready() && !d_->gpu->start(rc.right - rc.left, rc.bottom - rc.top) && log) log("NUI: captura pela placa parou: " + d_->gpu->error);
     d_->commit();
-}
-
-bool NuiManager::gpuStart() {
-    if (!d_->frames.empty()) return false; // só antes da primeira página
-    d_->gpu = std::make_unique<nuigpu::Capture>();
-    RECT rc = d_->client();
-    if (!d_->gpu->init() || !d_->gpu->start(rc.right - rc.left, rc.bottom - rc.top)) {
-        gpuError_ = d_->gpu->error;
-        d_->gpu.reset();
-        return false;
-    }
-    d_->gpuPages = true;
-    return true;
-}
-
-bool NuiManager::gpuPoll(const std::function<void(const uint8_t*, UINT, UINT, UINT)>& fn) { return d_->gpu && d_->gpu->poll(fn); }
-
-void NuiManager::gpuStop() {
-    if (d_->gpu) d_->gpu->stop(); // as páginas continuam nos visuais; a captura volta a ser o CapturePreview
 }
 
 bool NuiManager::handle(HWND hwnd, UINT msg, WPARAM w, LPARAM l, LRESULT& result) {

@@ -15,7 +15,6 @@
 #endif
 #include <windows.h>
 
-#include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
@@ -45,20 +44,12 @@ public:
     bool focused() const { return focused_; }
     size_t frames() const;
     bool loaded(const std::string& resource) const;
-    int animating() const; // animações CSS/JS rodando agora em todas as páginas (v116c)
 
     // Para o multisix-nui.exe (páginas desenhadas fora da tela e copiadas para o jogo):
     // PNG da página (CapturePreview), JavaScript na página, e os recursos na ordem de desenho (de baixo para cima).
     void capture(const std::string& resource, std::function<void(bool ok, std::string png)> done);
     void script(const std::string& resource, const std::string& js);
     std::vector<std::string> drawOrder() const;
-    // Captura pela placa (Windows.Graphics.Capture de um visual do Windows.UI.Composition com todas as páginas).
-    // gpuStart só antes da primeira página; false = use capture() (motivo em gpuError()).
-    // gpuPoll chama fn com o quadro mais novo (BGRA pré-multiplicado, já com as páginas juntadas), se chegou um.
-    bool gpuStart();
-    bool gpuPoll(const std::function<void(const uint8_t* px, UINT pitch, UINT w, UINT h)>& fn);
-    void gpuStop();
-    const std::string& gpuError() const { return gpuError_; }
 
     // Chamar no WndProc antes de tudo; true = a mensagem foi da NUI.
     bool handle(HWND hwnd, UINT msg, WPARAM w, LPARAM l, LRESULT& result);
@@ -67,7 +58,7 @@ public:
 private:
     struct Impl;
     std::unique_ptr<Impl> d_;
-    std::string status_, gpuError_;
+    std::string status_;
     bool focused_ = false, cursor_ = false;
     std::string focusRes_;
 };

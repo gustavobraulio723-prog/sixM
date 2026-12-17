@@ -53,7 +53,6 @@ pub mod pvpraio;
 pub mod scripts;
 pub mod natives_table;
 pub mod nui_html;
-pub mod overlay;
 pub mod spawn;
 pub mod sync2;
 pub mod tela;
