@@ -179,6 +179,8 @@ pub struct Config {
     pub linhas: Vec<u8>,
     /// v105c `menu_esc_mapa_so_map = 1`: barra de abas do mapa (MAP/BRIEF/PROGRESS) com só a 1ª (MAP).
     pub so_map: bool,
+    /// v124 `menu_esc_mapa_textos = 0` desliga a procura (só leitura) dos textos "year(s) ago" e do uiConditionStore com o mapa aberto.
+    pub sem_textos: bool,
 }
 
 fn valor_hash(s: &str) -> Option<u32> {
@@ -204,6 +206,7 @@ impl Config {
             "menu_esc_so_mapa_config" => self.acao = v == "2",
             "menu_esc_manter" => self.manter = v.split(',').filter_map(valor_hash).collect(),
             "menu_esc_mapa_so_map" => self.so_map = v == "1",
+            "menu_esc_mapa_textos" => self.sem_textos = v.trim() == "0",
             "menu_esc_manter_linhas" => {
                 self.linhas = v.split(',').filter_map(|x| x.trim().parse::<u8>().ok()).filter(|n| *n < 6).collect();
             }
@@ -216,7 +219,7 @@ impl Config {
     }
 }
 
-static CONFIG: Mutex<Config> = Mutex::new(Config { medir: false, acao: false, manter: Vec::new(), linhas: Vec::new(), so_map: false });
+static CONFIG: Mutex<Config> = Mutex::new(Config { medir: false, acao: false, manter: Vec::new(), linhas: Vec::new(), so_map: false, sem_textos: false });
 
 pub const ABAS_GUARDA: &str = "sixm-abas-guarda.txt";
 
@@ -708,10 +711,213 @@ pub fn texto_de(b: &[u8]) -> Option<String> {
     (u.len() >= 3).then_some(u)
 }
 
+/// v124: a lista tem forma de barra de abas: 2+ abas e cada sub-árvore tem um 0x631AD00 e um 0x630F060 (forma medida no v104c).
+pub fn forma_de_abas(arvs: &[Vec<(usize, NoWidget)>]) -> bool {
+    arvs.len() >= 2
+        && arvs.iter().all(|a| a.iter().any(|(_, n)| n.vt == Some(VT_ABA_A)) && a.iter().any(|(_, n)| n.vt == Some(VT_ABA_B)))
+}
+
+/// Bytes de cada widget lidos para comparar as abas (o widget de linha tem 0x1C0 bytes: slot +0x30 da vtable 0x06310470 devolve 0x1C0;
+/// para os outros é só uma janela de leitura, pode passar do fim do objeto).
+pub const ABA_JANELA: usize = 0x1C0;
+
+/// v124 (só leitura): compara as abas nó a nó (mesma posição no DFS e mesma vtable) e lista os u32 que NÃO são iguais em todas,
+/// pulando qwords que parecem ponteiro. É assim que se acha o campo "selecionada" e, se houver, o de visibilidade (o sublinhado rosa
+/// só aparece na aba selecionada). Devolve (texto do arquivo, linha curta do log).
+pub fn diferencas_abas(mem: &dyn Mem, arvs: &[Vec<(usize, NoWidget)>]) -> (String, String) {
+    let mut t = String::from("  ## diferencas entre as abas (u32 que mudam; ponteiros pulados)\n");
+    let mut curtas: Vec<String> = Vec::new();
+    let n = arvs.iter().map(|a| a.len()).min().unwrap_or(0);
+    for j in 0..n {
+        let vt = arvs[0][j].1.vt;
+        if arvs.iter().any(|a| a[j].1.vt != vt) {
+            t.push_str(&format!("  no {j}: vtables diferentes entre as abas, parei a comparacao aqui\n"));
+            break;
+        }
+        let bufs: Vec<Option<Vec<u8>>> = arvs.iter().map(|a| mem.bytes(a[j].1.addr, ABA_JANELA)).collect();
+        if bufs.iter().any(|b| b.is_none()) {
+            continue;
+        }
+        let bufs: Vec<Vec<u8>> = bufs.into_iter().flatten().collect();
+        let mut campos = Vec::new();
+        for q in (0..ABA_JANELA).step_by(8) {
+            let qs: Vec<u64> = bufs.iter().map(|b| u64::from_le_bytes(b[q..q + 8].try_into().unwrap())).collect();
+            if qs.iter().all(|v| *v == qs[0]) || qs.iter().any(|v| plausivel(*v)) {
+                continue;
+            }
+            for h in [0usize, 4] {
+                let ds: Vec<u32> = bufs.iter().map(|b| u32::from_le_bytes(b[q + h..q + h + 4].try_into().unwrap())).collect();
+                if ds.iter().any(|d| *d != ds[0]) {
+                    let vals: Vec<String> = ds.iter().map(|d| format!("{d:08x}")).collect();
+                    campos.push(format!("+{:03x}=[{}]", q + h, vals.join(" ")));
+                }
+            }
+        }
+        if !campos.is_empty() {
+            let vt_txt = vt.map_or("?".into(), |v| format!("{v:#x}"));
+            t.push_str(&format!("  no {j} vt {vt_txt}: {}\n", campos.join(" ")));
+            if curtas.len() < 6 {
+                curtas.push(format!("no{j}/{vt_txt} {}", campos.iter().take(4).cloned().collect::<Vec<_>>().join(" ")));
+            }
+        }
+    }
+    // +0x80 do 1º texto de cada aba: hash próprio do widget (o +0x84 é joaat("map") em todos); ajuda a casar aba <-> rótulo.
+    let ids: Vec<String> = arvs
+        .iter()
+        .map(|a| a.iter().find(|(_, n)| n.vt == Some(VT_TEXTO_ABA)).and_then(|(_, n)| mem.u32(n.addr + 0x80)).map_or("?".into(), |h| format!("{h:08x}")))
+        .collect();
+    t.push_str(&format!("  +0x80 do 1o texto de cada aba: [{}]\n", ids.join(" ")));
+    let linha = if curtas.is_empty() {
+        format!("esc: abas: nenhum campo difere entre as {} abas (ids {})", arvs.len(), ids.join(" "))
+    } else {
+        format!("esc: abas: campos que mudam entre as {} abas (aba 0..{}): {}", arvs.len(), arvs.len() - 1, curtas.join(" | "))
+    };
+    (t, linha)
+}
+
+/// v124: nomes PALPITE (não medidos) de condição/app das abas, só para marcar no despejo do uiConditionStore se algum hash casar.
+pub const NOMES_ABAS: [&str; 16] = [
+    "map", "brief", "progress", "jason_lucia", "jasonlucia", "character", "characters", "stats",
+    "pause_map", "pause_brief", "pause_progress", "pausemenu_map", "pausemenu_brief", "pausemenu_progress", "tab_brief", "tab_progress",
+];
+
+/// v124: textos procurados na memória com o mapa aberto (o dono vê "... year(s) ago in VC" no mapa). ASCII e UTF-16LE.
+pub const TEXTOS_ANOS: [&str; 6] = ["years ago", "year ago", "YEARS AGO", "YEAR AGO", "ago in ", "AGO IN "];
+pub const TEXTOS_MAX: usize = 40;
+
+/// Um texto achado: endereço do começo da string (voltando até o 0 anterior), se é UTF-16 e o texto legível.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextoAchado {
+    pub inicio: u64,
+    pub utf16: bool,
+    pub texto: String,
+    /// Outras cópias do mesmo texto (até 4 endereços; algumas podem ser cópias nossas, feitas depois de achar a 1ª).
+    pub outros: Vec<u64>,
+}
+
+fn agulhas() -> Vec<(memchr::memmem::Finder<'static>, bool)> {
+    let mut v = Vec::new();
+    for s in TEXTOS_ANOS {
+        v.push((memchr::memmem::Finder::new(s.as_bytes()).into_owned(), false));
+        let u: Vec<u8> = s.bytes().flat_map(|b| [b, 0]).collect();
+        v.push((memchr::memmem::Finder::new(&u).into_owned(), true));
+    }
+    v
+}
+
+/// Lê a string inteira em volta de `hit` (até 160 bytes para trás e 200 para frente).
+fn texto_em_volta(mem: &dyn Mem, hit: u64, utf16: bool) -> Option<TextoAchado> {
+    // 160 bytes para trás; se não dá (começo da região), só até o começo da página de 4 KiB; senão a partir do achado.
+    let (b, antes) = [160u64.min(hit), (hit & 0xFFF).min(160), 0]
+        .into_iter()
+        .find_map(|q| mem.bytes(hit - q, q as usize + 200).map(|b| (b, q as usize)))
+        .or_else(|| mem.bytes(hit, 32).map(|b| (b, 0)))?;
+    let passo = if utf16 { 2 } else { 1 };
+    let ok = |i: usize| -> bool {
+        if utf16 {
+            i + 1 < b.len() && b[i + 1] == 0 && (0x20..0x7f).contains(&b[i])
+        } else {
+            i < b.len() && (0x20..0x7f).contains(&b[i])
+        }
+    };
+    let mut ini = antes;
+    while ini >= passo && ok(ini - passo) {
+        ini -= passo;
+    }
+    let mut fim = antes;
+    while ok(fim) {
+        fim += passo;
+    }
+    let texto: String = (ini..fim).step_by(passo).map(|i| b[i] as char).collect();
+    Some(TextoAchado { inicio: hit - (antes - ini) as u64, utf16, texto, outros: Vec::new() })
+}
+
+/// v124 (só leitura): procura `TEXTOS_ANOS` nas regiões. Para em `TEXTOS_MAX` achados ou quando `parar()` diz.
+pub fn achar_textos(mem: &dyn Mem, regioes: &[(u64, usize)], parar: &dyn Fn() -> bool) -> Vec<TextoAchado> {
+    const BLOCO: usize = 1 << 20;
+    const SOBRA: usize = 32;
+    let ag = agulhas();
+    let mut out: Vec<TextoAchado> = Vec::new();
+    let mut buf = vec![0u8; BLOCO + SOBRA];
+    let (meu_buf, buf_len) = (buf.as_ptr() as u64, buf.len() as u64);
+    let mut contador = 0u32;
+    for &(ini, tam) in regioes {
+        let mut off = 0usize;
+        while off < tam {
+            let n = (tam - off).min(BLOCO + SOBRA);
+            let a = ini + off as u64;
+            if mem.read(a, &mut buf[..n]) {
+                let janela = &buf[..n];
+                for (finder, utf16) in &ag {
+                    for p in finder.find_iter(janela) {
+                        let hit = a + p as u64;
+                        // o próprio buffer de leitura é memória legível do processo: pula
+                        if (meu_buf..meu_buf + buf_len).contains(&hit) {
+                            continue;
+                        }
+                        let Some(t) = texto_em_volta(mem, hit, *utf16) else { continue };
+                        // a agulha sozinha = a nossa cópia da agulha (memmem::Finder) ou lixo
+                        if TEXTOS_ANOS.iter().any(|x| t.texto.trim() == x.trim()) {
+                            continue;
+                        }
+                        match out.iter_mut().find(|o| o.texto == t.texto && o.utf16 == t.utf16) {
+                            Some(o) => {
+                                if o.inicio != t.inicio && !o.outros.contains(&t.inicio) && o.outros.len() < 4 {
+                                    o.outros.push(t.inicio);
+                                }
+                            }
+                            None => {
+                                out.push(t);
+                                if out.len() >= TEXTOS_MAX {
+                                    return out;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            off += BLOCO.min(n.max(1));
+            contador = contador.wrapping_add(1);
+            if contador & 0x3F == 0 && parar() {
+                return out;
+            }
+        }
+    }
+    out
+}
+
+/// v124 (só leitura): quem aponta para o começo de cada texto achado, dentro das regiões dadas (os blocos dos widgets). Para cada ponteiro,
+/// procura até 0x200 bytes para trás um qword que seja vtable de widget conhecida: (texto, endereço do ponteiro, widget e vtable se achou).
+pub fn quem_aponta_textos(mem: &dyn Mem, base: u64, regioes: &[(u64, usize)], textos: &[TextoAchado]) -> Vec<(usize, u64, Option<(u64, u32)>)> {
+    let mut alvos: Vec<(u64, usize)> =
+        textos.iter().enumerate().flat_map(|(i, t)| std::iter::once(t.inicio).chain(t.outros.iter().copied()).map(move |a| (a, i))).collect();
+    alvos.sort_unstable();
+    let mut hits: Vec<(usize, u64)> = Vec::new();
+    varrer(mem, regioes, |a, v| {
+        if let Ok(k) = alvos.binary_search_by_key(&v, |x| x.0) {
+            hits.push((alvos[k].1, a));
+        }
+        hits.len() < 64
+    });
+    let vts: Vec<u32> = VT_CONTAINERS.iter().chain(VT_TEXTOS.iter()).copied().chain([VT_ABA_A, VT_ABA_B, VT_TEXTO_ABA]).collect();
+    hits.into_iter()
+        .map(|(i, a)| {
+            let dono = (0..0x40u64).find_map(|k| {
+                let cand = a.checked_sub(8 * k)?;
+                let vt = mem.u64(cand)?.checked_sub(base).filter(|r| *r < 0x1000_0000)? as u32;
+                vts.contains(&vt).then_some((cand, vt))
+            });
+            (i, a, dono)
+        })
+        .collect()
+}
+
 /// Resultado da medição ao vivo.
 pub struct Medida {
     /// v105c: (dono, vetor) de cada barra de 3 abas achada (dono vt 0x631AD00, contagem +0x16C = 3, vetor em +0x170).
     pub abas: Vec<(u64, u64)>,
+    /// v124: linhas curtas para o sixm-client.log (abas achadas, campos que mudam entre as abas).
+    pub resumo: Vec<String>,
     pub linhas: usize,
     pub listas: usize,
     pub texto: String,
@@ -744,7 +950,7 @@ pub fn medir_widgets(mem: &dyn Mem, base: u64, regioes: &[(u64, usize)], agora: 
     t.push_str(&format!("varredura 1: {} MiB, {} widgets com a vtable de linha{}\n", lidos1 >> 20, ocultos.len(), if parou { " (INTERROMPIDA)" } else { "" }));
     if ocultos.is_empty() {
         t.push_str("nenhuma linha achada: o ESC estava fechado, ou a vtable 0x06310470 nao e a das linhas nesta sessao\n");
-        return Medida { abas: Vec::new(), linhas: 0, listas: 0, texto: t };
+        return Medida { abas: Vec::new(), resumo: Vec::new(), linhas: 0, listas: 0, texto: t };
     }
     let eh_linha = |v: u64| ocultos.binary_search(&!v).is_ok();
     // 2ª varredura: qwords que apontam para uma linha; runs de endereços consecutivos = vetor de filhos.
@@ -792,19 +998,22 @@ pub fn medir_widgets(mem: &dyn Mem, base: u64, regioes: &[(u64, usize)], agora: 
         }
     }
     let mut abas: Vec<(u64, u64)> = Vec::new();
-    // v103c: listas de 3 abas (forma vista no v101c com o mapa aberto: 3 linhas iguais de 12 nós com 0x631AD00 e 0x630F060).
-    for (ini, vs) in listas.iter().filter(|(_, vs)| vs.len() == 3) {
+    let mut resumo: Vec<String> = Vec::new();
+    // v103c: listas de 3 abas (forma vista no v101c). v124: 2..=8 abas (17/12 o dono viu 4: JASON & LUCIA, MAP, BRIEF, PROGRESS) e sem
+    // exigir 12 nós por aba (a aba nova pode ter outra forma); basta cada aba ter 0x631AD00 e 0x630F060 na sub-árvore.
+    for (ini, vs) in listas.iter().filter(|(_, vs)| (2..=8).contains(&vs.len())) {
         let arvs: Vec<_> = vs.iter().map(|w| arvore_widget(mem, base, *w, 8, 64)).collect();
-        let forma = arvs.iter().all(|a| a.len() == 12 && a.iter().any(|(_, n)| n.vt == Some(VT_ABA_A)) && a.iter().any(|(_, n)| n.vt == Some(VT_ABA_B)));
-        if !forma || regioes.is_empty() {
+        if !forma_de_abas(&arvs) || regioes.is_empty() {
             continue;
         }
-        t.push_str(&format!("\n## ABAS? lista em {ini:#x}\n"));
+        t.push_str(&format!("\n## ABAS? lista em {ini:#x} ({} abas)\n", vs.len()));
         for (i, a) in arvs.iter().enumerate() {
             for (_, n) in a.iter().filter(|(_, n)| n.vt == Some(VT_TEXTO_ABA)) {
                 t.push_str(&format!("  linha {i} texto {:#x}:\n{}", n.addr, cru_com_textos(mem, n.addr, 0x200)));
             }
         }
+        let (dif_texto, dif_resumo) = diferencas_abas(mem, &arvs);
+        t.push_str(&dif_texto);
         // dono: quem aponta para o vetor (vetor de filhos fica em +0x170 do widget)
         let mut donos = Vec::new();
         varrer(mem, regioes, |a, v| {
@@ -817,8 +1026,10 @@ pub fn medir_widgets(mem: &dyn Mem, base: u64, regioes: &[(u64, usize)], agora: 
         for p in donos {
             let dono = p.wrapping_sub(OFF_W_VET);
             let Some(w) = ler_widget(mem, base, dono) else { continue };
-            if w.vt == Some(VT_ABA_A) && mem.u32(dono + OFF_W_N) == Some(3) && mem.u64(dono + OFF_W_VET) == Some(*ini) {
+            if w.vt == Some(VT_ABA_A) && mem.u32(dono + OFF_W_N) == Some(vs.len() as u32) && mem.u64(dono + OFF_W_VET) == Some(*ini) {
                 abas.push((dono, *ini));
+                resumo.push(format!("esc: abas do mapa: {} abas achadas (dono {dono:#x}, contagem +0x16c = {}); nada escrito (so leitura)", vs.len(), vs.len()));
+                resumo.push(dif_resumo.clone());
             }
             t.push_str(&format!(
                 "  DONO {dono:#x} vt {} contagem +0x16c = {:?}\n",
@@ -868,7 +1079,7 @@ pub fn medir_widgets(mem: &dyn Mem, base: u64, regioes: &[(u64, usize)], agora: 
     }
     let soltas = listas.iter().filter(|(_, vs)| vs.len() < 2).count();
     t.push_str(&format!("\n{n_listas} lista(s) com 2+ linhas; {soltas} ponteiro(s) solto(s) para linha\n"));
-    Medida { abas, linhas: ocultos.len(), listas: n_listas, texto: t }
+    Medida { abas, resumo, linhas: ocultos.len(), listas: n_listas, texto: t }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1530,6 +1741,60 @@ mod tests {
         m1.put(dono + OFF_W_N, 1u32.to_le_bytes().to_vec());
         m1.put_u64(dono + OFF_W_VET, 0x3000_0000);
         assert!(plano_abas(&m1, base, dono, 0x3000_0000).is_err());
+    }
+
+    #[test]
+    fn acha_texto_ascii_e_utf16_e_volta_ao_comeco() {
+        let mut m = FakeMem::default();
+        let mut a = vec![0u8; 0x400];
+        let s1 = b"Last seen 2 years ago in VC";
+        a[0x40..0x40 + s1.len()].copy_from_slice(s1);
+        let s2: Vec<u8> = "1 YEAR AGO IN VC".bytes().flat_map(|b| [b, 0]).collect();
+        a[0x200..0x200 + s2.len()].copy_from_slice(&s2);
+        m.put(0x5000_0000, a);
+        let r = achar_textos(&m, &[(0x5000_0000, 0x400)], &|| false);
+        let t: Vec<_> = r.iter().map(|x| (x.inicio, x.utf16, x.texto.clone())).collect();
+        assert!(r.iter().all(|x| x.outros.is_empty()), "{r:?}");
+        assert!(t.contains(&(0x5000_0040, false, "Last seen 2 years ago in VC".into())), "{t:?}");
+        assert!(t.contains(&(0x5000_0200, true, "1 YEAR AGO IN VC".into())), "{t:?}");
+        assert_eq!(r.len(), 2, "o mesmo texto nao entra duas vezes: {t:?}");
+    }
+
+    #[test]
+    fn diferencas_entre_abas() {
+        let base = 0x7FF0_0000_0000u64;
+        let mut m = FakeMem::default();
+        let mut w = |addr: u64, vt: u32, campo: u32| {
+            let mut b = vec![0u8; ABA_JANELA];
+            b[0..8].copy_from_slice(&(base + vt as u64).to_le_bytes());
+            b[0x140..0x144].copy_from_slice(&campo.to_le_bytes());
+            b[0x88..0x90].copy_from_slice(&(0x1_3000_0000u64 + addr).to_le_bytes()); // ponteiro: pulado
+            m.put(addr, b);
+        };
+        w(0x4000_0000, VT_TEXTO_ABA, 0xd06);
+        w(0x4000_1000, VT_TEXTO_ABA, 0xc06);
+        let no = |a: u64| (0usize, NoWidget { addr: a, vt: Some(VT_TEXTO_ABA), filhos: vec![], rotulo: None });
+        let (t, l) = diferencas_abas(&m, &[vec![no(0x4000_0000)], vec![no(0x4000_1000)]]);
+        assert!(t.contains("+140=[00000d06 00000c06]"), "{t}");
+        assert!(!t.contains("+088"), "{t}");
+        assert!(l.contains("+140"), "{l}");
+    }
+
+    #[test]
+    fn forma_de_abas_aceita_4() {
+        let n = |vt: u32| (0usize, NoWidget { addr: 0x1_0000_0000, vt: Some(vt), filhos: vec![], rotulo: None });
+        let aba = vec![n(VT_LINHA), n(VT_ABA_A), n(VT_ABA_B)];
+        assert!(forma_de_abas(&vec![aba.clone(); 4]));
+        assert!(!forma_de_abas(&[aba.clone()]));
+        assert!(!forma_de_abas(&[aba, vec![n(VT_LINHA)]]));
+    }
+
+    #[test]
+    fn mapa_textos_desliga_pelo_ini() {
+        let mut c = Config::default();
+        assert!(!c.sem_textos);
+        c.set("menu_esc_mapa_textos", "0");
+        assert!(c.sem_textos);
     }
 
     #[test]

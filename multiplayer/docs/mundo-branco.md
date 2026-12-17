@@ -81,6 +81,19 @@ Efeito visual de tudo acima: NÃO medido no jogo.
   0xC0000005 lendo 0x12E4 em larp+0x76C177 (pilha +0x10DA51A < +0x10DA4E3 < +0x16019B8 < +0xBD74D, thread do jogo). Desligado no base.
 - $0: não achado. A árvore sob o dono só tem as 3 abas; o pai do dono não foi achado (8 ponteiros para ele, nenhum é vetor de filhos reconhecido).
 - Próximo passo possível: achar o flag de visibilidade do widget (não a contagem), ou o pai da tela inteira para achar o $0.
+### v124 (branch mapa-so-map, 17/12): abas só LIDAS; procura do "year(s) ago"
+- Pedido do dono: no mapa só a aba MAP (hoje: Tab JASON & LUCIA MAP BRIEF PROGRESS Q) e tirar o texto "... year(s) ago in VC".
+- `menu_esc_mapa_so_map = 1` agora é IGNORADO (log `esc: menu_esc_mapa_so_map = 1 IGNORADO`). Medido no exe: o laço de desmontagem
+  0x010DA4A0 (slot +0x50 da vtable 0x06310470) anda só até a contagem +0x16C e, para cada filho com [+0x70] != 0 e byte [+0x155] == 1,
+  chama 0x010DA500 (solta). Com a contagem 1 as outras abas não eram soltas: bate com o crash ao fechar o mapa (pilha +0x10DA51A < +0x10DA4E3).
+- Nenhum flag de visibilidade de widget foi provado no arquivo. Candidatos vistos nos despejos v104c: dword +0x140 dos textos da aba
+  (0xd06 x 0xc06: bit 0x100 muda na aba "diferente"), +0x144 (0xffffff5e x 0x200), byte +0x14D, byte +0x14F (0x3c/0x64). Por isso nada é escrito.
+- Leitura nova (só leitura, roda com `menu_esc_medir = 1`, já ligado no server.json): barra de 2..8 abas (antes só 3 com 12 nós),
+  `esc: abas do mapa: N abas achadas ...` e `esc: abas: campos que mudam entre as N abas ...` (u32 que diferem nó a nó, ponteiros pulados).
+  Com isso o próximo log diz qual campo marca a aba selecionada e, comparando com o sublinhado rosa (só na selecionada), o de visibilidade.
+- Procura de texto (só leitura, `menu_esc_mapa_textos = 0` desliga; até 2 vezes por sessão, ~10 s depois do ESC, até 180 s): "years ago",
+  "year ago", "ago in " (e maiúsculas), ASCII e UTF-16, na memória toda; quem aponta para eles nos blocos dos widgets; e despejo do
+  uiConditionStore marcando hashes iguais a joaat de nomes de aba (palpites). Arquivo `sixm-out-mapa-textos-N.txt`.
 ## v106 (branch limpar-tudo): auditoria do que ainda é da história
 Fonte: logs v97c..v105c + dump do story000 (vmout/used.json, 806 nativas).
 - Scripts: com a lista branca só rodam story000, regions e o nosso thread (0xd65ed092). A abertura 0xf024c932 é
