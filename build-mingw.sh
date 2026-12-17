@@ -36,7 +36,7 @@ for f in third_party/imgui/imgui.cpp third_party/imgui/imgui_draw.cpp third_part
          third_party/imgui/imgui_widgets.cpp third_party/imgui/backends/imgui_impl_win32.cpp \
          third_party/imgui/backends/imgui_impl_dx11.cpp; do IMGUI="$IMGUI $(obj $f)"; done
 APP=""
-for f in src/main.cpp src/ui.cpp src/art.cpp src/platform.cpp; do APP="$APP $(obj $f)"; done
+for f in src/main.cpp src/ui.cpp src/art.cpp src/platform.cpp src/webui.cpp; do APP="$APP $(obj $f)"; done
 (cd res && $WINDRES app.rc -O coff -o "../$OUT/obj/app.res.o")
 
 # ---- online: servidor, bots, cliente de teste e testes da rede
@@ -87,6 +87,8 @@ $CXX $(obj online/sim/viewer.cpp) $(obj online/sim/nui_win.cpp) $(obj src/art.cp
 $CXX $APP $IMGUI $CORE $(obj online/net/discord.cpp) $VOICEBASE "$OUT/obj/app.res.o" -o "$OUT/6M.exe" $LDFLAGS -mwindows -municode \
   $LIBS -ld3d11 -ldxgi -ld3dcompiler_47 -ldwmapi -lgdi32 -limm32 -luser32 -lshcore -lwindowscodecs -lwinmm
 cp third_party/webview2/x64/WebView2Loader.dll "$OUT/"
+# interface HTML do launcher (visual plus-a): <pasta do 6M.exe>\ui
+rm -rf "$OUT/ui" && cp -r res/launcher-ui "$OUT/ui" && cp -r design/plus-a "$OUT/ui/plus-a" && rm -f "$OUT/ui/mock.js"
 # NUI em HTML dentro do jogo (subprocesso, como o CEF do FiveM): o cliente do jogo abre da pasta mods
 $CXX $(obj online/nui/nui_host.cpp) $(obj online/sim/nui_win.cpp) -o "$OUT/multisix-nui.exe" $LDFLAGS -mwindows -municode \
   -ldcomp -lole32 -luuid -luser32 -lshcore -lwindowscodecs -lgdi32 -lwinmm

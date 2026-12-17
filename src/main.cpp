@@ -18,6 +18,8 @@
 #include "art.h"
 #include "platform.h"
 #include "ui.h"
+#include "webui.h"
+#include <string>
 #include "core/launcher.h"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
@@ -121,13 +123,14 @@ static LRESULT WINAPI WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_NCACTIVATE: return DefWindowProcW(hwnd, msg, wp, -1); // não redesenha a moldura padrão
     case WM_GETMINMAXINFO: {
         auto* mm = (MINMAXINFO*)lp;
-        mm->ptMinTrackSize = {(LONG)(1040 * art::S), (LONG)(640 * art::S)};
+        mm->ptMinTrackSize = {(LONG)(1040 * art::S), (LONG)(585 * art::S)};
         return 0;
     }
     case WM_SIZE:
         if (wp == SIZE_MINIMIZED) return 0;
         g_resizeW = LOWORD(lp);
         g_resizeH = HIWORD(lp);
+        webui::resize();
         return 0;
     case WM_DPICHANGED: {
         g_newDpi = HIWORD(wp);
@@ -190,18 +193,18 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     wc.lpszClassName = L"LeonidaVIOnline";
     RegisterClassExW(&wc);
 
-    // tamanho inicial: 1280x780 lógicos, centralizado no monitor principal
+    // tamanho inicial: 1280x720 (16:9, o palco do HTML é 1920x1080) lógicos, centralizado no monitor principal
     POINT origin{0, 0};
     HMONITOR mon = MonitorFromPoint(origin, MONITOR_DEFAULTTOPRIMARY);
     MONITORINFO mi{sizeof mi};
     GetMonitorInfoW(mon, &mi);
     RECT work = mi.rcWork;
     HWND hwnd = CreateWindowExW(WS_EX_APPWINDOW, wc.lpszClassName, L"6M", WS_OVERLAPPEDWINDOW, work.left, work.top,
-                                1280, 780, nullptr, nullptr, inst, nullptr);
+                                1280, 720, nullptr, nullptr, inst, nullptr);
     float scale = dpiScale(hwnd);
     art::S = scale;
     int ww = std::min<int>((int)(1280 * scale), work.right - work.left);
-    int wh = std::min<int>((int)(780 * scale), work.bottom - work.top);
+    int wh = std::min<int>((int)(720 * scale), work.bottom - work.top);
     SetWindowPos(hwnd, nullptr, work.left + (work.right - work.left - ww) / 2, work.top + (work.bottom - work.top - wh) / 2, ww, wh,
                  SWP_NOZORDER | SWP_NOACTIVATE);
     MARGINS m{0, 0, 1, 0};
@@ -229,6 +232,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     art::loadBackground(g_dev);
     ui::init(autoConnect, updated);
 
+    // interface HTML (multiSIX plus-a); --imgui força a antiga
+    bool wantWeb = true;
+    for (int i = 1; i < __argc; i++) if (std::wstring(__wargv[i]) == L"--imgui") wantWeb = false;
+    if (wantWeb) webui::start(hwnd, [](const std::string& m) { ui::webCommand(m); });
+    std::string lastState;
+
     ShowWindow(hwnd, SW_SHOWDEFAULT);
     UpdateWindow(hwnd);
 
@@ -251,6 +260,16 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
 
         }
         if (!running) break;
+        if (wantWeb && !webui::failed()) {
+            bool active = webui::ready();
+            ui::setWebActive(active);
+            bool want = ui::webWanted();
+            webui::show(want);
+            if (active && want) {
+                std::string st = ui::webState();
+                if (st != lastState) { lastState = st; webui::post(st); }
+            } else if (!active || !want) lastState.clear();
+        } else ui::setWebActive(false);
         if (had) framesLeft = std::max(framesLeft, 3); // alguns frames para o ImGui assentar hover/cliques
         if (caretTick) framesLeft = std::max(framesLeft, 1);
         if (framesLeft <= 0 && !ui::animating()) continue; // nada mudou: não desenha
@@ -302,6 +321,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         ui::afterFrame();
     }
 
+    webui::stop();
     ImGui_ImplDX11_Shutdown();
     ImGui_ImplWin32_Shutdown();
     ImGui::DestroyContext();

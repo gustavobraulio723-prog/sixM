@@ -1,0 +1,4 @@
+Fontes: Archivo (SIL Open Font License 1.1) - ver fonts/OFL-archivo.txt. Subconjunto latino em WOFF.
+Fotos em img/: fotos de licença livre do Pexels (Pexels License: uso gratuito, inclusive comercial, sem atribuição obrigatória),
+tratadas no visual ouro-sobre-preto (design-opcoes/fable/tools/grade.py) e comprimidas.
+Logotipo multiSIX: do projeto.

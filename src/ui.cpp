@@ -72,6 +72,11 @@ struct App {
     bool busy = false, launching = false;
     float prog = 0;
     std::string progLabel, progDetail, progSpeed;
+    std::string progFile, progRate, progEta, progBytes; // separados para a tela HTML de progresso
+    int progPhase = 0; // 1 conferindo jogo, 2 conferindo cliente, 3 baixando
+    int launchStep = 0; // doPlay: 1 conferindo, 2 versão do servidor, 3 abrindo o jogo
+    lv::ServerInfo launchTarget;
+    int webSeq = 0;
     std::vector<Row> rows;
     bool askedFirstRun = false, wantFirstRun = false;
     std::string toast;
@@ -144,6 +149,7 @@ struct App {
 };
 
 App* A = nullptr;
+bool g_web = false; // interface HTML ativa (webui)
 bool g_anim = false;
 std::chrono::steady_clock::time_point g_lastWake;
 
@@ -296,6 +302,11 @@ void doRefresh(bool forceDeep) {
             A->prog = p.total ? (float)((double)p.done / p.total) : (float)p.index / std::max(p.count, 1);
             A->progDetail = std::to_string(p.index) + "/" + std::to_string(p.count) + " · " + p.file;
             A->progSpeed = p.total ? lv::formatBytes((double)p.done) + " / " + lv::formatBytes((double)p.total) : "";
+            A->progPhase = 1;
+            A->progFile = p.file;
+            A->progBytes = A->progSpeed;
+            A->progRate.clear();
+            A->progEta.clear();
             wakeThrottled();
         }, &A->cancel);
     } catch (const lv::Cancelled&) {
@@ -373,6 +384,11 @@ void doInstall() {
                 A->prog = (float)p.index / std::max(p.count, 1);
                 A->progDetail = std::to_string(p.index) + "/" + std::to_string(p.count) + " · " + p.file;
                 A->progSpeed.clear();
+                A->progPhase = 2;
+                A->progFile = p.file;
+                A->progBytes = std::to_string(p.index) + " de " + std::to_string(p.count) + " arquivos";
+                A->progRate.clear();
+                A->progEta.clear();
             } else if (p.phase == lv::Progress::Downloading) {
                 A->progLabel = "Baixando cliente";
                 A->prog = p.total ? (float)((double)p.done / p.total) : 0.f;
@@ -381,6 +397,11 @@ void doInstall() {
                 int eta = p.speed > 0 ? (int)((p.total - p.done) / p.speed) : 0;
                 A->progSpeed = lv::formatBytes(p.speed) + "/s" +
                                (eta > 0 ? " · " + std::to_string(eta / 60) + "m " + std::to_string(eta % 60) + "s" : "");
+                A->progPhase = 3;
+                A->progFile = p.file;
+                A->progBytes = lv::formatBytes((double)p.done) + " de " + lv::formatBytes((double)p.total);
+                A->progRate = p.speed > 0 ? lv::formatBytes(p.speed) + "/s" : "";
+                A->progEta = eta <= 0 ? "" : eta < 60 ? std::to_string(eta) + " segundos" : std::to_string(eta / 60) + " min " + std::to_string(eta % 60) + " s";
             }
             wakeThrottled();
         }, A->cancel);
@@ -432,7 +453,9 @@ void doPlay(lv::ServerInfo target) {
     }
     std::shared_ptr<void> proc;
     std::string err;
+    auto step = [](int n) { std::lock_guard lk(A->m); A->launchStep = n; wakeUi(); };
     try {
+        step(1);
         auto quick = lv::verifyGame(gamePath, gc, false);
         if (!quick.ok())
             throw lv::Error("O GTA VI mudou desde a última verificação (" + std::to_string(quick.problemCount()) +
@@ -443,6 +466,7 @@ void doPlay(lv::ServerInfo target) {
         if (vodka.empty()) throw lv::Error(lv::kVodkaMissingMsg);
         // Versão (como o FiveM): o servidor diz no info.json qual cliente aceita. Diferente: o 6M-Setup
         // atualiza tudo e reabre o launcher já conectando neste servidor.
+        step(2);
         if (auto q = lv::queryServer(target.host, target.port, 2500); !q.info.empty()) target.applyLive(q.info);
         std::string mine = lv::installedClientBuild(vodka);
         if (!lv::clientVersionOk(target.clientVersion, mine)) {
@@ -461,6 +485,8 @@ void doPlay(lv::ServerInfo target) {
                             "). Já atualizei e continua diferente: o servidor ainda não atualizou ou está em outro canal (beta).");
         }
         // Sem save da história também entra: o servidor liga o sem_save (__lv:config) e o jogador cai direto no mundo.
+        if (A->cancel) throw lv::Error("Entrada cancelada.");
+        step(3);
         proc = lv::launchGame(dir, man, target, args, player, gamePath, extras);
     } catch (const std::exception& e) {
         err = e.what();
@@ -694,6 +720,8 @@ void play(const lv::ServerInfo& target) {
     }
     if (A->st != St::Ready || A->launching) return;
     A->launching = true;
+    A->launchStep = 0;
+    A->launchTarget = target;
     A->status = "Iniciando o jogo…";
     if (!startJob([target] { doPlay(target); })) A->launching = false;
 }
@@ -3122,8 +3150,10 @@ void frame() {
     updateAudio(A->page == Page::Settings);
     updatePresence();
     toastDraw(ImGui::GetForegroundDrawList(), W);
-    firstRunModal();
-    passwordModal();
+    if (!g_web) {
+        firstRunModal();
+        passwordModal();
+    }
     ImGui::End();
     if (!g_con.onCommand) {
         g_con.onCommand = consoleCommand;
@@ -3158,6 +3188,278 @@ void shutdown() {
     if (A->job.joinable()) A->job.join();
     std::lock_guard lk(A->m);
     A->set.save();
+}
+
+
+// ================================================================== interface HTML (webui)
+
+namespace {
+using njson = nlohmann::json;
+std::string g_webGoto; // a página HTML deve abrir esta tela ("settings:conta", "servers")
+bool g_webFocusName = false;
+uint64_t g_iniAt = 0;
+
+fs::path sixmIniPath() {
+    fs::path v = lv::findVodkaDir(lv::exeDir(), lv::localAppDataDir());
+    return v.empty() ? fs::path() : v / L"mods" / L"sixm.ini";
+}
+std::string iniGet(const std::string& key) {
+    fs::path p = sixmIniPath();
+    if (p.empty()) return {};
+    std::string t;
+    try { t = lv::readFileText(p); } catch (...) { return {}; }
+    size_t pos = 0;
+    while (pos < t.size()) {
+        size_t e = t.find('\n', pos);
+        std::string line = t.substr(pos, e == std::string::npos ? std::string::npos : e - pos);
+        pos = e == std::string::npos ? t.size() : e + 1;
+        size_t k = line.find_first_not_of(" \t");
+        if (k == std::string::npos || line[k] == '#' || line[k] == ';') continue;
+        size_t eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        auto trim = [](std::string x) { x.erase(0, x.find_first_not_of(" \t\r")); x.erase(x.find_last_not_of(" \t\r") + 1); return x; };
+        if (trim(line.substr(0, eq)) == key) return trim(line.substr(eq + 1));
+    }
+    return {};
+}
+bool iniSet(const std::string& key, const std::string& val) {
+    fs::path p = sixmIniPath();
+    if (p.empty()) return false;
+    std::string t;
+    try { t = lv::readFileText(p); } catch (...) {}
+    std::string out;
+    bool done = false;
+    size_t pos = 0;
+    while (pos < t.size()) {
+        size_t e = t.find('\n', pos);
+        std::string line = t.substr(pos, e == std::string::npos ? std::string::npos : e - pos);
+        pos = e == std::string::npos ? t.size() : e + 1;
+        size_t eq = line.find('=');
+        std::string k = eq == std::string::npos ? "" : line.substr(0, eq);
+        k.erase(0, k.find_first_not_of(" \t"));
+        k.erase(k.find_last_not_of(" \t") + 1);
+        if (!done && k == key && line.find_first_not_of(" \t") != std::string::npos && line[line.find_first_not_of(" \t")] != '#') {
+            out += key + " = " + val + "\n";
+            done = true;
+        } else out += line + (e == std::string::npos ? "" : "\n");
+    }
+    if (!done) out += (out.empty() || out.back() == '\n' ? "" : "\n") + key + " = " + val + "\n";
+    try { lv::writeFileText(p, out); } catch (...) { return false; }
+    return true;
+}
+
+const char* stName(St s) {
+    switch (s) {
+    case St::Loading: return "loading";
+    case St::Error: return "error";
+    case St::GameMissing: return "gameMissing";
+    case St::GameInvalid: return "gameInvalid";
+    case St::NotInstalled: return "notInstalled";
+    case St::Update: return "update";
+    case St::Repair: return "repair";
+    case St::Ready: return "ready";
+    default: return "busy";
+    }
+}
+
+njson rowJson(const Row& r) {
+    njson j;
+    j["key"] = r.info.key();
+    j["name"] = r.info.display();
+    j["desc"] = r.info.description;
+    j["players"] = r.info.players;
+    j["max"] = r.info.maxPlayers;
+    j["tags"] = r.info.tags;
+    j["online"] = r.online;
+    j["ms"] = r.ms;
+    j["fav"] = A->set.isFavorite(r.info.key());
+    j["password"] = r.info.needsPassword;
+    j["version"] = r.info.version;
+    njson names = njson::array();
+    for (size_t i = 0; i < r.playerNames.size() && i < 24; i++) names.push_back(r.playerNames[i]);
+    j["names"] = names;
+    return j;
+}
+} // namespace
+
+void setWebActive(bool on) { g_web = on; }
+
+bool webWanted() {
+    if (!g_web || !A) return false;
+    std::lock_guard lk(A->m);
+    if (A->page == Page::Settings) { A->page = Page::Home; g_webGoto = "settings:conta"; g_webFocusName = A->focusPlayer; A->focusPlayer = false; }
+    if (A->page == Page::Servers) { A->page = Page::Home; g_webGoto = "servers"; }
+    if (A->page == Page::Loading) A->page = Page::Home;
+    return A->page == Page::Home;
+}
+
+std::string webState() {
+    std::lock_guard lk(A->m);
+    njson j;
+    j["type"] = "state";
+    j["seq"] = A->webSeq;
+    j["st"] = stName(A->st);
+    j["status"] = A->status;
+    j["error"] = A->error;
+    j["busy"] = A->busy;
+    j["launching"] = A->launching;
+    j["launchStep"] = A->launchStep;
+    j["launchTarget"] = A->launchTarget.display();
+    j["launchKey"] = A->launchTarget.key();
+    j["prog"] = A->prog;
+    j["progLabel"] = A->progLabel;
+    j["progPhase"] = A->progPhase;
+    j["progFile"] = A->progFile;
+    j["progRate"] = A->progRate;
+    j["progEta"] = A->progEta;
+    j["progBytes"] = A->progBytes;
+    Action act = actionFor(homeTarget(), true);
+    j["action"] = {{"kind", (int)act.kind}, {"label", act.label}, {"hint", act.hint}, {"enabled", act.enabled}};
+    if (A->manifest) j["installSize"] = lv::formatBytes((double)A->manifest->totalBytes());
+    j["player"] = A->set.player;
+    j["playerValid"] = !lv::sanitizePlayer(A->set.player).empty() && lv::sanitizePlayer(A->set.player) == A->set.player;
+    j["gameOk"] = A->gameOk;
+    j["gameChip"] = A->gameChip;
+    j["gameLine"] = A->gameLine;
+    j["gamePath"] = A->set.gamePath;
+    j["installDir"] = A->set.installDir;
+    j["closeOnPlay"] = A->set.closeOnPlay;
+    j["showDiscord"] = A->set.showDiscord;
+    j["discordConfigured"] = !A->cfg.discord.applicationId.empty();
+    j["launcherVersion"] = kVersion;
+    j["clientVersion"] = A->manifest ? A->manifest->version : "";
+    j["lastServer"] = A->set.lastServer;
+    j["selKey"] = A->selKey;
+    if (auto t = homeTarget()) j["homeKey"] = t->info.key();
+    j["history"] = A->set.history;
+    njson rows = njson::array();
+    for (auto& r : A->rows) rows.push_back(rowJson(r));
+    for (auto& k : A->set.history) // conexões diretas do histórico que não estão na lista
+        if (!findRow(k)) {
+            Row r;
+            if (!lv::parseHostPort(k, r.info.host, r.info.port)) continue;
+            r.info.name = "Conexão direta · " + k;
+            njson x = rowJson(r);
+            x["direct"] = true;
+            rows.push_back(x);
+        }
+    j["rows"] = rows;
+    auto& v = A->voice;
+    j["voice"] = {{"enabled", v.enabled}, {"ptt", v.pushToTalk}, {"pttKey", v.pttKey}, {"rangeKey", v.rangeKey}, {"muteKey", v.muteKey},
+                  {"pttName", lvvoice::keyName(v.pttKey)}, {"rangeName", v.rangeKey ? lvvoice::keyName(v.rangeKey) : ""},
+                  {"muteName", v.muteKey ? lvvoice::keyName(v.muteKey) : ""}, {"input", v.inputDevice}, {"output", v.outputDevice},
+                  {"mic", v.micVolume}, {"out", v.outputVolume}, {"vad", v.vadDb}, {"range", v.rangeIndex}};
+    njson ins = njson::array(), outs = njson::array();
+    for (auto& d : A->inputs) ins.push_back(d.name);
+    for (auto& d : A->outputs) outs.push_back(d.name);
+    j["inputs"] = ins;
+    j["outputs"] = outs;
+    j["audioError"] = A->audioError;
+    static njson iniCache;
+    if (GetTickCount64() >= g_iniAt) { // lê o disco no máximo a cada 2 s
+        g_iniAt = GetTickCount64() + 2000;
+        iniCache = {{"found", !sixmIniPath().empty()}, {"chat_janela", iniGet("chat_janela") == "1"}, {"probe", iniGet("probe") == "1"}};
+    }
+    j["ini"] = iniCache;
+    j["chars"] = (int)A->chars.list.size();
+    if (auto* c = A->chars.find(A->chars.selected)) j["charName"] = c->name;
+    j["wantFirstRun"] = A->wantFirstRun;
+    j["gameExe"] = A->gc ? A->gc->executable : "";
+    j["wantPassword"] = A->wantPassword;
+    j["pwTarget"] = A->pwTarget.display();
+    j["toast"] = now() < A->toastUntil ? A->toast : "";
+    j["goto"] = g_webGoto;
+    j["focusName"] = g_webFocusName;
+    return j.dump();
+}
+
+void webCommand(const std::string& text) {
+    njson m = njson::parse(text, nullptr, false);
+    if (!m.is_object()) return;
+    std::string cmd = m.value("cmd", "");
+    auto str = [&](const char* k) { return m.contains(k) && m[k].is_string() ? m[k].get<std::string>() : std::string(); };
+    // janela: sem trava (mexe só no Windows)
+    if (cmd == "drag") { plat::nonClientDrag(m.value("ht", 2)); return; }
+    if (cmd == "min") { plat::minimize(); return; }
+    if (cmd == "max") { plat::toggleMaximize(); return; }
+    if (cmd == "close") { plat::close(); return; }
+    std::unique_lock lk(A->m);
+    if (cmd == "hello") { A->webSeq++; g_webGoto.clear(); }
+    else if (cmd == "gotoDone") { g_webGoto.clear(); g_webFocusName = false; }
+    else if (cmd == "select") { A->selKey = str("key"); }
+    else if (cmd == "fav") { A->set.toggleFavorite(str("key")); A->set.save(); }
+    else if (cmd == "play") {
+        std::string k = str("key");
+        A->selKey = k;
+        Action act = actionFor(findRow(k), true);
+        if (act.kind == Action::Play) {
+            if (auto r = findRow(k)) play(r->info);
+            else { snprintf(A->direct, sizeof A->direct, "%s", k.c_str()); connectDirect(); }
+        } else if (act.enabled) run(act, findRow(k));
+    }
+    else if (cmd == "connect") { snprintf(A->direct, sizeof A->direct, "%s", str("addr").c_str()); connectDirect(); }
+    else if (cmd == "cancel") { A->cancel = true; }
+    else if (cmd == "locate") { A->later.push_back(locateGame); }
+    else if (cmd == "verify") { if (!A->busy) startJob([] { doRefresh(true); }); }
+    else if (cmd == "install") { if (!A->busy && A->manifest) startJob(doInstall); }
+    else if (cmd == "chdir") { A->later.push_back(chooseClientDir); }
+    else if (cmd == "opendir") { A->later.push_back([d = A->set.installDir] { try { lv::createDirs(lv::u8path(d)); } catch (...) {} plat::openPath(lv::u8path(d)); }); }
+    else if (cmd == "opencfg") { A->later.push_back([] { plat::openPath(A->cfgPath); }); }
+    else if (cmd == "refresh") { pollNow(); showToast("Atualizando servidores…"); }
+    else if (cmd == "dismissError") { A->error.clear(); }
+    else if (cmd == "player") {
+        std::string n = str("name");
+        if (n.size() > 20) n.resize(20);
+        A->set.player = n;
+        snprintf(A->player, sizeof A->player, "%s", n.c_str());
+        A->set.save();
+        charsSave();
+    }
+    else if (cmd == "setBool") {
+        std::string k = str("key");
+        bool v = m.value("value", false);
+        if (k == "closeOnPlay") A->set.closeOnPlay = v;
+        else if (k == "showDiscord") A->set.showDiscord = v;
+        A->set.save();
+    }
+    else if (cmd == "voice") {
+        auto& v = A->voice;
+        if (m.contains("enabled")) v.enabled = m["enabled"].get<bool>();
+        if (m.contains("ptt")) v.pushToTalk = m["ptt"].get<bool>();
+        if (m.contains("pttKey")) v.pttKey = m["pttKey"].get<int>();
+        if (m.contains("rangeKey")) v.rangeKey = m["rangeKey"].get<int>();
+        if (m.contains("muteKey")) v.muteKey = m["muteKey"].get<int>();
+        if (m.contains("input")) v.inputDevice = m["input"].get<std::string>();
+        if (m.contains("output")) v.outputDevice = m["output"].get<std::string>();
+        if (m.contains("mic")) v.micVolume = m["mic"].get<float>();
+        if (m.contains("out")) v.outputVolume = m["out"].get<float>();
+        if (m.contains("vad")) v.vadDb = m["vad"].get<float>();
+        if (m.contains("range")) v.rangeIndex = m["range"].get<int>();
+        saveVoice();
+    }
+    else if (cmd == "devices") { loadDevices(); }
+    else if (cmd == "ini") { if (!iniSet(str("key"), m.value("value", false) ? "1" : "0")) showToast("Não achei o sixm.ini (instale o cliente primeiro)"); g_iniAt = 0; }
+    else if (cmd == "native") { // telas que continuam no ImGui
+        std::string p = str("page");
+        if (p == "characters") A->page = Page::Characters;
+        else if (p == "host") A->page = Page::Host;
+    }
+    else if (cmd == "firstRunDone") { A->wantFirstRun = false; if (m.value("locate", false)) A->later.push_back(locateGame); }
+    else if (cmd == "password") {
+        A->wantPassword = false;
+        std::string pw = str("pw");
+        if (!pw.empty()) {
+            A->passwords[A->pwTarget.key()] = pw;
+            lv::ServerInfo t = A->pwTarget;
+            A->later.push_back([t] { std::lock_guard lk2(A->m); play(t); });
+        }
+    }
+    else if (cmd == "openUrl") {
+        std::string u = str("url");
+        if (u.rfind("https://", 0) == 0) A->later.push_back([u] { ShellExecuteW(nullptr, L"open", lv::widen(u).c_str(), nullptr, nullptr, SW_SHOWNORMAL); });
+    }
+    lk.unlock();
+    plat::wake();
 }
 
 } // namespace ui

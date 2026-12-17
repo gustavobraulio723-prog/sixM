@@ -12,4 +12,9 @@ float headerHeight();
 const char* windowTitle();
 void rescale();   // depois de mudar o DPI (fontes já reconstruídas)
 void shutdown();
+// Interface HTML (src/webui.cpp): estado em JSON para a página e comandos vindos dela.
+void setWebActive(bool on);     // true = a página HTML é a interface (o ImGui só aparece nas telas que ela não cobre)
+bool webWanted();               // a página HTML deve aparecer agora
+std::string webState();         // estado atual (servidores, progresso, configurações...)
+void webCommand(const std::string& json);
 } // namespace ui
