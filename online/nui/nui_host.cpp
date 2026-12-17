@@ -501,10 +501,12 @@ int wmain(int argc, wchar_t** argv) {
         emit({{"ev", "log"}, {"text", host.nui.status()}});
         return 4;
     }
-    // v113c: placa de vídeo primeiro (sem PNG, só quando a página muda); sem ela, CapturePreview até 30x/s
-    host.gpu = getenv("SIXM_NUI_CPU") == nullptr && host.nui.gpuStart();
+    // v118c: CapturePreview (até 30x/s) é o padrão; a placa de vídeo só com SIXM_NUI_PLACA=1 (nui_placa = 1 no
+    // sixm.ini). Desde a v113c a placa parava de entregar quadros da página e o jogo piscava.
+    const char* placa = getenv("SIXM_NUI_PLACA");
+    host.gpu = placa && strcmp(placa, "1") == 0 && getenv("SIXM_NUI_CPU") == nullptr && host.nui.gpuStart();
     emit({{"ev", "log"}, {"text", host.gpu ? std::string("nui-host: captura pela placa de video (Windows.Graphics.Capture)")
-                                           : "nui-host: captura pelo CapturePreview (" + (host.nui.gpuError().empty() ? std::string("desligada") : host.nui.gpuError()) + ")"}});
+                                           : "nui-host: captura pelo CapturePreview (" + (host.nui.gpuError().empty() ? std::string("placa desligada; nui_placa = 1 liga") : host.nui.gpuError()) + ")"}});
     emit({{"ev", "ready"}, {"proto", kProto}});
     DWORD mainThread = GetCurrentThreadId();
     HWND target = host.hwnd;

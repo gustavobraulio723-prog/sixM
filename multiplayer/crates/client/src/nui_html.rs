@@ -105,23 +105,37 @@ pub fn header_full(mem: &[u8]) -> Option<Header> {
     (h.seq % 2 == 0 && h.w > 0 && h.h > 0 && h.w <= MAX_W && h.h <= MAX_H).then_some(h)
 }
 
+/// Quanto tempo um quadro vazio tem que continuar vazio para a página sumir de verdade (v118c).
+pub const BLANK_HOLD: std::time::Duration = std::time::Duration::from_millis(250);
+
 /// A imagem das páginas, copiada da memória compartilhada só onde mudou.
+///
+/// v118c: `px` só guarda quadros COMPLETOS e bons. A cópia vai primeiro para `tmp`; se o multisix-nui.exe
+/// mexeu no quadro durante a cópia, nada muda em `px` (antes ficava pela metade, e qualquer entrega ao
+/// jogo mostrava a página rasgada/vazia: a tela piscava). Um quadro vazio de repente com a página na tela
+/// só apaga a página se continuar vazio por `BLANK_HOLD`.
 #[derive(Default)]
 pub struct Reader {
     last_seq: u32,
     pub w: u32,
     pub h: u32,
-    /// RGBA pré-multiplicado, w x h
+    /// RGBA pré-multiplicado, w x h (o último quadro bom)
     pub px: Vec<u8>,
     /// alguma coisa visível
     pub content: bool,
     pub input: u32,
     pub mode: u32,
+    tmp: Vec<u8>,
+    blank_since: Option<std::time::Instant>,
 }
 
 impl Reader {
     /// Quadro novo? Devolve o retângulo que mudou (já copiado para `px`).
     pub fn poll(&mut self, mem: &[u8]) -> Option<Rect> {
+        self.poll_at(mem, std::time::Instant::now())
+    }
+
+    pub fn poll_at(&mut self, mem: &[u8], now: std::time::Instant) -> Option<Rect> {
         let hd = header_full(mem)?;
         if hd.seq == self.last_seq {
             return None;
@@ -130,6 +144,13 @@ impl Reader {
         if mem.len() < HEADER + n {
             return None;
         }
+        // vazio de repente com a página na tela: segura o último quadro bom por BLANK_HOLD
+        if hd.rows == 0 && self.content {
+            let t0 = *self.blank_since.get_or_insert(now);
+            if now.duration_since(t0) < BLANK_HOLD {
+                return None; // last_seq fica: volta a olhar na próxima volta
+            }
+        }
         // só a parte que mudou, quando o quadro anterior é o que temos e o tamanho é o mesmo
         let seguido = hd.seq == self.last_seq.wrapping_add(2) && hd.w == self.w && hd.h == self.h && self.px.len() == n;
         let (x, y, w, h) = if seguido && hd.dirty.2 > 0 && hd.dirty.0 + hd.dirty.2 <= hd.w && hd.dirty.1 + hd.dirty.3 <= hd.h {
@@ -137,25 +158,39 @@ impl Reader {
         } else {
             (0, 0, hd.w, hd.h)
         };
+        let stride = hd.w as usize * 4;
+        let row = w as usize * 4;
+        self.tmp.clear();
+        for j in y as usize..(y + h) as usize {
+            let a = HEADER + j * stride + x as usize * 4;
+            self.tmp.extend_from_slice(&mem[a..a + row]);
+        }
+        if header_full(mem).map(|x| x.seq) != Some(hd.seq) {
+            return None; // mudou enquanto copiava: px fica como estava; no próximo vem tudo (seq pulou)
+        }
         if self.px.len() != n {
             self.px = vec![0; n];
         }
-        let stride = hd.w as usize * 4;
-        for j in y as usize..(y + h) as usize {
+        for (k, j) in (y as usize..(y + h) as usize).enumerate() {
             let a = j * stride + x as usize * 4;
-            let b = a + w as usize * 4;
-            self.px[a..b].copy_from_slice(&mem[HEADER + a..HEADER + b]);
-        }
-        if header_full(mem).map(|x| x.seq) != Some(hd.seq) {
-            return None; // mudou enquanto copiava: no próximo vem tudo (seq pulou)
+            self.px[a..a + row].copy_from_slice(&self.tmp[k * row..(k + 1) * row]);
         }
         self.last_seq = hd.seq;
         (self.w, self.h) = (hd.w, hd.h);
         self.content = hd.rows > 0;
+        self.blank_since = None;
         self.input = hd.input;
         self.mode = hd.mode;
         Some((x, y, w, h))
     }
+}
+
+/// `nui_placa = 1` no sixm.ini (v118c: desligado por padrão; a placa piscava as páginas).
+pub fn nui_placa_ini(ini: &str) -> bool {
+    ini.lines().any(|l| {
+        let l = l.split(['#', ';']).next().unwrap_or("");
+        l.split_once('=').is_some_and(|(k, v)| k.trim() == "nui_placa" && v.trim() == "1")
+    })
 }
 
 /// A memória compartilhada com o multisix-nui.exe (fica mapeada pela vida do processo).
@@ -236,11 +271,15 @@ impl Host {
             return Err("MapViewOfFile falhou".into());
         }
         let data = dir.join("sixm-cache").join("nui-dados");
+        // v118c: captura pela placa (Windows.Graphics.Capture) só se pedida; o padrão é o CapturePreview
+        let placa = std::env::var("SIXM_NUI_PLACA").is_ok_and(|v| v == "1")
+            || nui_placa_ini(&std::fs::read_to_string(dir.join("sixm.ini")).unwrap_or_default());
         let mut child = std::process::Command::new(&exe)
             .arg(&name)
             .arg(w.to_string())
             .arg(h.to_string())
             .arg(&data)
+            .env("SIXM_NUI_PLACA", if placa { "1" } else { "0" })
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
@@ -369,7 +408,11 @@ mod tests {
         // mesmo seq: nada
         assert_eq!(r.poll(&mem_frame(4, w, h, (1, 1, 2, 1), 3, &px)), None);
         // pulou um quadro: tudo de novo
-        assert_eq!(r.poll(&mem_frame(8, w, h, (0, 0, 1, 1), 0, &px)), Some((0, 0, 4, 3)));
+        // (v118c: vazio de repente fica segurado por BLANK_HOLD; depois disso entra)
+        let t = std::time::Instant::now();
+        assert_eq!(r.poll_at(&mem_frame(8, w, h, (0, 0, 1, 1), 0, &px), t), None);
+        assert!(r.content);
+        assert_eq!(r.poll_at(&mem_frame(8, w, h, (0, 0, 1, 1), 0, &px), t + BLANK_HOLD), Some((0, 0, 4, 3)));
         assert_eq!(r.px[0], 9);
         assert!(!r.content);
     }
