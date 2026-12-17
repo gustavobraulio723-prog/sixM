@@ -661,6 +661,8 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             log.line(&l);
         }
     }
+    let mut mapa_vivo_t0: Option<Instant> = None;
+    let mut mapa_vivo_feitos = 0usize;
     let mut dev_next_keyhook = Instant::now();
     let mut chat = crate::chat::History::default();
     // Telas dentro do jogo (tela.rs): o chat desenhado pelo VODKA do 6M por cima do quadro.
@@ -1397,6 +1399,35 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             }
         }
 
+        // v101c medição do mapa (só leitura, `menu_esc_medir = 1`): o mapa (abas BRIEF/PROGRESSO, $0) não passa pelo parser
+        // que o gancho vê (v99c: 40 listas, todas do ESC). Depois que o ESC aparece, lê os widgets VIVOS na tela (o mesmo
+        // `N esc`) aos 12 s, 25 s e 40 s, numa linha de execução separada (a varredura pode levar até 90 s).
+        if esc_pronto && esc_cfg.medir && mapa_vivo_feitos < MAPA_VIVO_S.len() {
+            if crate::esc::vivo::listas_vistas() > 0 && mapa_vivo_t0.is_none() {
+                mapa_vivo_t0 = Some(Instant::now());
+                log.line("esc: ESC visto; abra o Mapa e clique BRIEF e PROGRESSO: leitura dos widgets aos 12, 25 e 40 s");
+            }
+            if let Some(t0) = mapa_vivo_t0 {
+                if t0.elapsed().as_secs() >= MAPA_VIVO_S[mapa_vivo_feitos] && !MAPA_VIVO_RODANDO.swap(true, Ordering::AcqRel) {
+                    mapa_vivo_feitos += 1;
+                    let (k, d) = (mapa_vivo_feitos, dir.to_path_buf());
+                    log.line(&format!("esc: leitura {k} dos widgets na tela comecou -> sixm-out-mapa-vivo-{k}.txt"));
+                    std::thread::spawn(move || {
+                        let r = std::panic::catch_unwind(|| {
+                            let mem = SelfMem;
+                            let t = Instant::now();
+                            let agora = move || t.elapsed().as_millis() as u64;
+                            let m = crate::esc::medir_widgets(&mem, base, &regioes_legiveis(), &agora, 90_000);
+                            format!("# leitura {k}: {} linha(s) de widget, {} lista(s) em {} ms\n{}", m.linhas, m.listas, t.elapsed().as_millis(), m.texto)
+                        });
+                        let texto = r.unwrap_or_else(|_| "leitura falhou (panic contido)\n".into());
+                        let _ = write_output(&d, &format!("sixm-out-mapa-vivo-{k}.txt"), texto.as_bytes());
+                        MAPA_VIVO_RODANDO.store(false, Ordering::Release);
+                    });
+                }
+            }
+        }
+
         if esc_pronto {
             let (linhas, arquivos) = crate::esc::vivo::drenar();
             for l in linhas {
@@ -2041,6 +2072,9 @@ fn press_shift() -> bool {
 static DESPEJANDO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Regiões que dá para ler: COMMIT, sem GUARD/NOACCESS/só-execução, fora das imagens (exe/dll).
+const MAPA_VIVO_S: [u64; 3] = [12, 25, 40];
+static MAPA_VIVO_RODANDO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn regioes_legiveis() -> Vec<(u64, usize)> {
     let mut v = Vec::new();
     let mut addr = 0x1_0000usize;
