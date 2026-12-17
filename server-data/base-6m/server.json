@@ -56,7 +56,8 @@
     "sem_autosave": "2",
     "hud_mensagens": "2",
     "hud_parar": "todos",
-    "hud_conversas": "1"
+    "hud_conversas": "1",
+    "menu_esc_medir": "1"
   },
   "requiredClient": "4706a741769c"
 }

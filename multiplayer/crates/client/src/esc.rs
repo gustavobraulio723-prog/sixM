@@ -768,6 +768,7 @@ pub mod vivo {
         /// v96c guarda contra crash: arquivo gravado ANTES do corte e apagado 15 s depois (o jogo sobreviveu).
         guarda: Option<std::path::PathBuf>,
         corte: Option<std::time::Instant>,
+        mapa_vistos: Vec<u64>,
     }
 
     static ESTADO: Mutex<Option<Estado>> = Mutex::new(None);
@@ -802,9 +803,11 @@ pub mod vivo {
             return;
         }
         let Some(lista) = forma_pausa(&mem, elemento) else {
+            despejo_mapa(&mem, elemento);
             return;
         };
         LISTAS.fetch_add(1, Ordering::Relaxed);
+        PAUSA_VISTA_MS.store(agora_ms(), Ordering::Release);
         let Ok(mut g) = ESTADO.try_lock() else { return };
         let Some(st) = g.as_mut() else { return };
         let novo = !st.vistos.contains(&elemento);
@@ -866,6 +869,38 @@ pub mod vivo {
         st.log.push(format!("esc: lista de pausa reduzida: linhas mantidas {manter:?}; {} escrita(s) de ponteiro", w.len()));
     }
 
+    /// v96c medição do mapa: depois que a lista do ESC aparece, por 60 s, despeja (só leitura) até 24 outras listas
+    /// parseadas (o app do mapa abre a partir do ESC: abas BRIEF/PROGRESSO, dinheiro). Só com `menu_esc_medir = 1`.
+    static PAUSA_VISTA_MS: AtomicU64 = AtomicU64::new(0);
+    static INICIO: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    const MAPA_JANELA_MS: u64 = 60_000;
+    const MAPA_MAX: usize = 24;
+
+    fn agora_ms() -> u64 {
+        INICIO.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64 + 1
+    }
+
+    fn despejo_mapa(mem: &dyn Mem, elemento: u64) {
+        let vista = PAUSA_VISTA_MS.load(Ordering::Acquire);
+        if vista == 0 || agora_ms() > vista + MAPA_JANELA_MS {
+            return;
+        }
+        let Ok(mut g) = ESTADO.try_lock() else { return };
+        let Some(st) = g.as_mut() else { return };
+        if !st.cfg.medir || st.mapa_vistos.len() >= MAPA_MAX || st.mapa_vistos.contains(&elemento) {
+            return;
+        }
+        st.mapa_vistos.push(elemento);
+        let n = st.mapa_vistos.len();
+        let mut t = format!("# esc/mapa: lista parseada {} ms depois do ESC, no {elemento:#x}, contagem +0x60 = {:?}\n", agora_ms() - vista, mem.u32(elemento + OFF_CONTAGEM));
+        for (prof, no, attrs) in subarvore(mem, elemento, PROF_MAX, 200) {
+            let a: Vec<String> = attrs.iter().map(|a| format!("{}={}", a.nome, a.valor.texto())).collect();
+            t.push_str(&format!("  {}{:#x}: {} {}\n", "  ".repeat(prof), no, a.join(" "), atributos_brutos(mem, no)));
+        }
+        st.log.push(format!("esc: lista do mapa {n} despejada em sixm-out-mapa-{n}.txt"));
+        st.arquivos.push((format!("sixm-out-mapa-{n}.txt"), t));
+    }
+
     fn escrever_u64(addr: u64, v: u64) -> bool {
         let b = v.to_le_bytes();
         let mut w = 0usize;
@@ -885,7 +920,7 @@ pub mod vivo {
             return (false, linhas);
         }
         if let Ok(mut g) = ESTADO.lock() {
-            *g = Some(Estado { cfg: cfg.clone(), aplicados: vec![], vistos: vec![], recusas: 0, log: vec![], arquivos: vec![], guarda: guarda.clone(), corte: None });
+            *g = Some(Estado { cfg: cfg.clone(), aplicados: vec![], vistos: vec![], recusas: 0, log: vec![], arquivos: vec![], guarda: guarda.clone(), corte: None, mapa_vistos: vec![] });
         }
         BASE.store(base, Ordering::Release);
         if let Err(e) = instalar(base) {
