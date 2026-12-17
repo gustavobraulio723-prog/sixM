@@ -314,6 +314,8 @@ pub struct Loading {
     done_at: Option<Instant>,
     finished: bool,
     background: Option<(u32, u32, bool, Vec<u8>)>,
+    /// Texto do servidor enquanto a entrada espera (deferrals.update), mostrado no quadro da direita.
+    pub servidor_diz: String,
 }
 
 impl Loading {
@@ -329,6 +331,7 @@ impl Loading {
             done_at: None,
             finished: false,
             background: None,
+            servidor_diz: String::new(),
         }
     }
 
@@ -354,6 +357,11 @@ impl Loading {
     }
 
     /// Ainda deve aparecer na tela?
+    /// Progresso mostrado (0..1), para o `loadProgress` de um loadscreen HTML.
+    pub fn progresso(&self) -> f32 {
+        self.shown
+    }
+
     pub fn active(&self) -> bool {
         !self.finished
     }
@@ -478,8 +486,14 @@ impl Loading {
         let pw = fonts.width(Face::Cond, px(34.0), &pl);
         fonts.draw(cv, Face::Cond, px(34.0), qx + right - 22.0 * s - pw, qy + 14.0 * s, &pl, white, false);
         cv.rect(qx + 22.0 * s, qy + 58.0 * s, right - 44.0 * s, (1.0 * s).max(1.0), 0.0, Rgba(255, 255, 255, 0.14));
-        let estado = if self.stage >= Stage::Personagem { "Conectado" } else { "Aguardando o jogo" };
-        fonts.draw(cv, Face::Body, px(17.0), qx + 22.0 * s, qy + 76.0 * s, estado, soft, false);
+        let estado = if self.stage >= Stage::Personagem {
+            "Conectado".to_string()
+        } else if !self.servidor_diz.is_empty() {
+            clip(&self.servidor_diz, 34)
+        } else {
+            "Aguardando o jogo".to_string()
+        };
+        fonts.draw(cv, Face::Body, px(17.0), qx + 22.0 * s, qy + 76.0 * s, &estado, soft, false);
         let tempo = now.saturating_duration_since(self.started).as_secs();
         let t = format!("{}:{:02}", tempo / 60, tempo % 60);
         fonts.draw(cv, Face::Body, px(17.0), qx + 22.0 * s, qy + 104.0 * s, &t, softer, false);

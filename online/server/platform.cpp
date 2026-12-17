@@ -114,13 +114,14 @@ do
   _LV_HttpEnable, _LV_HttpReply = nil, nil
   local handler
   function SetHttpHandler(fn) handler = fn enable() end
-  AddEventHandler('__lv:http', function(req, id)
+  AddEventHandler('__lv:http', function(req, id, body)
     local status, headers, sent = 200, {}, false
     local res = {}
     local function args(a, b, c) if a == res then return b, c end return a, b end
     res.writeHead = function(...) local s, h = args(...) status = tonumber(s) or 200 if type(h) == 'table' then headers = h end end
     res.send = function(...) local body = args(...) if sent then return end sent = true reply(id, status, headers, body ~= nil and tostring(body) or '') end
-    req.setDataHandler = function(cb) cb('') end
+    req.body = body or ''
+    req.setDataHandler = function(cb) cb(body or '') end
     if not handler then return res.send('') end
     handler(req, res)
   end)
@@ -347,14 +348,60 @@ static void closeSock(intptr_t s) {
 #endif
 }
 
+static int parseHttpResponse(std::string resp, std::string& body, json& outHeaders, std::string& error) {
+    // curl -i pode mandar "HTTP/1.1 100 Continue" antes da resposta de verdade
+    while (resp.rfind("HTTP/1.1 100", 0) == 0 || resp.rfind("HTTP/1.0 100", 0) == 0) {
+        size_t e = resp.find("\r\n\r\n");
+        if (e == std::string::npos) break;
+        resp.erase(0, e + 4);
+    }
+    size_t he = resp.find("\r\n\r\n");
+    if (resp.rfind("HTTP/", 0) != 0 || he == std::string::npos) {
+        error = "resposta HTTP inválida";
+        return 0;
+    }
+    std::istringstream hs(resp.substr(0, he));
+    std::string line;
+    std::getline(hs, line);
+    int status = 0;
+    if (auto sp = line.find(' '); sp != std::string::npos) status = std::atoi(line.c_str() + sp + 1);
+    outHeaders = json::object();
+    bool chunked = false;
+    while (std::getline(hs, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        auto c = line.find(':');
+        if (c == std::string::npos) continue;
+        std::string k = line.substr(0, c), v = line.substr(c + 1);
+        while (!v.empty() && v[0] == ' ') v.erase(0, 1);
+        outHeaders[k] = v;
+        std::string lk = k;
+        std::transform(lk.begin(), lk.end(), lk.begin(), [](unsigned char ch) { return (char)std::tolower(ch); });
+        if (lk == "transfer-encoding" && v.find("chunked") != std::string::npos) chunked = true;
+    }
+    body = resp.substr(he + 4);
+    if (chunked) {
+        std::string out;
+        size_t p = 0;
+        while (p < body.size()) {
+            size_t e = body.find("\r\n", p);
+            if (e == std::string::npos) break;
+            size_t n = strtoul(body.substr(p, e - p).c_str(), nullptr, 16);
+            if (n == 0) break;
+            out += body.substr(e + 2, n);
+            p = e + 2 + n + 2;
+        }
+        body = out;
+    }
+    return status;
+}
+
+static int httpsRequest(const std::string& url, const std::string& method, const std::string& data, const json& headers, std::string& body, json& outHeaders, std::string& error);
+
 // Faz a requisição; devolve status (0 = falhou) e preenche corpo/cabeçalhos/erro.
 static int httpRequest(const std::string& url, const std::string& method, const std::string& data, const json& headers, std::string& body, json& outHeaders, std::string& error) {
     std::string host, path;
     uint16_t port = 0;
-    if (url.rfind("https://", 0) == 0) {
-        error = "https:// não é suportado por este servidor (use http:// ou um proxy local)";
-        return 0;
-    }
+    if (url.rfind("https://", 0) == 0) return httpsRequest(url, method, data, headers, body, outHeaders, error);
     if (!splitHttpUrl(url, host, port, path)) {
         error = "URL inválida (use http://host[:porta]/caminho)";
         return 0;
@@ -426,45 +473,169 @@ static int httpRequest(const std::string& url, const std::string& method, const 
         }
     }
     closeSock(s);
-    size_t he = resp.find("\r\n\r\n");
-    if (resp.rfind("HTTP/", 0) != 0 || he == std::string::npos) {
-        error = "resposta HTTP inválida";
-        return 0;
+    return parseHttpResponse(resp, body, outHeaders, error);
+}
+
+
+// ---- https: WinHTTP no Windows; no Linux o programa "curl" do sistema (sem shell, argumentos separados)
+static std::string upperMethod(const std::string& method) {
+    std::string m = method;
+    std::transform(m.begin(), m.end(), m.begin(), [](unsigned char ch) { return (char)std::toupper(ch); });
+    if (m.empty() || m.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ") != std::string::npos) m = "GET";
+    return m;
+}
+
+static std::vector<std::pair<std::string, std::string>> cleanHeaders(const json& headers) {
+    std::vector<std::pair<std::string, std::string>> out;
+    if (!headers.is_object()) return out;
+    for (auto& [k, v] : headers.items()) {
+        std::string val = v.is_string() ? v.get<std::string>() : v.dump();
+        if (k.empty() || k.find_first_of("\r\n:") != std::string::npos || val.find_first_of("\r\n") != std::string::npos) continue;
+        out.push_back({k, val});
     }
-    std::istringstream hs(resp.substr(0, he));
-    std::string line;
-    std::getline(hs, line);
+    return out;
+}
+
+#ifdef _WIN32
+}
+#include <winhttp.h>
+namespace lvserver {
+static std::wstring wide(const std::string& s) {
+    if (s.empty()) return {};
+    int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0);
+    std::wstring w(n, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), w.data(), n);
+    return w;
+}
+static int httpsRequest(const std::string& url, const std::string& method, const std::string& data, const json& headers, std::string& body, json& outHeaders, std::string& error) {
+    std::wstring wurl = wide(url);
+    URL_COMPONENTS uc{};
+    uc.dwStructSize = sizeof uc;
+    wchar_t host[256] = {0}, path[4096] = {0};
+    uc.lpszHostName = host;
+    uc.dwHostNameLength = 255;
+    uc.lpszUrlPath = path;
+    uc.dwUrlPathLength = 4095;
+    wchar_t extra[4096] = {0};
+    uc.lpszExtraInfo = extra;
+    uc.dwExtraInfoLength = 4095;
+    if (!WinHttpCrackUrl(wurl.c_str(), 0, 0, &uc)) return error = "URL inválida", 0;
+    HINTERNET ses = WinHttpOpen(L"multiSIX-server", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!ses) return error = "WinHttpOpen falhou", 0;
+    WinHttpSetTimeouts(ses, 10000, 10000, 10000, 10000);
     int status = 0;
-    if (auto sp = line.find(' '); sp != std::string::npos) status = std::atoi(line.c_str() + sp + 1);
-    outHeaders = json::object();
-    bool chunked = false;
-    while (std::getline(hs, line)) {
-        if (!line.empty() && line.back() == '\r') line.pop_back();
-        auto c = line.find(':');
-        if (c == std::string::npos) continue;
-        std::string k = line.substr(0, c), v = line.substr(c + 1);
-        while (!v.empty() && v[0] == ' ') v.erase(0, 1);
-        outHeaders[k] = v;
-        std::string lk = k;
-        std::transform(lk.begin(), lk.end(), lk.begin(), [](unsigned char ch) { return (char)std::tolower(ch); });
-        if (lk == "transfer-encoding" && v.find("chunked") != std::string::npos) chunked = true;
-    }
-    body = resp.substr(he + 4);
-    if (chunked) {
-        std::string out;
-        size_t p = 0;
-        while (p < body.size()) {
-            size_t e = body.find("\r\n", p);
-            if (e == std::string::npos) break;
-            size_t n = strtoul(body.substr(p, e - p).c_str(), nullptr, 16);
-            if (n == 0) break;
-            out += body.substr(e + 2, n);
-            p = e + 2 + n + 2;
+    HINTERNET con = WinHttpConnect(ses, host, uc.nPort, 0);
+    HINTERNET req = con ? WinHttpOpenRequest(con, wide(upperMethod(method)).c_str(), (std::wstring(path) + extra).c_str(), nullptr, WINHTTP_NO_REFERER,
+                                             WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE)
+                      : nullptr;
+    if (!req) error = "não consegui conectar em " + url;
+    else {
+        std::wstring hs;
+        for (auto& [k, v] : cleanHeaders(headers)) hs += wide(k) + L": " + wide(v) + L"\r\n";
+        if (!WinHttpSendRequest(req, hs.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : hs.c_str(), (DWORD)-1L, (LPVOID)data.data(), (DWORD)data.size(), (DWORD)data.size(), 0) ||
+            !WinHttpReceiveResponse(req, nullptr))
+            error = "a requisição https falhou (erro " + std::to_string(GetLastError()) + ")";
+        else {
+            DWORD code = 0, sz = sizeof code;
+            WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &code, &sz, WINHTTP_NO_HEADER_INDEX);
+            status = (int)code;
+            DWORD hl = 0;
+            WinHttpQueryHeaders(req, WINHTTP_QUERY_RAW_HEADERS_CRLF, WINHTTP_HEADER_NAME_BY_INDEX, nullptr, &hl, WINHTTP_NO_HEADER_INDEX);
+            std::wstring raw(hl / sizeof(wchar_t) + 1, L'\0');
+            if (WinHttpQueryHeaders(req, WINHTTP_QUERY_RAW_HEADERS_CRLF, WINHTTP_HEADER_NAME_BY_INDEX, raw.data(), &hl, WINHTTP_NO_HEADER_INDEX)) {
+                int n = WideCharToMultiByte(CP_UTF8, 0, raw.c_str(), -1, nullptr, 0, nullptr, nullptr);
+                std::string r(n, '\0');
+                WideCharToMultiByte(CP_UTF8, 0, raw.c_str(), -1, r.data(), n, nullptr, nullptr);
+                outHeaders = json::object();
+                std::istringstream in(r);
+                std::string line;
+                std::getline(in, line);
+                while (std::getline(in, line)) {
+                    if (!line.empty() && line.back() == '\r') line.pop_back();
+                    auto c = line.find(':');
+                    if (c == std::string::npos) continue;
+                    std::string v = line.substr(c + 1);
+                    while (!v.empty() && v[0] == ' ') v.erase(0, 1);
+                    outHeaders[line.substr(0, c)] = v;
+                }
+            }
+            for (;;) {
+                DWORD avail = 0, got = 0;
+                if (!WinHttpQueryDataAvailable(req, &avail) || avail == 0) break;
+                std::string chunk(avail, '\0');
+                if (!WinHttpReadData(req, chunk.data(), avail, &got) || got == 0) break;
+                body.append(chunk.data(), got);
+                if (body.size() > kMaxHttpBody) {
+                    error = "resposta grande demais";
+                    status = 0;
+                    break;
+                }
+            }
         }
-        body = out;
     }
+    if (req) WinHttpCloseHandle(req);
+    if (con) WinHttpCloseHandle(con);
+    WinHttpCloseHandle(ses);
     return status;
 }
+#else
+}
+#include <spawn.h>
+#include <sys/wait.h>
+#include <poll.h>
+extern char** environ;
+namespace lvserver {
+static int httpsRequest(const std::string& url, const std::string& method, const std::string& data, const json& headers, std::string& body, json& outHeaders, std::string& error) {
+    if (url.find_first_of(" \r\n") != std::string::npos) return error = "URL inválida", 0;
+    std::vector<std::string> args{"curl", "-sS", "-i", "--max-time", "10", "--proto", "=https", "-X", upperMethod(method)};
+    for (auto& [k, v] : cleanHeaders(headers)) args.push_back("-H"), args.push_back(k + ": " + v);
+    if (!data.empty()) args.push_back("--data-binary"), args.push_back("@-");
+    args.push_back("--");
+    args.push_back(url);
+    std::vector<char*> argv;
+    for (auto& a : args) argv.push_back(a.data());
+    argv.push_back(nullptr);
+    int in[2], out[2];
+    if (pipe(in) != 0) return error = "pipe falhou", 0;
+    if (pipe(out) != 0) { ::close(in[0]); ::close(in[1]); return error = "pipe falhou", 0; }
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_adddup2(&fa, in[0], 0);
+    posix_spawn_file_actions_adddup2(&fa, out[1], 1);
+    posix_spawn_file_actions_addclose(&fa, in[1]);
+    posix_spawn_file_actions_addclose(&fa, out[0]);
+    pid_t pid = 0;
+    int rc = posix_spawnp(&pid, "curl", &fa, nullptr, argv.data(), environ);
+    posix_spawn_file_actions_destroy(&fa);
+    ::close(in[0]);
+    ::close(out[1]);
+    if (rc != 0) {
+        ::close(in[1]);
+        ::close(out[0]);
+        return error = "https:// precisa do programa curl instalado neste servidor Linux", 0;
+    }
+    size_t off = 0;
+    while (off < data.size()) {
+        ssize_t n = ::write(in[1], data.data() + off, data.size() - off);
+        if (n <= 0) break;
+        off += (size_t)n;
+    }
+    ::close(in[1]);
+    std::string resp;
+    char buf[8192];
+    for (;;) {
+        ssize_t n = ::read(out[0], buf, sizeof buf);
+        if (n <= 0) break;
+        resp.append(buf, (size_t)n);
+        if (resp.size() > kMaxHttpBody + 65536) break;
+    }
+    ::close(out[0]);
+    int st = 0;
+    waitpid(pid, &st, 0);
+    if (resp.empty()) return error = "a requisição https falhou (curl saiu com " + std::to_string(WIFEXITED(st) ? WEXITSTATUS(st) : -1) + ")", 0;
+    return parseHttpResponse(resp, body, outHeaders, error);
+}
+#endif
 
 // ------------------------------------------------------------------ Platform
 
@@ -570,8 +741,11 @@ void Platform::onEntityDeleted(uint16_t id) {
 Platform::Gate Platform::connecting(const lvnet::Address& from, uint32_t nonce, const std::string& name, const std::vector<std::string>& ids, std::string& why) {
     for (auto it = pending_.begin(); it != pending_.end(); ++it) {
         Pending& p = it->second;
-        if (!(p.addr == from) || p.nonce != nonce) continue;
-        if (!p.done) return Gate::Wait;
+        if (p.addr.ip != from.ip || p.nonce != nonce) continue; // a porta muda entre tentativas do cliente
+        if (!p.done) {
+            why = p.message;
+            return Gate::Wait;
+        }
         if (p.rejected) {
             why = p.reason;
             return Gate::Reject;
@@ -605,6 +779,7 @@ Platform::Gate Platform::connecting(const lvnet::Address& from, uint32_t nonce, 
         return Gate::Admit;
     }
     srv.log("conexão de " + name + " aguardando deferrals (id temporário " + std::to_string(tmp) + ")");
+    why = q.message;
     return Gate::Wait;
 }
 
@@ -625,8 +800,21 @@ bool Platform::httpWants(const std::string& path) {
     return httpResources_.count(res) > 0;
 }
 
-std::string Platform::httpServe(const std::string& method, const std::string& path, const std::string& peer) {
+std::string Platform::httpServe(const std::string& method, const std::string& path, const std::string& peer, const std::string& rawHeaders, const std::string& body) {
     auto req = std::make_shared<HttpReq>();
+    req->reqBody = body;
+    {
+        std::istringstream in(rawHeaders);
+        std::string line;
+        while (std::getline(in, line)) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            auto c = line.find(':');
+            if (c == std::string::npos) continue;
+            std::string v = line.substr(c + 1);
+            while (!v.empty() && v[0] == ' ') v.erase(0, 1);
+            req->reqHeaders[line.substr(0, c)] = v;
+        }
+    }
     size_t sl = path.find('/', 1);
     req->resource = path.substr(1, sl == std::string::npos ? std::string::npos : sl - 1);
     req->path = sl == std::string::npos ? "/" : path.substr(sl);
@@ -707,9 +895,9 @@ void Platform::tick(int64_t nowMs) {
             answer(q->id, 404, json::object(), "");
             continue;
         }
-        json req = {{"method", q->method}, {"path", q->path}, {"address", q->peer}, {"headers", json::object()}};
+        json req = {{"method", q->method}, {"path", q->path}, {"address", q->peer}, {"headers", q->reqHeaders}};
         r->rt->nowMs = nowMs;
-        r->rt->dispatch("__lv:http", json::array({req, q->id}), -1);
+        r->rt->dispatch("__lv:http", json::array({req, q->id, q->reqBody}), -1);
     }
     // deferrals vencidos
     for (auto it = pending_.begin(); it != pending_.end();) {

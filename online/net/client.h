@@ -77,6 +77,8 @@ public:
     const std::map<uint16_t, RemoteVitals>& vitals() const { return vitals_; }
 
     Status status() const { return status_; }
+    // Texto que o servidor manda enquanto a entrada espera (deferrals.update). Vazio = nada ainda.
+    const std::string& connectText() const { return connectText_; }
     const std::string& statusText() const { return statusText_; }
     uint16_t myId() const { return myId_; }
     const std::string& myName() const { return myName_; }
@@ -122,6 +124,7 @@ private:
     UdpSocket sock_;
     Address server_;
     Status status_ = Status::Idle;
+    std::string connectText_;
     std::string statusText_ = "Desconectado";
     std::string myName_, serverName_, motd_, wantedName_;
     uint16_t myId_ = 0;

@@ -19,6 +19,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <vector>
 
 class NuiManager {
 public:
@@ -43,6 +44,12 @@ public:
     bool focused() const { return focused_; }
     size_t frames() const;
     bool loaded(const std::string& resource) const;
+
+    // Para o multisix-nui.exe (páginas desenhadas fora da tela e copiadas para o jogo):
+    // PNG da página (CapturePreview), JavaScript na página, e os recursos na ordem de desenho (de baixo para cima).
+    void capture(const std::string& resource, std::function<void(bool ok, std::string png)> done);
+    void script(const std::string& resource, const std::string& js);
+    std::vector<std::string> drawOrder() const;
 
     // Chamar no WndProc antes de tudo; true = a mensagem foi da NUI.
     bool handle(HWND hwnd, UINT msg, WPARAM w, LPARAM l, LRESULT& result);

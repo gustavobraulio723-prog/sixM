@@ -57,11 +57,11 @@ Arquivos de cliente são baixados com SHA-256 e guardados em cache (`mods\sixm-c
 | Convars | `GetConvar`, `GetConvarInt`, `GetConvarFloat`, `GetConvarBool` (servidor), `SetConvar`, `SetConvarReplicated` |
 | Comandos | `RegisterCommand(nome, fn, restrito)` — restrito exige `command.<nome>` por ACE; `IsPlayerAceAllowed`, `IsPrincipalAceAllowed` |
 | KVP | `SetResourceKvp(Int/Float)`, `GetResourceKvpString/Int/Float`, `DeleteResourceKvp`, `StartFindKvp/FindKvp/EndFindKvp` (servidor: `kvp/<recurso>.json`; cliente: no PC do jogador) |
-| HTTP | `PerformHttpRequest(url, cb, método, corpo, cabeçalhos)` — só `http://` (sem TLS; use um proxy local para https). `SetHttpHandler(function(req, res) res.send('oi') end)` responde em `http://ip:porta/<recurso>/...` (o corpo de POST não é lido ainda) |
-| Conexão | `AddEventHandler('playerConnecting', function(nome, setKickReason, deferrals) deferrals.defer() ... deferrals.done([motivo]) end)` — `update` vai para o log do servidor (o cliente ainda não mostra o texto); limite 120 s |
+| HTTP | `PerformHttpRequest(url, cb, método, corpo, cabeçalhos)` — `http://` e `https://` (Windows: WinHTTP; Linux: precisa do programa `curl`). `SetHttpHandler(function(req, res) res.send('oi') end)` responde em `http://ip:porta/<recurso>/...`; `req.body`, `req.headers` e `req.setDataHandler` trazem o corpo (até 1 MB) |
+| Conexão | `AddEventHandler('playerConnecting', function(nome, setKickReason, deferrals) deferrals.defer() ... deferrals.done([motivo]) end)` — o texto de `update` aparece para o jogador (tela de carregamento do jogo e do launcher); limite 120 s |
 | Routing buckets | `SetPlayerRoutingBucket`, `GetPlayerRoutingBucket`, `SetEntityRoutingBucket`, `GetEntityRoutingBucket` — implementados pelo sync v2 (`authority.h`; com `"sync": 2`) |
 | Nativas (cliente) | `Citizen.InvokeNative(hash, ..., Citizen.ResultAsInteger/Float/Vector/Entity/Bool())` — só as da tabela medida; o jogador liga com `scripts_natives = 1` (ou 2). Hash desconhecido = erro claro |
-| NUI (cliente) | `SetUi`, `RemoveUi`, `SetNuiFocus`, `RegisterNUICallback`, `SendNUIMessage` (vai para `AddNuiMessageHandler` do próprio recurso). Dentro do jogo não há navegador: a página é declarativa (ver `docs/scripts-nui.md`) |
+| NUI (cliente) | `ui_page 'html/index.html'` + `files {...}`: a página HTML/JS roda no `multisix-nui.exe` (WebView2/Chromium, como o CEF do FiveM) e aparece por cima do jogo. `SendNUIMessage` → `window.addEventListener('message')`; `fetch('https://<recurso>/<nome>', {method:'POST', body})` → `RegisterNUICallback(nome, function(data, cb) cb(resposta) end)`; `SetNuiFocus(teclado, mouse)`. Também existem as telas declarativas `SetUi`/`RemoveUi` (`docs/scripts-nui.md`) |
 
 ## 4. Rodar sem o jogo (Linux)
 
@@ -78,6 +78,6 @@ Nada desta API foi testado dentro do jogo ainda: os testes usam servidor e rede 
 
 Só existe se um recurso declarar `loadscreen`. Sem isso o cliente não desenha nada por cima do jogo
 (a tela de brilho/calibração da primeira vez sempre aparece; na primeira entrada no PC nada a esconde).
-O arquivo `.json` tem `title`, `text`, `rules`, `color`, `image` (imagem em `files`). Um `.html` não é desenhado
-dentro do jogo; nesse caso usa-se o texto do `loadingScreen` do servidor. Com `loadscreen_manual_shutdown 'yes'`
+Um `.html` roda no `multisix-nui.exe` como no FiveM e recebe `{eventName:'loadProgress', loadFraction}` por `message`.
+Um `.json` (`title`, `text`, `rules`, `color`, `image`) usa o desenho nativo. Com `loadscreen_manual_shutdown 'yes'`
 ela fica até um client_script chamar `ShutdownLoadingScreenNui()` (no máximo 120 s).

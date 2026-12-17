@@ -519,3 +519,48 @@ bool NuiManager::handle(HWND hwnd, UINT msg, WPARAM w, LPARAM l, LRESULT& result
     result = 0;
     return true;
 }
+
+// ------------------------------------------------------------------ captura (multisix-nui.exe)
+
+struct MemStream { // IStream em memória (CreateStreamOnHGlobal)
+    IStream* s = nullptr;
+    MemStream() { CreateStreamOnHGlobal(nullptr, TRUE, &s); }
+    ~MemStream() { if (s) s->Release(); }
+};
+
+void NuiManager::capture(const std::string& resource, std::function<void(bool, std::string)> done) {
+    auto it = d_->frames.find(resource);
+    if (it == d_->frames.end() || !it->second->web || !it->second->loaded) return done(false, {});
+    auto ms = std::make_shared<MemStream>();
+    if (!ms->s) return done(false, {});
+    HRESULT hr = it->second->web->CapturePreview(
+        COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, ms->s,
+        make<ICoreWebView2CapturePreviewCompletedHandler, HRESULT>([ms, done](HRESULT r) -> HRESULT {
+            if (FAILED(r)) return done(false, {}), S_OK;
+            STATSTG st{};
+            ms->s->Stat(&st, STATFLAG_NONAME);
+            std::string png((size_t)st.cbSize.QuadPart, '\0');
+            LARGE_INTEGER zero{};
+            ms->s->Seek(zero, STREAM_SEEK_SET, nullptr);
+            ULONG got = 0;
+            ms->s->Read(png.data(), (ULONG)png.size(), &got);
+            png.resize(got);
+            done(true, std::move(png));
+            return S_OK;
+        }));
+    if (FAILED(hr)) done(false, {});
+}
+
+void NuiManager::script(const std::string& resource, const std::string& js) {
+    auto it = d_->frames.find(resource);
+    if (it != d_->frames.end() && it->second->web) it->second->web->ExecuteScript(W(js).c_str(), nullptr);
+}
+
+std::vector<std::string> NuiManager::drawOrder() const {
+    std::vector<std::pair<int, std::string>> v;
+    for (auto& [n, f] : d_->frames) v.push_back({f->order, n});
+    std::sort(v.begin(), v.end());
+    std::vector<std::string> out;
+    for (auto& [o, n] : v) out.push_back(n);
+    return out;
+}

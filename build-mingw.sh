@@ -66,7 +66,7 @@ VOICEBASE="$(obj online/voice/voice_settings.cpp) $(obj online/voice/voice_audio
 VOICE="$VOICEBASE $(obj online/voice/voice_codec.cpp) $OPUS"
 SRV="$(obj online/server/server.cpp) $(obj online/server/resources.cpp) $(obj online/server/platform.cpp) $(obj online/server/accounts.cpp) $(obj online/server/admin.cpp) $(obj online/server/combat.cpp) $SCRIPT"
 CRES="$(obj online/script/client_resources.cpp)"
-$CXX $(obj online/server/main.cpp) $SRV $NET -o "$OUT/leonida-server.exe" $LDFLAGS -mconsole -lws2_32
+$CXX $(obj online/server/main.cpp) $SRV $NET -o "$OUT/leonida-server.exe" $LDFLAGS -mconsole -lws2_32 -lwinhttp
 $CXX $(obj online/sim/bots.cpp) $NET -o "$OUT/leonida-bots.exe" $LDFLAGS -mconsole -lws2_32
 MASTER="$(obj online/master/master.cpp)"
 $CXX $(obj online/master/main.cpp) $MASTER $NET -o "$OUT/leonida-master.exe" $LDFLAGS -mconsole -lws2_32
@@ -75,10 +75,10 @@ $CXX $(obj online/master/main.cpp) $MASTER $NET -o "$OUT/leonida-master.exe" $LD
 $CXX $CXXFLAGS online/chat/overlay_win.cpp "$OUT/obj/chat.res.o" -o "$OUT/6M-chat.exe" $LDFLAGS -mwindows -municode -lgdi32 -luser32 -lshell32
 $CXX $CXXFLAGS online/tests/chat_tests.cpp -o "$OUT/chat_tests.exe" $LDFLAGS -mconsole
 $CXX $CXXFLAGS online/tests/onesync_tests.cpp $(obj online/net/protocol.cpp) -o "$OUT/onesync_tests.exe" $LDFLAGS -mconsole
-$CXX $(obj online/tests/net_tests.cpp) $SRV $MASTER $NET -o "$OUT/net_tests.exe" $LDFLAGS -mconsole -lws2_32
-$CXX $(obj online/tests/authority_tests.cpp) $SRV $NET -o "$OUT/authority_tests.exe" $LDFLAGS -mconsole -lws2_32
-$CXX $(obj online/tests/script_tests.cpp) $SRV $CRES $NET -o "$OUT/script_tests.exe" $LDFLAGS -mconsole -lws2_32
-$CXX $(obj online/tests/voice_tests.cpp) $SRV $NET $VOICE -o "$OUT/voice_tests.exe" $LDFLAGS -mconsole -lws2_32 -lole32
+$CXX $(obj online/tests/net_tests.cpp) $SRV $MASTER $NET -o "$OUT/net_tests.exe" $LDFLAGS -mconsole -lws2_32 -lwinhttp
+$CXX $(obj online/tests/authority_tests.cpp) $SRV $NET -o "$OUT/authority_tests.exe" $LDFLAGS -mconsole -lws2_32 -lwinhttp
+$CXX $(obj online/tests/script_tests.cpp) $SRV $CRES $NET -o "$OUT/script_tests.exe" $LDFLAGS -mconsole -lws2_32 -lwinhttp
+$CXX $(obj online/tests/voice_tests.cpp) $SRV $NET $VOICE -o "$OUT/voice_tests.exe" $LDFLAGS -mconsole -lws2_32 -lwinhttp -lole32
 rm -rf "$OUT/resources" && cp -r online/server/resources "$OUT/resources"
 # voz do cliente do jogo (o cliente Rust carrega da pasta mods)
 $CXX $CXXFLAGS -shared online/voice/voice_dll.cpp $VOICE -o "$OUT/sixm_voice.dll" $LDFLAGS -lole32
@@ -87,5 +87,8 @@ $CXX $(obj online/sim/viewer.cpp) $(obj online/sim/nui_win.cpp) $(obj src/art.cp
 $CXX $APP $IMGUI $CORE $(obj online/net/discord.cpp) $VOICEBASE "$OUT/obj/app.res.o" -o "$OUT/6M.exe" $LDFLAGS -mwindows -municode \
   $LIBS -ld3d11 -ldxgi -ld3dcompiler_47 -ldwmapi -lgdi32 -limm32 -luser32 -lshcore -lwindowscodecs -lwinmm
 cp third_party/webview2/x64/WebView2Loader.dll "$OUT/"
+# NUI em HTML dentro do jogo (subprocesso, como o CEF do FiveM): o cliente do jogo abre da pasta mods
+$CXX $(obj online/nui/nui_host.cpp) $(obj online/sim/nui_win.cpp) -o "$OUT/multisix-nui.exe" $LDFLAGS -mwindows -municode \
+  -ldcomp -lole32 -luuid -luser32 -lshcore -lwindowscodecs -lgdi32
 build_setup
 ls -la "$OUT"/*.exe

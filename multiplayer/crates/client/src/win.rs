@@ -679,6 +679,15 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     let mut carregando_next = Instant::now();
     // Scripts de cliente e telas dos scripts (scripts.rs, nui.rs): baixados do servidor ao conectar.
     let mut scripts = crate::scripts::Scripts::default();
+    // NUI em HTML (nui_html.rs): multisix-nui.exe, aberto só quando algum recurso tem ui_page ou loadscreen .html
+    let mut html: Option<crate::nui_html::Host> = None;
+    let mut html_tentou = false;
+    let mut html_size = (0u32, 0u32);
+    let mut html_dirty = false;
+    let mut html_cursor: Option<(i32, i32)> = None;
+    let mut loadscreen_html: Option<String> = None; // recurso do loadscreen HTML aberto no multisix-nui.exe
+    let mut loadscreen_rx: Option<std::sync::mpsc::Receiver<Result<crate::scripts::Page, String>>> = None;
+    let mut loadscreen_next = Instant::now();
     if cfg.scripts_natives > 0 {
         // Citizen.InvokeNative dos client_script: só a tabela medida (natives_table.rs), pelo mesmo gancho do console.
         scripts.set_natives(
@@ -798,6 +807,87 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 (w, h) = (1920, 1080);
             }
             let vw = w as f32 * 1080.0 / h as f32;
+            // ---- NUI em HTML (multisix-nui.exe)
+            if let Some(rx) = loadscreen_rx.as_ref() {
+                if let Ok(r) = rx.try_recv() {
+                    loadscreen_rx = None;
+                    match r {
+                        Ok(p) if carregando.active() => {
+                            log.line(&format!("carregando: loadscreen HTML {}/{} baixado", p.resource, p.page));
+                            scripts.html_out.push(serde_json::json!({"op": "create", "res": p.resource, "folder": p.folder.to_string_lossy(), "page": p.page}));
+                            loadscreen_html = Some(p.resource);
+                        }
+                        Ok(_) => {}
+                        Err(e) => log.line(&format!("carregando: loadscreen HTML nao baixou ({e}); uso o desenho nativo")),
+                    }
+                }
+            }
+            if html.is_none() && !html_tentou && (!scripts.html_out.is_empty() || !scripts.pages.is_empty()) {
+                html_tentou = true;
+                match crate::nui_html::Host::start(dir, w, h) {
+                    Ok(hst) => {
+                        log.line("nui: multisix-nui.exe aberto (paginas HTML dos recursos)");
+                        html = Some(hst);
+                    }
+                    Err(e) => log.line(&format!("nui: {e}")),
+                }
+            }
+            if let Some(hst) = html.as_mut() {
+                if html_size != (w, h) {
+                    html_size = (w, h);
+                    hst.send(&serde_json::json!({"op": "size", "w": w, "h": h}));
+                }
+                for _ in 0..4 {
+                    for c in std::mem::take(&mut scripts.html_out) {
+                        hst.send(&c);
+                    }
+                    let evs = hst.events();
+                    if evs.is_empty() {
+                        break;
+                    }
+                    for ev in evs {
+                        match ev.get("ev").and_then(|v| v.as_str()) {
+                            Some("cb") => scripts.html_callback(
+                                ev["res"].as_str().unwrap_or(""),
+                                ev["name"].as_str().unwrap_or(""),
+                                ev["body"].as_str().unwrap_or(""),
+                                ev["id"].as_i64().unwrap_or(0),
+                            ),
+                            Some("log") => log.line(&format!("nui: {}", ev["text"].as_str().unwrap_or(""))),
+                            Some("ready") => log.line("nui: WebView2 pronto"),
+                            _ => {}
+                        }
+                    }
+                }
+                if hst.poll_frame() {
+                    html_dirty = true;
+                }
+                if let Some((_, true)) = scripts.html_focus {
+                    if let Some((fx, fy)) = crate::tela::win::cursor() {
+                        let c = ((fx * w as f32) as i32, (fy * h as f32) as i32);
+                        if html_cursor != Some(c) {
+                            html_cursor = Some(c);
+                            hst.send(&serde_json::json!({"op": "mouse", "kind": "move", "x": c.0, "y": c.1}));
+                        }
+                    }
+                }
+                if let Some(res) = loadscreen_html.clone() {
+                    if !carregando.active() {
+                        hst.send(&serde_json::json!({"op": "destroy", "res": res}));
+                        loadscreen_html = None;
+                    } else if now >= loadscreen_next {
+                        loadscreen_next = now + Duration::from_millis(500);
+                        let m = serde_json::json!({"eventName": "loadProgress", "loadFraction": carregando.progresso()});
+                        hst.send(&serde_json::json!({"op": "send", "res": res, "json": m.to_string()}));
+                    }
+                }
+                if !hst.alive() {
+                    log.line("nui: multisix-nui.exe fechou; paginas HTML desligadas");
+                    html = None;
+                }
+            } else {
+                scripts.html_out.clear();
+            }
             if scripts.screens.focus_mouse {
                 if let Some((fx, fy)) = crate::tela::win::cursor() {
                     let (x, y) = (fx * vw, fy * 1080.0);
@@ -807,6 +897,35 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 }
             }
             for key in crate::tela::win::take_keys() {
+                // página HTML com o foco: teclado e cliques vão para ela
+                if let (Some(hst), Some((_, mouse))) = (html.as_mut(), scripts.html_focus.clone()) {
+                    use crate::tela::Key;
+                    let (cx, cy) = html_cursor.unwrap_or((0, 0));
+                    let vk = |v: u16| {
+                        [serde_json::json!({"op": "key", "kind": "down", "vk": v}), serde_json::json!({"op": "key", "kind": "up", "vk": v})]
+                    };
+                    let cmds: Vec<serde_json::Value> = match key {
+                        Key::Char(c) => vec![serde_json::json!({"op": "key", "kind": "char", "ch": c.to_string()})],
+                        Key::Backspace => vk(8).to_vec(),
+                        Key::Enter => vk(13).to_vec(),
+                        Key::Escape => vk(27).to_vec(),
+                        Key::Up => vk(38).to_vec(),
+                        Key::Down => vk(40).to_vec(),
+                        Key::Tab => vk(9).to_vec(),
+                        Key::MouseLeft if mouse => vec![
+                            serde_json::json!({"op": "mouse", "kind": "down", "x": cx, "y": cy, "button": 0}),
+                            serde_json::json!({"op": "mouse", "kind": "up", "x": cx, "y": cy, "button": 0}),
+                        ],
+                        Key::Wheel(n) if mouse => vec![serde_json::json!({"op": "mouse", "kind": "wheel", "x": cx, "y": cy, "delta": n * 120})],
+                        _ => Vec::new(),
+                    };
+                    if !cmds.is_empty() {
+                        for c in &cmds {
+                            hst.send(c);
+                        }
+                        continue;
+                    }
+                }
                 if scripts.input(&key, tela_chat.open, vw, tela_fonts.get_or_insert_with(crate::tela::Fonts::load)) {
                     continue;
                 }
@@ -830,6 +949,21 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                         log.line(&l);
                     }
                     carregando.set_server(info, image);
+                    if let (Some(l), Some(server)) = (ls.as_ref().filter(|l| l.file.ends_with(".html") || l.file.ends_with(".htm")), cfg.server) {
+                        // loadscreen HTML: baixa os arquivos do recurso (SHA-256) e abre no multisix-nui.exe
+                        let (tx, rx) = std::sync::mpsc::channel();
+                        let (l, cache) = (l.clone(), dir.join("sixm-cache"));
+                        std::thread::spawn(move || {
+                            let mut get = |p: &str, max: u64| crate::scripts::http_get(server, p, max);
+                            let r = get("/resources.json", 4 << 20)
+                                .and_then(|b| crate::scripts::parse_index(&String::from_utf8_lossy(&b)))
+                                .and_then(|idx| idx.into_iter().find(|r| r.name == l.resource).ok_or_else(|| "recurso do loadscreen sumiu do índice".to_string()))
+                                .and_then(|r| crate::scripts::sync_files(&mut get, &cache, &r, &mut Vec::new()))
+                                .map(|folder| crate::scripts::Page { resource: l.resource.clone(), folder, page: l.file.clone() });
+                            let _ = tx.send(r);
+                        });
+                        loadscreen_rx = Some(rx);
+                    }
                     loadscreen = ls;
                     if loadscreen.is_none() && carregando.active() {
                         carregando.finish();
@@ -884,7 +1018,13 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                         _ => tela_canvas.insert(crate::tela::Canvas::new(w, h)),
                     };
                     let fonts = tela_fonts.get_or_insert_with(crate::tela::Fonts::load);
-                    carregando.draw(cv, fonts, now);
+                    match (loadscreen_html.as_ref(), html.as_ref().and_then(|x| x.frame.as_ref())) {
+                        (Some(_), Some((fw, fh, px))) => {
+                            cv.clear(); // loadscreen HTML do servidor (a página desenha o fundo inteiro)
+                            crate::nui_html::composite(&mut cv.px, cv.w, cv.h, px, *fw, *fh);
+                        }
+                        _ => carregando.draw(cv, fonts, now),
+                    }
                     layer.publish(Some(cv), false, None);
                 }
             }
@@ -910,7 +1050,8 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             } else {
                 Vec::new()
             };
-            if !carregando.active() && (resized || tela_chat.needs_draw(now) || !tags.is_empty() || tela_tags_area.is_some() || scripts.screens.dirty) {
+            if !carregando.active() && (resized || tela_chat.needs_draw(now) || !tags.is_empty() || tela_tags_area.is_some() || scripts.screens.dirty || html_dirty) {
+                html_dirty = false;
                 let cv = match tela_canvas.as_mut() {
                     Some(c) if c.w == w && c.h == h => c,
                     _ => tela_canvas.insert(crate::tela::Canvas::new(w, h)),
@@ -920,7 +1061,11 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 tela_chat.draw(cv, fonts, now);
                 let area = crate::tela::draw_tags(cv, fonts, &tags);
                 scripts.screens.draw(cv, fonts);
-                let ui_now = !scripts.screens.is_empty() || scripts.screens.focused();
+                let html_frame = html.as_ref().and_then(|x| x.frame.as_ref());
+                if let Some((fw, fh, px)) = html_frame {
+                    crate::nui_html::composite(&mut cv.px, cv.w, cv.h, px, *fw, *fh);
+                }
+                let ui_now = !scripts.screens.is_empty() || scripts.screens.focused() || html_frame.is_some();
                 if tela_chat.visible(now) || area.is_some() || ui_now {
                     // só o que mudou (chat, nomes) quando não há (nem havia) tela de script
                     let part = (!resized && !ui_now && !ui_shown && !camada_velha)
@@ -1281,6 +1426,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             next_connect = now + RECONNECT_EVERY;
             match link::connect(cfg.protocol, server, &cfg.name, &creds, Duration::from_millis(1200)) {
                 Ok(mut s) => {
+                    carregando.servidor_diz.clear();
                     log.line(&format!("connected to {server}: {}", s.label()));
                     if let Some((op, json)) = conta.conectou(!creds.license.is_empty()) {
                         s.send_account(op, &json);
@@ -1296,7 +1442,14 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                     prev = None;
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => log.line(&format!("{server}: {e}")),
-                Err(_) => {}
+                Err(_) => {
+                    // deferrals.update do servidor: no log (o launcher lê "servidor diz:") e na tela de carregamento
+                    let t = crate::lv::CONNECT_TEXT.lock().map(|t| t.clone()).unwrap_or_default();
+                    if !t.is_empty() && t != carregando.servidor_diz {
+                        log.line(&format!("servidor diz: {t}"));
+                        carregando.servidor_diz = t;
+                    }
+                }
             }
         }
         if let Some(v) = voz.as_ref() {

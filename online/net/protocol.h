@@ -46,7 +46,9 @@ enum class Msg : uint8_t {
     Vitals = 12,  // S->C  n u8, n × {id u16, vida u16, colete u16, arma u32, flags u8 (bit0 morto, bit1 protegido)}
                   //       sempre inclui o próprio jogador; mudou = vai no próximo tick, senão a cada 1 s
     Loadout = 13, // C->S  arma u32, vida i16, colete i16 (-1 = o cliente não sabe ler; só queda é aceita) — ~4 Hz e ao trocar de arma
-    Shot = 14,    // C->S  seq u16, arma u32, origem 3×f32, direção 3×f32, alvo u16 (0xFFFF = nenhum), zona u8 (0 corpo, 1 cabeça, 2 membro)
+    Shot = 14,
+    // 15..22: OneSync / sync v2 (sync.h, sync2.h)
+    Connecting = 30, // S->C  nonce u32, texto str16 — deferrals.update() enquanto a conexão espera (não confiável; a cada Hello)    // C->S  seq u16, arma u32, origem 3×f32, direção 3×f32, alvo u16 (0xFFFF = nenhum), zona u8 (0 corpo, 1 cabeça, 2 membro)
     // Dano/morte/respawn vão como Event confiável: "__lv:damage" [vítima, atacante, arma, dano, vida, colete, zona],
     // "__lv:death" [vítima, assassino (65535 = ambiente), arma, respawnMs], "__lv:respawn" [x, y, z, heading, vida, colete].
 };

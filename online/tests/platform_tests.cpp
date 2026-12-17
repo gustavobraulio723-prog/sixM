@@ -6,6 +6,13 @@
 #include "../server/resources.h"
 #include "../server/server.h"
 
+#ifndef _WIN32
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
+
 #include <atomic>
 #include <cstdio>
 #include <filesystem>
@@ -134,7 +141,7 @@ SetConvarReplicated('modo', 'rp')
 print('convar:' .. GetConvar('modo', '?') .. ':' .. tostring(GetConvarBool('liga', false)) .. ':' .. GetConvarFloat('fator', 1.5))
 SetHttpHandler(function(req, res)
     res.writeHead(200, { ['X-Teste'] = 'sim' })
-    res.send(req.method .. ' ' .. req.path)
+    res.send(req.method .. ' ' .. req.path .. (req.body ~= '' and (' [' .. req.body .. '|' .. tostring(req.headers['Content-Type']) .. ']') or ''))
 end)
 AddEventHandler('playerConnecting', function(name, setKickReason, deferrals)
     local src = source
@@ -239,8 +246,26 @@ int main(int argc, char** argv) {
         CHECK(r == "GET /ping?x=1");
         h.server->console("fetch http://127.0.0.1:" + std::to_string(h.port) + "/info.json");
         CHECK(h.waitLog("http:200:"));
-        h.server->console("fetch https://exemplo.com/");
-        CHECK(h.waitLog("http:0:0:https:// não é suportado"));
+        h.server->console("fetch https://127.0.0.1:1/");
+        CHECK(h.waitLog("http:0:0:a requisição https falhou") || h.waitLog("http:0:0:https:// precisa do programa curl"));
+#ifndef _WIN32
+        // POST com corpo para o SetHttpHandler (socket cru)
+        std::string raw = "POST /plat/dados HTTP/1.0\r\nContent-Type: application/json\r\nContent-Length: 11\r\n\r\n{\"a\":12345}";
+        {
+            int s = (int)socket(AF_INET, SOCK_STREAM, 0);
+            sockaddr_in sa{};
+            sa.sin_family = AF_INET;
+            sa.sin_port = htons(h.port);
+            sa.sin_addr.s_addr = htonl(0x7F000001);
+            CHECK(connect(s, (sockaddr*)&sa, sizeof sa) == 0);
+            send(s, raw.data(), raw.size(), 0);
+            std::string resp;
+            char buf[4096];
+            for (int n; (n = (int)recv(s, buf, sizeof buf, 0)) > 0;) resp.append(buf, n);
+            close(s);
+            CHECK(resp.find("POST /dados [{\"a\":12345}|application/json]") != std::string::npos);
+        }
+#endif
         h.server->console("fetch http://127.0.0.1:1/");
         CHECK(h.waitLog("http:0:0:não consegui conectar"));
     });
@@ -260,6 +285,7 @@ int main(int argc, char** argv) {
         CHECK(pump(c2, g2, [&] { return c2.status() == Client::Status::Connected; }, 8000));
         CHECK(nowMs() - t0 >= 550); // esperou os dois Wait(300)
         CHECK(h.waitLog("deferral Jogadora: conferindo Jogadora"));
+        CHECK(c2.connectText() == "conferindo Jogadora"); // deferrals.update chegou ao jogador
         CHECK(h.waitLog("ids:name:Jogadora:Jogadora") || h.waitLog("ids:ip:"));
         CHECK(h.waitLog("bucket:3"));
         CHECK(pump(c2, g2, [&] { return !g2.args("__lv:convars").empty() && !g2.args("__lv:sbsync").empty(); }));
@@ -282,8 +308,13 @@ int main(int argc, char** argv) {
         ex.resources.push_back("loadscreen-exemplo");
         Harness h(ex);
         CHECK(h.waitLog("hello: servidor pronto"));
-        for (auto r : {"hello", "chatcmd", "nui-exemplo", "loadscreen-exemplo"}) CHECK(h.logs.has(std::string("recurso iniciado: ") + r));
+        for (auto r : {"hello", "chatcmd", "nui-exemplo", "nui-html", "loadscreen-exemplo"}) CHECK(h.logs.has(std::string("recurso iniciado: ") + r));
         CHECK(!h.logs.has("erro"));
+        json idx = json::parse(httpGet(h.port, "/resources.json"));
+        bool page = false;
+        for (auto& r : idx["resources"]) page |= r["name"] == "nui-html" && r["uiPage"] == "html/index.html";
+        CHECK(page);
+        CHECK(httpGet(h.port, "/files/nui-html/html/index.html").find("GetParentResourceName") != std::string::npos);
         h.server->console("anuncio teste");
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
         CHECK(!h.logs.has("erro"));

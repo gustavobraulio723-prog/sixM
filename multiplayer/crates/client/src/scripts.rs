@@ -44,6 +44,16 @@ pub struct ResEntry {
     pub shared: Vec<String>,
     pub client: Vec<String>,
     pub files: Vec<FileEntry>,
+    /// `ui_page` do fxmanifest (vazio = sem página HTML).
+    pub ui_page: String,
+}
+
+/// Página HTML de um recurso, já baixada: (recurso, pasta no cache, página relativa).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Page {
+    pub resource: String,
+    pub folder: PathBuf,
+    pub page: String,
 }
 
 /// Um recurso pronto para rodar: os scripts na ordem (shared, depois client).
@@ -90,7 +100,8 @@ pub fn parse_index(text: &str) -> Result<Vec<ResEntry>, String> {
                 sha256: f.get("sha256").and_then(Value::as_str).unwrap_or("").to_ascii_lowercase(),
             });
         }
-        out.push(ResEntry { name, shared: strings(r.get("sharedScripts")), client: strings(r.get("clientScripts")), files });
+        let ui_page = r.get("uiPage").and_then(Value::as_str).unwrap_or("").to_string();
+        out.push(ResEntry { name, shared: strings(r.get("sharedScripts")), client: strings(r.get("clientScripts")), files, ui_page });
     }
     Ok(out)
 }
@@ -173,6 +184,48 @@ pub fn sync(get: &mut dyn FnMut(&str, u64) -> Result<Vec<u8>, String>, cache: &P
         }
     }
     Ok((out, notes))
+}
+
+/// Baixa (ou acha no cache, por SHA-256) TODOS os arquivos publicados de um recurso: HTML, CSS, JS, imagens.
+/// Usado para a `ui_page` e o `loadscreen` HTML. Devolve a pasta do recurso no cache.
+pub fn sync_files(get: &mut dyn FnMut(&str, u64) -> Result<Vec<u8>, String>, cache: &Path, r: &ResEntry, notes: &mut Vec<String>) -> Result<PathBuf, String> {
+    let mut total = 0u64;
+    for f in &r.files {
+        if f.size > MAX_FILE * 4 {
+            return Err(format!("{}/{}: arquivo grande demais ({} bytes)", r.name, f.path, f.size));
+        }
+        total += f.size;
+        if total > MAX_TOTAL * 2 {
+            return Err(format!("{}: arquivos passam de 128 MB", r.name));
+        }
+        let local = cache.join(&r.name).join(&f.path);
+        if std::fs::read(&local).ok().is_some_and(|d| sha256_hex(&d) == f.sha256) {
+            continue;
+        }
+        let d = get(&format!("/files/{}", url_path(&format!("{}/{}", r.name, f.path))), f.size)?;
+        if sha256_hex(&d) != f.sha256 {
+            return Err(format!("{}/{}: SHA-256 não confere", r.name, f.path));
+        }
+        if let Some(dir) = local.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        std::fs::write(&local, &d).map_err(|e| format!("{}: {e}", local.display()))?;
+        notes.push(format!("baixado {}/{} ({} bytes)", r.name, f.path, d.len()));
+    }
+    Ok(cache.join(&r.name))
+}
+
+/// Páginas HTML (`ui_page`) de todos os recursos, com os arquivos baixados.
+pub fn sync_pages(get: &mut dyn FnMut(&str, u64) -> Result<Vec<u8>, String>, cache: &Path, notes: &mut Vec<String>) -> Vec<Page> {
+    let Ok(index) = get("/resources.json", 4 << 20).and_then(|b| parse_index(&String::from_utf8_lossy(&b))) else { return Vec::new() };
+    let mut out = Vec::new();
+    for r in index.iter().filter(|r| !r.ui_page.is_empty()) {
+        match sync_files(get, cache, r, notes) {
+            Ok(folder) => out.push(Page { resource: r.name.clone(), folder, page: r.ui_page.clone() }),
+            Err(e) => notes.push(format!("ui_page de {}: {e}", r.name)),
+        }
+    }
+    out
 }
 
 // ---------------------------------------------------------------- Lua <-> JSON
@@ -272,6 +325,8 @@ pub struct Outbox {
     pub exec: Vec<String>,
     pub notes: Vec<String>,
     pub loadscreen_off: bool,
+    pub nui_sends: Vec<String>,
+    pub nui_replies: Vec<(i64, Value)>,
 }
 
 /// Estado compartilhado por todos os recursos do cliente (state bags e convars replicados pelo servidor,
@@ -428,7 +483,10 @@ end
 do
     local hs = {}
     function AddNuiMessageHandler(fn) hs[#hs + 1] = fn end
-    function SendNUIMessage(msg) for _, f in ipairs(hs) do _run_pub(f, msg) end end
+    function SendNUIMessage(msg)
+        __nuisend(json.encode(msg)) -- página HTML (ui_page), se o recurso tiver
+        for _, f in ipairs(hs) do _run_pub(f, msg) end
+    end
     function SendNuiMessage(text) SendNUIMessage(json.decode(text)) end
 end
 function ShutdownLoadingScreenNui() __loadscreen_off() end
@@ -495,7 +553,11 @@ function ExecuteCommand(line) __exec(tostring(line)) end
 function RegisterKeyMapping(cmd, desc, dev, key) __keymap(tostring(cmd), tostring(key)) end
 function RegisterNuiCallback(a, fn) _nui[a] = fn end
 RegisterNUICallback = RegisterNuiCallback
-function __nui(a, data) local f = _nui[a] if f then _run(f, data, function() end) return true end return false end
+function __nui(a, data, rid)
+    local f = _nui[a]
+    if f then _run(f, data, function(r) if rid then __nuireply(rid, r) end end) return true end
+    return false
+end
 function SetUi(name, t) __ui(tostring(name), t) end
 function RemoveUi(name) __ui(tostring(name), nil) end
 function SetNuiFocus(k, m) __focus(k and true or false, m and true or false) end
@@ -784,6 +846,10 @@ impl Runtime {
             })?,
         )?;
         let o = self.out.clone();
+        g.set("__nuisend", lua.create_function(move |_, s: String| Ok(o.borrow_mut().nui_sends.push(s)))?)?;
+        let o = self.out.clone();
+        g.set("__nuireply", lua.create_function(move |_, (id, v): (i64, LuaValue)| Ok(o.borrow_mut().nui_replies.push((id, lua_to_json(&v, 0)))))?)?;
+        let o = self.out.clone();
         g.set("__loadscreen_off", lua.create_function(move |_, ()| Ok(o.borrow_mut().loadscreen_off = true))?)?;
         self.guarded(|lua| lua.load(PLATFORM_PRELUDE).set_name("=multisix-platform").exec())?;
         shared.borrow_mut().luas.insert(self.name.clone(), self.lua.clone());
@@ -829,6 +895,12 @@ impl Runtime {
     pub fn command(&self, name: &str, args: &[&str], raw: &str) -> mlua::Result<bool> {
         let t = self.lua.create_sequence_from(args.iter().copied())?;
         Ok(self.call("__command", (name, t, raw))?.as_boolean().unwrap_or(false))
+    }
+
+    /// Callback de página HTML (fetch https://<recurso>/<nome>); `rid` volta em `__nuireply`.
+    pub fn nui_cb(&self, action: &str, data: &Value, rid: i64) -> mlua::Result<bool> {
+        let d = json_to_lua(&self.lua, data)?;
+        Ok(self.call("__nui", (action, d, rid))?.as_boolean().unwrap_or(false))
     }
 
     pub fn nui(&self, action: &str, data: &Value) -> mlua::Result<bool> {
@@ -896,7 +968,12 @@ pub struct Scripts {
     pub screens: nui::Screens,
     commands: HashMap<String, usize>,
     keymaps: Vec<(u16, String)>,
-    download: Option<Receiver<Result<(Vec<Loaded>, Vec<String>), String>>>,
+    download: Option<Receiver<Result<(Vec<Loaded>, Vec<String>, Vec<Page>), String>>>,
+    /// Páginas HTML dos recursos (ui_page) e comandos para o multisix-nui.exe (nui_html.rs).
+    pub pages: Vec<Page>,
+    pub html_out: Vec<Value>,
+    /// Recurso com página HTML que está com o foco (SetNuiFocus): teclado/mouse vão para ela.
+    pub html_focus: Option<(String, bool)>,
     pending: Vec<(String, Value)>,
     out: Out,
     /// Um script chamou ShutdownLoadingScreenNui()/ShutdownLoadingScreen() (win.rs tira a tela de carregamento).
@@ -906,6 +983,33 @@ pub struct Scripts {
 
 impl Scripts {
     /// Baixa os scripts do servidor em segundo plano; `poll` os inicia quando chegarem.
+    /// Troca as páginas HTML (fecha as antigas, abre as novas no multisix-nui.exe).
+    pub fn set_pages(&mut self, pages: Vec<Page>) {
+        for p in std::mem::take(&mut self.pages) {
+            self.html_out.push(serde_json::json!({"op": "destroy", "res": p.resource}));
+        }
+        for p in &pages {
+            self.html_out.push(serde_json::json!({"op": "create", "res": p.resource, "folder": p.folder.to_string_lossy(), "page": p.page}));
+            self.out.logs.push(format!("scripts: [{}] ui_page {}", p.resource, p.page));
+        }
+        self.html_focus = None;
+        self.pages = pages;
+    }
+
+    /// fetch(`https://<recurso>/<nome>`) de uma página: chama o RegisterNUICallback; a resposta vai em `html_out`.
+    pub fn html_callback(&mut self, res: &str, name: &str, body: &str, id: i64) {
+        let data: Value = serde_json::from_str(body).unwrap_or_else(|_| Value::String(body.to_string()));
+        let mut handled = false;
+        if let Some(i) = self.runtimes.iter().position(|r| r.name == res) {
+            let r = self.runtimes[i].nui_cb(name, &data, id);
+            handled = self.after(i, r).unwrap_or(false);
+        }
+        if !handled {
+            self.html_out.push(serde_json::json!({"op": "reply", "id": id, "ok": false, "data": "null"}));
+        }
+        self.settle();
+    }
+
     /// Liga Citizen.InvokeNative (nível 1 ou 2; ver `native_lookup`).
     pub fn set_natives(&mut self, level: u8, caller: NativeCaller) {
         self.shared.borrow_mut().natives = Some((level, caller));
@@ -917,7 +1021,11 @@ impl Scripts {
         self.download = Some(rx);
         std::thread::spawn(move || {
             let mut get = |p: &str, max: u64| http_get(server, p, max);
-            let _ = tx.send(sync(&mut get, &cache));
+            let r = sync(&mut get, &cache).map(|(l, mut notes)| {
+                let pages = sync_pages(&mut get, &cache, &mut notes);
+                (l, notes, pages)
+            });
+            let _ = tx.send(r);
         });
     }
 
@@ -927,6 +1035,7 @@ impl Scripts {
             self.out.logs.push(format!("scripts: parados ({} recursos)", self.runtimes.len()));
         }
         self.runtimes.clear();
+        self.set_pages(Vec::new());
         self.shared.borrow_mut().luas.clear();
         self.commands.clear();
         self.keymaps.clear();
@@ -1016,6 +1125,19 @@ impl Scripts {
         }
         if let Some((k, m)) = o.focus {
             self.screens.set_focus(k, m);
+            if self.pages.iter().any(|p| p.resource == name) {
+                self.html_out.push(serde_json::json!({"op": "focus", "res": name, "keys": k, "mouse": m}));
+                self.html_focus = (k || m).then(|| (name.clone(), m));
+            }
+        }
+        for s in o.nui_sends {
+            if self.pages.iter().any(|p| p.resource == name) {
+                self.html_out.push(serde_json::json!({"op": "send", "res": name, "json": s}));
+            }
+        }
+        for (id, v) in o.nui_replies {
+            let data = if v.is_string() { v.as_str().unwrap_or("").to_string() } else { v.to_string() };
+            self.html_out.push(serde_json::json!({"op": "reply", "id": id, "ok": true, "data": data}));
         }
         if o.loadscreen_off {
             self.loadscreen_shutdown = true;
@@ -1204,10 +1326,11 @@ impl Scripts {
     pub fn poll(&mut self) -> Out {
         if let Some(rx) = &self.download {
             match rx.try_recv() {
-                Ok(Ok((loaded, notes))) => {
+                Ok(Ok((loaded, notes, pages))) => {
                     self.download = None;
                     self.out.logs.extend(notes.into_iter().map(|n| format!("scripts: {n}")));
                     self.start(loaded);
+                    self.set_pages(pages);
                 }
                 Ok(Err(e)) => {
                     self.download = None;
@@ -1536,5 +1659,37 @@ mod tests {
         assert!(err("Citizen.InvokeNative(0x0565F19B487129C6)").contains("bloqueada"));
         assert!(err("Citizen.InvokeNative(0x6DEF2C9A2589560C)").contains("scripts_natives = 2"));
         assert_eq!(calls.borrow().len(), 2);
+    }
+
+    #[test]
+    fn pagina_html_mensagens_foco_e_callback() {
+        let mut s = Scripts::default();
+        s.start(vec![Loaded {
+            name: "loja".into(),
+            scripts: vec![(
+                "c.lua".into(),
+                r#"
+                RegisterNUICallback('comprar', function(data, cb) cb({ ok = true, item = data.item }) end)
+                RegisterCommand('abrir', function() SetNuiFocus(true, true) SendNUIMessage({ tipo = 'abrir' }) end)
+                "#
+                .into(),
+            )],
+        }]);
+        s.set_pages(vec![Page { resource: "loja".into(), folder: PathBuf::from("c:/cache/loja"), page: "html/index.html".into() }]);
+        assert_eq!(s.html_out.remove(0)["op"], "create");
+        assert!(s.run_command("/abrir"));
+        let ops: Vec<String> = s.html_out.iter().map(|v| v["op"].as_str().unwrap().to_string()).collect();
+        assert_eq!(ops, vec!["focus", "send"]);
+        assert_eq!(s.html_out[1]["json"], r#"{"tipo":"abrir"}"#);
+        assert_eq!(s.html_focus, Some(("loja".into(), true)));
+        s.html_out.clear();
+        s.html_callback("loja", "comprar", r#"{"item":"pao"}"#, 7);
+        assert_eq!(s.html_out[0]["op"], "reply");
+        assert_eq!(s.html_out[0]["id"], 7);
+        let data: Value = serde_json::from_str(s.html_out[0]["data"].as_str().unwrap()).unwrap();
+        assert_eq!(data, json!({"ok": true, "item": "pao"}));
+        s.html_out.clear();
+        s.html_callback("loja", "naoexiste", "{}", 8);
+        assert_eq!(s.html_out[0]["ok"], false);
     }
 }

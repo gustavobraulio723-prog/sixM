@@ -49,6 +49,7 @@ public:
 
     // ---- conexão (deferrals)
     enum class Gate { Admit, Wait, Reject };
+    // why: motivo (Reject) ou o último deferrals.update (Wait)
     Gate connecting(const lvnet::Address& from, uint32_t nonce, const std::string& name, const std::vector<std::string>& ids, std::string& why);
     bool pendingInfo(int tempId, std::string* name, std::vector<std::string>* ids) const;
 
@@ -59,7 +60,7 @@ public:
 
     // ---- HTTP (chamado da thread do HTTP; bloqueia até a resposta ou 10 s)
     bool httpWants(const std::string& path);
-    std::string httpServe(const std::string& method, const std::string& path, const std::string& peer);
+    std::string httpServe(const std::string& method, const std::string& path, const std::string& peer, const std::string& rawHeaders = "", const std::string& body = "");
 
     // ---- console: set/sets/setr/add_ace/... handled=false se não for daqui
     std::string console(const std::string& line, bool* handled);
@@ -114,7 +115,8 @@ public:
     // HTTP de entrada (SetHttpHandler)
     struct HttpReq {
         int id = 0;
-        std::string resource, method, path, peer;
+        std::string resource, method, path, peer, reqBody;
+        lvscript::json reqHeaders = lvscript::json::object();
         bool taken = false, answered = false;
         int status = 200;
         lvscript::json headers = lvscript::json::object();

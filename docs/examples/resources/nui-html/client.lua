@@ -1,0 +1,8 @@
+RegisterCommand('painelhtml', function()
+    SetNuiFocus(true, true)
+    SendNUIMessage({ action = 'abrir', nome = GetPlayerName(PlayerId()) })
+end)
+RegisterNUICallback('fechar', function(data, cb)
+    SetNuiFocus(false, false)
+    cb({ ok = true })
+end)

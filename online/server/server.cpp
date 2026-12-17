@@ -825,7 +825,18 @@ void Server::handleHello(const Address& from, Reader& r) {
         std::string why;
         auto g = pf->connecting(from, nonce, clean, ids, why);
         if (g == Platform::Gate::Reject) return reject(why);
-        if (g == Platform::Gate::Wait) return; // o cliente manda o Hello de novo a cada 500 ms
+        if (g == Platform::Gate::Wait) { // o cliente manda o Hello de novo a cada 500 ms; cada um recebe o texto atual
+            if (why.empty()) why = "Conectando...";
+            if (why.size() > 1000) why.resize(1000);
+            Writer w(why.size() + 32);
+            writeHeader(w, 0);
+            size_t at = beginMsg(w, Msg::Connecting);
+            w.u32(nonce);
+            w.str16(why);
+            endMsg(w, at);
+            udp_.send(from, w.data(), (int)w.size());
+            return;
+        }
     }
     if ((int)clients_.size() >= cfg_.maxPlayers) return reject("Servidor cheio (" + std::to_string(cfg_.maxPlayers) + " jogadores)");
     uint16_t id = 1;
@@ -1587,7 +1598,8 @@ static std::string urlDecode(const std::string& s) {
 }
 
 void Server::serveHttp(intptr_t c) {
-    std::string line = tcpReadRequestLine(c, 4000);
+    std::string reqHeaders, reqBody;
+    std::string line = tcpReadRequest(c, 4000, &reqHeaders, &reqBody, 1u << 20); // corpo só serve ao SetHttpHandler
     std::string path;
     if (line.rfind("GET ", 0) == 0) path = line.substr(4, line.find(' ', 4) - 4);
     std::string anyPath; // qualquer método (POST/PUT...) só vai para SetHttpHandler
@@ -1605,7 +1617,7 @@ void Server::serveHttp(intptr_t c) {
     }
     else if (Platform* pf = res_ ? res_->platform() : nullptr; pf && pf->httpWants(anyPath)) { // SetHttpHandler
         std::string method = line.substr(0, line.find(' '));
-        tcpSendAll(c, pf->httpServe(method, anyPath, "")); // o mutex do servidor não é travado aqui: a resposta vem do tick
+        tcpSendAll(c, pf->httpServe(method, anyPath, "", reqHeaders, reqBody)); // o mutex do servidor não é travado aqui: a resposta vem do tick
         tcpClose(c);
         return;
     }

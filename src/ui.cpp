@@ -103,6 +103,7 @@ struct App {
     double loadStart = 0, loadPoll = 0;
     int64_t loadSince = 0; // horário (segundos desde 1970) em que o jogo foi aberto
     int loadStage = 0;     // 0 abrindo o jogo, 1 carregando o mapa, 2 conectando, 3 conectado
+    std::string loadServerText; // deferrals.update do servidor ("servidor diz:" no sixm-client.log)
     float loadShown = 0;
 
     // chat de voz (salvo em voice.json; o cliente relê na hora)
@@ -1515,6 +1516,11 @@ void pollLoading() {
     if (log.find("local player position available") != std::string::npos) stage = 2;
     if (log.find("connected to ") != std::string::npos) stage = 3;
     A->loadStage = std::max(A->loadStage, stage);
+    size_t sd = log.rfind("servidor diz: ");
+    if (stage < 3 && sd != std::string::npos) {
+        size_t e = log.find_first_of("\r\n", sd);
+        A->loadServerText = log.substr(sd + 14, e == std::string::npos ? std::string::npos : e - sd - 14);
+    } else if (stage >= 3) A->loadServerText.clear();
 }
 
 void pageLoading(ImDrawList* dl, ImVec2 W) {
@@ -1565,7 +1571,7 @@ void pageLoading(ImDrawList* dl, ImVec2 W) {
     dl->AddRectFilled(ImVec2(x, barY), ImVec2(x + colW, y), IM_COL32(255, 255, 255, 56), s(2));
     dl->AddRectFilled(ImVec2(x, barY), ImVec2(x + colW * std::clamp(A->loadShown, 0.f, 1.f), y), acc, s(2));
     y = barY - s(10) - F.semi->FontSize;
-    text(dl, F.semi, ImVec2(x, y), IM_COL32_WHITE, steps[std::clamp(A->loadStage, 0, 3)]);
+    text(dl, F.semi, ImVec2(x, y), IM_COL32_WHITE, A->loadServerText.empty() ? steps[std::clamp(A->loadStage, 0, 3)] : A->loadServerText.c_str());
     std::string pct = std::to_string((int)(A->loadShown * 100)) + "%";
     text(dl, F.body, ImVec2(x + colW - textSize(F.body, pct.c_str()).x, y), kSoft, pct.c_str());
     if (A->loadStage == 0 && now() - A->loadStart > 25)

@@ -49,6 +49,13 @@ const MSG_ACCOUNT: u8 = 11;
 const MSG_VITALS: u8 = 12;
 const MSG_LOADOUT: u8 = 13;
 const MSG_SHOT: u8 = 14;
+/// S->C nonce u32, texto str16: `deferrals.update` enquanto o servidor segura a entrada.
+const MSG_CONNECTING: u8 = 30;
+
+/// Último texto de `deferrals.update` recebido (win.rs mostra na tela e escreve no log para o launcher).
+pub static CONNECT_TEXT: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+/// Nonce da entrada em andamento: reusado entre tentativas, senão o servidor recomeçaria os deferrals.
+static PENDING_NONCE: std::sync::Mutex<Option<(SocketAddr, u32, Instant)>> = std::sync::Mutex::new(None);
 
 const ENT_REMOVED: u8 = 1;
 const ENT_NAME: u8 = 2;
@@ -391,6 +398,7 @@ pub struct Welcome {
 pub enum Incoming {
     Welcome(Welcome),
     Reject { nonce: u32, reason: String },
+    Connecting { nonce: u32, text: String },
     /// Raw snapshot body, applied by `Snapshots::apply`.
     Snapshot(Vec<u8>),
     Chat { rid: u16, from: u16, text: String },
@@ -454,6 +462,10 @@ pub fn parse_packet(data: &[u8]) -> Option<(u32, Vec<Incoming>)> {
             MSG_REJECT => {
                 let (nonce, reason) = (b.u32(), b.str8());
                 b.ok.then_some(Incoming::Reject { nonce, reason })
+            }
+            MSG_CONNECTING => {
+                let (nonce, text) = (b.u32(), b.str16());
+                b.ok.then_some(Incoming::Connecting { nonce, text })
             }
             MSG_SNAPSHOT => Some(Incoming::Snapshot(body.to_vec())),
             crate::onesync::MSG_SYNC => Some(Incoming::Sync(body.to_vec())),
@@ -608,12 +620,24 @@ impl Session {
         sock.connect(server)?;
         sock.set_read_timeout(Some(Duration::from_millis(100)))?;
         let clock = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
-        let nonce = (clock ^ std::process::id().rotate_left(13) ^ 0x4C56_0001) | 1;
+        let fresh = (clock ^ std::process::id().rotate_left(13) ^ 0x4C56_0001) | 1;
+        let nonce = {
+            let mut p = PENDING_NONCE.lock().unwrap_or_else(|e| e.into_inner());
+            match *p {
+                Some((s, n, at)) if s == server && at.elapsed() < Duration::from_secs(150) => n,
+                _ => {
+                    *p = Some((server, fresh, Instant::now()));
+                    fresh
+                }
+            }
+        };
+        let forget = || *PENDING_NONCE.lock().unwrap_or_else(|e| e.into_inner()) = None;
         let hello = encode_hello(nonce, name, creds);
         let start = Instant::now();
+        let mut deadline = start + timeout;
         let mut last_hello: Option<Instant> = None;
         let mut buf = [0u8; 2048];
-        while start.elapsed() < timeout {
+        while Instant::now() < deadline {
             if last_hello.is_none_or(|t| t.elapsed() >= Duration::from_millis(500)) {
                 let _ = sock.send(&hello);
                 last_hello = Some(Instant::now());
@@ -622,7 +646,14 @@ impl Session {
             let Some((_, msgs)) = parse_packet(&buf[..n]) else { continue };
             for m in msgs {
                 match m {
+                    Incoming::Connecting { nonce: n2, text } if n2 == nonce => {
+                        // o servidor está segurando a entrada (deferrals): espera mais um pouco nesta tentativa
+                        *CONNECT_TEXT.lock().unwrap_or_else(|e| e.into_inner()) = text;
+                        deadline = deadline.max(Instant::now() + timeout).min(start + Duration::from_secs(3));
+                    }
                     Incoming::Welcome(w) if w.nonce == nonce => {
+                        forget();
+                        CONNECT_TEXT.lock().unwrap_or_else(|e| e.into_inner()).clear();
                         sock.set_nonblocking(true)?;
                         return Ok(Session {
                             sock,
@@ -653,6 +684,8 @@ impl Session {
                         });
                     }
                     Incoming::Reject { nonce: n2, reason } if n2 == nonce => {
+                        forget();
+                        CONNECT_TEXT.lock().unwrap_or_else(|e| e.into_inner()).clear();
                         return Err(io::Error::new(io::ErrorKind::ConnectionRefused, format!("server rejected: {reason}")));
                     }
                     _ => {}

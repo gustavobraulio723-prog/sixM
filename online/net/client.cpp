@@ -340,6 +340,12 @@ void Client::handle(const uint8_t* data, int n, IGameAdapter* game) {
             lastTickAt_ = lastRecv_;
             break;
         }
+        case Msg::Connecting: { // deferrals.update do servidor
+            uint32_t nonce = b.u32();
+            std::string text = b.str16();
+            if (b.ok() && nonce == nonce_ && status_ == Status::Connecting) connectText_ = text;
+            break;
+        }
         case Msg::Reject: {
             uint32_t nonce = b.u32();
             std::string why = b.str8();

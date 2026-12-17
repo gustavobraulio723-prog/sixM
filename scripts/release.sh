@@ -49,6 +49,8 @@ for f in LICENSE-VODKA.txt LEIA-ME-6M.txt; do [[ -f $SRC/$f ]] && cp "$SRC/$f" "
 cp "$WIN/sixm-play.exe" "$STAGE/"
 cp "$WIN/sixm_loader.dll" "$STAGE/mods/sixm_client.dll"
 cp build-mingw/sixm_voice.dll "$STAGE/mods/"
+cp build-mingw/multisix-nui.exe "$STAGE/mods/"                     # NUI em HTML (WebView2), entra na lista assinada
+cp third_party/webview2/x64/WebView2Loader.dll "$STAGE/mods/"
 cp hosting/setup/mods/sixm.ini "$STAGE/mods/sixm.ini"   # só configuração local do jogador (keep: nunca sobrescreve)
 cp build-mingw/6M.exe "$STAGE/6M-launcher/"
 cp third_party/webview2/x64/WebView2Loader.dll "$STAGE/6M-launcher/"

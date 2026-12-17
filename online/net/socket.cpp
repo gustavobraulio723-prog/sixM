@@ -1,3 +1,5 @@
+#include <cctype>
+#include <cstdlib>
 #include "socket.h"
 
 #include <chrono>
@@ -179,7 +181,9 @@ void TcpListener::close() {
     s_ = -1;
 }
 
-std::string tcpReadRequestLine(intptr_t c, int timeoutMs) {
+std::string tcpReadRequestLine(intptr_t c, int timeoutMs) { return tcpReadRequest(c, timeoutMs, nullptr, nullptr, 0); }
+
+std::string tcpReadRequest(intptr_t c, int timeoutMs, std::string* headers, std::string* body, size_t maxBody) {
     std::string req;
     int64_t end = nowMs() + timeoutMs;
     char buf[1024];
@@ -196,6 +200,34 @@ std::string tcpReadRequestLine(intptr_t c, int timeoutMs) {
         req.append(buf, n);
     }
     size_t e = req.find_first_of("\r\n");
+    if (headers || body) {
+        size_t he = req.find("\r\n\r\n");
+        size_t hstart = e == std::string::npos ? req.size() : e;
+        std::string head = he == std::string::npos ? req.substr(hstart) : req.substr(hstart, he - hstart);
+        if (headers) *headers = head;
+        if (body && he != std::string::npos) {
+            *body = req.substr(he + 4);
+            // Content-Length (sem diferenciar maiúsculas): lê o resto do corpo, até maxBody
+            std::string low = head;
+            for (auto& ch : low) ch = (char)tolower((unsigned char)ch);
+            size_t cl = low.find("\ncontent-length:");
+            size_t want = cl == std::string::npos ? 0 : (size_t)strtoull(head.c_str() + cl + 16, nullptr, 10);
+            if (want > maxBody) want = maxBody;
+            while (body->size() < want) {
+                int64_t left = end - nowMs();
+                if (left <= 0) break;
+                fd_set rd;
+                FD_ZERO(&rd);
+                FD_SET((sock_t)c, &rd);
+                timeval tv{(long)(left / 1000), (long)((left % 1000) * 1000)};
+                if (select((int)c + 1, &rd, nullptr, nullptr, &tv) <= 0) break;
+                int n = (int)::recv((sock_t)c, buf, sizeof buf, 0);
+                if (n <= 0) break;
+                body->append(buf, n);
+            }
+            if (body->size() > want) body->resize(want);
+        }
+    }
     return e == std::string::npos ? req : req.substr(0, e);
 }
 

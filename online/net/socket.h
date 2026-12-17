@@ -44,6 +44,8 @@ private:
 };
 // Lê até "\r\n\r\n" (máx. 4 KB) com tempo limite; devolve a primeira linha.
 std::string tcpReadRequestLine(intptr_t c, int timeoutMs);
+// Igual, e devolve também os cabeçalhos (texto cru, linhas "\r\nNome: valor") e o corpo (Content-Length, até maxBody).
+std::string tcpReadRequest(intptr_t c, int timeoutMs, std::string* headers, std::string* body, size_t maxBody);
 void tcpSendAll(intptr_t c, const std::string& data);
 void tcpClose(intptr_t c);
 // GET simples em http://host:porta/caminho (status público do servidor). Corpo da resposta ou vazio.
