@@ -29,6 +29,10 @@ pub const T_PULAR: u64 = 0x34C;
 pub const T_NAME: u64 = 0x2B8;
 pub const PULAR: u32 = 0x64;
 pub const VT_RODAR: usize = 0x18 / 8;
+/// `vtable[+0x50]` = encerrar. O do jogo (0x0159D6F0 -> 0x029D18B0) lê o programa em `+0x270` e passa para
+/// 0x018963D0, que lê `[prog+0x10]`: no nosso slot o programa é 0 -> crash (v86l, 0x01896446). Chamado pelo
+/// laço "encerrar todos" 0x03DE0E40 (id != 0 -> `vtable[+0x50]`) e por estado 5/6 em 0x03DEC188.
+pub const VT_ENCERRAR: usize = 0x50 / 8;
 pub const VT_LEN: usize = 64;
 pub const TLS_CTX: u64 = 0x1478;
 /// [file] O "contexto atual" em TLS+0x1478 só é lido pelas funções de thread atual em +0x08: 0x04F61F00 faz
@@ -326,6 +330,7 @@ pub mod vivo {
         }
         let rodar_jogo = tabela[VT_RODAR] - base;
         tabela[VT_RODAR] = rodar as *const () as usize as u64;
+        tabela[VT_ENCERRAR] = encerrar as *const () as usize as u64;
         let nova = unsafe { VirtualAlloc(std::ptr::null_mut(), VT_LEN * 8, 0x3000, 0x04) } as *mut u64;
         if nova.is_null() {
             return Err("VirtualAlloc".into());
@@ -437,9 +442,37 @@ pub mod vivo {
         0
     }
 
+    /// vtable+0x50 do nosso slot: o jogo encerra todos os threads (0x03DE0E40, ex.: _CONTINUE_STORY_MODE /
+    /// recarga de sessão) ou o nosso tem estado 5/6. NÃO chama o encerrar do jogo (ele lê o programa +0x270,
+    /// que não temos). Devolve o slot (id 0, vtable original, mapa) e pede para tomar de novo no próximo
+    /// tick do interpretador; até lá os módulos voltam a rodar no gancho.
+    unsafe extern "system" fn encerrar(this: u64) -> u64 {
+        if this == 0 {
+            return 0;
+        }
+        if this != NOSSO.load(Ordering::Acquire) {
+            // Não é mais nosso (já devolvido): só garante que o slot fica livre.
+            unsafe { std::ptr::write_volatile((this + T_ID) as *mut u32, 0) };
+            return 0;
+        }
+        for l in restaurar() {
+            log(l);
+        }
+        log("thread_proprio: o jogo encerrou os threads (vtable+0x50); slot devolvido sem tocar no +0x270; toma de novo no próximo tick".into());
+        LIGADO.store(true, Ordering::Release);
+        0
+    }
+
     fn story(base: u64) {
         let modo = STORY_MODO.load(Ordering::Relaxed);
         if modo == 0 {
+            return;
+        }
+        // v87c: com 0 saves o "continuar" do story000 escurece a tela e só ele clareia de novo
+        // (_REVOKE_SCREEN_FADE_OUT só vale para o thread que escureceu). Congelar antes disso = tela
+        // preta para sempre (v86l). Só congela depois que o jogador está livre (controle + tela clara
+        // há LIVRE_MS, primeira.rs). Sem esse sinal, o story000 nunca é congelado.
+        if !crate::primeira::jogador_pronto() {
             return;
         }
         let Ok(mut e) = ESTADO.try_lock() else { return };
@@ -606,6 +639,13 @@ pub mod vivo {
 mod tests {
     use super::*;
     use crate::mem::FakeMem;
+
+    #[test]
+    fn encerrar_e_trocado_na_vtable() {
+        // 0x03DE0E64 / 0x03DEC1A2: `call [rax+0x50]`; tomar_slot confere vtable[0x50] em .text.
+        assert_eq!(VT_ENCERRAR, 10);
+        assert!(VT_ENCERRAR < VT_LEN && VT_RODAR != VT_ENCERRAR);
+    }
 
     #[test]
     fn config() {
