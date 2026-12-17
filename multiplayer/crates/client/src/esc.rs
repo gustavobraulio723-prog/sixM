@@ -177,6 +177,8 @@ pub struct Config {
     pub manter: Vec<u32>,
     /// Índices (0..=5) das linhas a manter; vazio = achar por hash.
     pub linhas: Vec<u8>,
+    /// v105c `menu_esc_mapa_so_map = 1`: barra de abas do mapa (MAP/BRIEF/PROGRESS) com só a 1ª (MAP).
+    pub so_map: bool,
 }
 
 fn valor_hash(s: &str) -> Option<u32> {
@@ -201,6 +203,7 @@ impl Config {
             // Só age com `menu_esc_so_mapa_config = 2` (aceito o risco de crash); `1` fica como "desligado" para ninguém cair por engano.
             "menu_esc_so_mapa_config" => self.acao = v == "2",
             "menu_esc_manter" => self.manter = v.split(',').filter_map(valor_hash).collect(),
+            "menu_esc_mapa_so_map" => self.so_map = v == "1",
             "menu_esc_manter_linhas" => {
                 self.linhas = v.split(',').filter_map(|x| x.trim().parse::<u8>().ok()).filter(|n| *n < 6).collect();
             }
@@ -209,11 +212,30 @@ impl Config {
     }
 
     pub fn ligado(&self) -> bool {
-        self.medir || self.acao
+        self.medir || self.acao || self.so_map
     }
 }
 
-static CONFIG: Mutex<Config> = Mutex::new(Config { medir: false, acao: false, manter: Vec::new(), linhas: Vec::new() });
+static CONFIG: Mutex<Config> = Mutex::new(Config { medir: false, acao: false, manter: Vec::new(), linhas: Vec::new(), so_map: false });
+
+pub const ABAS_GUARDA: &str = "sixm-abas-guarda.txt";
+
+/// v105c: decide se encolhe a barra de abas (só leitura aqui). Confere tudo de novo antes: vt do dono, contagem 3, vetor.
+/// Devolve o endereço do u32 a escrever (contagem em +0x16C) ou o motivo da recusa.
+pub fn plano_abas(mem: &dyn Mem, base: u64, dono: u64, vetor: u64) -> Result<u64, String> {
+    let vt = mem.u64(dono).ok_or("dono ilegivel")?;
+    if vt != base + VT_ABA_A as u64 {
+        return Err(format!("vtable do dono mudou ({:#x})", vt.wrapping_sub(base)));
+    }
+    if mem.u64(dono + OFF_W_VET) != Some(vetor) {
+        return Err("vetor de filhos do dono mudou".into());
+    }
+    match mem.u32(dono + OFF_W_N) {
+        Some(3) => Ok(dono + OFF_W_N),
+        Some(1) => Err("ja tem 1 aba".into()),
+        x => Err(format!("contagem {x:?}, esperava 3")),
+    }
+}
 
 /// Chamado pelo `net::parse_ini`.
 pub fn publish(cfg: Config) {
@@ -688,6 +710,8 @@ pub fn texto_de(b: &[u8]) -> Option<String> {
 
 /// Resultado da medição ao vivo.
 pub struct Medida {
+    /// v105c: (dono, vetor) de cada barra de 3 abas achada (dono vt 0x631AD00, contagem +0x16C = 3, vetor em +0x170).
+    pub abas: Vec<(u64, u64)>,
     pub linhas: usize,
     pub listas: usize,
     pub texto: String,
@@ -720,7 +744,7 @@ pub fn medir_widgets(mem: &dyn Mem, base: u64, regioes: &[(u64, usize)], agora: 
     t.push_str(&format!("varredura 1: {} MiB, {} widgets com a vtable de linha{}\n", lidos1 >> 20, ocultos.len(), if parou { " (INTERROMPIDA)" } else { "" }));
     if ocultos.is_empty() {
         t.push_str("nenhuma linha achada: o ESC estava fechado, ou a vtable 0x06310470 nao e a das linhas nesta sessao\n");
-        return Medida { linhas: 0, listas: 0, texto: t };
+        return Medida { abas: Vec::new(), linhas: 0, listas: 0, texto: t };
     }
     let eh_linha = |v: u64| ocultos.binary_search(&!v).is_ok();
     // 2ª varredura: qwords que apontam para uma linha; runs de endereços consecutivos = vetor de filhos.
@@ -767,6 +791,7 @@ pub fn medir_widgets(mem: &dyn Mem, base: u64, regioes: &[(u64, usize)], agora: 
             }
         }
     }
+    let mut abas: Vec<(u64, u64)> = Vec::new();
     // v103c: listas de 3 abas (forma vista no v101c com o mapa aberto: 3 linhas iguais de 12 nós com 0x631AD00 e 0x630F060).
     for (ini, vs) in listas.iter().filter(|(_, vs)| vs.len() == 3) {
         let arvs: Vec<_> = vs.iter().map(|w| arvore_widget(mem, base, *w, 8, 64)).collect();
@@ -792,6 +817,9 @@ pub fn medir_widgets(mem: &dyn Mem, base: u64, regioes: &[(u64, usize)], agora: 
         for p in donos {
             let dono = p.wrapping_sub(OFF_W_VET);
             let Some(w) = ler_widget(mem, base, dono) else { continue };
+            if w.vt == Some(VT_ABA_A) && mem.u32(dono + OFF_W_N) == Some(3) && mem.u64(dono + OFF_W_VET) == Some(*ini) {
+                abas.push((dono, *ini));
+            }
             t.push_str(&format!(
                 "  DONO {dono:#x} vt {} contagem +0x16c = {:?}\n",
                 w.vt.map_or("?".into(), |v| format!("{v:#x}")),
@@ -840,7 +868,7 @@ pub fn medir_widgets(mem: &dyn Mem, base: u64, regioes: &[(u64, usize)], agora: 
     }
     let soltas = listas.iter().filter(|(_, vs)| vs.len() < 2).count();
     t.push_str(&format!("\n{n_listas} lista(s) com 2+ linhas; {soltas} ponteiro(s) solto(s) para linha\n"));
-    Medida { linhas: ocultos.len(), listas: n_listas, texto: t }
+    Medida { abas, linhas: ocultos.len(), listas: n_listas, texto: t }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1485,6 +1513,23 @@ mod tests {
         v[3].push(Valor::Texto("MAP".into()));
         assert!(escolher(&v, &Config::default()).unwrap_err().contains("exatamente 1"));
         f.no = 0;
+    }
+
+    #[test]
+    fn abas_plano_confere() {
+        let mut m = crate::mem::FakeMem::default();
+        let base = 0x1_4000_0000u64;
+        let dono = 0x2000_0000u64;
+        m.put_u64(dono, base + VT_ABA_A as u64);
+        m.put(dono + OFF_W_N, 3u32.to_le_bytes().to_vec());
+        m.put_u64(dono + OFF_W_VET, 0x3000_0000);
+        assert_eq!(plano_abas(&m, base, dono, 0x3000_0000), Ok(dono + OFF_W_N));
+        assert!(plano_abas(&m, base, dono, 0x3000_0008).is_err());
+        let mut m1 = crate::mem::FakeMem::default();
+        m1.put_u64(dono, base + VT_ABA_A as u64);
+        m1.put(dono + OFF_W_N, 1u32.to_le_bytes().to_vec());
+        m1.put_u64(dono + OFF_W_VET, 0x3000_0000);
+        assert!(plano_abas(&m1, base, dono, 0x3000_0000).is_err());
     }
 
     #[test]

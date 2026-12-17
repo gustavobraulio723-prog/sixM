@@ -59,7 +59,8 @@
     "hud_parar": "todos",
     "hud_conversas": "1",
     "menu_esc_medir": "1",
-    "menu_esc_manter_linhas": "0, 5"
+    "menu_esc_manter_linhas": "0, 5",
+    "menu_esc_mapa_so_map": "1"
   },
   "requiredClient": "4ec3cabd6ee7"
 }

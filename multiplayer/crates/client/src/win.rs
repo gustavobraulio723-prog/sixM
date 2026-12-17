@@ -647,7 +647,15 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     let mut esc_pronto = false;
     let esc_guarda = dir.join(crate::esc::GUARDA_ARQUIVO);
     let esc_guarda_existia = esc_guarda.exists();
-    let (esc_cfg, esc_aviso) = crate::esc::aplicar_guarda(crate::esc::config(), esc_guarda_existia);
+    let (mut esc_cfg, esc_aviso) = crate::esc::aplicar_guarda(crate::esc::config(), esc_guarda_existia);
+    // v105c guarda das abas do mapa: existe ao abrir = o jogo caiu logo depois de encolher as abas; nesta abertura não encolhe.
+    let abas_guarda = dir.join(crate::esc::ABAS_GUARDA);
+    if esc_cfg.so_map && abas_guarda.exists() {
+        esc_cfg.so_map = false;
+        let _ = std::fs::remove_file(&abas_guarda);
+        log.line("esc: GUARDA ABAS: o jogo caiu logo depois de tirar BRIEF/PROGRESS na ultima vez; nesta abertura as abas ficam. A proxima tenta de novo.");
+    }
+    let abas_ligado = esc_cfg.so_map;
     if esc_guarda_existia {
         let _ = std::fs::remove_file(&esc_guarda);
     }
@@ -1403,7 +1411,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
         // v102c medição do mapa (só leitura, `menu_esc_medir = 1`). v101c: a leitura completa levava 90 s (17 GB) e o jogador já
         // tinha saído do mapa. Agora: 1 varredura completa em segundo plano logo que o jogador existe, que guarda só os blocos de
         // 1 MiB onde há widgets; depois do ESC, a cada 5 s por 60 s, leitura RÁPIDA só nesses blocos (tempo no log e no arquivo).
-        if esc_pronto && esc_cfg.medir {
+        if esc_pronto && (esc_cfg.medir || esc_cfg.so_map) {
             if pos.is_some() && !MAPA_APRENDER.swap(true, Ordering::AcqRel) {
                 log.line("esc: aprendendo onde ficam os widgets da tela (1 varredura em segundo plano, ate ~90 s)");
                 std::thread::spawn(move || {
@@ -1487,6 +1495,14 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                             crate::esc::medir_widgets(&SelfMem, base, &blocos, &agora, 3_000)
                         });
                         let ms = t.elapsed().as_millis();
+                        if let (true, Ok(m)) = (abas_ligado, &r) {
+                            for &(dono, vetor) in &m.abas {
+                                let l = cortar_abas(base, dono, vetor, &d);
+                                if let Ok(mut g) = MAPA_LOG.lock() {
+                                    g.push(l);
+                                }
+                            }
+                        }
                         let (texto, linha) = match r {
                             Ok(m) => (
                                 format!("# leitura {k}: {seg} s depois do ESC; {} linha(s) de widget, {} lista(s) em {ms} ms\n{}", m.linhas, m.listas, m.texto),
@@ -2149,6 +2165,32 @@ static DESPEJANDO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool
 
 /// Regiões que dá para ler: COMMIT, sem GUARD/NOACCESS/só-execução, fora das imagens (exe/dll).
 const MAPA_VIVO_N: usize = 24;
+
+/// v105c: barra MAP/BRIEF/PROGRESS com só MAP: contagem de filhos do dono (+0x16C) 3 -> 1 (o vetor fica igual; a 1ª é MAP,
+/// ordem da tela = ordem do vetor, como no ESC). Guarda gravada antes; apagada 15 s depois se o jogo seguiu.
+fn cortar_abas(base: u64, dono: u64, vetor: u64, dir: &std::path::Path) -> String {
+    let alvo = match crate::esc::plano_abas(&SelfMem, base, dono, vetor) {
+        Ok(a) => a,
+        Err(e) => return format!("esc: abas: nada feito ({e})"),
+    };
+    let guarda = dir.join(crate::esc::ABAS_GUARDA);
+    if std::fs::write(&guarda, b"abas do mapa encolhidas agora; se existe ao abrir, o jogo caiu logo depois\n").is_err() {
+        return "esc: abas: RECUSADO, sem arquivo de guarda".into();
+    }
+    let b = 1u32.to_le_bytes();
+    let mut w = 0usize;
+    // SAFETY: endereço conferido agora (vt do dono, vetor e contagem 3); WriteProcessMemory valida o destino.
+    let ok = unsafe { WriteProcessMemory(GetCurrentProcess(), alvo as *mut c_void, b.as_ptr().cast(), 4, &mut w) } != 0 && w == 4;
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(15));
+        let _ = std::fs::remove_file(&guarda);
+    });
+    if ok {
+        format!("esc: abas do mapa: so MAP (dono {dono:#x}, contagem 3 -> 1)")
+    } else {
+        "esc: abas: escrita falhou".into()
+    }
+}
 static MAPA_RESCAN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static MAPA_APRENDER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static MAPA_VIVO_SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
