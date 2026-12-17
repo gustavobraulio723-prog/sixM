@@ -1,17 +1,17 @@
 {
   "manifestVersion": 2,
   "channel": "stable",
-  "version": "2026.12.17.1854",
+  "version": "2026.12.17.1900",
   "baseUrl": "https://raw.githubusercontent.com/gustavobraulio723-prog/sixM/main/hosting/setup/",
   "launcher": "6M-launcher/6M.exe",
   "bootstrapper": "6M-Setup.exe",
   "gameExecutable": "game_scarlett_master.exe",
-  "clientBuild": "df30dc41b27e",
+  "clientBuild": "c4bb5574d2e4",
   "files": [
     {
       "path": "6M-Setup.exe",
       "size": 2274816,
-      "sha256": "65cdfd8f069f749e07d35aebfdd1b3a97b8ea5488776a36056f8877f2aa0714b"
+      "sha256": "14ce19c960b7e4007c24af38e31c47f2e9bfc05f8c48facb618c430e06475c4b"
     },
     {
       "path": "LEIA-ME-6M.txt",
@@ -26,7 +26,7 @@
     {
       "path": "sixm-play.exe",
       "size": 5027328,
-      "sha256": "158006add659fe54a104f4a79ab27d1e1695f33d56ade79ab245d21adc3154b1"
+      "sha256": "adabaeed89657bb29d6aea371740fb2e54f869eb865df49a8c0913cf4a9aa33d"
     },
     {
       "path": "vodka-launcher.exe",
@@ -41,7 +41,7 @@
     {
       "path": "6M-launcher/6M.exe",
       "size": 4153344,
-      "sha256": "0ec1da4e38a98927f3d3e72edc3c2552f727ce4ad996e84f8e2e5a085d32851d"
+      "sha256": "b195cfeae9825b742e2128d680f05de3583a1bd2bf0b585b39b0e8818d15912f"
     },
     {
       "path": "6M-launcher/WebView2Loader.dll",
@@ -93,6 +93,11 @@
       "path": "6M-launcher/ui/plus-a/README.md",
       "size": 720,
       "sha256": "57eed4be624813618a95246414cf7afcfa783fcadf773acef9abe394996568e6"
+    },
+    {
+      "path": "6M-launcher/ui/plus-a/plus-a-jogo.css",
+      "size": 5866,
+      "sha256": "905bbd29914a3be143434b3b547f6d6c34d0ea05fbc82fbb195aea13c290fd0f"
     },
     {
       "path": "6M-launcher/ui/plus-a/plus-a.css",
@@ -235,6 +240,51 @@
       "sha256": "2b552f0bdd5e782bc0b3495aadc859e612a14946783a339840cd02eadc766c0c"
     },
     {
+      "path": "6M-launcher/ui/plus-a/itens/agua.svg",
+      "size": 2094,
+      "sha256": "9429838f15963cd31cf653af47ba665369fce180a97b2dc2a55a40698c270bec"
+    },
+    {
+      "path": "6M-launcher/ui/plus-a/itens/bandagem.svg",
+      "size": 1714,
+      "sha256": "7df3f9001e0d686021f5be34e6c7042f73b81aa360ab7dba7b251e3ec9911902"
+    },
+    {
+      "path": "6M-launcher/ui/plus-a/itens/celular.svg",
+      "size": 1948,
+      "sha256": "0096ca0e18160fe1111f3bf9139f90aa754de59543931bf157d51369178b5ac9"
+    },
+    {
+      "path": "6M-launcher/ui/plus-a/itens/dinheiro.svg",
+      "size": 1727,
+      "sha256": "6e11dd42ce1d75973ad0172cb32d95a4e7157a83e54db12f33054c5a1fc21f85"
+    },
+    {
+      "path": "6M-launcher/ui/plus-a/itens/documento.svg",
+      "size": 1918,
+      "sha256": "e9784d7d18305c02a88755b95f5761452ed77286af1976fd91fe4ef3f50bcd2e"
+    },
+    {
+      "path": "6M-launcher/ui/plus-a/itens/generico.svg",
+      "size": 1187,
+      "sha256": "03ddf1f3cf32b80adac71addd37dbf865396ea44307c601500cce7d04d89522e"
+    },
+    {
+      "path": "6M-launcher/ui/plus-a/itens/hamburguer.svg",
+      "size": 2600,
+      "sha256": "a831895e02613f9cd1673972302bbc5ad9feac3d93bdcb25f8c5afc0e8308354"
+    },
+    {
+      "path": "6M-launcher/ui/plus-a/itens/refrigerante.svg",
+      "size": 1822,
+      "sha256": "16dbeefceed513ba01d3fba494f5078cc6d66c418d55b9a70759edc11f73fd7a"
+    },
+    {
+      "path": "6M-launcher/ui/plus-a/itens/sanduiche.svg",
+      "size": 2141,
+      "sha256": "ee8f102db7e5bd4b2c888855bdfd6849a5f6e51f284107209dcc83aea12a305d"
+    },
+    {
       "path": "6M-launcher/ui/plus-a/logo/multisix-logo-flat.svg",
       "size": 19876,
       "sha256": "6427b30983ea53af307697f9880e31c75f09ba84734b9d8d612dbf490a2e858f"
@@ -256,13 +306,13 @@
     },
     {
       "path": "mods/multisix-nui.exe",
-      "size": 1182208,
-      "sha256": "a55e5f22c65f957f6c09a2386ce97411f4363a1cc4c228a13a50e03dfe6a8ab7"
+      "size": 1187840,
+      "sha256": "c435cd7c4d9d74618d9e088bf62e55360f81b493fc15f1a26ca74574c2969332"
     },
     {
       "path": "mods/sixm-core.bin",
-      "size": 38133248,
-      "sha256": "df30dc41b27e8bd2b5f4367ac5bb2eaebe6a02603d6c5da148a11ab7440685fc"
+      "size": 38178304,
+      "sha256": "c4bb5574d2e4b9f3656f15cd8042ddc7a2d8c65bf945c16c14b66c4b18d1f8db"
     },
     {
       "path": "mods/sixm.ini",
@@ -273,12 +323,12 @@
     {
       "path": "mods/sixm_client.dll",
       "size": 2079744,
-      "sha256": "a28b880d19bea0a30cd896a0734c05a8ae23296c952e0792c2a28b9893edb5ed"
+      "sha256": "c39465ba0de4bdebe66831d1835240c77950bb791c2841dfc7e0f38a035a5f22"
     },
     {
       "path": "mods/sixm_voice.dll",
       "size": 1778176,
-      "sha256": "9c446b42209989d7e20db5f96397a9493d63067916b3e35454d2200c8fcaf41f"
+      "sha256": "36f0cc1022ff998a32fd54ca7849b8a54464d4f308c5178c48d5b84dd2e9f26c"
     }
   ]
 }
