@@ -73,8 +73,8 @@ pub struct Config {
     pub sujo: bool,
     /// `icones_longe = x,y,z` (padrão 0,-60000,0).
     pub longe: [f32; 3],
-    /// `icones_canais = 0..0x1f` (hex ou decimal): nos blips que VOLTAM depois de movidos (o dono recoloca a posição a cada
-    /// quadro: ~161 em 16/12), troca os bits 0..4 de +0xA9 (canais radar/pausemap/canal2/compass/legend, ver `canais.rs`)
+    /// `icones_canais = 0..0x1f` (hex ou decimal): em TODOS os blips do jogo escolhidos (não bússola/manter/nossos; antes só os que voltam, mas a lista HISTÓRIA
+    /// do mapa ainda mostrava os que ficam longe), troca os bits 0..4 de +0xA9 (canais radar/pausemap/canal2/compass/legend, ver `canais.rs`)
     /// por esta máscara; 0 = nenhum canal. Medido só no arquivo; NÃO rodou no jogo. Ausente = desligado.
     pub canais: Option<u8>,
 }
@@ -632,7 +632,7 @@ pub mod vivo {
         if let (Some(m), Modo::Longe) = (v.cfg.canais, v.cfg.modo) {
             let mut n = 0usize;
             let mut mudou = Vec::new();
-            for h in v.rapidos.iter().take(512) {
+            for h in alvo.iter().take(1024) {
                 let Some(a) = por_h.get(h) else { continue };
                 // SAFETY: item do pool lido nesta passada (vivo, +0x14A == 0) + 0xA9, dentro dos 0x150 bytes; 1 byte é atômico
                 // e o jogo só o lê por quadro (classificador) e grava ao aplicar estilo (bytes conferidos em `iniciar`).
@@ -648,7 +648,7 @@ pub mod vivo {
                 }
             }
             if n > 0 {
-                v.log.push(format!("icones: canais {m:#04x}: {n} blip(s) que voltam tiveram +0xA9 trocado (ex.: {})", mudou.join(", ")));
+                v.log.push(format!("icones: canais {m:#04x}: {n} blip(s) do jogo (todos os alvos, nao so os que voltam) tiveram +0xA9 trocado (ex.: {})", mudou.join(", ")));
             }
         }
         v.passadas += 1;
