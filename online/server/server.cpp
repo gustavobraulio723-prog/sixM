@@ -64,7 +64,7 @@ std::string Config::defaultJson() {
                           {"bansFile", c.admin.bansFile},
                           {"auditFile", c.admin.auditFile}}},
                               {"convars", {{"sv_hostname_curto", "Leonida"}}},
-               {"game", {{"mundo_branco", "1"}, {"cru_transito", "1"}, {"primeira_vez_auto", "1"}, {"sem_save", "1"},
+               {"game", {{"puppets", "1"}, {"spawn", "1"}, {"walk", "1"}, {"mundo_branco", "1"}, {"cru_transito", "1"}, {"primeira_vez_auto", "1"}, {"sem_save", "1"},
                          {"thread_proprio", "1"}, {"thread_proprio_story", "1"}}},
                {"accountsFile", c.accountsFile},
                {"saveIntervalSeconds", c.saveIntervalSeconds},

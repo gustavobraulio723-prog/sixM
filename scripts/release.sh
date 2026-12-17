@@ -105,4 +105,14 @@ if [[ $CHANNEL == stable ]]; then
 fi
 CB=$(python3 -I -c "import json,sys;print(json.load(open(sys.argv[1]))['clientBuild'])" "$MAN")
 echo "ok: canal $CHANNEL, $(grep -c '"path"' "$MAN") arquivos em $OUT ($(du -sh "$OUT" | cut -f1)), lista $MAN assinada"
-echo "server.json do dono do servidor:  \"requiredClient\": \"$CB\""
+# servidor de exemplo já sai exigindo esta versão (o dono não precisa fazer nada)
+if [[ $CHANNEL == stable ]]; then
+  python3 -I - server-data/base-6m/server.json "$CB" <<'PY'
+import collections, json, sys
+p, cb = sys.argv[1:3]
+j = json.load(open(p, encoding="utf-8"), object_pairs_hook=collections.OrderedDict)
+j["requiredClient"] = cb
+open(p, "w", encoding="utf-8").write(json.dumps(j, indent=2, ensure_ascii=False) + "\n")
+PY
+fi
+echo "requiredClient = $CB (gravado em server-data/base-6m/server.json no canal stable)"

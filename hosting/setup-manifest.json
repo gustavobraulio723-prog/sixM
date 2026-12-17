@@ -1,17 +1,17 @@
 {
   "manifestVersion": 2,
   "channel": "stable",
-  "version": "2026.12.17.0519",
+  "version": "2026.12.17.0533",
   "baseUrl": "https://raw.githubusercontent.com/gustavobraulio723-prog/sixM/main/hosting/setup/",
   "launcher": "6M-launcher/6M.exe",
   "bootstrapper": "6M-Setup.exe",
   "gameExecutable": "game_scarlett_master.exe",
-  "clientBuild": "40c390c597cf",
+  "clientBuild": "fb5146f18200",
   "files": [
     {
       "path": "6M-Setup.exe",
-      "size": 1683968,
-      "sha256": "7e7a5b19b551edf84764df1023d4fb441ce41d3b1825ab8c34980a4c8f72fee1"
+      "size": 1683456,
+      "sha256": "7ffd07dfdb9fb1152ac294bd71ddbf02e57b17d9ee412e8ae2a460ead229070a"
     },
     {
       "path": "LEIA-ME-6M.txt",
@@ -25,8 +25,8 @@
     },
     {
       "path": "sixm-play.exe",
-      "size": 4421120,
-      "sha256": "50b68f6d1284c894a1567881485c37935fb9610c4ef12cbb41156e89615f6b08"
+      "size": 4420608,
+      "sha256": "ede6b2cf03a86f4541f33b431df09c27f073dd837ed54548acbe416d64c90d15"
     },
     {
       "path": "vodka-launcher.exe",
@@ -40,8 +40,8 @@
     },
     {
       "path": "6M-launcher/6M.exe",
-      "size": 4110848,
-      "sha256": "3e9e73de9d26146b3bb902667ab0c8424a77bf5b043f4aa9a50ee334b687db75"
+      "size": 4108800,
+      "sha256": "9107ebd0381d4bd8ea44b9ddb9d9649dc9aaa7cf6edd6a88660afd6cfcce62a3"
     },
     {
       "path": "6M-launcher/WebView2Loader.dll",
@@ -56,8 +56,8 @@
     },
     {
       "path": "mods/sixm-core.bin",
-      "size": 32059904,
-      "sha256": "40c390c597cf6be3d38187d848f3dda21e58d397818a6a832cd550f88fa5597d"
+      "size": 32524288,
+      "sha256": "fb5146f18200c9343f5be960a987f4a6d1bcd2254776bce50742d19d56d076e0"
     },
     {
       "path": "mods/sixm.ini",
@@ -73,7 +73,7 @@
     {
       "path": "mods/sixm_voice.dll",
       "size": 1778176,
-      "sha256": "cc25a87f2007afa3422f4174a340fa612dba92a8b40ccd1e1ab3c9026303395d"
+      "sha256": "b18653a05bb17570b4b0dfa13c182c26052da85a0bb5308c3d8a887a0c2bcd69"
     }
   ]
 }

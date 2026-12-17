@@ -17,8 +17,8 @@
 //! 5. Story save: the game counts saves at start-up (0x01B6B6B0, see docs/entrada-direta.md); with a
 //!    save it boots story000 "continue" straight to the map, with none it plays the prologue. A save
 //!    copied from another player is rejected by the game (seen in the 2-player test), so saves are
-//!    NEVER copied (`save_base` is gone). When VODKA's data folder is found and has no `SARC*` under
-//!    `7952987A\saves`, `-connect` stops with a message: play the story intro once until it saves.
+//!    NEVER copied (`save_base` is gone). A player with no save still connects: the server turns on
+//!    `sem_save` through `__lv:config`. The result is only logged in `mods\sixm-play-save.txt`.
 //!
 //! 6. VODKA's `bindings.ini` (in the `-gamepath` folder, and in VODKA's data folder if one is
 //!    there) gets `DpadUp = none` (arrow-up = d-pad up opens the GTA VI phone) and `Right` removed from
@@ -222,11 +222,9 @@ fn run(args: &[String]) -> Result<String, String> {
     let roaming = std::env::var_os("APPDATA").map(PathBuf::from);
     let given_data = ini_value(&ini_text, "save_base_dados").filter(|v| !v.is_empty()).map(PathBuf::from);
     let data_dir = find_data_dir(given_data.as_deref(), env_data.as_deref(), &vodka, local.as_deref(), roaming.as_deref());
-    let (has_save, save_line) = story_save(data_dir.as_deref());
+    // Só registra: sem save também entra (o servidor liga o sem_save e o jogador cai direto no mundo).
+    let (_has_save, save_line) = story_save(data_dir.as_deref());
     let _ = std::fs::write(mods.join("sixm-play-save.txt"), format!("{save_line}\r\n"));
-    if has_save == Some(false) && args.server.is_some() {
-        return Err(NO_SAVE_MSG.into());
-    }
     let mut bind_dirs: Vec<PathBuf> = args.gamepath.iter().cloned().collect();
     bind_dirs.extend(data_dir);
     let bind_line = bind_dirs.iter().map(|d| fix_bindings_file(d)).collect::<Vec<_>>().join("; ");
@@ -329,10 +327,6 @@ fn has_story_save(dir: &Path, depth: u32) -> bool {
         name.starts_with("SARC") || (depth > 0 && e.path().is_dir() && has_story_save(&e.path(), depth - 1))
     })
 }
-
-pub const NO_SAVE_MSG: &str = "Primeira vez? Falta o save da historia do GTA VI neste PC.\n\n\
-Abra o atalho \"GTA VI (historia)\" na area de trabalho, jogue a introducao ate o jogo salvar sozinho \
-pela primeira vez, feche o jogo e entre no servidor de novo pelo 6M.\n\nNao copie o save de outra pessoa: o jogo recusa.";
 
 /// Does the player have a story save? `Some(false)` only when VODKA's data folder was found and has
 /// no `SARC*`; `None` when the data folder is unknown (nothing is guessed). Never copies anything.

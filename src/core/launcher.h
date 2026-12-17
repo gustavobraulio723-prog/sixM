@@ -240,7 +240,6 @@ std::vector<fs::path> storySaveDirs(const fs::path& appData, const fs::path& loc
 bool hasStorySave(const fs::path& dir, int depth = 4);
 // Algum save da história neste PC (nas pastas acima)? Nunca copia save de ninguém: só olha.
 bool playerHasStorySave();
-extern const char* const kNoSaveMsg;
 
 // Onde fica o 6M-Setup.exe instalado (%LOCALAPPDATA%\VODKA\6M-Setup.exe). Vazio se não existe.
 fs::path installedBootstrapper();

@@ -906,14 +906,6 @@ bool playerHasStorySave() {
     return false;
 }
 
-const char* const kNoSaveMsg =
-    "Primeira vez? Falta o save da história do GTA VI neste PC.\n\n"
-    "O multiSIX entra no servidor a partir do seu save. Faça isto uma vez só:\n"
-    "1. Clique em \"Abrir o modo história\" (ou abra o atalho \"GTA VI (história)\" na área de trabalho).\n"
-    "2. Jogue a introdução até o jogo salvar sozinho pela primeira vez (o ícone de salvar aparece no canto).\n"
-    "3. Feche o jogo e clique em Jogar de novo aqui.\n\n"
-    "Não copie o save de outra pessoa: o jogo recusa.";
-
 fs::path installedBootstrapper() {
     fs::path p = localAppDataDir() / L"VODKA" / L"6M-Setup.exe";
     return localAppDataDir().empty() || fileSize(p) <= 0 ? fs::path() : p;

@@ -1179,6 +1179,25 @@ AddEventHandler('lv:playerRespawned', function(id) print('RENASCEU', GetEntityHe
         CHECK(d.net.status() == Client::Status::Connected);
     });
 
+    test("__lv:config ao entrar: padroes (puppets/spawn/walk) + game do server.json", [] {
+        lvserver::Config cfg;
+        cfg.game["mundo_branco"] = "1";
+        cfg.game["puppets"] = "0";
+        Harness h(cfg);
+        AccPlayer a;
+        a.bot.still = true;
+        std::string err;
+        a.net.connect("127.0.0.1", h.port, "Ana", &err);
+        pumpA({&a}, 500);
+        std::string got;
+        for (auto& e : a.bot.events)
+            if (e.rfind("__lv:config ", 0) == 0) got = e;
+        CHECK(got.find("\"mundo_branco=1\"") != std::string::npos && got.find("\"puppets=0\"") != std::string::npos);
+        CHECK(got.find("\"spawn=1\"") != std::string::npos && got.find("\"walk=1\"") != std::string::npos);
+        lvserver::Config d;
+        CHECK(d.game["puppets"] == "1" && d.game["spawn"] == "1");
+    });
+
     test("versao obrigatoria do cliente: build no Hello, recusa com 'atualize o multiSIX', info.json", [] {
         CHECK(lvserver::clientBuildOf("1.0.0+5F20C664DFD4") == "5f20c664dfd4");
         CHECK(lvserver::clientBuildOf("5f20c664dfd420ab") == "5f20c664dfd4");

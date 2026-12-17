@@ -174,6 +174,7 @@ int main(int argc, char** argv) {
     std::string err;
     lvserver::Config cfg = lvserver::Config::load((tmp / "server.json").string(), &err);
     if (!err.empty()) { printf("server.json: %s\n", err.c_str()); return 1; }
+    cfg.requiredClient.clear(); // o bot de teste C++ nao manda build; a versao obrigatoria tem teste proprio (net_tests)
     cfg.resourcesDir = (tmp / "resources").string();
     cfg.admins = {"Chefe"};
     cfg.tickRate = 60;

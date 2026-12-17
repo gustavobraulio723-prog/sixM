@@ -459,21 +459,7 @@ void doPlay(lv::ServerInfo target) {
                             (mine.empty() ? std::string("sem cliente") : mine) +
                             "). Já atualizei e continua diferente: o servidor ainda não atualizou ou está em outro canal (beta).");
         }
-        // Primeira vez: sem save da história o jogo abre o prólogo. Explica o que fazer (nunca copia save).
-        if (!lv::playerHasStorySave()) {
-            std::lock_guard lk(A->m);
-            A->launching = false;
-            A->error = lv::kNoSaveMsg;
-            A->later.push_back([vodka] {
-                std::wstring msg = lv::widen(lv::kNoSaveMsg) + L"\n\nAbrir o modo história agora?";
-                if (MessageBoxW(nullptr, msg.c_str(), L"multiSIX - primeira vez", MB_YESNO | MB_ICONINFORMATION) == IDYES) {
-                    fs::path exe = vodka / L"vodka-launcher.exe";
-                    ShellExecuteW(nullptr, L"open", exe.c_str(), nullptr, vodka.c_str(), SW_SHOWNORMAL);
-                }
-            });
-            wakeUi();
-            return;
-        }
+        // Sem save da história também entra: o servidor liga o sem_save (__lv:config) e o jogador cai direto no mundo.
         proc = lv::launchGame(dir, man, target, args, player, gamePath, extras);
     } catch (const std::exception& e) {
         err = e.what();

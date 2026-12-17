@@ -91,7 +91,8 @@ struct Config {
     std::map<std::string, std::string> convars;
     // "game" no server.json: config de jogo/mundo do DONO (mundo_branco, cru_transito, sem_save, thread_proprio,
     // primeira_vez_auto, ...). Vai para o cliente como __lv:config ["chave=valor", ...] ao entrar; passa por cima do sixm.ini.
-    std::map<std::string, std::string> game;  // GetConvar("nome", "padrão")
+    // Padrões: puppets/spawn/walk = 1 para ninguém ficar invisível só porque o sixm.ini do jogador não tem as chaves.
+    std::map<std::string, std::string> game{{"puppets", "1"}, {"spawn", "1"}, {"walk", "1"}};
     // chat de voz 3D (proximidade)
     bool voiceEnabled = true;
     std::vector<float> voiceRanges{3.f, 8.f, 20.f}; // sussurrar, normal, gritar (metros)
