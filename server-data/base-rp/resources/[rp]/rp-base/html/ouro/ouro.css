@@ -1,0 +1,137 @@
+/* ==========================================================================
+   OURO — design system do multiSIX (v1)
+   Um arquivo só para todas as telas em HTML: site, NUI do jogo, base RP.
+   Numa NUI: copie a pasta design/ouro/ para html/ouro/ do seu recurso e use
+   <link rel="stylesheet" href="ouro/ouro.css"> no <head>, com class="ou" no <body>.
+   Documentação: docs/design/SISTEMA.md
+   ========================================================================== */
+
+@font-face { font-family: "Ouro Display"; src: url("fonts/InstrumentSerif-Regular.ttf") format("truetype"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "Ouro Display"; src: url("fonts/InstrumentSerif-Italic.ttf") format("truetype"); font-weight: 400; font-style: italic; font-display: swap; }
+@font-face { font-family: "Ouro Label"; src: url("fonts/BarlowCondensed-SemiBold.ttf") format("truetype"); font-weight: 600; font-display: swap; }
+@font-face { font-family: "Ouro Label"; src: url("fonts/BarlowCondensed-Bold.ttf") format("truetype"); font-weight: 700; font-display: swap; }
+@font-face { font-family: "Ouro Text"; src: url("fonts/Inter-Regular.ttf") format("truetype"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Ouro Text"; src: url("fonts/Inter-SemiBold.ttf") format("truetype"); font-weight: 600; font-display: swap; }
+
+:root {
+  /* ouro (principal) */
+  --ou-gold-100: #faf0d7; --ou-gold-200: #f3dfae; --ou-gold-300: #e9c97f; --ou-gold-400: #d9ae5a;
+  --ou-gold-500: #c39443; --ou-gold-600: #9c7431; --ou-gold-700: #6b4f22; --ou-gold-800: #3a2c15;
+  /* neutros quentes */
+  --ou-ink-1000: #070605; --ou-ink-950: #0c0a08; --ou-ink-900: #13110d; --ou-ink-850: #1a1712;
+  --ou-ink-800: #241f18; --ou-ink-700: #342d22;
+  /* texto */
+  --ou-bone: #f3ece0; --ou-sand: #b9ae9b; --ou-dust: #7c7365;
+  /* estados (pouco) */
+  --ou-ok: #8fb98a; --ou-warn: #e3a447; --ou-bad: #e0644a;
+  /* linhas */
+  --ou-line: rgba(233, 201, 127, 0.14); --ou-line-strong: rgba(233, 201, 127, 0.32); --ou-line-neutral: rgba(243, 236, 224, 0.08);
+  /* papéis — use estes */
+  --ou-bg: var(--ou-ink-950); --ou-surface: var(--ou-ink-900); --ou-surface-2: var(--ou-ink-850);
+  --ou-accent: var(--ou-gold-500); --ou-accent-hi: var(--ou-gold-300); --ou-on-accent: #17110a;
+  --ou-text: var(--ou-bone); --ou-text-2: var(--ou-sand); --ou-text-3: var(--ou-dust);
+  --ou-gold-sheen: linear-gradient(100deg, var(--ou-gold-600) 0%, var(--ou-gold-300) 45%, var(--ou-gold-500) 100%);
+  /* tipografia */
+  --ou-font-display: "Ouro Display", "Times New Roman", serif;
+  --ou-font-label: "Ouro Label", "Arial Narrow", sans-serif;
+  --ou-font-text: "Ouro Text", "Segoe UI", system-ui, sans-serif;
+  --ou-size-xs: 0.75rem; --ou-size-sm: 0.875rem; --ou-size-md: 1rem; --ou-size-lg: 1.25rem;
+  --ou-size-xl: 1.75rem; --ou-size-2xl: 2.75rem; --ou-size-3xl: 4.5rem; --ou-size-hero: clamp(4rem, 11vw, 10.5rem);
+  --ou-track-label: 0.16em;
+  /* espaço (base 4) */
+  --ou-s1: 4px; --ou-s2: 8px; --ou-s3: 12px; --ou-s4: 16px; --ou-s5: 24px;
+  --ou-s6: 32px; --ou-s7: 48px; --ou-s8: 64px; --ou-s9: 96px; --ou-s10: 144px;
+  /* raio: quase reto */
+  --ou-r-sm: 2px; --ou-r-md: 4px; --ou-r-lg: 8px; --ou-r-pill: 999px;
+  /* movimento */
+  --ou-ease-out: cubic-bezier(0.16, 1, 0.3, 1); --ou-ease-in-out: cubic-bezier(0.65, 0, 0.35, 1); --ou-ease-in: cubic-bezier(0.7, 0, 0.84, 0);
+  --ou-t-fast: 140ms; --ou-t-base: 240ms; --ou-t-slow: 480ms; --ou-t-reveal: 900ms; --ou-stagger: 70ms;
+  /* sombra: só profundidade, nunca brilho */
+  --ou-shadow: 0 1px 0 rgba(255, 240, 210, 0.04) inset, 0 24px 60px -24px rgba(0, 0, 0, 0.7);
+}
+
+.ou, .ou * { box-sizing: border-box; }
+.ou { font-family: var(--ou-font-text); font-size: var(--ou-size-md); line-height: 1.5; color: var(--ou-text);
+  -webkit-font-smoothing: antialiased; font-feature-settings: "tnum" 1; }
+.ou ::selection { background: var(--ou-gold-500); color: var(--ou-on-accent); }
+
+/* tipografia */
+.ou-display { font-family: var(--ou-font-display); font-weight: 400; line-height: 0.92; letter-spacing: -0.02em; margin: 0; }
+.ou-display em { font-style: italic; color: var(--ou-accent-hi); }
+.ou-h1 { font-family: var(--ou-font-display); font-size: var(--ou-size-3xl); line-height: 0.95; letter-spacing: -0.02em; font-weight: 400; margin: 0; }
+.ou-h2 { font-family: var(--ou-font-display); font-size: var(--ou-size-2xl); line-height: 1; letter-spacing: -0.015em; font-weight: 400; margin: 0; }
+.ou-h3 { font-family: var(--ou-font-text); font-size: var(--ou-size-lg); font-weight: 600; letter-spacing: -0.01em; margin: 0; }
+.ou-label { font-family: var(--ou-font-label); font-weight: 600; font-size: var(--ou-size-xs); text-transform: uppercase;
+  letter-spacing: var(--ou-track-label); color: var(--ou-text-2); }
+.ou-eyebrow { display: inline-flex; align-items: center; gap: var(--ou-s3); }
+.ou-eyebrow::before { content: ""; width: 28px; height: 1px; background: var(--ou-accent); }
+.ou-num { font-family: var(--ou-font-label); font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: 0.02em; }
+.ou-muted { color: var(--ou-text-2); } .ou-faint { color: var(--ou-text-3); } .ou-gold { color: var(--ou-accent-hi); }
+
+/* superfícies */
+.ou-panel { background: var(--ou-surface); border: 1px solid var(--ou-line-neutral); border-radius: var(--ou-r-lg); box-shadow: var(--ou-shadow); }
+.ou-rule { height: 1px; border: 0; background: var(--ou-line); margin: 0; }
+
+/* botões: cortina de ouro sobe no hover */
+.ou-btn { --_bg: transparent; --_fg: var(--ou-text); --_bd: var(--ou-line-strong);
+  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: var(--ou-s3);
+  height: 48px; padding: 0 var(--ou-s5); border-radius: var(--ou-r-sm); background: var(--_bg); color: var(--_fg);
+  border: 1px solid var(--_bd); font-family: var(--ou-font-label); font-weight: 700; font-size: 0.95rem;
+  letter-spacing: 0.12em; text-transform: uppercase; text-decoration: none; cursor: pointer; overflow: hidden; isolation: isolate;
+  transition: color var(--ou-t-base) var(--ou-ease-out), border-color var(--ou-t-base) var(--ou-ease-out), transform var(--ou-t-fast) var(--ou-ease-out); }
+.ou-btn::after { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--ou-accent);
+  transform: scaleY(0); transform-origin: bottom; transition: transform var(--ou-t-slow) var(--ou-ease-out); }
+.ou-btn:hover::after, .ou-btn:focus-visible::after { transform: scaleY(1); }
+.ou-btn:hover, .ou-btn:focus-visible { color: var(--ou-on-accent); border-color: var(--ou-accent); }
+.ou-btn:active { transform: translateY(1px); }
+.ou-btn:focus-visible { outline: 1px solid var(--ou-accent-hi); outline-offset: 3px; }
+.ou-btn--primary { --_bg: var(--ou-accent); --_fg: var(--ou-on-accent); --_bd: var(--ou-accent); }
+.ou-btn--primary::after { background: var(--ou-gold-200); }
+.ou-btn--quiet { --_bd: transparent; height: 40px; padding: 0 var(--ou-s3); }
+.ou-btn--quiet::after { background: var(--ou-ink-800); }
+.ou-btn--quiet:hover { color: var(--ou-text); border-color: transparent; }
+.ou-btn--sm { height: 36px; padding: 0 var(--ou-s4); font-size: 0.8rem; }
+.ou-btn[disabled] { opacity: 0.4; pointer-events: none; }
+.ou-arrow { display: inline-block; transition: transform var(--ou-t-base) var(--ou-ease-out); }
+.ou-btn:hover .ou-arrow { transform: translateX(4px); }
+
+/* campos */
+.ou-field { display: grid; gap: var(--ou-s2); }
+.ou-input { width: 100%; height: 48px; padding: 0 var(--ou-s4); border-radius: var(--ou-r-sm); background: var(--ou-ink-1000);
+  color: var(--ou-text); border: 1px solid var(--ou-line-neutral); font: inherit;
+  transition: border-color var(--ou-t-base) var(--ou-ease-out), background var(--ou-t-base); }
+.ou-input::placeholder { color: var(--ou-text-3); }
+.ou-input:hover { border-color: var(--ou-line); }
+.ou-input:focus { outline: none; border-color: var(--ou-accent); background: var(--ou-ink-950); }
+
+/* progresso: linha fina de ouro */
+.ou-progress { position: relative; height: 2px; background: var(--ou-line-neutral); overflow: hidden; }
+.ou-progress > i { position: absolute; inset: 0; transform-origin: left; transform: scaleX(var(--p, 0));
+  background: var(--ou-gold-sheen); transition: transform var(--ou-t-slow) var(--ou-ease-out); }
+.ou-progress--busy > i { transform: none; width: 30%; animation: ou-busy 1.6s var(--ou-ease-in-out) infinite; }
+@keyframes ou-busy { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+
+/* avisos */
+.ou-toast { display: grid; grid-template-columns: 2px 1fr; gap: var(--ou-s4); padding: var(--ou-s4) var(--ou-s5) var(--ou-s4) 0;
+  background: rgba(12, 10, 8, 0.92); border: 1px solid var(--ou-line-neutral); border-left: 0; border-radius: 0 var(--ou-r-md) var(--ou-r-md) 0;
+  backdrop-filter: blur(10px); min-width: 280px; max-width: 380px; box-shadow: var(--ou-shadow);
+  animation: ou-toast-in var(--ou-t-slow) var(--ou-ease-out) both; }
+.ou-toast::before { content: ""; background: var(--_c, var(--ou-accent)); }
+.ou-toast--ok { --_c: var(--ou-ok); } .ou-toast--warn { --_c: var(--ou-warn); } .ou-toast--bad { --_c: var(--ou-bad); }
+.ou-toast.is-out { animation: ou-toast-out var(--ou-t-base) var(--ou-ease-in) both; }
+@keyframes ou-toast-in { from { opacity: 0; transform: translateX(-16px); } }
+@keyframes ou-toast-out { to { opacity: 0; transform: translateX(-8px); } }
+
+/* entrada em cascata: style="--i:0..n" */
+.ou-reveal { animation: ou-rise var(--ou-t-reveal) var(--ou-ease-out) both; animation-delay: calc(var(--i, 0) * var(--ou-stagger)); }
+.ou-reveal-line { display: block; overflow: hidden; padding-bottom: 0.08em; }
+.ou-reveal-line > span { display: inline-block; animation: ou-line var(--ou-t-reveal) var(--ou-ease-out) both; animation-delay: calc(var(--i, 0) * var(--ou-stagger)); }
+@keyframes ou-rise { from { opacity: 0; transform: translateY(14px); } }
+@keyframes ou-line { from { transform: translateY(105%); } }
+@keyframes ou-fade { from { opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .ou *, .ou *::before, .ou *::after, .ou-reveal, .ou-reveal-line > span {
+    animation-duration: 1ms !important; animation-delay: 0ms !important; animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important; }
+}

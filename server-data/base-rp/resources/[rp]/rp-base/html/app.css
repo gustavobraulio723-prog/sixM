@@ -1,18 +1,19 @@
 /* rp-base: telas próprias. Cores em variáveis: troque aqui (ou importe o sistema de design do multiSIX). */
 :root {
-  --tinta: #0d0c0a;
-  --painel: rgba(13, 12, 10, 0.94);
-  --linha: rgba(242, 236, 224, 0.12);
-  --papel: #f2ece0;
-  --fraco: #9a9384;
-  --ouro: #c9a45c;
-  --ouro-claro: #e3c98f;
-  --vermelho: #c2412d;
-  --verde: #7fa86a;
-  --azul: #7c9cc0;
-  --fonte-titulo: "Bahnschrift", "DIN Alternate", "Segoe UI", sans-serif;
-  --fonte: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-  --curva: cubic-bezier(.2, .7, .1, 1);
+  /* tudo vem do sistema Ouro (ouro/ouro.css); estes nomes curtos são só apelidos */
+  --tinta: var(--ou-ink-950);
+  --painel: rgba(12, 10, 8, 0.94);
+  --linha: var(--ou-line);
+  --papel: var(--ou-text);
+  --fraco: var(--ou-text-2);
+  --ouro: var(--ou-accent);
+  --ouro-claro: var(--ou-accent-hi);
+  --vermelho: var(--ou-bad);
+  --verde: var(--ou-ok);
+  --fonte-titulo: var(--ou-font-label);
+  --fonte-display: var(--ou-font-display);
+  --fonte: var(--ou-font-text);
+  --curva: var(--ou-ease-out);
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; color: var(--papel);
@@ -30,9 +31,9 @@ input:focus { border-color: var(--ouro); }
 input::-webkit-inner-spin-button { display: none; }
 label { display: block; font-family: var(--fonte-titulo); text-transform: uppercase; letter-spacing: .14em; font-size: 11px; color: var(--fraco); margin-bottom: 22px; }
 label input { text-transform: none; letter-spacing: 0; font-family: var(--fonte); margin-top: 4px; }
-.primario { background: var(--ouro); color: var(--tinta); font-family: var(--fonte-titulo); font-weight: 600; letter-spacing: .08em;
+.primario { background: var(--ou-gold-sheen); background-size: 200% 100%; transition: background-position .6s var(--curva), transform .25s var(--curva) !important; color: var(--tinta); font-family: var(--fonte-titulo); font-weight: 600; letter-spacing: .08em;
   text-transform: uppercase; padding: 16px 22px; width: 100%; transition: background .25s var(--curva), transform .25s var(--curva); }
-.primario:hover { background: var(--ouro-claro); }
+.primario:hover { background-position: 100% 0; }
 .primario:active { transform: translateY(1px); }
 .secundario { border: 1px solid var(--linha); padding: 10px 14px; font-family: var(--fonte-titulo); letter-spacing: .08em;
   text-transform: uppercase; font-size: 12px; transition: border-color .25s, color .25s; }
@@ -58,7 +59,7 @@ label input { text-transform: none; letter-spacing: 0; font-family: var(--fonte)
 .barra.baixo b { background: var(--vermelho); }
 .barra.baixo .val { color: var(--vermelho); }
 .hud-topo { position: absolute; right: 40px; top: 36px; text-align: right; display: grid; gap: 8px; justify-items: end; }
-.hora { font-family: var(--fonte-titulo); font-size: 44px; font-weight: 300; line-height: 1; letter-spacing: .02em; font-variant-numeric: tabular-nums; }
+.hora { font-family: var(--fonte-display); font-size: 52px; font-weight: 400; line-height: 1; letter-spacing: .02em; font-variant-numeric: tabular-nums; }
 .grana { display: flex; gap: 12px; align-items: baseline; }
 .grana strong { font-family: var(--fonte-titulo); font-size: 20px; font-weight: 500; font-variant-numeric: tabular-nums; min-width: 110px; }
 .voz { font-family: var(--fonte-titulo); text-transform: uppercase; letter-spacing: .14em; font-size: 11px; color: var(--fraco);
@@ -95,7 +96,9 @@ kbd { font-family: var(--fonte-titulo); background: var(--ouro); color: var(--ti
 #personagens { position: fixed; inset: 0; display: grid; grid-template-columns: 1fr 460px;
   background: linear-gradient(90deg, rgba(13, 12, 10, .96) 0%, rgba(13, 12, 10, .9) 60%, rgba(13, 12, 10, .97) 100%); }
 .pers-esq { padding: 96px 0 80px 120px; overflow: auto; }
-.pers-esq h1 { font-family: var(--fonte-titulo); font-weight: 600; font-size: 96px; line-height: .92; letter-spacing: -.02em; margin: 0 0 56px; }
+.pers-esq h1 { font-family: var(--fonte-display); font-weight: 400; font-size: 112px; line-height: .9; letter-spacing: -.02em; margin: 0 0 56px; }
+.pers-esq h1 em { color: var(--ouro-claro); }
+.logo { height: 40px; display: block; margin-bottom: 28px; }
 #pers-lista { list-style: none; padding: 0; margin: 0; max-width: 720px; counter-reset: p; }
 #pers-lista li { counter-increment: p; display: grid; grid-template-columns: 64px 1fr auto; align-items: center; padding: 22px 0;
   border-top: 1px solid var(--linha); cursor: pointer; animation: sobe .5s var(--curva) both; transition: padding .35s var(--curva); }
@@ -103,7 +106,7 @@ kbd { font-family: var(--fonte-titulo); background: var(--ouro); color: var(--ti
 #pers-lista li::before { content: counter(p, decimal-leading-zero); font-family: var(--fonte-titulo); color: var(--fraco); font-size: 14px; }
 #pers-lista li:hover { padding-left: 12px; }
 #pers-lista li:hover .nome { color: var(--ouro-claro); }
-#pers-lista .nome { font-family: var(--fonte-titulo); font-size: 30px; transition: color .25s; }
+#pers-lista .nome { font-family: var(--fonte-display); font-size: 38px; transition: color .25s; }
 #pers-lista .meta { color: var(--fraco); font-size: 13px; margin-top: 4px; }
 #pers-lista .entrar { font-family: var(--fonte-titulo); text-transform: uppercase; letter-spacing: .14em; font-size: 12px; color: var(--ouro);
   opacity: 0; transform: translateX(-8px); transition: opacity .3s, transform .3s var(--curva); }
@@ -123,7 +126,7 @@ kbd { font-family: var(--fonte-titulo); background: var(--ouro); color: var(--ti
 @keyframes painel { from { opacity: 0; transform: translate(-50%, calc(-50% + 16px)); } to { opacity: 1; transform: translate(-50%, -50%); } }
 .painel header { display: flex; align-items: flex-end; gap: 32px; padding: 28px 36px 22px; border-bottom: 1px solid var(--linha); }
 .painel header > div:first-child { flex: 1; }
-.painel h2 { font-family: var(--fonte-titulo); font-weight: 600; font-size: 38px; margin: 0; line-height: 1; }
+.painel h2 { font-family: var(--fonte-display); font-weight: 400; font-size: 44px; margin: 0; line-height: 1; }
 .x { font-family: var(--fonte-titulo); font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--fraco); border: 1px solid var(--linha); padding: 6px 10px; }
 .x:hover { color: var(--papel); }
 .peso { width: 240px; display: grid; gap: 6px; text-align: right; font-family: var(--fonte-titulo); font-size: 13px; font-variant-numeric: tabular-nums; }
@@ -150,7 +153,7 @@ kbd { font-family: var(--fonte-titulo); background: var(--ouro); color: var(--ti
 .chao .vazio { border: 0; padding: 8px 0; color: var(--fraco); cursor: default; }
 .banco-corpo { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: auto 1fr; }
 .saldo { grid-column: 1 / 3; padding: 30px 36px; border-bottom: 1px solid var(--linha); display: flex; align-items: baseline; gap: 22px; }
-.saldo strong { font-family: var(--fonte-titulo); font-size: 64px; font-weight: 300; letter-spacing: -.01em; font-variant-numeric: tabular-nums; flex: 1; }
+.saldo strong { font-family: var(--fonte-display); font-size: 76px; font-weight: 400; letter-spacing: -.01em; font-variant-numeric: tabular-nums; flex: 1; }
 .saldo b { color: var(--papel); font-weight: 500; margin-left: 6px; }
 .operar { padding: 26px 36px 32px; border-right: 1px solid var(--linha); }
 .abas { display: flex; gap: 22px; margin-bottom: 30px; }

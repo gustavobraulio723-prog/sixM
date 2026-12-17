@@ -20,4 +20,9 @@ server_script 'server/inicio.lua'
 client_script 'client/main.lua'
 
 ui_page 'html/index.html'
-files { 'html/index.html', 'html/app.css', 'html/app.js' }
+files {
+    'html/index.html', 'html/app.css', 'html/app.js', 'html/ouro/ouro.css', 'html/ouro/logo/multisix-logo.svg',
+    'html/ouro/fonts/InstrumentSerif-Regular.ttf', 'html/ouro/fonts/InstrumentSerif-Italic.ttf',
+    'html/ouro/fonts/BarlowCondensed-SemiBold.ttf', 'html/ouro/fonts/BarlowCondensed-Bold.ttf',
+    'html/ouro/fonts/Inter-Regular.ttf', 'html/ouro/fonts/Inter-SemiBold.ttf',
+}
