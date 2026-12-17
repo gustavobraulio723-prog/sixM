@@ -85,3 +85,19 @@ Servidor manda ao jogador entrar:
   para ler no exe. O log do teste mostra.
 - **Servidor.** `leonida-server.exe` (online/server): `"game": {...}` no `server.json` vira `__lv:config` ao
   entrar (antes do teleporte). Recurso base: `/transito n` e `/mundo chave=valor` (restritos a admin).
+
+## v83t
+- **Config do dono AO VIVO.** Ao chegar `__lv:config` diferente da gravada, o cliente grava `sixm-servidor.ini` e se
+  RECARREGA no mesmo jogo (mesmo caminho do `N reload`/auto-update): o cliente novo lê a config e liga mundo branco,
+  cru, trânsito, primeira vez e thread próprio nesta sessão. Igual = nada. Só `sem_save` depende da partida: se ela
+  já passou, vale nesta sessão pelo `_CONTINUE_STORY_MODE` (uma vez por processo, `SIXM_CONTINUAR_PEDIDO`) e pelo
+  patch nas próximas. O log diz isso.
+- **`N dumpscript <nome|0xhash>`** grava `dumpscript-<hash>.txt` (hex) com o objeto do thread, o programa (+0x270),
+  a tabela de entradas (+0x144/+0x148, 0x18 cada) e as páginas apontadas. Para o story000: `N dumpscript story000`.
+- **A VM deste build não é o YSC do GTA V** (medido no interpretador 0x03DE2550): opcode u16, despacho
+  `[0x06553900 + ((op*0x3315)&0xFFFF)*8]`, operandos ofuscados (xor 0x06178EE0, multiplicação 0x0615957C,
+  embaralhamento 0x0615C660). Um desmontador precisa mapear cada manipulador da tabela de despacho; não existe
+  ferramenta pronta. Próximo passo: com o dump do story000, decodificar os operandos com as 3 constantes e
+  classificar os manipuladores (a tabela tem 65536 entradas de 8 bytes).
+- **RPF**: o índice continua criptografado (a chave não está em claro no exe; dados-do-jogo.md). Os dados dos
+  arquivos são zlib comum, mas sem nome; o dump da memória (acima) é o caminho para o story000.

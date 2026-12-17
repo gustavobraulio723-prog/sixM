@@ -876,6 +876,13 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             }
         }
 
+        if crate::servidor_cfg::RECARREGAR.swap(false, Ordering::AcqRel) {
+            log.line("servidor_cfg: recarregando o cliente AGORA para ligar a config do dono nesta sessao");
+            if let Some(s) = session.as_mut() {
+                s.close();
+            }
+            return;
+        }
         if let Some(a) = atualizador.as_ref() {
             for l in a.drenar() {
                 log.line(&l);
@@ -1375,9 +1382,12 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             }
             if let Some(linhas) = crate::servidor_cfg::parse_evento(name, args) {
                 let texto = crate::servidor_cfg::arquivo(&linhas);
+                let antes = std::fs::read_to_string(dir.join(crate::servidor_cfg::ARQUIVO)).unwrap_or_default();
                 let _ = write_output(dir, crate::servidor_cfg::ARQUIVO, texto.as_bytes());
-                log.line(&format!("servidor_cfg: {} chaves do dono gravadas (as de partida valem na proxima abertura)", linhas.len()));
                 for l in crate::servidor_cfg::aplicar_ao_vivo(&linhas) {
+                    log.line(&l);
+                }
+                for l in crate::servidor_cfg::decidir(&antes, &texto) {
                     log.line(&l);
                 }
             }
@@ -2190,6 +2200,10 @@ fn execute(mem: &SelfMem, base: u64, seq: u64, command: &Command, dir: &std::pat
             format!("dumpscripts: {res}")
         }
         Command::Despejo(tipo) => despejar(*tipo, dir),
+        Command::DumpScript(h) => match crate::proprio::despejar_programa(mem, base, *h) {
+            Ok(t) => format!("dumpscript: {}", done(format!("dumpscript-{h:08x}.txt"), t.as_bytes())),
+            Err(e) => format!("dumpscript: RECUSADO ({e})"),
+        },
         Command::TextoHash(h) => texto_hash(mem, base, *h),
         Command::TextoObj(h) => texto_obj(mem, base, *h),
         Command::TextoAchar(t) => texto_achar(t.clone(), seq, dir),

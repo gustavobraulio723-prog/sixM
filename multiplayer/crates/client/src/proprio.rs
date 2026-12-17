@@ -110,6 +110,77 @@ pub fn conferir(mem: &dyn Mem, base: u64, trechos: &[(u32, &str)]) -> Result<(),
     Ok(())
 }
 
+/// VM de script deste build ([file] interpretador 0x03DE2550): NÃO é o YSC do GTA V. Medido:
+/// - contexto da VM (rcx): +0x10 u8 estado (1 = rodando), +0x48 ponteiro do quadro, +0x90 topo da pilha;
+/// - quadro: +0x00 ponteiro do código (pc), +0x10 tabela de constantes (u64);
+/// - opcode = u16 em [pc]; despacho `jmp [0x06553900 + ((op * 0x3315) & 0xFFFF) * 8]` (0x03DE2601..12);
+/// - operandos ofuscados: 8 bytes em pc+2 `xor` constante 0x06178EE0, `vpmullw` por palavra 0x0615957C,
+///   `vpshufb` 0x0615C660 (0x03DE258D..BA).
+/// - programa do thread em `+0x270`; nele +0x144 u32 quantidade e +0x148 tabela de entradas de 0x18 bytes
+///   (u32 chave em +0x08, ordenada; 0x03CE8CEF..0x03CE8D4B e 0x01C1822A..63, que pega `[+0x18]` de cada uma);
+///   +0xC8 u32 e +0x100 ponteiro usados na largada por nome (0x03DEC2AD/B3).
+pub const PROG: u64 = 0x270;
+pub const PROG_QTD: u64 = 0x144;
+pub const PROG_TAB: u64 = 0x148;
+pub const PROG_ENT: u64 = 0x18;
+pub const DESPACHO: u32 = 0x0655_3900;
+
+fn linha_hex(t: &mut String, addr: u64, b: &[u8]) {
+    for (i, c) in b.chunks(32).enumerate() {
+        t.push_str(&format!("{:016x}: ", addr + i as u64 * 32));
+        for x in c {
+            t.push_str(&format!("{x:02x}"));
+        }
+        t.push('\n');
+    }
+}
+
+/// `N dumpscript <hash>`: acha o thread vivo com esse nome no pool e despeja (texto hex) o objeto do thread,
+/// o programa (+0x270), a tabela de entradas (+0x148, +0x144 itens) e, de cada entrada, 0x4000 bytes do
+/// ponteiro em +0x10 e +0x18 (páginas), mais 0x1000 bytes de cada ponteiro plausível dentro do programa.
+pub fn despejar_programa(mem: &dyn Mem, base: u64, hash: u32) -> Result<String, String> {
+    let plaus = |p: u64| (0x1_0000..0x7FFF_FFFF_0000).contains(&p);
+    let arr = mem.u64(base + THREAD_ARRAY as u64).filter(|p| plaus(*p)).ok_or("pool vazio")?;
+    let n = mem.u16(base + THREAD_COUNT as u64).ok_or("contagem")? as u64;
+    let obj = (0..n.min(1024))
+        .filter_map(|i| mem.u64(arr + i * 8).filter(|p| plaus(*p)))
+        .find(|o| mem.u32(o + T_ID).unwrap_or(0) != 0 && mem.u32(o + T_NAME) == Some(hash))
+        .ok_or("nenhum thread vivo com esse hash (N scripts lista)")?;
+    let prog = mem.u64(obj + PROG).filter(|p| plaus(*p)).ok_or("thread sem programa em +0x270")?;
+    let mut t = format!("# multiSIX dumpscript {hash:#010x} thread {obj:#x} programa {prog:#x} base {base:#x}\n# layout: proprio.rs (PROG*)\n");
+    t.push_str("## thread (0x440)\n");
+    linha_hex(&mut t, obj, &mem.bytes(obj, 0x440).unwrap_or_default());
+    let pb = mem.bytes(prog, 0x400).ok_or("programa ilegivel")?;
+    t.push_str("## programa (0x400)\n");
+    linha_hex(&mut t, prog, &pb);
+    let qtd = mem.u32(prog + PROG_QTD).unwrap_or(0).min(4096) as u64;
+    let tab = mem.u64(prog + PROG_TAB).filter(|p| plaus(*p));
+    if let Some(tab) = tab {
+        t.push_str(&format!("## entradas ({qtd} x 0x18) em {tab:#x}\n"));
+        linha_hex(&mut t, tab, &mem.bytes(tab, (qtd * 0x18) as usize).unwrap_or_default());
+        for i in 0..qtd.min(512) {
+            for off in [0x10u64, PROG_ENT] {
+                if let Some(p) = mem.u64(tab + i * 0x18 + off).filter(|p| plaus(*p)) {
+                    if let Some(b) = mem.bytes(p, 0x4000).or_else(|| mem.bytes(p, 0x1000)) {
+                        t.push_str(&format!("## entrada {i} +{off:#x} -> {p:#x}\n"));
+                        linha_hex(&mut t, p, &b);
+                    }
+                }
+            }
+        }
+    }
+    for k in 0..0x80u64 {
+        let p = u64::from_le_bytes(pb[k as usize * 8..k as usize * 8 + 8].try_into().unwrap());
+        if plaus(p) && Some(p) != tab {
+            if let Some(b) = mem.bytes(p, 0x1000) {
+                t.push_str(&format!("## programa+{:#x} -> {p:#x}\n", k * 8));
+                linha_hex(&mut t, p, &b);
+            }
+        }
+    }
+    Ok(t)
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Config {
     /// `thread_proprio = 1`: nosso thread no pool; os módulos rodam nele.
@@ -470,6 +541,12 @@ pub mod vivo {
         if !PARTIDA_TARDE.swap(false, Ordering::AcqRel) {
             return None;
         }
+        // Uma vez por processo do jogo (a variável de ambiente sobrevive à recarga do cliente).
+        if std::env::var_os("SIXM_CONTINUAR_PEDIDO").is_some() {
+            return None;
+        }
+        // SAFETY: só este laço do cliente mexe nesta variável.
+        unsafe { std::env::set_var("SIXM_CONTINUAR_PEDIDO", "1") };
         if !crate::cru::conferir_hash(mem, base, CONTINUAR.rva, CONTINUAR.hash) {
             return Some("sem_save: _CONTINUE_STORY_MODE nao bate; nada pedido".into());
         }

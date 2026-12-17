@@ -62,6 +62,8 @@ pub enum Command {
     Permitir(String),
     /// v49d: despejos da memória (só leitura, `despejo.rs`): `dumpscripts`, `dumpui`, `dumparquivos`.
     Despejo(crate::despejo::Tipo),
+    /// v83t: `dumpscript <hash|nome>`: programa carregado de um thread vivo (proprio.rs).
+    DumpScript(u32),
     /// `menuler`, `menutroca a b`, `menucopia a b d`, `menuvolta` (`menu.rs`, só com `menu_limpo = 1`).
     Menu(crate::menu::Pedido),
     /// `pvpteste [vida|morte|mira|raio]`: mede no jogo o que falta do PvP e despeja no log (`pvp.rs`, só com `combate_teste = 1`).
@@ -247,6 +249,7 @@ pub fn parse(line: &str) -> Option<(u64, Command)> {
         ("zerar", []) => Command::Zerar,
         (n @ ("arma" | "tirararmas" | "armas" | "municao"), a) => Command::Arma(crate::armas::parse_cmd(n, a)?),
         ("ticks", []) => Command::Ticks,
+        ("dumpscript", [h]) => Command::DumpScript(if h.starts_with("0x") { hex(h)? as u32 } else { crate::cru::joaat(h) }),
         ("dumpscripts", []) => Command::Despejo(crate::despejo::Tipo::Scripts),
         ("dumpui", []) => Command::Despejo(crate::despejo::Tipo::Ui),
         ("dumparquivos", []) => Command::Despejo(crate::despejo::Tipo::Arquivos),

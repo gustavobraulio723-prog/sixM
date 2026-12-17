@@ -15,6 +15,29 @@
 
 pub const ARQUIVO: &str = "sixm-servidor.ini";
 
+/// Pedido de recarregar o cliente (mesmo caminho do `N reload`/auto-update: o carregador sobe o cliente de novo
+/// no MESMO jogo, que relê o `sixm-servidor.ini` e liga tudo). Assim a config do dono vale já nesta sessão.
+pub static RECARREGAR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Chaves que dependem da partida do jogo (0x01B6B6B0): se o cliente chega depois dela, `sem_save` usa o
+/// `_CONTINUE_STORY_MODE` (proprio.rs) nesta sessão; o patch em si vale também para as próximas aberturas.
+pub const SO_PARTIDA: &[&str] = &["sem_save"];
+
+/// Compara a config gravada com a nova. Se mudou, pede recarregar (vale nesta sessão) e diz no log.
+pub fn decidir(antes: &str, depois: &str) -> Vec<String> {
+    if antes == depois {
+        return vec!["servidor_cfg: config do dono igual a ja ligada; nada a fazer".into()];
+    }
+    let chaves: Vec<&str> = depois.lines().filter_map(|l| l.split_once('=').map(|(k, _)| k.trim())).filter(|k| !k.starts_with('#')).collect();
+    let partida: Vec<&str> = chaves.iter().copied().filter(|k| SO_PARTIDA.contains(k)).collect();
+    RECARREGAR.store(true, std::sync::atomic::Ordering::Release);
+    let mut l = vec![format!("servidor_cfg: config do dono mudou ({} chaves): vale AGORA (recarga do cliente)", chaves.len())];
+    if !partida.is_empty() {
+        l.push(format!("servidor_cfg: {:?} dependem da partida; se ela ja passou, vale por _CONTINUE_STORY_MODE nesta sessao e pelo patch nas proximas", partida));
+    }
+    l
+}
+
 /// Chaves que o servidor pode definir. Prefixos terminam em `_`.
 pub const CHAVES: &[&str] = &[
     "mundo_branco", "mundo_branco_", "cru", "cru_", "zerado", "sem_autosave", "primeira_vez_auto", "thread_proprio",
@@ -94,6 +117,15 @@ mod tests {
         let l = parse_evento("__lv:config", r#"["mundo_branco=1", "cru_transito=0", "server=1.2.3.4:1", "voz_dispositivo=x"]"#).unwrap();
         assert_eq!(l, vec![("mundo_branco".into(), "1".into()), ("cru_transito".into(), "0".into())]);
         assert!(parse_evento("__lv:outro", "[]").is_none());
+    }
+
+    #[test]
+    fn decidir_recarrega_so_quando_muda() {
+        assert!(decidir("a = 1\n", "a = 1\n")[0].contains("igual"));
+        assert!(!RECARREGAR.swap(false, std::sync::atomic::Ordering::AcqRel));
+        let l = decidir("", "mundo_branco = 1\nsem_save = 1\n");
+        assert!(l[0].contains("AGORA") && l[1].contains("sem_save"));
+        assert!(RECARREGAR.swap(false, std::sync::atomic::Ordering::AcqRel));
     }
 
     #[test]
