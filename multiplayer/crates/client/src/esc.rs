@@ -768,6 +768,7 @@ pub mod vivo {
     struct Estado {
         cfg: Config,
         aplicados: Vec<Escrita>,
+        cortado: u64,
         /// Elementos já despejados (no máx. 3 despejos por sessão).
         vistos: Vec<u64>,
         recusas: u32,
@@ -826,7 +827,8 @@ pub mod vivo {
             st.log.push(format!("esc: lista de pausa VISTA no parser (no {elemento:#x}); despejo em sixm-out-esc-fonte-{n}.txt"));
             st.arquivos.push((format!("sixm-out-esc-fonte-{n}.txt"), texto));
         }
-        if !st.cfg.acao || !st.aplicados.is_empty() {
+        // v101c: cada abertura do ESC monta uma lista nova; corta cada uma (antes so a primeira).
+        if !st.cfg.acao || st.cortado == elemento {
             return;
         }
         let valores: [Vec<Valor>; 6] = std::array::from_fn(|i| valores_da_linha(&mem, lista.linhas[i]));
@@ -862,6 +864,8 @@ pub mod vivo {
                 return;
             }
         }
+        // As escritas da lista anterior eram de uma lista que o jogo ja jogou fora: nao devolver nelas.
+        st.aplicados.clear();
         for e in &w {
             if !escrever_u64(e.addr, e.novo) {
                 st.log.push(format!("esc: escrita em {:#x} falhou; devolvendo o que ja foi escrito", e.addr));
@@ -873,6 +877,7 @@ pub mod vivo {
             }
             st.aplicados.push(e.clone());
         }
+        st.cortado = elemento;
         st.corte = Some(std::time::Instant::now());
         st.log.push(format!("esc: lista de pausa reduzida: linhas mantidas {manter:?}; {} escrita(s) de ponteiro", w.len()));
     }
@@ -931,7 +936,7 @@ pub mod vivo {
             return (false, linhas);
         }
         if let Ok(mut g) = ESTADO.lock() {
-            *g = Some(Estado { cfg: cfg.clone(), aplicados: vec![], vistos: vec![], recusas: 0, log: vec![], arquivos: vec![], guarda: guarda.clone(), corte: None, mapa_vistos: vec![] });
+            *g = Some(Estado { cfg: cfg.clone(), aplicados: vec![], cortado: 0, vistos: vec![], recusas: 0, log: vec![], arquivos: vec![], guarda: guarda.clone(), corte: None, mapa_vistos: vec![] });
         }
         BASE.store(base, Ordering::Release);
         if let Err(e) = instalar(base) {
