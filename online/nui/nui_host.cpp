@@ -19,6 +19,7 @@
 #include <objbase.h>
 #include <wincodec.h>
 #include <windowsx.h>
+#include <mmsystem.h>
 
 #include <nlohmann/json.hpp>
 
@@ -75,29 +76,128 @@ static bool decodePng(const std::string& png, Bitmap& out) {
     return ok;
 }
 
+// Escreve na memória compartilhada só as partes que mudaram (v113c). Antes: a tela inteira (3440x1440 = 20 MB)
+// a cada captura, e o cliente misturava tudo de novo. Agora o cabeçalho leva o retângulo que mudou.
+//   bytes 16..32: x, y, w, h do que mudou desde o quadro seq-2 (w = 0: tudo)
+//   bytes 32: linhas com algum pixel visível (0 = nada na tela)   36: último "t" de entrada já aplicado
+//   bytes 40: modo (1 = placa de vídeo, 2 = CapturePreview)
+struct Publisher {
+    uint8_t* shm = nullptr;
+    size_t shmSize = 0;
+    uint32_t seq = 0;
+    int w = 0, h = 0;              // tamanho do último quadro publicado
+    std::vector<uint8_t> prev;      // último quadro, no formato de origem (para comparar com memcmp)
+    std::vector<uint32_t> rowAlpha; // pixels visíveis por linha
+    bool prevBgra = false;
+    uint32_t inputApplied = 0, mode = 0;
+    // estatísticas (10 s)
+    uint64_t frames = 0, pixels = 0;
+    double copyMs = 0;
+
+    // Publica um quadro w x h; row(y) = ponteiro para a linha y (RGBA, ou BGRA se bgra).
+    template <class Row>
+    bool publish(int fw, int fh, bool bgra, Row&& row) {
+        if (!shm || kHeader + (size_t)fw * fh * 4 > shmSize) return false;
+        LARGE_INTEGER t0, t1, fq;
+        QueryPerformanceCounter(&t0);
+        bool full = fw != w || fh != h || bgra != prevBgra || prev.size() != (size_t)fw * fh * 4;
+        if (full) {
+            w = fw, h = fh, prevBgra = bgra;
+            prev.assign((size_t)fw * fh * 4, 0);
+            rowAlpha.assign(fh, 0);
+        }
+        auto* hd = (volatile uint32_t*)shm;
+        uint8_t* dst = shm + kHeader;
+        const size_t stride = (size_t)fw * 4;
+        int x0 = fw, x1 = -1, y0 = fh, y1 = -1;
+        bool started = false;
+        for (int y = 0; y < fh; y++) {
+            const uint8_t* s = row(y);
+            uint8_t* p = &prev[y * stride];
+            int a = 0, b = fw - 1;
+            if (!full) {
+                if (memcmp(s, p, stride) == 0) continue;
+                const uint32_t *s32 = (const uint32_t*)s, *p32 = (const uint32_t*)p;
+                while (a < fw && s32[a] == p32[a]) a++;
+                while (b > a && s32[b] == p32[b]) b--;
+            }
+            if (!started) {
+                started = true;
+                seq += 1; // ímpar: escrevendo
+                hd[1] = seq;
+            }
+            memcpy(p + a * 4, s + a * 4, (size_t)(b - a + 1) * 4);
+            uint8_t* d = dst + y * stride;
+            if (bgra) {
+                for (int x = a; x <= b; x++) {
+                    const uint8_t* q = s + x * 4;
+                    uint8_t* o = d + x * 4;
+                    o[0] = q[2], o[1] = q[1], o[2] = q[0], o[3] = q[3];
+                }
+            } else {
+                memcpy(d + a * 4, s + a * 4, (size_t)(b - a + 1) * 4);
+            }
+            uint32_t vis = 0;
+            for (int x = 0; x < fw; x++) vis += p[x * 4 + 3] != 0;
+            rowAlpha[y] = vis;
+            x0 = std::min(x0, a), x1 = std::max(x1, b), y0 = std::min(y0, y), y1 = std::max(y1, y);
+        }
+        if (!started && !full) return false; // nada mudou: nem mexe na memória
+        if (!started) seq += 1, hd[1] = seq;
+        uint32_t rows = 0;
+        for (auto v : rowAlpha) rows += v != 0;
+        if (full || x1 < 0) x0 = 0, y0 = 0, x1 = fw - 1, y1 = fh - 1;
+        hd[4] = (uint32_t)x0, hd[5] = (uint32_t)y0, hd[6] = full ? 0u : (uint32_t)(x1 - x0 + 1), hd[7] = (uint32_t)(y1 - y0 + 1);
+        hd[8] = rows;
+        hd[9] = inputApplied;
+        hd[10] = mode;
+        hd[2] = (uint32_t)fw;
+        hd[3] = (uint32_t)fh;
+        hd[0] = kMagic;
+        seq += 1; // par: pronto
+        hd[1] = seq;
+        QueryPerformanceCounter(&t1);
+        QueryPerformanceFrequency(&fq);
+        copyMs += (t1.QuadPart - t0.QuadPart) * 1000.0 / fq.QuadPart;
+        frames++;
+        pixels += (uint64_t)(x1 - x0 + 1) * (y1 - y0 + 1);
+        return true;
+    }
+};
+
+static double nowMs() {
+    LARGE_INTEGER t, f;
+    QueryPerformanceCounter(&t);
+    QueryPerformanceFrequency(&f);
+    return t.QuadPart * 1000.0 / f.QuadPart;
+}
+
 struct Host {
     HWND hwnd = nullptr;
     NuiManager nui;
-    uint8_t* shm = nullptr;
-    size_t shmSize = 0;
+    Publisher pub;
     int w = 1920, h = 1080;
-    std::map<std::string, Bitmap> last; // última captura de cada página
+    std::map<std::string, Bitmap> last; // última captura de cada página (CapturePreview)
+    std::vector<uint8_t> cur;           // páginas juntadas (CapturePreview)
     int capturing = 0;
-    uint32_t seq = 0;
+    double captureStart = 0, captureMs = 0, nextCapture = 0;
+    uint64_t captures = 0;
     std::map<int, NuiManager::Reply> replies;
     int nextId = 1;
     std::string focusRes;
     bool mouseFocus = false;
+    bool gpu = false;             // captura pela placa ligada
+    uint32_t lastInput = 0;       // último "t" de entrada recebido do cliente
+    uint64_t gpuFrames = 0, gpuTotal = 0; // quadros da placa recebidos (10 s / sempre)
+    size_t checkedPages = 0;      // páginas conferidas (placa x CapturePreview)
+    double checkAt = 0;           // quando conferir
+    bool probing = false;         // a próxima captura do CapturePreview só serve para conferir a placa
+    double statsAt = 0;
 
-    void publish() {
-        if (!shm) return;
-        size_t need = kHeader + (size_t)w * h * 4;
-        if (need > shmSize) return;
-        auto* hd = (volatile uint32_t*)shm;
-        seq += 1; // ímpar: escrevendo
-        hd[1] = seq;
-        uint8_t* dst = shm + kHeader;
-        memset(dst, 0, (size_t)w * h * 4);
+    void publishCpu() {
+        size_t n = (size_t)w * h * 4;
+        cur.assign(n, 0);
+        bool first = true;
         for (auto& name : nui.drawOrder()) {
             auto it = last.find(name);
             if (it == last.end()) continue;
@@ -105,43 +205,120 @@ struct Host {
             UINT cw = std::min<UINT>(b.w, (UINT)w), ch = std::min<UINT>(b.h, (UINT)h);
             for (UINT y = 0; y < ch; y++) {
                 const uint8_t* s = &b.px[(size_t)y * b.w * 4];
-                uint8_t* d = dst + (size_t)y * w * 4;
+                uint8_t* d = &cur[(size_t)y * w * 4];
+                if (first) { // primeira página: cópia direta
+                    memcpy(d, s, (size_t)cw * 4);
+                    continue;
+                }
                 for (UINT x = 0; x < cw; x++, s += 4, d += 4) {
                     unsigned a = s[3];
                     if (a == 0) continue;
+                    if (a == 255) {
+                        memcpy(d, s, 4);
+                        continue;
+                    }
                     unsigned ia = 255 - a;
                     for (int k = 0; k < 4; k++) d[k] = (uint8_t)(s[k] + (d[k] * ia + 127) / 255);
                 }
             }
+            first = false;
         }
-        hd[2] = (uint32_t)w;
-        hd[3] = (uint32_t)h;
-        hd[0] = kMagic;
-        seq += 1; // par: pronto
-        hd[1] = seq;
+        pub.mode = 2;
+        pub.inputApplied = lastInput;
+        pub.publish(w, h, false, [&](int y) { return &cur[(size_t)y * w * 4]; });
+    }
+
+    // Visível em quantos % dos pixels (para conferir a placa contra o CapturePreview).
+    static double visible(const uint8_t* px, size_t n, size_t step) {
+        size_t vis = 0, tot = 0;
+        for (size_t i = 0; i < n; i += step, tot++) vis += px[i * 4 + 3] != 0;
+        return tot ? (double)vis / tot : 0;
     }
 
     void captureAll() {
         if (capturing > 0) return;
         auto names = nui.drawOrder();
         if (names.empty()) {
-            if (!last.empty()) last.clear(), publish();
+            if (!last.empty() || pub.w == 0) last.clear(), publishCpu();
             return;
         }
         for (auto it = last.begin(); it != last.end();) // páginas que sumiram
             it = std::find(names.begin(), names.end(), it->first) == names.end() ? last.erase(it) : std::next(it);
         capturing = (int)names.size();
+        captureStart = nowMs();
         for (auto& n : names) {
             nui.capture(n, [this, n](bool ok, std::string png) {
                 Bitmap b;
                 if (ok && decodePng(png, b)) last[n] = std::move(b);
-                if (--capturing == 0) publish();
+                if (--capturing == 0) captured();
             });
+        }
+    }
+
+    void captured() {
+        captureMs += nowMs() - captureStart;
+        captures++;
+        if (!probing) return publishCpu();
+        probing = false;
+        // confere: a imagem da placa tem que mostrar o mesmo que o CapturePreview (senão volta para o caminho antigo)
+        double cpu = 0;
+        for (auto& [n, b] : last) cpu = std::max(cpu, visible(b.px.data(), b.px.size() / 4, 7));
+        double g = pub.w == w && pub.h == h ? visible(pub.shm + kHeader, (size_t)w * h, 7) : 0;
+        bool bad = (cpu > 0.02 && g < cpu * 0.25) || (g > 0.95 && cpu < 0.6) || gpuTotal == 0;
+        emit({{"ev", "log"},
+              {"text", "nui-host: conferindo a placa: visivel " + std::to_string((int)(g * 100)) + "% (placa) x " + std::to_string((int)(cpu * 100)) +
+                           "% (CapturePreview) -> " + (bad ? "diferente, volto para o CapturePreview" : "ok")}});
+        if (bad) {
+            gpu = false;
+            nui.gpuStop();
+            publishCpu();
+        }
+    }
+
+    // Uma volta do laço (~1 ms): quadro novo da placa, ou CapturePreview a cada 33 ms sem a placa.
+    void tick() {
+        double t = nowMs();
+        if (gpu) {
+            nui.gpuPoll([&](const uint8_t* px, UINT pitch, UINT fw, UINT fh) {
+                gpuFrames++, gpuTotal++;
+                pub.mode = 1;
+                pub.inputApplied = lastInput;
+                pub.publish((int)fw, (int)fh, true, [&](int y) { return px + (size_t)y * pitch; });
+            });
+            // página nova carregada: confere uma vez (1,5 s depois) contra o CapturePreview
+            size_t loaded = 0;
+            for (auto& n : nui.drawOrder()) loaded += nui.loaded(n);
+            if (loaded > checkedPages) {
+                checkedPages = loaded;
+                checkAt = t + 1500;
+            }
+            if (checkAt > 0 && t >= checkAt && capturing == 0) {
+                checkAt = 0;
+                probing = true;
+                captureAll();
+                if (capturing == 0) probing = false;
+            }
+        } else if (t >= nextCapture && capturing == 0) {
+            nextCapture = t + 33; // até 30 por segundo; a próxima só depois desta terminar
+            captureAll();
+        }
+        if (t >= statsAt) {
+            if (statsAt > 0 && !nui.drawOrder().empty()) {
+                char buf[256];
+                snprintf(buf, sizeof buf, "nui-host: modo %s, %llu quadros publicados/10s, %llu da placa, captura %.1f ms, copia %.2f ms/quadro, area %.0f%%",
+                         gpu ? "placa" : "CapturePreview", (unsigned long long)pub.frames, (unsigned long long)gpuFrames,
+                         captures ? captureMs / captures : 0.0, pub.frames ? pub.copyMs / pub.frames : 0.0,
+                         pub.frames && w * h ? 100.0 * pub.pixels / pub.frames / ((double)w * h) : 0.0);
+                emit({{"ev", "log"}, {"text", buf}});
+            }
+            statsAt = t + 10000;
+            pub.frames = pub.pixels = 0, pub.copyMs = 0, gpuFrames = 0, captures = 0, captureMs = 0;
         }
     }
 
     void command(const json& c) {
         std::string op = c.value("op", "");
+        if (c.contains("t")) lastInput = std::max<uint32_t>(lastInput, c.value("t", 0u));
         if (op == "create") nui.create(c.value("res", ""), c.value("folder", ""), c.value("page", ""));
         else if (op == "destroy") nui.destroy(c.value("res", ""));
         else if (op == "send") nui.send(c.value("res", ""), c.value("json", "null"));
@@ -161,6 +338,7 @@ struct Host {
                 w = nw, h = nh;
                 SetWindowPos(hwnd, nullptr, -w - 64, 0, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
                 nui.resize();
+                pub.w = 0; // próximo quadro inteiro
             }
         } else if (op == "mouse") {
             std::string k = c.value("kind", "move");
@@ -215,10 +393,6 @@ static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
         if (g_host && c.is_object()) g_host->command(c);
         return 0;
     }
-    if (msg == WM_TIMER && g_host) {
-        g_host->captureAll();
-        return 0;
-    }
     if (g_host) {
         LRESULT r = 0;
         if (g_host->nui.handle(hwnd, msg, w, l, r)) return r;
@@ -244,10 +418,10 @@ int wmain(int argc, wchar_t** argv) {
     HANDLE map = OpenFileMappingW(FILE_MAP_ALL_ACCESS, FALSE, argv[1]);
     if (map) {
         MEMORY_BASIC_INFORMATION mi{};
-        host.shm = (uint8_t*)MapViewOfFile(map, FILE_MAP_ALL_ACCESS, 0, 0, 0);
-        if (host.shm && VirtualQuery(host.shm, &mi, sizeof mi)) host.shmSize = mi.RegionSize;
+        host.pub.shm = (uint8_t*)MapViewOfFile(map, FILE_MAP_ALL_ACCESS, 0, 0, 0);
+        if (host.pub.shm && VirtualQuery(host.pub.shm, &mi, sizeof mi)) host.pub.shmSize = mi.RegionSize;
     }
-    if (!host.shm) {
+    if (!host.pub.shm) {
         emit({{"ev", "log"}, {"text", "nui: não abri a memória compartilhada do cliente"}});
         return 3;
     }
@@ -269,7 +443,10 @@ int wmain(int argc, wchar_t** argv) {
         emit({{"ev", "log"}, {"text", host.nui.status()}});
         return 4;
     }
-    SetTimer(host.hwnd, 1, 66, nullptr);
+    // v113c: placa de vídeo primeiro (sem PNG, só quando a página muda); sem ela, CapturePreview até 30x/s
+    host.gpu = getenv("SIXM_NUI_CPU") == nullptr && host.nui.gpuStart();
+    emit({{"ev", "log"}, {"text", host.gpu ? std::string("nui-host: captura pela placa de video (Windows.Graphics.Capture)")
+                                           : "nui-host: captura pelo CapturePreview (" + (host.nui.gpuError().empty() ? std::string("desligada") : host.nui.gpuError()) + ")"}});
     emit({{"ev", "ready"}});
     DWORD mainThread = GetCurrentThreadId();
     HWND target = host.hwnd;
@@ -281,11 +458,22 @@ int wmain(int argc, wchar_t** argv) {
         }
         PostThreadMessageW(mainThread, WM_QUIT, 0, 0); // o cliente fechou: sai junto
     }).detach();
+    // laço de ~1 ms: mensagens da janela/WebView2 + quadro novo da placa (antes: um timer de 66 ms)
+    timeBeginPeriod(1);
     MSG m;
-    while (GetMessageW(&m, nullptr, 0, 0) > 0) {
-        TranslateMessage(&m);
-        DispatchMessageW(&m);
+    for (bool run = true; run;) {
+        MsgWaitForMultipleObjectsEx(0, nullptr, 1, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
+            if (m.message == WM_QUIT) {
+                run = false;
+                break;
+            }
+            TranslateMessage(&m);
+            DispatchMessageW(&m);
+        }
+        if (run) host.tick();
     }
+    timeEndPeriod(1);
     host.nui.destroyAll();
     return 0;
 }

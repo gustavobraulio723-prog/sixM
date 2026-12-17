@@ -89,6 +89,6 @@ $CXX $APP $IMGUI $CORE $(obj online/net/discord.cpp) $VOICEBASE "$OUT/obj/app.re
 cp third_party/webview2/x64/WebView2Loader.dll "$OUT/"
 # NUI em HTML dentro do jogo (subprocesso, como o CEF do FiveM): o cliente do jogo abre da pasta mods
 $CXX $(obj online/nui/nui_host.cpp) $(obj online/sim/nui_win.cpp) -o "$OUT/multisix-nui.exe" $LDFLAGS -mwindows -municode \
-  -ldcomp -lole32 -luuid -luser32 -lshcore -lwindowscodecs -lgdi32
+  -ldcomp -lole32 -luuid -luser32 -lshcore -lwindowscodecs -lgdi32 -lwinmm
 build_setup
 ls -la "$OUT"/*.exe

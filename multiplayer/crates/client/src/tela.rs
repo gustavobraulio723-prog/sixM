@@ -735,6 +735,18 @@ pub mod win {
         std::mem::take(&mut *KEYS.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
+    /// Tira da fila só as teclas que `f` quer (v113c: as da página HTML com o foco, lidas pela linha de execução
+    /// da NUI em `overlay.rs`); as outras ficam para `take_keys`.
+    pub fn take_keys_if(f: impl Fn(&Key) -> bool) -> Vec<Key> {
+        let mut q = KEYS.lock().unwrap_or_else(|e| e.into_inner());
+        if q.is_empty() {
+            return Vec::new();
+        }
+        let (sim, nao): (Vec<Key>, Vec<Key>) = std::mem::take(&mut *q).into_iter().partition(|k| f(k));
+        *q = nao;
+        sim
+    }
+
     /// O chat abriu ou fechou (do laço): as teclas passam a ir para o chat ou para o jogo.
     pub fn set_open(open: bool) {
         OPEN.store(open, Ordering::Release);
