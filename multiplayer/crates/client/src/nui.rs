@@ -47,7 +47,8 @@ pub struct Node {
     pub text: String,
     pub size: f32,
     pub color: Option<Rgba>,
-    pub title: bool,
+    /// fonte: "titulo" (Barlow Condensed), "display" (Archivo Black Italic), "forte" (Archivo 700); padrão Archivo 500
+    pub face: Face,
     pub action: String,
     pub data: Value,
     pub id: String,
@@ -58,6 +59,10 @@ pub struct Node {
     pub selected: Option<usize>,
     pub rows: usize,
     pub disabled: bool,
+    /// v122c: `estica = true` (só espaço): fica com a sobra da linha/coluna (empurra o resto para a ponta)
+    pub grow: bool,
+    /// v122c: `sombra = true` (texto): sombra escura embaixo, para ler por cima do jogo sem painel
+    pub shadow: bool,
 }
 
 /// Onde a raiz fica na tela.
@@ -196,7 +201,12 @@ fn parse_node(v: &Value, depth: usize, count: &mut usize) -> Result<Node, String
         text: text_of(o.get("texto")),
         size: num(o, "tamanho").unwrap_or(20.0).clamp(6.0, 200.0),
         color: color("cor")?,
-        title: o.get("fonte").and_then(Value::as_str) == Some("titulo"),
+        face: match o.get("fonte").and_then(Value::as_str) {
+            Some("titulo") => Face::Cond,
+            Some("display") => Face::Display,
+            Some("forte") => Face::Bold,
+            _ => Face::Medium,
+        },
         action: text_of(o.get("acao")),
         data: o.get("dados").cloned().unwrap_or(Value::Null),
         id: text_of(o.get("id")),
@@ -207,6 +217,8 @@ fn parse_node(v: &Value, depth: usize, count: &mut usize) -> Result<Node, String
         selected: num(o, "selecionado").filter(|v| *v >= 1.0).map(|v| v as usize - 1),
         rows: num(o, "linhas").map_or(6, |v| v.clamp(1.0, 40.0) as usize),
         disabled: o.get("desligado").and_then(Value::as_bool).unwrap_or(false),
+        grow: kind == Kind::Space && o.get("estica").and_then(Value::as_bool).unwrap_or(false),
+        shadow: o.get("sombra").and_then(Value::as_bool).unwrap_or(false),
     })
 }
 
@@ -246,8 +258,18 @@ fn line_h(size: f32) -> f32 {
     (size * 1.3).round()
 }
 
+/// Altura da linha do texto: a fonte display (títulos grandes) é bem justa, como no design (line-height .9 a 1).
+fn line_h_de(n: &Node) -> f32 {
+    if n.face == Face::Display { (n.size * 1.04).round() } else { line_h(n.size) }
+}
+
 fn face(n: &Node) -> Face {
-    if n.title { Face::Cond } else { Face::Body }
+    n.face
+}
+
+/// Coluna/linha com `acao`: um cartão inteiro que se clica, recebe foco (Tab, setas) e confirma com Enter.
+fn cartao(n: &Node) -> bool {
+    matches!(n.kind, Kind::Column | Kind::Row) && !n.action.is_empty() && !n.disabled
 }
 
 fn px(size: f32) -> u16 {
@@ -261,9 +283,9 @@ fn measure(n: &Node, avail: f32, stretch: bool, f: &mut Fonts) -> (f32, f32) {
         Kind::Space => (n.width.unwrap_or(0.0), n.height.unwrap_or(0.0)),
         Kind::Text => {
             let max = fixed_w.unwrap_or(avail);
-            let lines = f.wrap(face(n), px(n.size), &n.text, max, 0.0);
+            let lines = f.wrap(face(n), px(n.size), &n.text, max + 1.0, 0.0); // +1: mesma folga do place()
             let w = fixed_w.unwrap_or_else(|| if stretch { avail } else { lines.iter().map(|l| f.width(face(n), px(n.size), l)).fold(0.0, f32::max).min(avail) });
-            (w, n.height.unwrap_or(lines.len() as f32 * line_h(n.size)))
+            (w, n.height.unwrap_or(lines.len() as f32 * line_h_de(n)))
         }
         Kind::Button => {
             let tw = f.width(face(n), px(n.size), &n.text) + BUTTON_PAD_X * 2.0;
@@ -306,7 +328,8 @@ fn measure(n: &Node, avail: f32, stretch: bool, f: &mut Fonts) -> (f32, f32) {
 
 fn place(n: &Node, x: f32, y: f32, w: f32, h: f32, path: &mut Vec<usize>, out: &mut Vec<Placed>, f: &mut Fonts) {
     let lines = match n.kind {
-        Kind::Text => f.wrap(face(n), px(n.size), &n.text, w, 0.0),
+        // +1: a largura medida é exatamente a do texto; sem folga o arredondamento quebrava "24 ANOS" em duas linhas
+        Kind::Text => f.wrap(face(n), px(n.size), &n.text, w + 1.0, 0.0),
         Kind::Button => vec![n.text.clone()],
         _ => Vec::new(),
     };
@@ -315,10 +338,24 @@ fn place(n: &Node, x: f32, y: f32, w: f32, h: f32, path: &mut Vec<usize>, out: &
     match n.kind {
         Kind::Column => {
             let mut cy = y + n.padding;
+            // espaços que esticam dividem a sobra da altura
+            let sobra = {
+                let n_grow = n.children.iter().filter(|c| c.grow).count();
+                if n_grow == 0 {
+                    0.0
+                } else {
+                    let usado: f32 = n.children.iter().map(|c| measure(c, inner_w, false, f).1).sum::<f32>()
+                        + n.gap * n.children.len().saturating_sub(1) as f32;
+                    ((h - n.padding * 2.0) - usado).max(0.0) / n_grow as f32
+                }
+            };
             for (i, c) in n.children.iter().enumerate() {
                 // na coluna, quem não tem largura ocupa a largura toda (menos texto com alinhamento)
                 let stretch = c.width.is_none() && !(c.kind == Kind::Text && n.align != Align::Start) && c.kind != Kind::Space;
-                let (cw, ch) = measure(c, inner_w, stretch, f);
+                let (cw, mut ch) = measure(c, inner_w, stretch, f);
+                if c.grow {
+                    ch += sobra;
+                }
                 let cx = match n.align {
                     Align::Start => x + n.padding,
                     Align::Center => x + n.padding + (inner_w - cw) / 2.0,
@@ -333,9 +370,28 @@ fn place(n: &Node, x: f32, y: f32, w: f32, h: f32, path: &mut Vec<usize>, out: &
         Kind::Row => {
             let mut cx = x + n.padding;
             let inner_h = (h - n.padding * 2.0).max(0.0);
+            let sobra = {
+                let n_grow = n.children.iter().filter(|c| c.grow).count();
+                if n_grow == 0 {
+                    0.0
+                } else {
+                    let mut left = inner_w;
+                    let mut usado = 0.0;
+                    for (i, c) in n.children.iter().enumerate() {
+                        let g = if i > 0 { n.gap } else { 0.0 };
+                        let cw = measure(c, (left - g).max(0.0), false, f).0;
+                        usado += cw + g;
+                        left -= cw + g;
+                    }
+                    (inner_w - usado).max(0.0) / n_grow as f32
+                }
+            };
             for (i, c) in n.children.iter().enumerate() {
                 let left = (x + w - n.padding - cx).max(0.0);
-                let (cw, ch) = measure(c, left, false, f);
+                let (mut cw, ch) = measure(c, left, false, f);
+                if c.grow {
+                    cw += sobra;
+                }
                 let cy = y + n.padding + (inner_h - ch) / 2.0;
                 path.push(i);
                 place(c, cx, cy, cw, ch, path, out, f);
@@ -478,6 +534,7 @@ impl Screen {
             match p.kind {
                 Kind::Button if !n.disabled => return Some((p.path.clone(), None)),
                 Kind::Input => return Some((p.path.clone(), None)),
+                Kind::Column | Kind::Row if cartao(n) => return Some((p.path.clone(), None)),
                 Kind::List => {
                     let top = self.lists.get(&p.path).map_or(0, |l| l.1);
                     let row = top + ((y - p.rect.y) / ROW_H) as usize;
@@ -503,6 +560,10 @@ impl Screen {
         let n = node_at(&self.root, &path)?.clone();
         match n.kind {
             Kind::Button => self.action(&n.action, n.data.clone(), None),
+            Kind::Column | Kind::Row if cartao(&n) => {
+                self.focus = Some(path);
+                self.action(&n.action, n.data.clone(), None)
+            }
             Kind::Input => {
                 self.focus = Some(path);
                 None
@@ -536,7 +597,7 @@ impl Screen {
     fn focusables(&self) -> Vec<Vec<usize>> {
         let mut v = Vec::new();
         walk(&self.root, &mut Vec::new(), &mut |n, p| {
-            if matches!(n.kind, Kind::Input | Kind::List) {
+            if matches!(n.kind, Kind::Input | Kind::List) || cartao(n) {
                 v.push(p.to_vec())
             }
         });
@@ -596,6 +657,15 @@ impl Screen {
                 let sel = self.lists.get(&path).and_then(|l| l.0)?;
                 self.action(&n.action, n.items.get(sel)?.1.clone(), Some(sel))
             }
+            (Kind::Column | Kind::Row, UiKey::Enter) if cartao(&n) => self.action(&n.action, n.data.clone(), None),
+            (Kind::Column | Kind::Row, UiKey::Up | UiKey::Down) if cartao(&n) => {
+                // setas andam entre os cartões (pulando entradas e listas)
+                let cartoes: Vec<Vec<usize>> = self.focusables().into_iter().filter(|q| node_at(&self.root, q).is_some_and(cartao)).collect();
+                let i = cartoes.iter().position(|q| *q == path).unwrap_or(0);
+                let j = if k == UiKey::Up { i.saturating_sub(1) } else { (i + 1).min(cartoes.len().saturating_sub(1)) };
+                self.focus = cartoes.get(j).cloned();
+                None
+            }
             _ => None,
         }
     }
@@ -635,8 +705,16 @@ impl Screen {
             let fc = face(n);
             match n.kind {
                 Kind::Column | Kind::Row | Kind::Space => {
-                    if let Some(bg) = n.bg {
-                        cv.rect(x, y, w, h, n.radius * s, bg);
+                    let ativo = cartao(n) && (hovered || focused);
+                    match n.bg {
+                        Some(bg) if ativo => cv.rect(x, y, w, h, n.radius * s, lighten(bg)),
+                        Some(bg) => cv.rect(x, y, w, h, n.radius * s, bg),
+                        None if ativo => cv.rect(x, y, w, h, n.radius * s, Rgba(255, 255, 255, 0.06)),
+                        None => {}
+                    }
+                    if cartao(n) && focused {
+                        // cartão escolhido: faixa de ouro na esquerda (como a linha escolhida da lista)
+                        cv.rect(x, y, (4.0 * s).max(2.0), h, 0.0, ACCENT);
                     }
                 }
                 Kind::Text => {
@@ -652,8 +730,8 @@ impl Screen {
                             Align::Center => x + (w - lw) / 2.0,
                             Align::End => x + w - lw,
                         };
-                        f.draw(cv, fc, size, tx, ty, l, c, false);
-                        ty += line_h(n.size) * s;
+                        f.draw(cv, fc, size, tx, ty, l, c, n.shadow);
+                        ty += line_h_de(n) * s;
                     }
                 }
                 Kind::Button => {
@@ -862,7 +940,7 @@ impl Screens {
             self.dirty |= s.mouse_move(x, y, vw, f);
             over = s.hover.is_some() || s.bounds(vw, f).contains(x, y);
         }
-        self.dirty = true; // o cursor mudou de lugar
+        // v122c: a seta é a do Windows; mexer o mouse só redesenha quando muda o que está embaixo dele
     }
 
     pub fn click(&mut self, x: f32, y: f32, vw: f32, f: &mut Fonts) -> Option<(String, Action)> {
@@ -912,12 +990,7 @@ impl Screens {
         for (_, s) in &mut self.list {
             s.draw(cv, f);
         }
-        if self.focus_mouse {
-            if let Some((x, y)) = self.cursor {
-                let s = cv.h as f32 / 1080.0;
-                draw_cursor(cv, x * s, y * s, s);
-            }
-        }
+        // v122c: sem seta desenhada por nós: o cursor do Windows já aparece por cima do jogo (pedido do dono)
     }
 
     /// v120c: o que mudou desde a última chamada (pixels de uma imagem `cw` x `ch`): telas novas, que saíram,
@@ -935,14 +1008,7 @@ impl Screens {
             let r = px_rect(b.x * s, b.y * s, (b.x + b.w) * s, (b.y + b.h) * s, cw, ch).unwrap_or((0, 0, 0, 0));
             now.push((k.clone(), r, impressao(sc)));
         }
-        let cursor = if self.focus_mouse {
-            self.cursor.and_then(|(x, y)| {
-                let size = (18.0 * s).max(10.0);
-                px_rect(x * s - 2.0, y * s - 2.0, x * s + size + 2.0, y * s + size + 2.0, cw, ch)
-            })
-        } else {
-            None
-        };
+        let cursor: Option<(u32, u32, u32, u32)> = None; // v122c: a seta é a do Windows (não pintamos)
         let some = |r: (u32, u32, u32, u32)| (r.2 > 0 && r.3 > 0).then_some(r);
         let mut d: Option<(u32, u32, u32, u32)> = None;
         let mesma_ordem = now.len() == self.drawn.len() && now.iter().zip(&self.drawn).all(|(a, b)| a.0 == b.0);
@@ -987,30 +1053,12 @@ impl Screens {
                 add(b.x * s, b.y * s, (b.x + b.w) * s, (b.y + b.h) * s);
             }
         }
-        if self.focus_mouse {
-            if let Some((x, y)) = self.cursor {
-                let size = (18.0 * s).max(10.0);
-                add(x * s - 2.0, y * s - 2.0, x * s + size + 2.0, y * s + size + 2.0);
-            }
-        }
         let (x0, y0, x1, y1) = r?;
         px_rect(x0, y0, x1, y1, cw, ch)
     }
 
     pub fn screen_mut(&mut self, res: &str, name: &str) -> Option<&mut Screen> {
         self.list.iter_mut().find(|((r, n), _)| r == res && n == name).map(|(_, s)| s)
-    }
-}
-
-/// Uma setinha simples (o VODKA solta o cursor do Windows, mas por cima do
-/// quadro ele pode não aparecer; desenhar o nosso garante).
-fn draw_cursor(cv: &mut Canvas, x: f32, y: f32, s: f32) {
-    let size = (18.0 * s).max(10.0);
-    for i in 0..size as i32 {
-        let fi = i as f32;
-        let w = fi * 0.6;
-        cv.rect(x - 1.0, y + fi - 1.0, w + 2.0, 1.0 + 2.0, 0.0, Rgba(0, 0, 0, 0.7));
-        cv.rect(x, y + fi, w, 1.0, 0.0, Rgba(255, 255, 255, 1.0));
     }
 }
 
@@ -1201,6 +1249,42 @@ mod tests {
     }
 
     #[test]
+    fn espaco_estica_e_cartoes() {
+        let mut f = Fonts::load();
+        // linha de 1000 com A, espaço que estica e B: B encosta na direita
+        let v = json!({"tipo": "linha", "largura": 1000, "posicao": "topo-esquerda",
+            "1": {"tipo": "texto", "texto": "A"}, "2": {"tipo": "espaco", "estica": true}, "3": {"tipo": "texto", "texto": "B"}});
+        let mut sc = Screen::new(&v).unwrap();
+        let p = sc.placed(1920.0, &mut f).to_vec();
+        let b = p.iter().find(|q| q.path == vec![2]).unwrap().rect;
+        assert!((b.x + b.w - 1000.0).abs() < 0.5, "{b:?}");
+        // coluna de 1080 com espaço que estica: o último fica embaixo
+        let v = json!({"tipo": "coluna", "altura": 1080, "posicao": "topo-esquerda",
+            "1": {"tipo": "texto", "texto": "topo"}, "2": {"tipo": "espaco", "estica": true}, "3": {"tipo": "texto", "texto": "pe"}});
+        let mut sc = Screen::new(&v).unwrap();
+        let p = sc.placed(1920.0, &mut f).to_vec();
+        let pe = p.iter().find(|q| q.path == vec![2]).unwrap().rect;
+        assert!((pe.y + pe.h - 1080.0).abs() < 0.5, "{pe:?}");
+        // cartões: setas andam entre eles, Enter confirma o escolhido; clique também
+        let v = json!({"tipo": "coluna", "largura": 600,
+            "1": {"tipo": "linha", "acao": "jogar", "dados": {"id": 1}, "padding": 10, "1": {"tipo": "texto", "texto": "Ian", "fonte": "display", "tamanho": 40}},
+            "2": {"tipo": "linha", "acao": "jogar", "dados": {"id": 2}, "padding": 10, "1": {"tipo": "texto", "texto": "Lu"}},
+            "3": {"tipo": "entrada", "id": "nome"}});
+        let mut sc = Screen::new(&v).unwrap();
+        assert!(sc.key(UiKey::Down).is_none(), "primeira seta só dá o foco ao primeiro cartão");
+        sc.key(UiKey::Down);
+        let a = sc.key(UiKey::Enter).unwrap();
+        assert_eq!(a.data["dados"]["id"], 2);
+        sc.key(UiKey::Tab);
+        sc.key(UiKey::Char('x'));
+        assert_eq!(sc.values["nome"], "x", "Tab chega na entrada depois dos cartões");
+        let p = sc.placed(1920.0, &mut f).to_vec();
+        let c1 = p.iter().find(|q| q.path == vec![0]).unwrap().rect;
+        let a = sc.click(c1.x + 5.0, c1.y + 5.0, 1920.0, &mut f).unwrap();
+        assert_eq!(a.data["dados"]["id"], 1);
+    }
+
+    #[test]
     fn area_cobre_tudo_que_e_desenhado() {
         // v120c: tudo que as telas (e o cursor) pintam fica dentro de area(); damage() diz só o que mudou e
         // redesenhar só esse pedaço (limpo e com recorte) dá a mesma imagem que redesenhar tudo
@@ -1234,10 +1318,9 @@ mod tests {
             cv.set_clip(None);
             r
         };
-        // só o cursor mexeu: pedaço pequeno
+        // só o mouse mexeu, fora das telas: nada para redesenhar (a seta é a do Windows)
         all.cursor = Some((310.0, 306.0));
-        let (_, _, dw, dh) = parcial(&mut all, &mut cv, &mut f);
-        assert!(dw * dh < w * h / 8, "cursor: {dw}x{dh}");
+        assert_eq!(all.damage(w, h, &mut f), None);
         // digitar no inventário: o HUD lá embaixo fica fora do pedaço
         all.key(UiKey::Char('x'));
         let (dx, dy, dw, dh) = parcial(&mut all, &mut cv, &mut f);

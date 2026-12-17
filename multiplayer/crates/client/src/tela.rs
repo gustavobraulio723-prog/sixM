@@ -179,7 +179,7 @@ impl Canvas {
 
 /// As fontes do 6M (Barlow), com cache dos glifos já desenhados.
 pub struct Fonts {
-    fonts: [fontdue::Font; 2],
+    fonts: [fontdue::Font; 5],
     cache: HashMap<(u8, char, u16), (fontdue::Metrics, Vec<u8>)>,
 }
 
@@ -187,6 +187,12 @@ pub struct Fonts {
 pub enum Face {
     Body = 0,
     Cond = 1,
+    /// v122c (linguagem plus-a): Archivo Black Italic estreita (títulos grandes, números do HUD)
+    Display = 2,
+    /// Archivo 500 (texto das telas)
+    Medium = 3,
+    /// Archivo 700 (rótulos, botões)
+    Bold = 4,
 }
 
 impl Fonts {
@@ -196,7 +202,11 @@ impl Fonts {
             .expect("Barlow-SemiBold.ttf");
         let cond = fontdue::Font::from_bytes(&include_bytes!("../../../../res/BarlowCondensed-Bold.ttf")[..], opts())
             .expect("BarlowCondensed-Bold.ttf");
-        Fonts { fonts: [body, cond], cache: HashMap::new() }
+        // Archivo (OFL, res/OFL-Archivo.txt): instâncias fixas da fonte variável do design/plus-a, só letras latinas
+        let display = fontdue::Font::from_bytes(&include_bytes!("../../../../res/Archivo-Display.ttf")[..], opts()).expect("Archivo-Display.ttf");
+        let medium = fontdue::Font::from_bytes(&include_bytes!("../../../../res/Archivo-Medium.ttf")[..], opts()).expect("Archivo-Medium.ttf");
+        let bold = fontdue::Font::from_bytes(&include_bytes!("../../../../res/Archivo-Bold.ttf")[..], opts()).expect("Archivo-Bold.ttf");
+        Fonts { fonts: [body, cond, display, medium, bold], cache: HashMap::new() }
     }
 
     fn glyph(&mut self, face: Face, ch: char, px: u16) -> &(fontdue::Metrics, Vec<u8>) {

@@ -1465,7 +1465,7 @@ mod tests {
         assert!(out.logs.iter().all(|l| !l.contains("rro")), "{:?}", out.logs);
         assert!(!s.screens.focused());
         let nomes: Vec<String> = s.screens.names().into_iter().map(|(_, n)| n).collect();
-        assert_eq!(nomes, ["rp_hud", "rp_avisos", "rp_dica"]);
+        assert_eq!(nomes, ["rp_hud", "rp_hud_topo", "rp_avisos", "rp_dica"]);
         s.server_event("rp:hud", r#"[{"vida":200,"vidaMax":200,"colete":0,"fome":90,"sede":80,"carteira":1500,"banco":3000,"hora":"21:03","id":1,"personagem":8}]"#);
         let out = s.poll();
         assert!(out.logs.iter().all(|l| !l.contains("rro")), "{:?}", out.logs);
@@ -1512,7 +1512,79 @@ mod tests {
         s.server_event("rp:banco", r#"[{"fechar":true}]"#);
         s.poll();
         assert!(!s.screens.focused());
-        assert_eq!(s.screens.names().len(), 3, "sobram HUD, avisos e dica");
+        assert_eq!(s.screens.names().len(), 4, "sobram HUD (2), avisos e dica");
+    }
+
+    /// Prévia das telas da Base RP com o desenho de verdade do jogo: `SIXM_PREVIA=<pasta> cargo test previa_telas_base_rp -- --ignored`
+    /// grava <pasta>/<tela>.rgba (2560x1440, RGBA pré-multiplicado) para montar sobre uma foto.
+    #[test]
+    #[ignore]
+    fn previa_telas_base_rp() {
+        use crate::tela::Key;
+        let Ok(pasta) = std::env::var("SIXM_PREVIA") else { return };
+        let (w, h) = (2560u32, 1440u32);
+        let s1 = h as f32 / 1080.0;
+        let mut f = crate::tela::Fonts::load();
+        let base = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../server-data/base-rp/resources/[rp]/");
+        let rd = |p: &str| std::fs::read_to_string(format!("{base}{p}")).unwrap();
+        let novo = || {
+            let mut s = Scripts::default();
+            s.start(vec![
+                Loaded {
+                    name: "rp-base".into(),
+                    scripts: vec![
+                        ("config.lua".into(), rd("rp-base/config.lua")),
+                        ("shared/regras.lua".into(), rd("rp-base/shared/regras.lua")),
+                        ("client/main.lua".into(), rd("rp-base/client/main.lua")),
+                    ],
+                },
+                Loaded { name: "rp-personagens".into(), scripts: vec![("client.lua".into(), rd("rp-personagens/client.lua"))] },
+            ]);
+            s.poll();
+            s
+        };
+        let grava = |s: &mut Scripts, nome: &str, f: &mut crate::tela::Fonts| {
+            let mut cv = crate::tela::Canvas::new(w, h);
+            s.screens.cursor = None;
+            s.screens.draw(&mut cv, f);
+            std::fs::write(format!("{pasta}/{nome}.rgba"), &cv.px).unwrap();
+        };
+        let _ = s1;
+        let lista = r#"[{"lista":[{"id":1,"nome":"Ian","sobrenome":"Oliveira","idade":24,"sexo":"M","dinheiro":2500,"grupos":["Admin"]},{"id":2,"nome":"Lu","sobrenome":"Reis","idade":31,"sexo":"F","dinheiro":980,"grupos":[]}],"max":3}]"#;
+        let mut s = novo();
+        s.server_event("rp:personagens", lista);
+        s.poll();
+        s.input(&Key::Down, false, 1920.0, &mut f);
+        s.poll();
+        grava(&mut s, "personagens", &mut f);
+        let mut s = novo();
+        s.server_event("rp:personagens", r#"[{"lista":[],"max":3}]"#);
+        s.poll();
+        for c in "Ian".chars() {
+            s.input(&Key::Char(c), false, 1920.0, &mut f);
+        }
+        s.poll();
+        grava(&mut s, "criar", &mut f);
+        let mut s = novo();
+        s.server_event("rp:entrou", r#"[{"id":1}]"#);
+        s.server_event("rp:hud", r#"[{"vida":180,"vidaMax":200,"colete":40,"fome":72,"sede":15,"carteira":2500,"banco":14600,"hora":"21:03","id":1,"personagem":1,"falando":true}]"#);
+        s.server_event("rp:notify", r#"[{"tipo":"sucesso","texto":"Você bebeu água."}]"#);
+        s.server_event("rp:anuncio", r#"[{"texto":"Evento na praia às 22h. Tragam os carros!","por":"Oliveira"}]"#);
+        s.poll();
+        let rt = s.runtimes.iter().position(|r| r.name == "rp-base").unwrap();
+        s.runtimes[rt].eval("bancoPerto = 1").ok();
+        grava(&mut s, "hud", &mut f);
+        s.server_event("rp:inv", r#"[{"abrir":true,"itens":[{"item":"agua","nome":"Água","qtd":3,"peso":0.5,"usavel":true},{"item":"sanduiche","nome":"Sanduíche","qtd":2,"peso":0.3,"usavel":true},{"item":"documento","nome":"Documento","qtd":1,"peso":0.1,"usavel":false},{"item":"celular","nome":"Celular","qtd":1,"peso":0.2,"usavel":false}],"peso":2.2,"max":30,"perto":[{"id":2,"nome":"Reflexo"}],"chao":[{"id":5,"item":"bandagem","nome":"Bandagem","qtd":2}]}]"#);
+        s.poll();
+        s.input(&Key::Down, false, 1920.0, &mut f);
+        s.input(&Key::Enter, false, 1920.0, &mut f);
+        s.poll();
+        grava(&mut s, "inventario", &mut f);
+        s.input(&Key::Escape, false, 1920.0, &mut f);
+        s.poll();
+        s.server_event("rp:banco", r#"[{"abrir":true,"agencia":"Banco Central de Leonida","conta":1,"carteira":2500,"banco":14600,"extrato":[{"quando":1,"valor":-200,"detalhe":"Saque"},{"quando":2,"valor":1500,"detalhe":"Salário"},{"quando":3,"valor":-80,"detalhe":"Transferência para conta 2"}]}]"#);
+        s.poll();
+        grava(&mut s, "banco", &mut f);
     }
 
     #[test]

@@ -2,65 +2,130 @@
 -- O servidor (rp-base/server/personagens.lua) manda 'rp:personagens' {lista, max, erro} e decide tudo;
 -- aqui só mostra a lista, cria e escolhe. Tab passa de um campo para o outro, Enter confirma, setas na lista.
 local TELA = 'rp_personagens'
-local OURO, SUAVE, ERRO = '#e2b95f', '#96938c', '#ff6a55'
-local FUNDO = '#080706f2'
-local estado = { lista = {}, max = 3, erro = nil, modo = 'lista', sel = 1, sexo = 'M' }
+-- linguagem plus-a (design/plus-a, aprovada): ouro, preto quente, Archivo Black Italic nos títulos
+local OURO, BRANCO, SUAVE, APAGADO, ERRO = '#e2b95f', '#f3efe6', '#96938c', '#5b5853', '#ff6a55'
+local estado = { lista = {}, max = 3, erro = nil, sexo = 'M' }
 local jogando, aberta = false, false
 local temUi = SetUi ~= nil
 
 local function dinheiro(v)
     local s = tostring(math.floor(tonumber(v) or 0))
     local r = s:reverse():gsub('(%d%d%d)', '%1.'):reverse()
-    return '$' .. r:gsub('^%.', '')
+    return '$ ' .. r:gsub('^%.', '')
 end
 
-local function linhaDe(p)
-    local g = (type(p.grupos) == 'table' and #p.grupos > 0) and ('  -  ' .. table.concat(p.grupos, ', ')) or ''
-    return ('%s %s  -  %d anos  -  %s  -  %s%s'):format(p.nome or '', p.sobrenome or '', tonumber(p.idade) or 0,
-        p.sexo == 'F' and 'Feminino' or 'Masculino', dinheiro(p.dinheiro), g)
+-- maiúsculas com acento: o string.upper do Lua não mexe em á, ç, õ... (cada recurso tem o seu Lua; só vale aqui)
+do
+    local upper0 = string.upper
+    local ACENTOS = { ['á'] = 'Á', ['à'] = 'À', ['â'] = 'Â', ['ã'] = 'Ã', ['é'] = 'É', ['ê'] = 'Ê', ['í'] = 'Í', ['ó'] = 'Ó',
+        ['ô'] = 'Ô', ['õ'] = 'Õ', ['ú'] = 'Ú', ['ü'] = 'Ü', ['ç'] = 'Ç' }
+    string.upper = function(s) return (upper0(s):gsub('\xC3[\x80-\xBF]', function(c) return ACENTOS[c] or c end)) end
 end
+local function tecla(t)
+    return { tipo = 'linha', padding = 7, fundo = '#ffffff24', { tipo = 'texto', texto = t, fonte = 'forte', tamanho = 13, cor = BRANCO } }
+end
+local function dica(t) return { tipo = 'texto', texto = t, tamanho = 15, cor = '#c9c6bf' } end
 
-local function telaLista()
-    local itens = {}
-    for _, p in ipairs(estado.lista) do itens[#itens + 1] = { texto = linhaDe(p), dados = { id = p.id } } end
-    local p = estado.lista[estado.sel]
-    local t = {
-        tipo = 'coluna', posicao = 'centro', largura = 720, padding = 32, espaco = 14, fundo = FUNDO, raio = 0,
-        { tipo = 'texto', texto = 'PERSONAGENS', fonte = 'titulo', tamanho = 44, cor = OURO },
-        { tipo = 'texto', texto = ('%d de %d vagas usadas  -  setas para escolher, Enter para entrar'):format(#estado.lista, estado.max), tamanho = 18, cor = SUAVE },
-        { tipo = 'lista', itens = itens, acao = 'rpp_jogar_lista', selecionado = estado.sel, linhas = math.max(1, math.min(5, #itens)) },
+local function cartao(i, p)
+    local meta = { tipo = 'linha', espaco = 18,
+        { tipo = 'texto', texto = ('%d ANOS'):format(tonumber(p.idade) or 0), fonte = 'forte', tamanho = 13, cor = SUAVE },
+        { tipo = 'texto', texto = p.sexo == 'F' and 'FEMININO' or 'MASCULINO', fonte = 'forte', tamanho = 13, cor = SUAVE },
+        { tipo = 'texto', texto = dinheiro(p.dinheiro), fonte = 'forte', tamanho = 13, cor = SUAVE },
     }
-    if estado.erro then t[#t + 1] = { tipo = 'texto', texto = estado.erro, cor = ERRO, tamanho = 18 } end
-    t[#t + 1] = { tipo = 'linha', espaco = 10,
-        { tipo = 'botao', texto = 'Entrar', acao = 'rpp_jogar', desligado = p == nil },
-        { tipo = 'botao', texto = 'Novo personagem', acao = 'rpp_novo', desligado = #estado.lista >= estado.max, fundo = '#1c1b19' },
-    }
-    return t
-end
-
-local function telaCriar()
-    local t = {
-        tipo = 'coluna', posicao = 'centro', largura = 600, padding = 32, espaco = 12, fundo = FUNDO, raio = 0, esc = 'rpp_voltar',
-        { tipo = 'texto', texto = 'NOVO PERSONAGEM', fonte = 'titulo', tamanho = 40, cor = OURO },
-        { tipo = 'texto', texto = 'Tab passa para o próximo campo. Enter na idade cria.', tamanho = 18, cor = SUAVE },
-        { tipo = 'entrada', id = 'nome', dica = 'Nome', max = 20 },
-        { tipo = 'entrada', id = 'sobrenome', dica = 'Sobrenome', max = 20 },
-        { tipo = 'entrada', id = 'idade', dica = 'Idade (18 a 90)', max = 2, acao = 'rpp_criar' },
-        { tipo = 'linha', espaco = 10,
-            { tipo = 'botao', texto = 'Masculino', acao = 'rpp_sexo', dados = { s = 'M' }, fundo = estado.sexo == 'M' and '#b07f2c' or '#1c1b19' },
-            { tipo = 'botao', texto = 'Feminino', acao = 'rpp_sexo', dados = { s = 'F' }, fundo = estado.sexo == 'F' and '#b07f2c' or '#1c1b19' },
+    for _, g in ipairs(type(p.grupos) == 'table' and p.grupos or {}) do
+        meta[#meta + 1] = { tipo = 'texto', texto = tostring(g):upper(), fonte = 'forte', tamanho = 13, cor = OURO }
+    end
+    return { tipo = 'linha', acao = 'rpp_jogar_cartao', dados = { id = p.id }, largura = 860, altura = 94, fundo = '#ffffff12',
+        { tipo = 'espaco', largura = 22 },
+        { tipo = 'texto', texto = ('%02d'):format(i), fonte = 'display', tamanho = 46, cor = '#77736b', largura = 92 },
+        { tipo = 'coluna', espaco = 8,
+            { tipo = 'texto', texto = ((p.nome or '') .. ' ' .. (p.sobrenome or '')):upper(), fonte = 'display', tamanho = 42, cor = BRANCO },
+            meta,
         },
     }
-    if estado.erro then t[#t + 1] = { tipo = 'texto', texto = estado.erro, cor = ERRO, tamanho = 18 } end
-    local botoes = { tipo = 'linha', espaco = 10, { tipo = 'botao', texto = 'Criar', acao = 'rpp_criar' } }
-    if #estado.lista > 0 then botoes[#botoes + 1] = { tipo = 'botao', texto = 'Voltar', acao = 'rpp_voltar', fundo = '#1c1b19' } end
-    t[#t + 1] = botoes
-    return t
+end
+
+local function vaga(i)
+    return { tipo = 'linha', largura = 860, altura = 94, fundo = '#ffffff08',
+        { tipo = 'espaco', largura = 22 },
+        { tipo = 'texto', texto = ('%02d'):format(i), fonte = 'display', tamanho = 46, cor = '#4a4740', largura = 92 },
+        { tipo = 'coluna', espaco = 8,
+            { tipo = 'texto', texto = 'VAGA LIVRE', fonte = 'display', tamanho = 42, cor = APAGADO },
+            { tipo = 'texto', texto = 'CRIE UM PERSONAGEM AO LADO', fonte = 'forte', tamanho = 13, cor = '#77736b' },
+        },
+    }
+end
+
+local function formulario()
+    local n, max = #estado.lista, estado.max
+    local f = { tipo = 'coluna', largura = 490, padding = 30, espaco = 12, fundo = '#0c0b0af2',
+        { tipo = 'linha',
+            { tipo = 'texto', texto = 'NOVO PERSONAGEM', fonte = 'forte', tamanho = 13, cor = OURO },
+            { tipo = 'espaco', estica = true },
+            { tipo = 'texto', texto = ('%d DE %d'):format(math.min(n + 1, max), max), fonte = 'forte', tamanho = 13, cor = SUAVE },
+        },
+        { tipo = 'texto', texto = 'SEU NOME', fonte = 'display', tamanho = 60, cor = '#4a4740' },
+    }
+    if n >= max then
+        f[#f + 1] = { tipo = 'texto', texto = 'Você já usou todas as vagas de personagem.', tamanho = 17, cor = SUAVE }
+        return f
+    end
+    f[#f + 1] = { tipo = 'texto', texto = 'NOME', fonte = 'forte', tamanho = 12, cor = SUAVE }
+    f[#f + 1] = { tipo = 'entrada', id = 'nome', dica = 'Ex.: Rafael', max = 20, altura = 56, fundo = '#ffffff12', tamanho = 20 }
+    f[#f + 1] = { tipo = 'texto', texto = 'SOBRENOME', fonte = 'forte', tamanho = 12, cor = SUAVE }
+    f[#f + 1] = { tipo = 'entrada', id = 'sobrenome', dica = 'Ex.: Moura', max = 20, altura = 56, fundo = '#ffffff12', tamanho = 20 }
+    f[#f + 1] = { tipo = 'linha', espaco = 8,
+        { tipo = 'entrada', id = 'idade', dica = 'Idade', max = 2, largura = 110, altura = 56, fundo = '#ffffff12', tamanho = 20, acao = 'rpp_criar' },
+        { tipo = 'botao', texto = 'MASCULINO', acao = 'rpp_sexo', dados = { s = 'M' }, largura = 160, altura = 56, fonte = 'forte', tamanho = 15,
+            fundo = estado.sexo == 'M' and '#d9ad55' or '#ffffff12', cor = estado.sexo == 'M' and '#0d0b08' or BRANCO },
+        { tipo = 'botao', texto = 'FEMININO', acao = 'rpp_sexo', dados = { s = 'F' }, largura = 160, altura = 56, fonte = 'forte', tamanho = 15,
+            fundo = estado.sexo == 'F' and '#d9ad55' or '#ffffff12', cor = estado.sexo == 'F' and '#0d0b08' or BRANCO },
+    }
+    if estado.erro then f[#f + 1] = { tipo = 'texto', texto = estado.erro, cor = ERRO, tamanho = 16 } end
+    f[#f + 1] = { tipo = 'espaco', altura = 12 }
+    f[#f + 1] = { tipo = 'botao', texto = 'CRIAR E ENTRAR', acao = 'rpp_criar', altura = 78, fonte = 'display', tamanho = 36, fundo = '#d9ad55', cor = '#0d0b08' }
+    return f
+end
+
+local function tela()
+    local cartoes = { tipo = 'coluna', espaco = 8 }
+    for i = 1, math.max(estado.max, #estado.lista) do
+        local p = estado.lista[i]
+        cartoes[#cartoes + 1] = p and cartao(i, p) or vaga(i)
+    end
+    local esquerda = { tipo = 'coluna', largura = 880,
+        { tipo = 'texto', texto = 'SEUS PERSONAGENS', fonte = 'forte', tamanho = 15, cor = OURO },
+        { tipo = 'espaco', altura = 14 },
+        { tipo = 'texto', texto = 'QUEM VOCÊ', fonte = 'display', tamanho = 124, cor = BRANCO },
+        { tipo = 'linha', espaco = 26,
+            { tipo = 'texto', texto = 'VAI SER', fonte = 'display', tamanho = 124, cor = BRANCO },
+            { tipo = 'texto', texto = 'HOJE', fonte = 'display', tamanho = 124, cor = OURO },
+        },
+        { tipo = 'espaco', altura = 44 },
+        cartoes,
+    }
+    return {
+        tipo = 'coluna', posicao = 'centro', largura = 9000, altura = 1080, padding = 56, fundo = '#060505e6',
+        { tipo = 'linha',
+            { tipo = 'texto', texto = 'MULTI', fonte = 'display', tamanho = 34, cor = BRANCO },
+            { tipo = 'texto', texto = 'SIX', fonte = 'display', tamanho = 34, cor = OURO },
+            { tipo = 'espaco', estica = true },
+            { tipo = 'texto', texto = 'ROLEPLAY', fonte = 'forte', tamanho = 14, cor = OURO },
+        },
+        { tipo = 'espaco', altura = 70 },
+        { tipo = 'linha', esquerda, { tipo = 'espaco', estica = true }, formulario() },
+        { tipo = 'espaco', estica = true },
+        { tipo = 'linha', espaco = 12,
+            tecla('TAB'), dica('Muda de campo'), { tipo = 'espaco', largura = 18 },
+            tecla('SETAS'), dica('Escolhe'), { tipo = 'espaco', largura = 18 },
+            tecla('ENTER'), dica('Confirma'),
+        },
+    }
 end
 
 local function mostrar()
     if not temUi or jogando then return end
-    SetUi(TELA, estado.modo == 'criar' and telaCriar() or telaLista())
+    SetUi(TELA, tela())
     SetNuiFocus(true, true)
     aberta = true
 end
@@ -76,9 +141,6 @@ RegisterNetEvent('rp:personagens', function(d)
     if jogando then return end
     d = type(d) == 'table' and d or {}
     estado.lista, estado.max, estado.erro = d.lista or {}, tonumber(d.max) or 3, d.erro
-    if estado.sel > #estado.lista then estado.sel = 1 end
-    if estado.modo == 'criar' and not d.erro and #estado.lista > 0 then estado.modo = 'lista' end
-    if #estado.lista == 0 then estado.modo = 'criar' end
     if not temUi then
         TriggerEvent('chat:addMessage', { args = { 'Base', 'Este cliente não tem tela nativa; atualize o multiSIX.' } })
         return
@@ -99,22 +161,11 @@ local function entrar(id)
 end
 
 if RegisterNuiCallback then
-    RegisterNuiCallback('rpp_jogar_lista', function(d)
-        estado.sel = d.indice or estado.sel
-        entrar(d.dados and d.dados.id)
-    end)
-    RegisterNuiCallback('rpp_jogar', function()
-        local p = estado.lista[estado.sel]
-        entrar(p and p.id)
-    end)
-    RegisterNuiCallback('rpp_novo', function() estado.modo, estado.erro = 'criar', nil; mostrar() end)
-    RegisterNuiCallback('rpp_voltar', function()
-        if #estado.lista == 0 then return end
-        estado.modo, estado.erro = 'lista', nil; mostrar()
-    end)
+    RegisterNuiCallback('rpp_jogar_cartao', function(d) entrar(d.dados and d.dados.id) end)
     RegisterNuiCallback('rpp_sexo', function(d) estado.sexo = (d.dados and d.dados.s) or 'M'; mostrar() end)
     RegisterNuiCallback('rpp_criar', function(d)
         local v = d.valores or {}
+        estado.erro = nil
         TriggerServerEvent('rp:criarPersonagem', { nome = v.nome, sobrenome = v.sobrenome, idade = tonumber(v.idade), sexo = estado.sexo })
     end)
 end
