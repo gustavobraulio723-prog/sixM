@@ -1,0 +1,73 @@
+-- =====================================================================================
+-- rp-base: configuração do DONO do servidor. Tudo que muda de servidor para servidor fica aqui.
+-- Coordenadas: x, y, z em metros e heading em graus. Para medir um lugar novo, fique nele no jogo e use
+-- /coords (admin) ou leia a linha "pos x=... y=... z=..." do sixm-client.log.
+-- =====================================================================================
+Config = {}
+
+-- ---------- Nascer ----------
+-- Chão bom conferido nos logs (sixm-client.log, 54 vezes parado aqui). NÃO usar -490.7,-1813.4: lá faltou colisão.
+Config.spawn = { x = -59.35, y = -1873.96, z = 5.0, heading = 0.0 }
+-- Abaixo deste z o jogador caiu do mapa: essa posição nunca é salva e nunca é usada para nascer.
+Config.limboZ = -60.0
+Config.salvarPosicaoSegundos = 30 -- de quanto em quanto tempo guarda a posição de quem está jogando
+
+-- ---------- Contas e entrada ----------
+Config.exigirLicenca = false -- true = só entra quem vem pelo launcher (licença). false = sem licença usa o nome
+Config.whitelist = true      -- true = quem é novo fica "pendente" até um admin usar /aprovar número
+Config.personagensMax = 3
+Config.idadeMin, Config.idadeMax = 18, 90
+
+-- ---------- Dinheiro ----------
+Config.dinheiroInicial = { carteira = 500, banco = 2000 }
+Config.extratoMax = 15 -- quantas linhas o extrato do banco guarda
+
+-- ---------- Grupos ----------
+-- permissoes: textos livres. 'admin' libera os comandos de staff. Use exports['rp-base']:HasPermission(src, 'policia').
+Config.grupos = {
+    admin    = { nome = 'Administração', permissoes = { 'admin' } },
+    policia  = { nome = 'Polícia',       permissoes = { 'policia' } },
+    medico   = { nome = 'Médico',        permissoes = { 'medico' } },
+    mecanico = { nome = 'Mecânico',      permissoes = { 'mecanico' } },
+}
+
+-- ---------- Fome e sede ----------
+Config.status = {
+    intervaloSegundos = 60, -- a cada quantos segundos cai
+    quedaFome = 1,          -- pontos (de 100) que caem por intervalo
+    quedaSede = 2,
+    danoZerado = 5,         -- vida perdida por intervalo quando fome ou sede chega a 0
+}
+
+-- ---------- Inventário ----------
+-- peso em kg. consumivel = quanto devolve de fome/sede (0 a 100) e de vida.
+Config.itens = {
+    agua        = { nome = 'Água',        peso = 0.5, consumivel = { sede = 40 } },
+    refrigerante= { nome = 'Refrigerante',peso = 0.4, consumivel = { sede = 25, fome = 5 } },
+    sanduiche   = { nome = 'Sanduíche',   peso = 0.3, consumivel = { fome = 35 } },
+    hamburguer  = { nome = 'Hambúrguer',  peso = 0.4, consumivel = { fome = 50, sede = -5 } },
+    bandagem    = { nome = 'Bandagem',    peso = 0.2, consumivel = { vida = 25 } },
+    celular     = { nome = 'Celular',     peso = 0.2 },
+    documento   = { nome = 'Documento',   peso = 0.1 },
+}
+Config.pesoMaximo = 30.0
+Config.itensIniciais = { agua = 2, sanduiche = 2, documento = 1 }
+Config.distanciaDar = 3.0      -- metros para dar item a alguém
+Config.distanciaChao = 3.0     -- metros para ver/pegar item largado no chão
+Config.chaoMinutos = 10        -- item largado some depois disso
+
+-- ---------- Banco ----------
+-- Lugares MEDIDOS nos logs (o jogador ficou parado ali). Não são agências do mapa: são pontos de teste
+-- perto do nascer. Troque pelos lugares que quiser (fique no lugar e use /coords).
+Config.bancos = {
+    { nome = 'Banco Central', x = -37.51, y = -1852.50, z = 4.82 },
+    { nome = 'Banco Norte',   x = -51.55, y = -1765.47, z = 5.08 },
+}
+Config.distanciaBanco = 3.0
+
+-- ---------- Chat ----------
+Config.distanciaChat = 20.0 -- /me e /do só aparecem para quem está perto
+
+-- ---------- Admin ----------
+-- /car usa este modelo quando não passar nenhum. Nome de modelo do GTA VI (troque se não existir no seu jogo).
+Config.carroPadrao = nil

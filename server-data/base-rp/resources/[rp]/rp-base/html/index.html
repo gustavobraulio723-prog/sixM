@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>rp-base</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+
+<!-- HUD -->
+<section id="hud" class="oculto">
+  <div class="hud-status">
+    <div class="barra" data-k="vida"><span class="rot">Vida</span><span class="val">100</span><i><b></b></i></div>
+    <div class="barra" data-k="colete"><span class="rot">Colete</span><span class="val">0</span><i><b></b></i></div>
+    <div class="barra" data-k="fome"><span class="rot">Fome</span><span class="val">100</span><i><b></b></i></div>
+    <div class="barra" data-k="sede"><span class="rot">Sede</span><span class="val">100</span><i><b></b></i></div>
+  </div>
+  <div class="hud-topo">
+    <div class="hora" id="hud-hora">--:--</div>
+    <div class="grana"><span class="rot">Carteira</span><strong id="hud-carteira">$ 0</strong></div>
+    <div class="grana"><span class="rot">Banco</span><strong id="hud-banco">$ 0</strong></div>
+    <div class="voz" id="hud-voz"><span class="ponto"></span>Voz</div>
+    <div class="ident" id="hud-id"></div>
+  </div>
+</section>
+
+<!-- dica de tecla -->
+<div id="dica" class="oculto"><kbd>E</kbd><span></span></div>
+
+<!-- notificações e anúncio -->
+<div id="notas"></div>
+<div id="anuncio" class="oculto"><small>Anúncio</small><p></p><em></em></div>
+
+<!-- personagens -->
+<section id="personagens" class="tela oculto">
+  <div class="pers-esq">
+    <p class="sobre">multiSIX · Roleplay</p>
+    <h1>Quem você<br>vai ser hoje<span class="ouro">.</span></h1>
+    <ol id="pers-lista"></ol>
+    <p id="pers-vazio" class="fraco oculto">Nenhum personagem ainda. Crie o primeiro ao lado.</p>
+  </div>
+  <form id="pers-form" class="pers-dir" autocomplete="off">
+    <p class="sobre">Novo personagem · <span id="pers-cont"></span></p>
+    <label>Nome<input name="nome" maxlength="16" required></label>
+    <label>Sobrenome<input name="sobrenome" maxlength="16" required></label>
+    <label>Idade<input name="idade" type="number" min="18" max="90" required></label>
+    <div class="sexo">
+      <button type="button" data-sexo="M" class="ativo">Masculino</button>
+      <button type="button" data-sexo="F">Feminino</button>
+    </div>
+    <p id="pers-erro" class="erro"></p>
+    <button class="primario" type="submit">Criar e entrar</button>
+  </form>
+</section>
+
+<!-- inventário -->
+<section id="inventario" class="tela painel oculto">
+  <header>
+    <div><p class="sobre">Mochila</p><h2>Inventário</h2></div>
+    <div class="peso"><span id="inv-peso">0 / 30 kg</span><i><b id="inv-peso-barra"></b></i></div>
+    <button class="x" data-fechar>Esc</button>
+  </header>
+  <div class="inv-corpo">
+    <ul id="inv-lista" class="linhas"></ul>
+    <aside id="inv-detalhe">
+      <p class="fraco">Escolha um item.</p>
+    </aside>
+  </div>
+  <footer>
+    <p class="sobre">No chão, perto de você</p>
+    <ul id="inv-chao" class="chao"></ul>
+  </footer>
+</section>
+
+<!-- banco -->
+<section id="banco" class="tela painel oculto">
+  <header>
+    <div><p class="sobre" id="banco-agencia">Banco</p><h2>Sua conta <span class="fraco" id="banco-conta"></span></h2></div>
+    <button class="x" data-fechar>Esc</button>
+  </header>
+  <div class="banco-corpo">
+    <div class="saldo">
+      <span class="rot">Saldo</span>
+      <strong id="banco-saldo">$ 0</strong>
+      <span class="rot">Carteira <b id="banco-carteira">$ 0</b></span>
+    </div>
+    <div class="operar">
+      <nav class="abas">
+        <button data-aba="depositar" class="ativo">Depositar</button>
+        <button data-aba="sacar">Sacar</button>
+        <button data-aba="transferir">Transferir</button>
+      </nav>
+      <form id="banco-form" autocomplete="off">
+        <label id="banco-conta-campo" class="oculto">Conta de destino<input name="conta" type="number" min="1"></label>
+        <label>Valor<input name="valor" type="number" min="1" required></label>
+        <button class="primario" type="submit" id="banco-ok">Depositar</button>
+      </form>
+    </div>
+    <div class="extrato">
+      <p class="sobre">Extrato</p>
+      <ul id="banco-extrato" class="linhas"></ul>
+    </div>
+  </div>
+</section>
+
+<script src="app.js"></script>
+</body>
+</html>

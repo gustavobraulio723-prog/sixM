@@ -72,6 +72,8 @@ add_executable(authority_tests online/tests/authority_tests.cpp)
 target_link_libraries(authority_tests PRIVATE lvserver)
 add_executable(base6m_tests online/tests/base6m_tests.cpp)
 target_link_libraries(base6m_tests PRIVATE lvserver)
+add_executable(baserp_tests online/tests/baserp_tests.cpp)
+target_link_libraries(baserp_tests PRIVATE lvserver)
 add_executable(chat_tests online/tests/chat_tests.cpp)
 
 if(NOT WIN32)

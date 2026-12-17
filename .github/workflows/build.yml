@@ -36,6 +36,8 @@ jobs:
         run: ./build/Release/voice_tests.exe
       - name: Teste do servidor base-6m
         run: ./build/Release/base6m_tests.exe
+      - name: Teste do servidor base-rp
+        run: ./build/Release/baserp_tests.exe
       - name: Testes do chat por cima do jogo (6M-chat)
         run: ./build/Release/chat_tests.exe
       - name: NUI (WebView2) — página de teste, fetch e SendNUIMessage
@@ -80,6 +82,8 @@ jobs:
         run: ./build/voice_tests
       - name: Teste do servidor base-6m
         run: ./build/base6m_tests
+      - name: Teste do servidor base-rp
+        run: ./build/baserp_tests
       - name: Testes do chat por cima do jogo
         run: ./build/chat_tests
       - name: Separar arquivos

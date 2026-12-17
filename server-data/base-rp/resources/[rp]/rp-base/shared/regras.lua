@@ -1,0 +1,93 @@
+-- Regras puras (sem rede e sem jogo): usadas pelo servidor e testadas em online/tests/rp_regras_test.lua.
+Regras = {}
+
+-- número inteiro > 0 (aceita texto "10"); nil se não for
+function Regras.inteiroPositivo(v)
+    v = tonumber(v)
+    if not v or v ~= v or v == math.huge then return nil end
+    v = math.floor(v)
+    if v < 1 then return nil end
+    return v
+end
+
+-- posição boa = tem x, y, z de verdade e não está abaixo do limbo (caiu do mapa)
+function Regras.posicaoBoa(c, limboZ)
+    if type(c) ~= 'table' then return false end
+    local x, y, z = tonumber(c.x), tonumber(c.y), tonumber(c.z)
+    if not x or not y or not z or x ~= x or y ~= y or z ~= z then return false end
+    return z >= (limboZ or -60.0)
+end
+
+function Regras.validarPersonagem(d, cfg)
+    if type(d) ~= 'table' then return nil, 'Dados inválidos.' end
+    local nome, sobrenome, idade, sexo = d.nome, d.sobrenome, tonumber(d.idade), d.sexo
+    if type(nome) ~= 'string' or type(sobrenome) ~= 'string' then return nil, 'Preencha nome e sobrenome.' end
+    nome, sobrenome = nome:gsub('^%s+', ''):gsub('%s+$', ''), sobrenome:gsub('^%s+', ''):gsub('%s+$', '')
+    -- letras (inclui acentos em UTF-8), espaço não
+    local function soLetras(s) return #s > 0 and not s:find('[%c%p%d%s]') end
+    if not soLetras(nome) or not soLetras(sobrenome) then return nil, 'Nome e sobrenome só com letras.' end
+    if utf8.len(nome) == nil or utf8.len(sobrenome) == nil then return nil, 'Nome inválido.' end
+    if utf8.len(nome) < 2 or utf8.len(sobrenome) < 2 then return nil, 'Nome e sobrenome com pelo menos 2 letras.' end
+    if utf8.len(nome) > 16 or utf8.len(sobrenome) > 16 then return nil, 'Nome e sobrenome com até 16 letras.' end
+    if not idade or idade ~= math.floor(idade) or idade < cfg.idadeMin or idade > cfg.idadeMax then
+        return nil, ('Idade entre %d e %d.'):format(cfg.idadeMin, cfg.idadeMax)
+    end
+    if sexo ~= 'M' and sexo ~= 'F' then return nil, 'Escolha o sexo.' end
+    return { nome = nome, sobrenome = sobrenome, idade = math.floor(idade), sexo = sexo }
+end
+
+-- peso total do inventário { item = quantidade }
+function Regras.peso(inv, itens)
+    local p = 0
+    for item, q in pairs(inv or {}) do
+        local def = itens[item]
+        if def then p = p + def.peso * q end
+    end
+    return math.floor(p * 100 + 0.5) / 100
+end
+
+-- cabe mais `qtd` de `item`?
+function Regras.cabe(inv, item, qtd, itens, maximo)
+    local def = itens[item]
+    if not def then return false, 'Item não existe.' end
+    if Regras.peso(inv, itens) + def.peso * qtd > maximo + 1e-9 then return false, 'Mochila cheia.' end
+    return true
+end
+
+-- aplica um consumível nos status (0..100) e devolve os novos valores
+function Regras.consumir(status, efeito)
+    local function lim(v) return math.max(0, math.min(100, v)) end
+    return {
+        fome = lim((status.fome or 100) + (efeito.fome or 0)),
+        sede = lim((status.sede or 100) + (efeito.sede or 0)),
+    }
+end
+
+-- queda de fome/sede num intervalo; devolve novos valores e se deve tomar dano
+function Regras.cairStatus(status, cfg)
+    local fome = math.max(0, (status.fome or 100) - cfg.quedaFome)
+    local sede = math.max(0, (status.sede or 100) - cfg.quedaSede)
+    return { fome = fome, sede = sede }, (fome == 0 or sede == 0)
+end
+
+-- distância 3D entre duas tabelas {x,y,z}
+function Regras.distancia(a, b)
+    local dx, dy, dz = a.x - b.x, a.y - b.y, (a.z or 0) - (b.z or 0)
+    return math.sqrt(dx * dx + dy * dy + dz * dz)
+end
+
+-- banco mais perto dentro do raio (ou nil)
+function Regras.bancoPerto(pos, bancos, raio)
+    for i, b in ipairs(bancos) do
+        if Regras.distancia(pos, b) <= raio then return i, b end
+    end
+end
+
+-- texto de dinheiro "$ 1.250"
+function Regras.dinheiro(v)
+    local s = tostring(math.floor(tonumber(v) or 0))
+    local neg = s:sub(1, 1) == '-'
+    if neg then s = s:sub(2) end
+    s = s:reverse():gsub('(%d%d%d)', '%1.'):reverse():gsub('^%.', '')
+    return (neg and '-$ ' or '$ ') .. s
+end

@@ -1,0 +1,184 @@
+-- Comandos de staff. Só para admin: nomes em "admins" do server.json (ou ACE rp.admin) ou personagem no grupo admin.
+-- Os nomes /kick /ban /unban /whitelist /setgroup são do próprio servidor multiSIX (continuam funcionando);
+-- os desta base têm nomes em português para não brigar com eles.
+-- (/banir /desbanir /banidos /aprovar /reprovar /pendentes ficam em server/conexao.lua)
+local function staff(src)
+    if Core.ehAdmin(src) then return true end
+    Core.notificar(src, 'erro', 'Você não tem permissão.')
+end
+local function noJogo(src)
+    if src == 0 then print('use dentro do jogo') return false end
+    return true
+end
+local function quem(src) return src == 0 and 'console' or GetPlayerName(src) end
+local function log(src, texto) print(('rp-base admin: %s %s'):format(quem(src), texto)) end
+
+RegisterCommand('expulsar', function(src, args, raw)
+    if not staff(src) then return end
+    local alvo = Core.alvo(args[1])
+    if not alvo then return Core.notificar(src, 'erro', 'Uso: /expulsar id motivo') end
+    local motivo = raw:match('^%S+%s+%S+%s+(.+)$') or 'Expulso por um admin.'
+    log(src, ('expulsou %s: %s'):format(GetPlayerName(alvo), motivo))
+    DropPlayer(alvo, motivo)
+    Core.notificar(src, 'sucesso', 'Jogador expulso.')
+end)
+
+RegisterCommand('daritem', function(src, args)
+    if not staff(src) then return end
+    local alvo = Core.alvo(args[1])
+    if not alvo or not Config.itens[args[2] or ''] then
+        local l = {}
+        for k in pairs(Config.itens) do l[#l + 1] = k end
+        table.sort(l)
+        return Core.notificar(src, 'erro', 'Uso: /daritem id item quantidade (' .. table.concat(l, ', ') .. ')')
+    end
+    local ok, err = Core.darItem(alvo, args[2], tonumber(args[3]) or 1)
+    if not ok then return Core.notificar(src, 'erro', err or 'Não deu.') end
+    log(src, ('deu %s x%s para %s'):format(args[2], args[3] or '1', GetPlayerName(alvo)))
+    Core.notificar(src, 'sucesso', 'Item entregue.')
+    Core.notificar(alvo, 'sucesso', ('Recebeu %dx %s.'):format(tonumber(args[3]) or 1, Config.itens[args[2]].nome))
+    Inventario.mandar(alvo)
+end)
+
+RegisterCommand('dardinheiro', function(src, args)
+    if not staff(src) then return end
+    local alvo, v = Core.alvo(args[1]), tonumber(args[2])
+    if not alvo or not v or not Core.personagemId(alvo) or not Core.darDinheiro(alvo, v, args[3]) then
+        return Core.notificar(src, 'erro', 'Uso: /dardinheiro id valor [banco]')
+    end
+    local c, b = Core.dinheiro(alvo)
+    log(src, ('deu %d (%s) para %s'):format(math.floor(v), args[3] == 'banco' and 'banco' or 'carteira', GetPlayerName(alvo)))
+    Core.notificar(src, 'sucesso', ('Agora: carteira %s, banco %s.'):format(Regras.dinheiro(c), Regras.dinheiro(b)))
+end)
+
+RegisterCommand('grupo', function(src, args)
+    if not staff(src) then return end
+    local alvo = Core.alvo(args[1])
+    local pid = alvo and Core.personagemId(alvo)
+    if not pid or not Config.grupos[args[2] or ''] then
+        local l = {}
+        for k in pairs(Config.grupos) do l[#l + 1] = k end
+        table.sort(l)
+        return Core.notificar(src, 'erro', 'Uso: /grupo id grupo [tirar] (' .. table.concat(l, ', ') .. ')')
+    end
+    local ligar = args[3] ~= 'tirar'
+    Core.setGrupo(pid, args[2], ligar)
+    log(src, ('%s grupo %s de %s'):format(ligar and 'pôs' or 'tirou', args[2], GetPlayerName(alvo)))
+    Core.notificar(src, 'sucesso', 'Grupo alterado.')
+    Core.notificar(alvo, 'info', (ligar and 'Você entrou em: %s' or 'Você saiu de: %s'):format(Config.grupos[args[2]].nome))
+end)
+
+RegisterCommand('tp', function(src, args)
+    if not staff(src) or not noJogo(src) then return end
+    local x, y, z = tonumber(args[1]), tonumber(args[2]), tonumber(args[3])
+    if x and y and z then
+        SetEntityCoords(GetPlayerPed(src), x, y, z)
+        return Core.notificar(src, 'sucesso', ('Teleportado para %.1f %.1f %.1f'):format(x, y, z))
+    end
+    local alvo = Core.alvo(args[1])
+    if not alvo then return Core.notificar(src, 'erro', 'Uso: /tp x y z  ou  /tp id') end
+    local c = GetEntityCoords(GetPlayerPed(alvo))
+    SetEntityCoords(GetPlayerPed(src), c.x, c.y, c.z)
+    Core.notificar(src, 'sucesso', 'Teleportado até ' .. GetPlayerName(alvo) .. '.')
+end)
+
+RegisterCommand('tpaqui', function(src, args)
+    if not staff(src) or not noJogo(src) then return end
+    local alvo = Core.alvo(args[1])
+    if not alvo then return Core.notificar(src, 'erro', 'Uso: /tpaqui id') end
+    local c = GetEntityCoords(GetPlayerPed(src))
+    SetEntityCoords(GetPlayerPed(alvo), c.x, c.y, c.z)
+    Core.notificar(src, 'sucesso', 'Jogador trazido.')
+end)
+
+-- tpm e noclip: o script ainda não consegue ler o marcador do mapa nem voar. Existem como ferramenta
+-- de desenvolvedor do próprio cliente (dev = 1 no sixm.ini; console F8: "tpm" e "noclip").
+local DEV = 'Ainda não dá pelo servidor. No seu PC: ponha dev = 1 no sixm.ini e use o console (F8): %s'
+RegisterCommand('tpm', function(src)
+    if not staff(src) or not noJogo(src) then return end
+    Core.notificar(src, 'aviso', DEV:format('tpm'))
+end)
+RegisterCommand('noclip', function(src)
+    if not staff(src) or not noJogo(src) then return end
+    Core.notificar(src, 'aviso', DEV:format('noclip'))
+end)
+
+RegisterCommand('car', function(src, args)
+    if not staff(src) or not noJogo(src) then return end
+    local modelo = args[1] or Config.carroPadrao
+    if not modelo then return Core.notificar(src, 'erro', 'Uso: /car modelo') end
+    local ped = GetPlayerPed(src)
+    local pos = GetEntityCoords(ped) + GetEntityForwardVector(ped) * 4.0
+    local ok, veh = pcall(CreateVehicle, modelo, pos.x, pos.y, pos.z, GetEntityHeading(ped), true, false)
+    if not ok then return Core.notificar(src, 'erro', 'Não deu para criar: ' .. tostring(veh)) end
+    log(src, ('criou veículo %s (#%d)'):format(modelo, veh))
+    Core.notificar(src, 'sucesso', ('Veículo %s criado.'):format(modelo))
+end)
+
+RegisterCommand('dv', function(src)
+    if not staff(src) or not noJogo(src) then return end
+    local c = GetEntityCoords(GetPlayerPed(src))
+    local melhor, dist = nil, 6.0
+    for _, v in ipairs(GetAllVehicles()) do
+        local d = #(GetEntityCoords(v) - c)
+        if d < dist then melhor, dist = v, d end
+    end
+    if not melhor then return Core.notificar(src, 'erro', 'Nenhum veículo perto.') end
+    DeleteEntity(melhor)
+    Core.notificar(src, 'sucesso', 'Veículo apagado.')
+end)
+
+local function vidaCheia(alvo)
+    local ped = GetPlayerPed(alvo)
+    local max = GetEntityMaxHealth(ped)
+    SetEntityHealth(ped, max and max > 0 and max or 200)
+end
+
+RegisterCommand('curar', function(src, args)
+    if not staff(src) then return end
+    local alvo = args[1] and Core.alvo(args[1]) or (src ~= 0 and src or nil)
+    if not alvo then return Core.notificar(src, 'erro', 'Uso: /curar [id]') end
+    if IsEntityDead(GetPlayerPed(alvo)) then return Core.notificar(src, 'erro', 'Está morto: use /reviver.') end
+    vidaCheia(alvo)
+    local p = Core.personagem(alvo)
+    if p then p.fome, p.sede = 100, 100; DB.marcar('personagens') end
+    Status.mandar(alvo)
+    Core.notificar(src, 'sucesso', 'Curado.')
+end)
+
+-- /reviver [id]: o servidor do multiSIX renasce sozinho quem morre (respawnSeconds do server.json).
+-- Vivo: enche a vida. Morto: avisa que ele volta sozinho em alguns segundos.
+RegisterCommand('reviver', function(src, args)
+    if not staff(src) then return end
+    local alvo = args[1] and Core.alvo(args[1]) or (src ~= 0 and src or nil)
+    if not alvo then return Core.notificar(src, 'erro', 'Uso: /reviver [id]') end
+    if not IsEntityDead(GetPlayerPed(alvo)) then
+        vidaCheia(alvo)
+        return Core.notificar(src, 'sucesso', 'Vida cheia.')
+    end
+    Core.notificar(src, 'aviso', 'Está morto: o servidor renasce ele sozinho em alguns segundos (respawnSeconds).')
+end)
+
+RegisterCommand('anunciar', function(src, args, raw)
+    if not staff(src) then return end
+    local texto = raw:match('^%S+%s+(.+)$')
+    if not texto then return Core.notificar(src, 'erro', 'Uso: /anunciar texto') end
+    log(src, 'anunciou: ' .. texto)
+    TriggerClientEvent('rp:anuncio', -1, { texto = texto, por = src == 0 and 'Servidor' or Core.nomeRP(src) })
+end)
+
+RegisterCommand('coords', function(src)
+    if not staff(src) or not noJogo(src) then return end
+    local ped = GetPlayerPed(src)
+    local c = GetEntityCoords(ped)
+    local txt = ('x = %.2f, y = %.2f, z = %.2f, heading = %.1f'):format(c.x, c.y, c.z, GetEntityHeading(ped))
+    print('rp-base coords de ' .. GetPlayerName(src) .. ': ' .. txt)
+    TriggerClientEvent('chat:addMessage', src, { args = { 'coords', txt } })
+end)
+
+RegisterCommand('salvarbase', function(src)
+    if not staff(src) then return end
+    for s in pairs(Core.online) do Personagens.guardarPosicao(s) end
+    DB.salvar()
+    Core.notificar(src, 'sucesso', 'Dados gravados.')
+end)
