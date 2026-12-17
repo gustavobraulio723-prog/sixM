@@ -254,6 +254,27 @@ pub const NOMES_DE_SCRIPT: &[&str] = &[
 ];
 
 /// Jenkins one-at-a-time over the lower-cased name: the game's 32-bit name hash.
+/// Nível de trânsito/pedestres mandado pelo servidor em tempo real (`__lv:transito [n]`); 255 = usa o config.
+/// Vale no próximo tick (o plano lê `nivel` a cada tick). Os "tetos" do nível 2 ficam até fechar o jogo.
+pub static TRANSITO_SERVIDOR: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(u8::MAX);
+
+/// `__lv:transito` [n]: 0 = trânsito e pedestres do jogo, 1 = zera (nativas confirmadas), 2 = zera tudo,
+/// -1 = volta ao config. `None` se não é este evento.
+pub fn evento_transito(nome: &str, args: &str) -> Option<String> {
+    if nome != "__lv:transito" {
+        return None;
+    }
+    let v = args.trim().trim_start_matches('[').trim_end_matches(']').split(',').next()?.trim().trim_matches('"').to_string();
+    let n = v.parse::<f64>().ok()? as i32;
+    Some(definir_transito(n))
+}
+
+pub fn definir_transito(n: i32) -> String {
+    let novo = if n < 0 { u8::MAX } else { n.min(2) as u8 };
+    TRANSITO_SERVIDOR.store(novo, std::sync::atomic::Ordering::Relaxed);
+    if novo == u8::MAX { "transito: servidor devolveu ao config".into() } else { format!("transito: servidor pediu nivel {novo}") }
+}
+
 pub fn joaat(s: &str) -> u32 {
     let mut h = 0u32;
     for b in s.bytes() {
@@ -436,6 +457,12 @@ impl Config {
     pub fn nivel(&self, r: Recurso) -> u8 {
         if !self.cru {
             return 0;
+        }
+        if r == Recurso::Transito {
+            let s = TRANSITO_SERVIDOR.load(std::sync::atomic::Ordering::Relaxed);
+            if s != u8::MAX {
+                return s;
+            }
         }
         RECURSOS.iter().position(|(x, _)| *x == r).map_or(0, |i| self.niveis[i].unwrap_or(1))
     }
@@ -1854,6 +1881,17 @@ mod tests {
         let mut c = Config::default();
         assert!(!c.set("cru", "sim") && !c.set("cru_hud", "3") && !c.set("cru_nada", "1") && !c.set("server", "1"));
         assert_eq!(c, Config::default());
+    }
+
+    #[test]
+    fn transito_pelo_servidor() {
+        let c = cfg(&[("cru", "1"), ("cru_transito", "0")]);
+        assert_eq!(c.nivel(Recurso::Transito), 0);
+        assert!(evento_transito("__lv:transito", "[2]").is_some());
+        assert_eq!(c.nivel(Recurso::Transito), 2);
+        assert!(evento_transito("__lv:transito", "[-1]").is_some());
+        assert_eq!(c.nivel(Recurso::Transito), 0);
+        assert!(evento_transito("__lv:outro", "[1]").is_none());
     }
 
     #[test]

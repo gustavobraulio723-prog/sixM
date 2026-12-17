@@ -227,7 +227,13 @@ fn run(generation: u32) -> bool {
         BUILD.version
     ));
     let mem = SelfMem;
-    let cfg = std::fs::read_to_string(dir.join("sixm.ini")).map(|t| net::parse_ini(&t)).unwrap_or_default();
+    // O dono do servidor manda (servidor_cfg.rs): a última config recebida vem DEPOIS do ini do jogador e ganha.
+    let ini_jogador = std::fs::read_to_string(dir.join("sixm.ini")).unwrap_or_default();
+    let ini_servidor = std::fs::read_to_string(dir.join(crate::servidor_cfg::ARQUIVO)).ok();
+    if ini_servidor.is_some() {
+        log.line("servidor_cfg: usando a config do dono do servidor (sixm-servidor.ini), por cima do sixm.ini");
+    }
+    let cfg = net::parse_ini(&crate::servidor_cfg::juntar(&ini_jogador, ini_servidor.as_deref()));
     if let Some(recarregar) = portao_versao(&cfg.atualizar, &dir, &mut log) {
         return recarregar;
     }
@@ -333,6 +339,9 @@ fn run(generation: u32) -> bool {
         log.line(&l);
     }
     if let Some(l) = crate::autosave::vivo::restaurar() {
+        log.line(&l);
+    }
+    for l in crate::proprio::vivo::restaurar() {
         log.line(&l);
     }
     if let Some(l) = crate::inimigos::vivo::restaurar(&SelfMem) {
@@ -576,6 +585,19 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             log.line(&l);
         }
     }
+    // Primeira entrada (primeira.rs): ligado por padrão; conferido na imagem aqui, roda do gancho de scripts.
+    let mut primeira_pronto;
+    {
+        let (ok, linhas) = crate::primeira::vivo::iniciar(&cfg.primeira, mem, base);
+        primeira_pronto = ok;
+        for l in linhas {
+            log.line(&l);
+        }
+    }
+    // Nosso thread / sem save (proprio.rs): desligados por padrão; config do dono do servidor.
+    for l in crate::proprio::vivo::iniciar(&cfg.proprio, mem, base) {
+        log.line(&l);
+    }
     // Menu do ESC só com Mapa/Configurações (esc.rs): só com `menu_esc_medir = 1` ou `menu_esc_so_mapa_config = 1`.
     let mut esc_pronto = false;
     let esc_cfg = crate::esc::config();
@@ -804,7 +826,10 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                     layer.publish(Some(cv), false, None);
                 }
             }
-            crate::tela::win::set_nui(scripts.screens.focus_keys && !tela_chat.open, scripts.screens.focus_mouse);
+            // primeira_vez_auto: antes do jogador existir (tela de brilho/calibração do jogo) nenhuma tela nossa
+            // segura teclado ou mouse; a entrada vai toda para o jogo.
+            let nui_livre = !cfg.primeira.ligado || had_player;
+            crate::tela::win::set_nui(nui_livre && scripts.screens.focus_keys && !tela_chat.open, nui_livre && scripts.screens.focus_mouse);
             crate::tela::win::set_watch(&scripts.watched_keys());
             let resized = tela_canvas.as_ref().is_some_and(|c| c.w != w || c.h != h);
             if resized {
@@ -1097,6 +1122,32 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             }
         }
 
+        if cfg.branco.ligado {
+            if let Some(l) = crate::proprio::vivo::rotear_motor(mem, base) {
+                log.line(&l);
+            }
+        }
+        if cfg.proprio.thread && pos.is_some() && !hook::installed() {
+            if let Err(e) = hook::install(base) {
+                log.line(&format!("thread_proprio: gancho falhou ({e})"));
+            }
+        }
+        for l in crate::proprio::vivo::drenar() {
+            log.line(&l);
+        }
+        if primeira_pronto {
+            if pos.is_some() && !hook::installed() {
+                if let Err(e) = hook::install(base) {
+                    primeira_pronto = false;
+                    log.line(&format!("primeira_vez: PARADO (script hook failed: {e})"));
+                }
+            }
+            crate::primeira::vivo::ligar(primeira_pronto && pos.is_some() && hook::installed());
+            for l in crate::primeira::vivo::drenar() {
+                log.line(&l);
+            }
+        }
+
         if esc_pronto {
             let (linhas, arquivos) = crate::esc::vivo::drenar();
             for l in linhas {
@@ -1314,6 +1365,17 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 if Some(id) != s.my_id() {
                     log.line(&format!("aparencia: jogador {id}: {}", look.summary()));
                     puppet::set_look(id, &look);
+                }
+            }
+            if let Some(l) = crate::cru::evento_transito(name, args) {
+                log.line(&l);
+            }
+            if let Some(linhas) = crate::servidor_cfg::parse_evento(name, args) {
+                let texto = crate::servidor_cfg::arquivo(&linhas);
+                let _ = write_output(dir, crate::servidor_cfg::ARQUIVO, texto.as_bytes());
+                log.line(&format!("servidor_cfg: {} chaves do dono gravadas (as de partida valem na proxima abertura)", linhas.len()));
+                for l in crate::servidor_cfg::aplicar_ao_vivo(&linhas) {
+                    log.line(&l);
                 }
             }
             if let Some(p) = crate::armas::parse_evento(name, args) {

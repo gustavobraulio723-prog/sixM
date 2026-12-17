@@ -59,6 +59,10 @@ pub struct Config {
     pub pausa: crate::pausa::Config,
     /// `sem_autosave = 0..2`: tentar desligar o salvamento automático (see `autosave.rs`). Off by default.
     pub autosave: crate::autosave::Config,
+    /// `primeira_vez_auto = 0|1` (padrão 1): solta o jogador preso na primeira entrada (`primeira.rs`).
+    pub primeira: crate::primeira::Config,
+    /// `thread_proprio = 0|1` (padrão 0): nosso próprio thread de script (`proprio.rs`).
+    pub proprio: crate::proprio::Config,
     /// `auto_update = 0..2`, `auto_update_intervalo`: o cliente se atualiza pelo GitHub (crate `sixm-update`). Off by default. `versao_obrigatoria` (default ON): only the official build may play (win.rs `portao_versao`).
     pub atualizar: crate::atualizar::Config,
     /// `menu_limpo = 0|1`: comandos de teste do uiConditionStore (see `menu.rs`). Off by default.
@@ -99,7 +103,7 @@ impl Default for LookConfig {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, walk: false, protocol: crate::link::Protocol::Lv, entrada: crate::entrada::Mode::Off, entrada_pos: None, entrada_sessao: crate::entrada::SessionMode::Off, cru: crate::cru::Config::default(), branco: crate::branco::Config::default(), branco_log: Vec::new(), combat: false, pvp: crate::pvp::Config::default(), personagem: None, auto_continuar: false, look: LookConfig::default(), blip: crate::blip::Config::default(), icones: crate::icones::Config::padrao(), clima: crate::clima::Config::default(), hud: crate::hud::Config::default(), pausa: crate::pausa::Config::default(), autosave: crate::autosave::Config::default(), atualizar: crate::atualizar::Config::default(), menu_limpo: false, perf: true, dev: crate::dev::Config::default(), carro: crate::carro::Config::default(), armas: crate::armas::Config::default(), modelo: crate::modelo::Config::default(), zerado: crate::zerado::Config::default(), onesync: crate::onesync::Config::default() }
+        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, walk: false, protocol: crate::link::Protocol::Lv, entrada: crate::entrada::Mode::Off, entrada_pos: None, entrada_sessao: crate::entrada::SessionMode::Off, cru: crate::cru::Config::default(), branco: crate::branco::Config::default(), branco_log: Vec::new(), combat: false, pvp: crate::pvp::Config::default(), personagem: None, auto_continuar: false, look: LookConfig::default(), blip: crate::blip::Config::default(), icones: crate::icones::Config::padrao(), clima: crate::clima::Config::default(), hud: crate::hud::Config::default(), pausa: crate::pausa::Config::default(), autosave: crate::autosave::Config::default(), primeira: crate::primeira::Config::default(), proprio: crate::proprio::Config::default(), atualizar: crate::atualizar::Config::default(), menu_limpo: false, perf: true, dev: crate::dev::Config::default(), carro: crate::carro::Config::default(), armas: crate::armas::Config::default(), modelo: crate::modelo::Config::default(), zerado: crate::zerado::Config::default(), onesync: crate::onesync::Config::default() }
     }
 }
 
@@ -107,6 +111,7 @@ impl Default for Config {
 pub fn parse_ini(text: &str) -> Config {
     let mut cfg = Config::default();
     let mut esc = crate::esc::Config::default();
+    let mut continuar_dito = false;
     for line in text.lines() {
         let line = line.split('#').next().unwrap_or("").trim();
         let Some((k, v)) = line.split_once('=') else { continue };
@@ -122,7 +127,12 @@ pub fn parse_ini(text: &str) -> Config {
             "entrada_pos" => cfg.entrada_pos = crate::entrada::parse_pos(v),
             "entrada_sessao" => cfg.entrada_sessao = crate::entrada::SessionMode::parse(v).unwrap_or(cfg.entrada_sessao),
             "combat" => cfg.combat = v == "1",
-            "auto_continuar" => cfg.auto_continuar = v == "1",
+            "auto_continuar" => {
+                cfg.auto_continuar = v == "1";
+                continuar_dito = true;
+            }
+            "primeira_vez_auto" => cfg.primeira.ligado = v != "0",
+            "thread_proprio" | "sem_save" | "thread_proprio_story" => cfg.proprio.set(&k, v),
             k if k == "modelo" || k.starts_with("modelo_") => {
                 cfg.modelo.set(k, v);
             }
@@ -198,6 +208,8 @@ pub fn parse_ini(text: &str) -> Config {
             _ => {}
         }
     }
+    // primeira_vez_auto NÃO liga o SHIFT automático: a tela de brilho/calibração é do jogador (obrigatória).
+    let _ = continuar_dito;
     // mundo_branco (branco.rs): preset sobre cru/zerado/autosave, depois de ler todas as chaves
     let b = cfg.branco;
     cfg.branco_log = crate::branco::aplicar(&b, &mut cfg.cru, &mut cfg.zerado, &mut cfg.autosave);

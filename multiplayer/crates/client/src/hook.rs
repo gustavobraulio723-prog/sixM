@@ -111,8 +111,8 @@ static PENDING: AtomicBool = AtomicBool::new(false);
 
 /// Names of the timed slots in `detour` (perf line every 10 s in the log).
 pub const PERF_NAMES: [&str; PERF_SLOTS] =
-    ["job", "puppet", "cru", "pvp", "combat", "blip", "icones", "dev", "zerado", "clima", "hud", "pausa", "carro", "modelo", "armas", "autosave"];
-pub const PERF_SLOTS: usize = 16;
+    ["job", "puppet", "cru", "pvp", "combat", "blip", "icones", "dev", "zerado", "clima", "hud", "pausa", "carro", "modelo", "armas", "autosave", "primeira", "proprio"];
+pub const PERF_SLOTS: usize = 18;
 static PERF_NS: [AtomicU64; PERF_SLOTS] = [const { AtomicU64::new(0) }; PERF_SLOTS];
 static PERF_MAX_NS: [AtomicU64; PERF_SLOTS] = [const { AtomicU64::new(0) }; PERF_SLOTS];
 static PERF_TICKS: AtomicU64 = AtomicU64::new(0);
@@ -182,6 +182,21 @@ unsafe extern "system" fn detour(a: usize, b: usize, c: usize, d: usize) -> u64 
         PERF_MAX_NS[0].fetch_max(ns, Ordering::Relaxed);
     }
     let base = BASE.load(Ordering::Relaxed);
+    // thread_proprio (proprio.rs): guarda o contexto e toma o slot; quando o NOSSO thread roda, os módulos
+    // saem daqui e rodam lá (não dependem mais do story000).
+    crate::proprio::vivo::do_gancho(base, a as u64);
+    if !crate::proprio::vivo::ativo() {
+        modulos(base, a as u64);
+    }
+    // SAFETY: the trampoline holds the original first bytes and jumps back into the function.
+    let original: unsafe extern "system" fn(usize, usize, usize, usize) -> u64 =
+        unsafe { std::mem::transmute(TRAMPOLINE.load(Ordering::Acquire)) };
+    unsafe { original(a, b, c, d) }
+}
+
+/// Os ticks dos módulos. Chamado pelo gancho do interpretador ou pelo nosso thread (`proprio.rs`).
+pub fn modulos(base: u64, a: u64) {
+    let a = a as usize;
     timed(1, || crate::puppet::script_tick(base, a as u64));
     timed(2, || crate::cru::vivo::script_tick(base, a as u64));
     timed(3, || crate::pvp::vivo::script_tick(base));
@@ -197,10 +212,7 @@ unsafe extern "system" fn detour(a: usize, b: usize, c: usize, d: usize) -> u64 
     timed(13, || crate::modelo::vivo::script_tick(base, a as u64));
     timed(14, || crate::armas::vivo::script_tick(base));
     timed(15, || crate::autosave::vivo::script_tick(base));
-    // SAFETY: the trampoline holds the original first bytes and jumps back into the function.
-    let original: unsafe extern "system" fn(usize, usize, usize, usize) -> u64 =
-        unsafe { std::mem::transmute(TRAMPOLINE.load(Ordering::Acquire)) };
-    unsafe { original(a, b, c, d) }
+    timed(16, || crate::primeira::vivo::script_tick(base));
 }
 
 fn abs_jump(to: u64) -> [u8; 14] {

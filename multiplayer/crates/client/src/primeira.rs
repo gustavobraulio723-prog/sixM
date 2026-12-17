@@ -1,0 +1,255 @@
+//! `primeira_vez_auto` (LIGADO por padrão): na primeira entrada o jogador ficava parado sem controle.
+//!
+//! [file] Medido no exe (SHA-256 e95020b2...8993, capstone, 2026-12-16): cada handler abaixo tem o hash da
+//! nativa dentro (`movabs rcx, hash`, conferido também ao vivo por `cru::conferir_hash`) e as células lidas:
+//! - `PLAYER_ID` 0x022D3120: sem célula, resultado em result[0].
+//! - `IS_PLAYER_CONTROL_ON` 0x04503000: 1 célula (`mov ecx,[args]`), BOOL em result[0].
+//! - `SET_PLAYER_CONTROL` 0x04507D60: 3 células (`ecx=[args]`, `edx=[args+8]`, `r8d=[args+0x10]`) -> 0x04510D70.
+//! - `IS_SCREEN_FADED_OUT` 0x03CD4910, `GET_IS_LOADING_SCREEN_ACTIVE` 0x03CCE040: sem célula, BOOL.
+//! - `SHUTDOWN_LOADING_SCREEN` 0x04462B40, `BUSYSPINNER_OFF` 0x044BCCC0: sem célula.
+//! - `_REVOKE_SCREEN_FADE_OUT` 0x03CD6350: 3 células (mesmo formato do SET_PLAYER_CONTROL). Significado das
+//!   células NÃO medido; chamamos com 0,0,0 e só depois de a tela ficar preta por `PRESO_MS`.
+//!
+//! Regra: depois que o jogador existe, a cada 500 ms lemos controle/tela preta/tela de carregamento. Só agimos
+//! quando a MESMA trava dura `PRESO_MS` seguidos (uma transição normal do jogo não é atropelada). Para sozinho
+//! quando tudo fica livre por `LIVRE_MS`, ou depois de `MAX_MS`. NUNCA mexe na tela de brilho/calibração: ela vem antes
+//! de existir jogador, e só começamos a olhar depois que o ped do jogador existe (o jogador já confirmou).
+//! NÃO VERIFICADO NO JOGO.
+
+use crate::hud::Nat;
+
+pub const PLAYER_ID: Nat = Nat { nome: "PLAYER_ID", hash: 0xBE0F_39BF_DF49_C015, rva: 0x022D_3120 };
+pub const CONTROLE_ON: Nat = Nat { nome: "IS_PLAYER_CONTROL_ON", hash: 0xBF30_72E0_CFFA_E89E, rva: 0x0450_3000 };
+pub const SET_CONTROLE: Nat = Nat { nome: "SET_PLAYER_CONTROL", hash: 0xD9EE_36D7_A7D5_5161, rva: 0x0450_7D60 };
+pub const TELA_PRETA: Nat = Nat { nome: "IS_SCREEN_FADED_OUT", hash: 0x20D0_07B8_0AB8_D37F, rva: 0x03CD_4910 };
+pub const CARREGANDO: Nat = Nat { nome: "GET_IS_LOADING_SCREEN_ACTIVE", hash: 0x6F9A_64F3_8E2B_40A7, rva: 0x03CC_E040 };
+pub const FECHAR_CARREGANDO: Nat = Nat { nome: "SHUTDOWN_LOADING_SCREEN", hash: 0x7779_2520_03E8_6281, rva: 0x0446_2B40 };
+pub const SPINNER_OFF: Nat = Nat { nome: "BUSYSPINNER_OFF", hash: 0xF157_B2F9_A70B_BE46, rva: 0x044B_CCC0 };
+pub const DESFAZER_PRETO: Nat = Nat { nome: "_REVOKE_SCREEN_FADE_OUT", hash: 0x4CEE_DCC2_4AA1_0604, rva: 0x03CD_6350 };
+pub const TODAS: [Nat; 8] = [PLAYER_ID, CONTROLE_ON, SET_CONTROLE, TELA_PRETA, CARREGANDO, FECHAR_CARREGANDO, SPINNER_OFF, DESFAZER_PRETO];
+
+pub const PRESO_MS: u64 = 8_000;
+pub const LIVRE_MS: u64 = 20_000;
+pub const MAX_MS: u64 = 300_000;
+pub const INTERVALO_MS: u64 = 500;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Config {
+    pub ligado: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config { ligado: true }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Leitura {
+    pub controle: bool,
+    pub preto: bool,
+    pub carregando: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Acao {
+    DarControle,
+    FecharCarregando,
+    DesfazerPreto,
+}
+
+#[derive(Default)]
+pub struct Plano {
+    pub ligado: bool,
+    sem_controle_desde: Option<u64>,
+    preto_desde: Option<u64>,
+    carregando_desde: Option<u64>,
+    livre_desde: Option<u64>,
+    pub acabou: Option<&'static str>,
+    pub acoes: u32,
+}
+
+fn preso(desde: &mut Option<u64>, agora: u64, cond: bool) -> bool {
+    if !cond {
+        *desde = None;
+        return false;
+    }
+    let d = *desde.get_or_insert(agora);
+    if agora.saturating_sub(d) >= PRESO_MS {
+        *desde = Some(agora); // espera de novo antes de repetir
+        return true;
+    }
+    false
+}
+
+impl Plano {
+    pub fn new(ligado: bool) -> Plano {
+        Plano { ligado, ..Default::default() }
+    }
+
+    /// `agora` = ms desde que o jogador apareceu.
+    pub fn passo(&mut self, agora: u64, l: Leitura, log: &mut Vec<String>) -> Vec<Acao> {
+        let mut a = Vec::new();
+        if !self.ligado || self.acabou.is_some() {
+            return a;
+        }
+        if agora > MAX_MS {
+            self.acabou = Some("limite de tempo");
+            log.push(format!("primeira_vez: parou (limite de tempo), {} acoes", self.acoes));
+            return a;
+        }
+        let livre = l.controle && !l.preto && !l.carregando;
+        if livre {
+            let d = *self.livre_desde.get_or_insert(agora);
+            if agora - d >= LIVRE_MS {
+                self.acabou = Some("jogador livre");
+                log.push(format!("primeira_vez: jogador livre ha {} s; parou ({} acoes)", LIVRE_MS / 1000, self.acoes));
+            }
+        } else {
+            self.livre_desde = None;
+        }
+        if preso(&mut self.carregando_desde, agora, l.carregando) {
+            a.push(Acao::FecharCarregando);
+        }
+        if preso(&mut self.preto_desde, agora, l.preto) {
+            a.push(Acao::DesfazerPreto);
+        }
+        if preso(&mut self.sem_controle_desde, agora, !l.controle) {
+            a.push(Acao::DarControle);
+        }
+        if !a.is_empty() {
+            self.acoes += a.len() as u32;
+            log.push(format!(
+                "primeira_vez: preso (controle {} preto {} carregando {}) -> {:?}",
+                l.controle as u8, l.preto as u8, l.carregando as u8, a
+            ));
+        }
+        a
+    }
+}
+
+#[cfg(windows)]
+pub mod vivo {
+    use super::*;
+    use crate::hook;
+    use crate::mem::Mem;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Mutex;
+    use std::time::Instant;
+
+    struct Vivo {
+        plano: Plano,
+        base: u64,
+        inicio: Option<Instant>,
+        proximo_ms: u64,
+        log: Vec<String>,
+    }
+    static LIGADO: AtomicBool = AtomicBool::new(false);
+    static ESTADO: Mutex<Option<Vivo>> = Mutex::new(None);
+
+    pub fn iniciar(cfg: &Config, mem: &dyn Mem, base: u64) -> (bool, Vec<String>) {
+        let mut linhas = vec![format!("primeira_vez: primeira_vez_auto {}", cfg.ligado as u8)];
+        if !cfg.ligado {
+            return (false, linhas);
+        }
+        if let Some(n) = TODAS.iter().find(|n| !crate::cru::conferir_hash(mem, base, n.rva, n.hash)) {
+            linhas.push(format!("primeira_vez: PARADO (nativa {} em {:#010x} nao bate)", n.nome, n.rva));
+            return (false, linhas);
+        }
+        if let Ok(mut e) = ESTADO.lock() {
+            *e = Some(Vivo { plano: Plano::new(true), base, inicio: None, proximo_ms: 0, log: Vec::new() });
+        }
+        (true, linhas)
+    }
+
+    pub fn ligar(sim: bool) {
+        LIGADO.store(sim, Ordering::Release);
+    }
+
+    pub fn drenar() -> Vec<String> {
+        ESTADO.try_lock().ok().and_then(|mut e| e.as_mut().map(|v| std::mem::take(&mut v.log))).unwrap_or_default()
+    }
+
+    unsafe fn n(base: u64, x: Nat, args: &[u64]) -> u64 {
+        unsafe { hook::call_native(base, x.rva, args)[0] }
+    }
+
+    pub fn script_tick(base: u64) {
+        if !LIGADO.load(Ordering::Acquire) {
+            return;
+        }
+        let Ok(mut g) = ESTADO.try_lock() else { return };
+        let Some(v) = g.as_mut() else { return };
+        if v.base != base || v.plano.acabou.is_some() {
+            return;
+        }
+        let agora = v.inicio.get_or_insert_with(Instant::now).elapsed().as_millis() as u64;
+        if agora < v.proximo_ms {
+            return;
+        }
+        v.proximo_ms = agora + INTERVALO_MS;
+        // SAFETY: handlers conferidos (hash) em `iniciar`; thread de script; células como medido no cabeçalho.
+        unsafe {
+            let pid = n(base, PLAYER_ID, &[]) & 0xFFFF_FFFF;
+            let l = Leitura {
+                controle: n(base, CONTROLE_ON, &[pid]) & 0xFF != 0,
+                preto: n(base, TELA_PRETA, &[]) & 0xFF != 0,
+                carregando: n(base, CARREGANDO, &[]) & 0xFF != 0,
+            };
+            let mut linhas = Vec::new();
+            for a in v.plano.passo(agora, l, &mut linhas) {
+                match a {
+                    Acao::FecharCarregando => {
+                        n(base, FECHAR_CARREGANDO, &[]);
+                        n(base, SPINNER_OFF, &[]);
+                    }
+                    Acao::DesfazerPreto => {
+                        n(base, DESFAZER_PRETO, &[0, 0, 0]);
+                    }
+                    Acao::DarControle => {
+                        n(base, SET_CONTROLE, &[pid, 1, 0]);
+                    }
+                }
+            }
+            if v.log.len() < 256 {
+                v.log.extend(linhas);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn so_age_depois_de_preso() {
+        let mut p = Plano::new(true);
+        let mut log = vec![];
+        let travado = Leitura { controle: false, preto: true, carregando: false };
+        assert!(p.passo(0, travado, &mut log).is_empty());
+        assert!(p.passo(PRESO_MS - 1, travado, &mut log).is_empty());
+        let a = p.passo(PRESO_MS, travado, &mut log);
+        assert_eq!(a, vec![Acao::DesfazerPreto, Acao::DarControle]);
+        assert!(p.passo(PRESO_MS + 500, travado, &mut log).is_empty(), "espera de novo");
+    }
+
+    #[test]
+    fn transicao_curta_nao_age_e_para_quando_livre() {
+        let mut p = Plano::new(true);
+        let mut log = vec![];
+        let livre = Leitura { controle: true, ..Default::default() };
+        assert!(p.passo(0, Leitura::default(), &mut log).is_empty());
+        assert!(p.passo(3000, livre, &mut log).is_empty());
+        assert!(p.passo(PRESO_MS + 1000, livre, &mut log).is_empty());
+        p.passo(3000 + LIVRE_MS, livre, &mut log);
+        assert_eq!(p.acabou, Some("jogador livre"));
+    }
+
+    #[test]
+    fn desligado_e_padrao_ligado() {
+        assert!(Config::default().ligado);
+        let mut p = Plano::new(false);
+        assert!(p.passo(PRESO_MS * 3, Leitura::default(), &mut vec![]).is_empty());
+    }
+}
