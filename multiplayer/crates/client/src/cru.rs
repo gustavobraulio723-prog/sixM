@@ -432,6 +432,40 @@ pub const SEMPRE_RECUSADOS: &[u32] = &[
 ];
 pub static ABERTURA_ENCERRAR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// v116c: scripts que o jogo larga de novo logo depois de encerrados (o story000 relança 0x9513bb24 a cada
+/// ~2 s enquanto o jogador está na tela de personagem). Cada volta rodava ~200 ms e a tela piscava. Depois de
+/// `REPETIDO_VEZES` encerramentos o nome entra aqui e a largada passa a ser recusada (com a lista branca).
+pub const REPETIDO_VEZES: u32 = 2;
+static REPETIDOS: [std::sync::atomic::AtomicU32; 32] = [const { std::sync::atomic::AtomicU32::new(0) }; 32];
+
+/// Põe um nome na lista dos repetidos. false = já estava (ou a lista encheu).
+pub fn marcar_repetido(h: u32) -> bool {
+    use std::sync::atomic::Ordering;
+    if h == 0 || repetido(h) {
+        return false;
+    }
+    REPETIDOS.iter().any(|s| s.compare_exchange(0, h, Ordering::AcqRel, Ordering::Acquire).is_ok())
+}
+
+pub fn repetido(h: u32) -> bool {
+    h != 0 && REPETIDOS.iter().any(|s| s.load(std::sync::atomic::Ordering::Acquire) == h)
+}
+
+/// Quantas vezes o nome já foi encerrado; devolve true quando acabou de virar repetido.
+pub fn contar_encerrado(contagem: &mut Vec<(u32, u32)>, h: u32) -> bool {
+    let n = match contagem.iter_mut().find(|c| c.0 == h) {
+        Some(c) => {
+            c.1 += 1;
+            c.1
+        }
+        None => {
+            contagem.push((h, 1));
+            1
+        }
+    };
+    n == REPETIDO_VEZES && marcar_repetido(h)
+}
+
 fn abertura_encerrada(h: u32) -> bool {
     h == ABERTURA && ABERTURA_ENCERRAR.load(std::sync::atomic::Ordering::Acquire)
 }
@@ -1023,6 +1057,7 @@ pub struct Plano {
     aviso_matar: bool,
     /// Ids asked to leave (`cru_matar_jeito` 1/2): (id, name, when, terminated already).
     pedidos: Vec<(u32, u32, u64, bool)>,
+    encerrados: Vec<(u32, u32)>,
     flag_lida: Option<u8>,
     prox_flag: u64,
     flag_postas: u32,
@@ -1061,6 +1096,7 @@ impl Plano {
             prox_foto: 0,
             aviso_matar: false,
             pedidos: Vec::new(),
+            encerrados: Vec::new(),
             flag_lida: None,
             prox_flag: 0,
             flag_postas: 0,
@@ -1207,6 +1243,9 @@ impl Plano {
                             self.chamar(jogo, id::REQUEST_THREAD_EXIT, &[tid as u64]);
                             self.pedidos.push((tid, nome, agora_ms, false));
                             log.push(format!("cru: _REQUEST_THREAD_EXIT id {tid} script {nome:#010x}({rotulo}) (pedido para sair)"));
+                            if contar_encerrado(&mut self.encerrados, nome) {
+                                log.push(format!("cru: {nome:#010x}({rotulo}) volta logo depois de encerrado ({REPETIDO_VEZES}x): a largada dele passa a ser recusada (a tela nao pisca mais)"));
+                            }
                         }
                         Some(k) if self.cfg.matar_jeito >= 2 && !self.pedidos[k].3 && agora_ms >= self.pedidos[k].2 + SAIDA_ESPERA_MS => {
                             self.pedidos[k].3 = true;
@@ -1912,6 +1951,18 @@ mod tests {
     }
 
     #[test]
+    fn repetido_vira_recusado() {
+        let mut c = Vec::new();
+        let h = 0x1234_5678;
+        assert!(!repetido(h));
+        assert!(!contar_encerrado(&mut c, h), "1a vez: ainda roda");
+        assert!(contar_encerrado(&mut c, h), "2a vez: passa a ser recusado");
+        assert!(repetido(h));
+        assert!(!contar_encerrado(&mut c, h), "so avisa uma vez");
+        assert!(!repetido(0x5B5E_EFFE));
+    }
+
+    #[test]
     fn matar_por_ponteiro() {
         let story = joaat("vehicleracing");
         let ts = vec![th(0x100, 0, 2, story), th(0x200, 5, 2, story), th(0x300, 6, 4, story), th(0x400, 7, 2, 0x1), th(0x500, 8, 2, story)];
@@ -2329,7 +2380,7 @@ pub mod vivo {
         let orig = ORIG.load(Ordering::Acquire);
         let aberto = !PORTA_FECHADA.load(Ordering::Acquire) && !crate::primeira::jogador_pronto();
         let branca = BRANCA.load(Ordering::Acquire);
-        let recusar = super::abertura_encerrada(hash) || branca && super::SEMPRE_RECUSADOS.contains(&hash) || !aberto && IMPOR.load(Ordering::Acquire) && if BRANCA.load(Ordering::Acquire) { !na_lista && hash != STORY000 } else { na_lista && RECUSAR.load(Ordering::Acquire) };
+        let recusar = super::abertura_encerrada(hash) || branca && (super::SEMPRE_RECUSADOS.contains(&hash) || super::repetido(hash)) || !aberto && IMPOR.load(Ordering::Acquire) && if BRANCA.load(Ordering::Acquire) { !na_lista && hash != STORY000 } else { na_lista && RECUSAR.load(Ordering::Acquire) };
         let (id, recusada) = if recusar || orig == 0 {
             (0, true)
         } else {

@@ -2,8 +2,20 @@
 local jogando = false
 local aberto = nil -- 'personagens' | 'inventario' | 'banco'
 
+-- tela de personagem do 6M (v116c): fundo escuro por baixo das páginas até escolher; a câmera do jogo
+-- (atrás de um personagem que ainda não existe) não aparece. Clientes antigos não têm: só pula.
+local function selecao(on)
+    if SetCharacterSelect then SetCharacterSelect(on) end
+end
+
 local function abrir(tela, dados)
+    if aberto == tela then
+        -- já aberta: só atualiza (sem reabrir, sem pedir o foco de novo, sem reanimar)
+        SendNUIMessage({ tipo = tela, dados = dados })
+        return
+    end
     aberto = tela
+    if tela == 'personagens' then selecao(true) end
     SendNUIMessage({ tipo = tela, dados = dados })
     SetNuiFocus(true, true)
 end
@@ -18,6 +30,7 @@ RegisterNetEvent('rp:personagens', function(d) if not jogando then abrir('person
 RegisterNetEvent('rp:entrou', function(d)
     jogando = true
     fechar()
+    selecao(false)
     SendNUIMessage({ tipo = 'identidade', dados = d })
 end)
 RegisterNetEvent('rp:hud', function(d) SendNUIMessage({ tipo = 'hud', dados = d }) end)

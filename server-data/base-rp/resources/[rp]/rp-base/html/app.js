@@ -151,8 +151,14 @@ function dica(d) {
 
 // ---------- personagens ----------
 let sexo = 'M';
+let persUltimo = '';
 function personagens(d) {
-  const novo = abrirTela($('#personagens'));
+  // v116c: a mesma lista de novo com a tela já aberta (o servidor reenviou): não redesenha nada, a tela não pisca
+  const chave = JSON.stringify(d || {});
+  const el = $('#personagens');
+  if (chave === persUltimo && !el.classList.contains('oculto') && !el.classList.contains('sai')) return;
+  persUltimo = chave;
+  const novo = abrirTela(el);
   const lista = $('#pers-lista');
   lista.classList.remove('indo');
   lista.innerHTML = '';
@@ -701,7 +707,7 @@ window.addEventListener('resize', fioAba);
 
 const acoes = {
   hud, notify: nota, anuncio, dica, personagens, inventario, banco, atalho,
-  identidade: (d) => { ident = d || null; if (d && d.id) trocarPersonagem(d.id); fecharTela('personagens'); },
+  identidade: (d) => { persUltimo = ''; ident = d || null; if (d && d.id) trocarPersonagem(d.id); fecharTela('personagens'); },
   fechar: (_, m) => fecharTela(m.tela),
 };
 window.addEventListener('message', (e) => {

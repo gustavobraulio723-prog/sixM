@@ -49,12 +49,23 @@ impl Compose {
 
     /// Refaz `r` da imagem final.
     pub fn render(&mut self, nui: Option<(&[u8], u32, u32)>, cursor: Option<(i32, i32, f32)>, r: Rect) {
+        self.render_com(None, nui, cursor, r)
+    }
+
+    /// Como `render`, com um fundo opaco por baixo de tudo (`fundo`, v116c: tela de personagem).
+    pub fn render_com(&mut self, fundo: Option<[u8; 4]>, nui: Option<(&[u8], u32, u32)>, cursor: Option<(i32, i32, f32)>, r: Rect) {
         let (w, h) = (self.out.w, self.out.h);
         let r = clip(r, w, h);
         if r.2 == 0 || r.3 == 0 {
             return;
         }
-        copy_rect(&mut self.out.px, &self.base.px, w, r);
+        match fundo {
+            Some(c) => {
+                fill_rect(&mut self.out.px, w, r, c);
+                composite_rect(&mut self.out.px, w, h, &self.base.px, w, h, r);
+            }
+            None => copy_rect(&mut self.out.px, &self.base.px, w, r),
+        }
         if let Some((px, nw, nh)) = nui {
             composite_rect(&mut self.out.px, w, h, px, nw, nh, r);
         }
@@ -74,6 +85,22 @@ fn clip(r: Rect, w: u32, h: u32) -> Rect {
 
 fn intersects(a: Rect, b: Rect) -> bool {
     a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3
+}
+
+/// Cor do fundo da tela de personagem (RGBA, opaco): quase preto quente, igual ao das páginas.
+pub const FUNDO_SELECAO: [u8; 4] = [13, 12, 10, 255];
+
+fn fill_rect(dst: &mut [u8], w: u32, r: Rect, c: [u8; 4]) {
+    let stride = w as usize * 4;
+    for j in r.1 as usize..(r.1 + r.3) as usize {
+        let a = j * stride + r.0 as usize * 4;
+        let b = a + r.2 as usize * 4;
+        if b <= dst.len() {
+            for p in dst[a..b].chunks_exact_mut(4) {
+                p.copy_from_slice(&c);
+            }
+        }
+    }
 }
 
 fn copy_rect(dst: &mut [u8], src: &[u8], w: u32, r: Rect) {
@@ -141,6 +168,7 @@ mod imp {
         base_visible: bool,
         input: bool,
         nui_on: bool,
+        fundo: bool, // v116c: tela de personagem (fundo opaco por baixo)
         focus: Option<bool>, // página HTML com o foco: Some(mouse)
         html: Option<Html>,
         dirty: Option<Rect>,
@@ -171,6 +199,7 @@ mod imp {
                     base_visible: false,
                     input: false,
                     nui_on: true,
+                    fundo: false,
                     focus: None,
                     html: None,
                     dirty: None,
@@ -255,6 +284,17 @@ mod imp {
             if s.nui_on != on {
                 s.nui_on = on;
                 s.dirty = Some((0, 0, u32::MAX / 2, u32::MAX / 2));
+            }
+        }
+
+        /// Tela de personagem aberta (`SetCharacterSelect`): fundo opaco por baixo das páginas, para a câmera
+        /// do jogo (atrás de um personagem que ainda não existe) não aparecer.
+        pub fn set_fundo(&self, on: bool) {
+            let mut s = self.lock();
+            if s.fundo != on {
+                s.fundo = on;
+                s.dirty = Some((0, 0, u32::MAX / 2, u32::MAX / 2));
+                s.flush(true);
             }
         }
 
@@ -427,7 +467,7 @@ mod imp {
             let presents = self.layer.presents();
             let visivel_nui = self.nui_on && self.html.as_ref().is_some_and(|h| h.reader.content);
             let seta = self.focus == Some(true) && self.html.as_ref().is_some_and(|h| h.cursor.is_some());
-            let visible = self.base_visible || visivel_nui || seta;
+            let visible = self.base_visible || visivel_nui || seta || (self.fundo && self.nui_on);
             if !visible {
                 if self.shown {
                     self.layer.publish(None, false, None);
@@ -450,7 +490,8 @@ mod imp {
             let t = Instant::now();
             let nui = self.html.as_ref().filter(|_| self.nui_on).filter(|h| h.reader.content).map(|h| (&h.reader.px[..], h.reader.w, h.reader.h));
             let cursor = self.html.as_ref().filter(|_| self.focus == Some(true)).and_then(|h| h.cursor).map(|(x, y)| (x, y, (h as f32 / 1080.0).max(0.75)));
-            comp.render(nui, cursor, r);
+            let fundo = (self.fundo && self.nui_on).then_some(FUNDO_SELECAO);
+            comp.render_com(fundo, nui, cursor, r);
             self.layer.publish(Some(&comp.out), self.input, Some(r));
             if self.html.is_some() {
                 self.compose.add(t.elapsed().as_secs_f64() * 1000.0);
@@ -481,6 +522,17 @@ mod tests {
         assert_eq!(&c.out.px[(1 * 4 + 2) * 4..(1 * 4 + 2) * 4 + 4], &[200, 100, 50, 255]);
         assert_eq!(&c.out.px[(1 * 4 + 1) * 4..(1 * 4 + 1) * 4 + 4], &[10, 10, 10, 10]);
         assert_eq!(&c.out.px[0..4], &[0, 0, 0, 0]); // fora: não mexeu
+    }
+
+    #[test]
+    fn fundo_opaco_por_baixo() {
+        let mut c = Compose::new(2, 1);
+        let mut base = Canvas::new(2, 1);
+        base.px[4..8].copy_from_slice(&[100, 100, 100, 255]); // (1,0) chat opaco
+        c.set_base(&base, (0, 0, 2, 1));
+        c.render_com(Some(FUNDO_SELECAO), None, None, (0, 0, 2, 1));
+        assert_eq!(&c.out.px[0..4], &FUNDO_SELECAO);
+        assert_eq!(&c.out.px[4..8], &[100, 100, 100, 255]);
     }
 
     #[test]

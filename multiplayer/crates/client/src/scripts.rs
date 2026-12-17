@@ -325,6 +325,7 @@ pub struct Outbox {
     pub exec: Vec<String>,
     pub notes: Vec<String>,
     pub loadscreen_off: bool,
+    pub selecao: Option<bool>,
     pub nui_sends: Vec<String>,
     pub nui_replies: Vec<(i64, Value)>,
 }
@@ -490,6 +491,9 @@ do
     function SendNuiMessage(text) SendNUIMessage(json.decode(text)) end
 end
 function ShutdownLoadingScreenNui() __loadscreen_off() end
+-- v116c (6M): tela de escolher/criar personagem. true = fundo escuro por baixo das páginas (a câmera do jogo
+-- sem personagem não aparece) até chamar false (personagem escolhido).
+function SetCharacterSelect(on) __selecao(on and true or false) end
 ShutdownLoadingScreen = ShutdownLoadingScreenNui
 function TriggerLatentServerEvent(name, bps, ...) TriggerServerEvent(name, ...) end
 "#;
@@ -851,6 +855,8 @@ impl Runtime {
         g.set("__nuireply", lua.create_function(move |_, (id, v): (i64, LuaValue)| Ok(o.borrow_mut().nui_replies.push((id, lua_to_json(&v, 0)))))?)?;
         let o = self.out.clone();
         g.set("__loadscreen_off", lua.create_function(move |_, ()| Ok(o.borrow_mut().loadscreen_off = true))?)?;
+        let o = self.out.clone();
+        g.set("__selecao", lua.create_function(move |_, on: bool| Ok(o.borrow_mut().selecao = Some(on)))?)?;
         self.guarded(|lua| lua.load(PLATFORM_PRELUDE).set_name("=multisix-platform").exec())?;
         shared.borrow_mut().luas.insert(self.name.clone(), self.lua.clone());
         Ok(())
@@ -978,6 +984,8 @@ pub struct Scripts {
     out: Out,
     /// Um script chamou ShutdownLoadingScreenNui()/ShutdownLoadingScreen() (win.rs tira a tela de carregamento).
     pub loadscreen_shutdown: bool,
+    /// v116c: algum recurso está na tela de personagem (`SetCharacterSelect`): recurso -> ligado.
+    pub selecao: Vec<String>,
     pub shared: Rc<RefCell<Shared>>,
 }
 
@@ -1047,6 +1055,7 @@ impl Scripts {
         self.commands.clear();
         self.keymaps.clear();
         self.screens.clear();
+        self.selecao.clear();
         *self.focus_flag.borrow_mut() = false;
         self.download = None;
     }
@@ -1145,6 +1154,13 @@ impl Scripts {
         for (id, v) in o.nui_replies {
             let data = if v.is_string() { v.as_str().unwrap_or("").to_string() } else { v.to_string() };
             self.html_out.push(serde_json::json!({"op": "reply", "id": id, "ok": true, "data": data}));
+        }
+        if let Some(on) = o.selecao {
+            self.selecao.retain(|r| *r != name);
+            if on {
+                self.selecao.push(name.clone());
+            }
+            self.out.logs.push(format!("[{name}] tela de personagem {}", if on { "aberta: fundo escuro por baixo das paginas" } else { "fechada" }));
         }
         if o.loadscreen_off {
             self.loadscreen_shutdown = true;
@@ -1617,6 +1633,7 @@ mod tests {
                     AddNuiMessageHandler(function(m) ultima = m.tipo end)
                     SendNUIMessage({ tipo = 'abrir' })
                     ShutdownLoadingScreenNui()
+                    SetCharacterSelect(true)
                     "#
                     .into(),
                 )],
@@ -1626,6 +1643,7 @@ mod tests {
         assert_eq!(app.eval("return soma").unwrap(), json!("5ok"));
         assert_eq!(app.eval("return ultima").unwrap(), json!("abrir"));
         assert!(s.loadscreen_shutdown);
+        assert_eq!(s.selecao.len(), 1);
         s.server_event("__lv:sb", r#"["player:3","dinheiro",50]"#);
         s.server_event("__lv:convars", r#"[{"mundo":"leonida"}]"#);
         let app = &s.runtimes[1];

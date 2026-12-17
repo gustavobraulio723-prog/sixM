@@ -1134,6 +1134,8 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             if !carregando.active() {
                 layer.set_nui_on(true);
             }
+            // v116c: tela de personagem (SetCharacterSelect): fundo opaco por baixo das páginas
+            layer.set_fundo(html.is_some() && !scripts.selecao.is_empty());
             let precisa_base = html.is_some() && layer.needs_base(w, h);
             if !carregando.active() && (resized || precisa_base || tela_chat.needs_draw(now) || !tags.is_empty() || tela_tags_area.is_some() || scripts.screens.dirty) {
                 let cv = match tela_canvas.as_mut() {

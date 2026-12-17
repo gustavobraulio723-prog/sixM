@@ -197,6 +197,17 @@ struct Host {
     double checkAt = 0;           // quando conferir
     bool probing = false;         // a próxima captura do CapturePreview só serve para conferir a placa
     double statsAt = 0;
+    // v116c: quadro vazio da placa só vai para o jogo se continuar vazio por kBlankHoldMs (antes um quadro
+    // transparente no meio fazia a página sumir e voltar: a tela piscava)
+    double blankSince = 0;
+    int blankW = 0, blankH = 0;
+    uint64_t blanksHeld = 0;
+    std::vector<uint8_t> zeros;
+    // v116c: a placa tem que acompanhar a página animando (>= kMinGpuFps); senão volta para o CapturePreview
+    double winStart = 0;
+    uint64_t winFrames = 0;
+    bool winAnimAll = false;
+    static constexpr double kBlankHoldMs = 300, kWindowMs = 2000, kMinGpuFps = 20;
 
     void publishCpu() {
         size_t n = (size_t)w * h * 4;
@@ -279,16 +290,58 @@ struct Host {
         }
     }
 
+    // Quadro todo transparente? (amostra de 1 em 13 pixels por linha, 1 em 4 linhas: rápido)
+    static bool blankFrame(const uint8_t* px, UINT pitch, UINT fw, UINT fh) {
+        for (UINT y = 0; y < fh; y += 4) {
+            const uint8_t* r = px + (size_t)y * pitch;
+            for (UINT x = 0; x < fw; x += 13)
+                if (r[x * 4 + 3]) return false;
+        }
+        return true;
+    }
+    // O último quadro publicado tinha alguma coisa visível.
+    bool shownSomething() const { return pub.shm && pub.w > 0 && ((volatile uint32_t*)pub.shm)[8] != 0 && !nui.drawOrder().empty(); }
+
     // Uma volta do laço (~1 ms): quadro novo da placa, ou CapturePreview a cada 33 ms sem a placa.
     void tick() {
         double t = nowMs();
         if (gpu) {
             nui.gpuPoll([&](const uint8_t* px, UINT pitch, UINT fw, UINT fh) {
-                gpuFrames++, gpuTotal++;
+                gpuFrames++, gpuTotal++, winFrames++;
                 pub.mode = 1;
                 pub.inputApplied = lastInput;
+                if (blankFrame(px, pitch, fw, fh) && shownSomething()) {
+                    // vazio de repente: segura (pode ser um quadro pela metade); publica só se continuar vazio
+                    if (blankSince == 0) blankSince = t;
+                    blankW = (int)fw, blankH = (int)fh;
+                    blanksHeld++;
+                    return;
+                }
+                blankSince = 0;
                 pub.publish((int)fw, (int)fh, true, [&](int y) { return px + (size_t)y * pitch; });
             });
+            if (blankSince > 0 && t - blankSince >= kBlankHoldMs) {
+                blankSince = 0; // continuou vazio: a página sumiu de verdade
+                zeros.assign((size_t)blankW * 4, 0);
+                pub.publish(blankW, blankH, true, [&](int) { return zeros.data(); });
+            }
+            // a placa acompanha a página animando? (janela de 2 s inteira com animação)
+            bool anim = nui.animating() > 0;
+            if (winStart == 0 || !anim) winStart = t, winFrames = 0, winAnimAll = anim;
+            else if (t - winStart >= kWindowMs) {
+                double fps = winFrames * 1000.0 / (t - winStart);
+                if (winAnimAll && fps < kMinGpuFps && gpuTotal > 0) {
+                    char buf[200];
+                    snprintf(buf, sizeof buf, "nui-host: a placa entregou so %.1f quadros/s com a pagina animando (2 s); troco para o CapturePreview", fps);
+                    emit({{"ev", "log"}, {"text", buf}});
+                    gpu = false;
+                    nui.gpuStop();
+                    nextCapture = 0;
+                    blankSince = 0;
+                    return;
+                }
+                winStart = t, winFrames = 0, winAnimAll = anim;
+            }
             // página nova carregada: confere uma vez (1,5 s depois) contra o CapturePreview
             size_t loaded = 0;
             for (auto& n : nui.drawOrder()) loaded += nui.loaded(n);
@@ -309,14 +362,14 @@ struct Host {
         if (t >= statsAt) {
             if (statsAt > 0 && !nui.drawOrder().empty()) {
                 char buf[256];
-                snprintf(buf, sizeof buf, "nui-host: modo %s, %llu quadros publicados/10s, %llu da placa, captura %.1f ms, copia %.2f ms/quadro, area %.0f%%",
-                         gpu ? "placa" : "CapturePreview", (unsigned long long)pub.frames, (unsigned long long)gpuFrames,
-                         captures ? captureMs / captures : 0.0, pub.frames ? pub.copyMs / pub.frames : 0.0,
-                         pub.frames && w * h ? 100.0 * pub.pixels / pub.frames / ((double)w * h) : 0.0);
+                snprintf(buf, sizeof buf, "nui-host: modo %s, %.1f quadros/s publicados (%llu/10s), %llu da placa, %llu vazios segurados, captura %.1f ms, copia %.2f ms/quadro, area %.0f%%, animando %d",
+                         gpu ? "placa" : "CapturePreview", pub.frames / 10.0, (unsigned long long)pub.frames, (unsigned long long)gpuFrames,
+                         (unsigned long long)blanksHeld, captures ? captureMs / captures : 0.0, pub.frames ? pub.copyMs / pub.frames : 0.0,
+                         pub.frames && w * h ? 100.0 * pub.pixels / pub.frames / ((double)w * h) : 0.0, nui.animating());
                 emit({{"ev", "log"}, {"text", buf}});
             }
             statsAt = t + 10000;
-            pub.frames = pub.pixels = 0, pub.copyMs = 0, gpuFrames = 0, captures = 0, captureMs = 0;
+            pub.frames = pub.pixels = 0, pub.copyMs = 0, gpuFrames = 0, captures = 0, captureMs = 0, blanksHeld = 0;
         }
     }
 

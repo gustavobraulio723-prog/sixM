@@ -190,7 +190,7 @@ public:
         cw = w, ch = h;
         if (FAILED(withVisual(root, [&](IVisual* x) { return itemStatics->CreateFromVisual(x, &item); }))) return fail("CreateFromVisual falhou"), ok = false;
         SizeInt32 s{w, h};
-        if (FAILED(poolStatics->CreateFreeThreaded(winrtDev, 87 /*B8G8R8A8UIntNormalized*/, 2, s, &pool))) return fail("CreateFreeThreaded falhou"), ok = false;
+        if (FAILED(poolStatics->CreateFreeThreaded(winrtDev, 87 /*B8G8R8A8UIntNormalized*/, 3, s, &pool))) return fail("CreateFreeThreaded falhou"), ok = false;
         if (FAILED(pool->CreateCaptureSession(item, &session)) || FAILED(session->StartCapture())) return fail("StartCapture falhou"), ok = false;
         return true;
     }

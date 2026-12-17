@@ -45,6 +45,7 @@ public:
     bool focused() const { return focused_; }
     size_t frames() const;
     bool loaded(const std::string& resource) const;
+    int animating() const; // animações CSS/JS rodando agora em todas as páginas (v116c)
 
     // Para o multisix-nui.exe (páginas desenhadas fora da tela e copiadas para o jogo):
     // PNG da página (CapturePreview), JavaScript na página, e os recursos na ordem de desenho (de baixo para cima).

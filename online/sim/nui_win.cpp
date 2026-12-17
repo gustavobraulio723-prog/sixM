@@ -143,6 +143,14 @@ static std::string bridgeScript(const std::string& resource) {
       call(name, body).then((m) => { self.readyState = 4; self.status = m.ok ? 200 : 404; self.responseText = self.response = m.data; fire('readystatechange'); fire('load'); fire('loadend'); });
     };
   };
+  // v116c: avisa quando a página está animando (multisix-nui.exe mede se a captura pela placa acompanha)
+  let animN = -1, animAt = 0;
+  setInterval(() => {
+    let n = 0;
+    try { n = document.getAnimations().filter((a) => a.playState === 'running').length; } catch (_) {}
+    const t = Date.now();
+    if (n !== animN || (n > 0 && t - animAt > 1000)) { animN = n; animAt = t; wv.postMessage({ __lv: 'anim', n }); }
+  }, 250);
 })();
 )JS";
     js.replace(js.find("%RES%"), 5, json(resource).dump());
@@ -165,6 +173,7 @@ struct Frame {
     Com<IDCompositionVisual> visual;
     IInspectable* wvisual = nullptr; // modo GPU: visual do Windows.UI.Composition (nui_gpu.h)
     bool loaded = false, dead = false;
+    int anim = 0; // animações rodando na página (aviso do bridgeScript, v116c)
     std::deque<std::string> queue; // SendNUIMessage antes da página terminar de carregar
     int order = 0;
 };
@@ -214,6 +223,12 @@ NuiManager::~NuiManager() {
 bool NuiManager::ready() const { return (bool)d_->env; }
 
 size_t NuiManager::frames() const { return d_->frames.size(); }
+
+int NuiManager::animating() const {
+    int n = 0;
+    for (auto& [k, f] : d_->frames) n += f->loaded ? f->anim : 0;
+    return n;
+}
 
 bool NuiManager::loaded(const std::string& resource) const {
     auto it = d_->frames.find(resource);
@@ -344,6 +359,10 @@ void NuiManager::Impl::makeFrame(const std::string& res, const std::string& fold
                                   if (FAILED(a->get_WebMessageAsJson(&raw))) return S_OK;
                                   json m = json::parse(U8(raw), nullptr, false);
                                   CoTaskMemFree(raw);
+                                  if (m.is_object() && m.value("__lv", "") == "anim") {
+                                      f->anim = m.value("n", 0);
+                                      return S_OK;
+                                  }
                                   if (!m.is_object() || m.value("__lv", "") != "cb") return S_OK;
                                   int id = m.value("id", 0);
                                   std::string name = m.value("name", ""), body = m.value("body", "");
