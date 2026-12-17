@@ -53,6 +53,12 @@ static fs::path knownDir(REFKNOWNFOLDERID id) {
     return out;
 }
 
+// v106c: erro que vem de cache velho do GitHub logo depois de um release (lista nova x arquivo velho, ou o contrário).
+// Quem chama relê a lista e tenta de novo por ~2 min.
+struct Stale : Error {
+    using Error::Error;
+};
+
 static void download(const std::string& url, const fs::path& dest, const setup::File& f,
                      const std::function<void(int64_t)>& progress) {
     fs::path part = dest;
@@ -72,7 +78,7 @@ static void download(const std::string& url, const fs::path& dest, const setup::
                            if (!WriteFile(h, d, (DWORD)n, &w, nullptr) || w != n) throw Error("Disco cheio? Falha ao gravar " + f.path);
                            sha.update(d, n);
                            got += (int64_t)n;
-                           if (got > f.size) throw Error("Arquivo maior que o esperado: " + f.path);
+                           if (got > f.size) throw Stale("Arquivo maior que o esperado: " + f.path);
                            progress(got);
                        },
                        &gCancel, 60000);
@@ -84,7 +90,7 @@ static void download(const std::string& url, const fs::path& dest, const setup::
         CloseHandle(h);
         if (got != f.size || sha.hex() != f.sha256) {
             removeFile(part);
-            throw Error("O arquivo " + f.path + " veio corrompido (SHA-256 não bate). Tente de novo.");
+            throw Stale("O arquivo " + f.path + " veio corrompido (SHA-256 não bate). Tente de novo.");
         }
     }
     if (!MoveFileExW(part.c_str(), dest.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
@@ -303,45 +309,59 @@ static void work() {
             if (!waitLauncherClosed(20000)) throw Error("Feche o launcher do 6M e abra de novo.");
         }
 
-        status("Procurando atualizações (canal " + channel + ")...");
-        std::string text, sig;
-        std::string bust = "?t=" + std::to_string(GetTickCount64());
-        try {
-            text = httpGetText(gOpt.manifestUrl + bust);
-            sig = httpGetText(gOpt.manifestUrl + ".sig" + bust, 20000, 4096);
-        } catch (const std::exception& e) {
-            if (fileSize(dest / L"installed.json") > 0 && fileSize(dest / L"6M-launcher" / L"6M.exe") > 0) {
-                offline = true; // sem internet: abre o que já está instalado (o servidor recusa se a versão for outra)
-                gLauncherExe = dest / L"6M-launcher" / L"6M.exe";
+        setup::Manifest m;
+        int changed = 0;
+        for (int tentativa = 0;; tentativa++) {
+            try {
+                changed = 0;
+            status("Procurando atualizações (canal " + channel + ")...");
+            std::string text, sig;
+            std::string bust = "?t=" + std::to_string(GetTickCount64());
+            try {
+                text = httpGetText(gOpt.manifestUrl + bust);
+                sig = httpGetText(gOpt.manifestUrl + ".sig" + bust, 20000, 4096);
+            } catch (const std::exception& e) {
+                if (fileSize(dest / L"installed.json") > 0 && fileSize(dest / L"6M-launcher" / L"6M.exe") > 0) {
+                    offline = true; // sem internet: abre o que já está instalado (o servidor recusa se a versão for outra)
+                    gLauncherExe = dest / L"6M-launcher" / L"6M.exe";
+                    throw Cancelled();
+                }
+                throw Error(std::string("Não consegui baixar a lista de arquivos: ") + e.what());
+            }
+            if (!verifySignature(text, sig))
+                throw Stale("A lista de arquivos não tem a assinatura do multiSIX (arquivo adulterado ou cache velho). Tente de novo em 5 minutos.");
+            m = setup::parseManifest(text);
+            if (m.channel != channel) throw Error("A lista baixada é do canal " + m.channel + ", não " + channel + ".");
+            std::string instVer, instChan;
+            try {
+                auto j = nlohmann::json::parse(readFileText(dest / L"installed.json"), nullptr, false);
+                if (j.is_object()) instVer = j.value("version", ""), instChan = j.value("channel", "");
+            } catch (...) {}
+            if (setup::isRollback(instVer, instChan, m))
+                throw Stale("A lista baixada (" + m.version + ") é mais velha que a instalada (" + instVer + "). Tente de novo em 5 minutos.");
+
+            if (selfUpdate(m, dest)) {
+                quit = true;
                 throw Cancelled();
             }
-            throw Error(std::string("Não consegui baixar a lista de arquivos: ") + e.what());
-        }
-        if (!verifySignature(text, sig))
-            throw Error("A lista de arquivos não tem a assinatura do multiSIX (arquivo adulterado ou cache velho). Tente de novo em 5 minutos.");
-        auto m = setup::parseManifest(text);
-        if (m.channel != channel) throw Error("A lista baixada é do canal " + m.channel + ", não " + channel + ".");
-        std::string instVer, instChan;
-        try {
-            auto j = nlohmann::json::parse(readFileText(dest / L"installed.json"), nullptr, false);
-            if (j.is_object()) instVer = j.value("version", ""), instChan = j.value("channel", "");
-        } catch (...) {}
-        if (setup::isRollback(instVer, instChan, m))
-            throw Error("A lista baixada (" + m.version + ") é mais velha que a instalada (" + instVer + "). Tente de novo em 5 minutos.");
 
-        if (selfUpdate(m, dest)) {
-            quit = true;
-            throw Cancelled();
-        }
-
-        int64_t total = std::max<int64_t>(1, m.totalBytes()), done = 0;
-        int changed = 0;
-        for (size_t i = 0; i < m.files.size(); i++) {
-            if (gCancel) throw Cancelled();
-            auto& f = m.files[i];
-            if (f.path != m.bootstrapper)
-                changed += syncOne(m, f, dest, done, total, "(" + std::to_string(i + 1) + "/" + std::to_string(m.files.size()) + ") ");
-            done += f.size;
+            int64_t total = std::max<int64_t>(1, m.totalBytes()), done = 0;
+            for (size_t i = 0; i < m.files.size(); i++) {
+                if (gCancel) throw Cancelled();
+                auto& f = m.files[i];
+                if (f.path != m.bootstrapper)
+                    changed += syncOne(m, f, dest, done, total, "(" + std::to_string(i + 1) + "/" + std::to_string(m.files.size()) + ") ");
+                done += f.size;
+            }
+                break;
+            } catch (const Stale& e) {
+                // v106c: cache velho do GitHub: relê a lista (novo ?t=) e tenta de novo, 12 x 10 s.
+                if (tentativa >= 11 || gCancel) throw;
+                for (int s = 10; s > 0 && !gCancel; s--) {
+                    status(std::string(e.what()) + "\nO GitHub ainda entrega a versão velha; tentando de novo em " + std::to_string(s) + " s (" + std::to_string(tentativa + 1) + "/12)...");
+                    Sleep(1000);
+                }
+            }
         }
         gLauncherExe = safeJoin(dest, m.launcher);
         if (fileSize(gLauncherExe) <= 0) throw Error("O launcher não foi instalado: " + m.launcher);
