@@ -406,6 +406,8 @@ pub enum Incoming {
     Voice(Voice),
     /// OneSync entity ops (`onesync.rs`); only sent to clients that turned OneSync on.
     Sync(Vec<u8>),
+    /// Sync v2: the server refused our position and says where we are (`sync2.rs`).
+    V2Correct(Vec<u8>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -455,6 +457,7 @@ pub fn parse_packet(data: &[u8]) -> Option<(u32, Vec<Incoming>)> {
             }
             MSG_SNAPSHOT => Some(Incoming::Snapshot(body.to_vec())),
             crate::onesync::MSG_SYNC => Some(Incoming::Sync(body.to_vec())),
+            crate::sync2::MSG_CORRECT => Some(Incoming::V2Correct(body.to_vec())),
             MSG_CHAT => {
                 let (rid, from, text) = (b.u16(), b.u16(), b.str16());
                 b.ok.then_some(Incoming::Chat { rid, from, text })
@@ -576,6 +579,10 @@ pub struct Session {
     ext: Vec<u8>,
     /// OneSync (`onesync = 1` in sixm.ini); None = off, nothing new is sent.
     sync: Option<crate::onesync::Sync>,
+    /// Sync v2 confirmed by the server (`__v2:welcome`); until then every State carries a V2Hello.
+    v2: bool,
+    /// Vehicle seat we told the server about (v2).
+    v2_seat: Option<u16>,
     /// Bytes received / sent by this session (datagrams, without UDP/IP headers).
     pub rx_bytes: u64,
     pub tx_bytes: u64,
@@ -627,6 +634,8 @@ impl Session {
                             teleport_packets: 0,
                             ext: crate::estado::Ext::default().encode(),
                             sync: { let c = crate::onesync::config(); c.ligado.then(|| crate::onesync::Sync::new(c)) },
+                            v2: { crate::sync2::reset(); false },
+                            v2_seat: None,
                             rx_bytes: 0,
                             tx_bytes: 0,
                             start: Instant::now(),
@@ -676,7 +685,11 @@ impl Link for Session {
         self.last_sent = Some((pos, now));
         let flags = if self.teleport_packets > 0 { FLAG_TELEPORT } else { 0 };
         self.teleport_packets = self.teleport_packets.saturating_sub(1);
-        let packet = encode_state_ext(self.token, self.client_time(), self.snaps.last_tick, 0, pos, heading_deg.unwrap_or(0.0), vel, flags, Some(&self.ext));
+        let mut packet = encode_state_ext(self.token, self.client_time(), self.snaps.last_tick, 0, pos, heading_deg.unwrap_or(0.0), vel, flags, Some(&self.ext));
+        if !self.v2 {
+            // The server owner decides ("sync": 2); old servers skip unknown message types.
+            message(&mut packet, crate::sync2::MSG_HELLO, &[crate::sync2::PROTO]);
+        }
         let _ = self.sock.send(&packet);
         self.tx_bytes += packet.len() as u64;
         if let Some(sync) = self.sync.as_mut() {
@@ -754,7 +767,18 @@ impl Link for Session {
                             if self.seen_events.len() > 64 {
                                 self.seen_events.remove(0);
                             }
-                            events.server_events.push((name, args));
+                            if crate::sync2::on_event(&name, &args) {
+                                if name == "__v2:welcome" && crate::sync2::ligado() {
+                                    self.v2 = true;
+                                    if self.sync.is_none() {
+                                        // vehicles are server entities in v2: OneSync follows the server, occupied cars included
+                                        self.sync = Some(crate::onesync::Sync::new(crate::onesync::Config { ligado: true, ocupados: true }));
+                                    }
+                                    events.chat.push("[sync] servidor autoritativo (v2) ligado pelo servidor".into());
+                                }
+                            } else {
+                                events.server_events.push((name, args));
+                            }
                         }
                     }
                     Incoming::Vitals(list) => events.vitals.extend(list),
@@ -762,6 +786,17 @@ impl Link for Session {
                         if let Some(sync) = self.sync.as_mut() {
                             sync.on_message(&body, self.id);
                             events.chat.append(&mut sync.notes);
+                        }
+                    }
+                    Incoming::V2Correct(body) => {
+                        if let Some(c) = crate::sync2::parse_correcao(&body) {
+                            // reconcile with the routine that already applies server teleports
+                            crate::sync2::contar_correcao();
+                            self.last_sent = None;
+                            events.server_events.push((
+                                "__lv:teleport".into(),
+                                format!("[{},{},{},{}]", c.pos[0], c.pos[1], c.pos[2], c.heading),
+                            ));
                         }
                     }
                     Incoming::Voice(v) => {
@@ -795,6 +830,18 @@ impl Link for Session {
             }
         }
         self.rel_out.retain(|(.., tries)| *tries < REL_TRIES);
+        if self.v2 {
+            let driving = self.sync.as_ref().and_then(|s| s.driving()).filter(|id| *id >= 0x8000);
+            if driving != self.v2_seat {
+                if let Some(old) = self.v2_seat {
+                    self.send_event("__v2:seat", &format!("[{old},-1]"));
+                }
+                if let Some(new) = driving {
+                    self.send_event("__v2:seat", &format!("[{new},0]"));
+                }
+                self.v2_seat = driving;
+            }
+        }
         if got_snapshot {
             let view = &self.snaps.history[self.snaps.last_tick as usize % self.snaps.history.len()].1;
             let remotes: Vec<Remote> = view

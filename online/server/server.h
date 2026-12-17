@@ -7,6 +7,7 @@
 #include "../net/protocol.h"
 #include "../net/socket.h"
 #include "accounts.h"
+#include "authority.h"
 #include "combat.h"
 #include "onesync.h"
 
@@ -108,6 +109,7 @@ struct Config {
     int64_t startMoney = 500;
     combat::Settings combat;                     // "combat": {...} no server.json (vida, colete, respawn, armas)
     onesync::Config onesync;                     // "onesync": true ou {...} no server.json (desligado por padrão; ver onesync.h)
+    authority::Config sync;                      // "sync": 2 ou {"version": 2, ...}: servidor autoritativo (ver authority.h); liga o OneSync
 
     static std::string defaultJson();
     // Lê o arquivo; se não existir, cria com os padrões. error recebe a mensagem se o JSON for inválido.
@@ -217,6 +219,7 @@ private:
         std::set<std::string> loginGroups; // grupos ganhos com /login nesta sessão
         int loginFails = 0;                // /login errados seguidos (5 = expulso)
         int64_t vitalsSentAt = 0;
+        bool v2 = false; // mandou V2Hello (sync v2): recebe correções, bags, assentos
     };
 
     void receive();
@@ -248,6 +251,15 @@ private:
     void announceDeath(uint16_t victim, uint32_t weapon);
     void combatTick(int64_t now);
     void sendVitals(Client& c, int64_t now);
+    // sync v2 (authority.h)
+    void v2Tick(int64_t now);
+    void v2Hello(Client& c, uint8_t proto);
+    void v2Event(Client& c, const std::string& name, const nlohmann::json& args);
+    void v2Unseated(uint16_t player, uint16_t veh);
+    void v2SendBagsTo(Client& c);
+    void v2BroadcastBucket(const std::string& name, const nlohmann::json& args, uint32_t bucket);
+    bool vehiclePos(uint16_t veh, float out[3]) const;
+    nlohmann::json v2ConfigJson();
 
     Config cfg_;
     LogFn log_;
@@ -274,7 +286,17 @@ private:
     std::string actorName(uint16_t source);
     combat::Combat combat_;
     onesync::World sync_; // OneSync (só com cfg_.onesync.enabled)
+    authority::Authority auth_; // sync v2 (só com cfg_.sync.enabled())
 public:
+    // sync v2 / scripts: dimensões, state bags, assentos (seguros sem v2: tudo no bucket 0)
+    authority::Authority& authorityState() { return auth_; }
+    bool v2Enabled() const { return cfg_.sync.enabled(); }
+    void setPlayerBucket(uint16_t id, uint32_t bucket);
+    void setEntityBucket(uint16_t ent, uint32_t bucket);
+    bool setStateBag(const std::string& bag, const std::string& key, const std::string& json); // json "" = apagar
+    std::string authorityJson(); // números para o console / testes
+    std::string v2Set(const std::string& key, const std::string& value); // console "syncset": muda regra e avisa os clientes
+
     const onesync::World& onesyncWorld() const { return sync_; } // testes e status
 };
 

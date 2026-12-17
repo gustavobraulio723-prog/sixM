@@ -76,6 +76,7 @@ $CXX $CXXFLAGS online/chat/overlay_win.cpp "$OUT/obj/chat.res.o" -o "$OUT/6M-cha
 $CXX $CXXFLAGS online/tests/chat_tests.cpp -o "$OUT/chat_tests.exe" $LDFLAGS -mconsole
 $CXX $CXXFLAGS online/tests/onesync_tests.cpp $(obj online/net/protocol.cpp) -o "$OUT/onesync_tests.exe" $LDFLAGS -mconsole
 $CXX $(obj online/tests/net_tests.cpp) $SRV $MASTER $NET -o "$OUT/net_tests.exe" $LDFLAGS -mconsole -lws2_32
+$CXX $(obj online/tests/authority_tests.cpp) $SRV $NET -o "$OUT/authority_tests.exe" $LDFLAGS -mconsole -lws2_32
 $CXX $(obj online/tests/script_tests.cpp) $SRV $CRES $NET -o "$OUT/script_tests.exe" $LDFLAGS -mconsole -lws2_32
 $CXX $(obj online/tests/voice_tests.cpp) $SRV $NET $VOICE -o "$OUT/voice_tests.exe" $LDFLAGS -mconsole -lws2_32 -lole32
 rm -rf "$OUT/resources" && cp -r online/server/resources "$OUT/resources"

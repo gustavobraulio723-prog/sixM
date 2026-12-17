@@ -21,6 +21,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <vector>
 
@@ -117,6 +118,27 @@ public:
     std::map<uint16_t, Entity> ents;
 
     explicit World(Config c = {}) : cfg(c) {}
+
+    // Sync v2: quem pode ver o quê (dimensões). Vazio = todos veem tudo.
+    std::function<bool(uint16_t player, uint16_t ent)> visible;
+    // Sync v2: o servidor decide o dono (motorista sentado). Devolve false se a entidade não existe.
+    bool assignOwner(uint16_t id, uint16_t player, int64_t now) {
+        auto it = ents.find(id);
+        if (it == ents.end()) return false;
+        Entity& e = it->second;
+        if (e.owner != player) {
+            e.owner = player;
+            e.ownerChangedAt = now;
+            e.hasSeq = false;
+            stats.claims++;
+        }
+        return true;
+    }
+    // Sync v2: ninguém dirige mais (o motorista desceu): limpa "ocupado" para o OneSync poder reatribuir.
+    void clearOccupied(uint16_t id) {
+        auto it = ents.find(id);
+        if (it != ents.end()) it->second.state.flags &= (uint8_t)~S::kFlagOccupied;
+    }
 
     // Posições dos jogadores neste tick (só quem tem estado).
     void setPlayers(std::map<uint16_t, Player> p) { players_ = std::move(p); }
@@ -236,6 +258,7 @@ public:
         std::vector<Cand> scope;
         if (pit != players_.end()) {
             for (auto& [id, e] : ents) {
+                if (visible && !visible(player, id)) continue;
                 auto k = v.known.find(id);
                 bool known = k != v.known.end() && !k->second.despawning;
                 float d = distM(pit->second, e.state);

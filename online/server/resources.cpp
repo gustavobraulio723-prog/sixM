@@ -733,6 +733,51 @@ void ResourceManager::registerNatives(Runtime& rt) {
         lua_pushinteger(L, RM(L).srv_.clients_.count((uint16_t)id) ? id : 0);
         return 1;
     });
+    // ---- sync v2: dimensões (routing buckets), state bags e assentos (sem "sync": 2, tudo fica no bucket 0)
+    rt.reg("SetPlayerRoutingBucket", [](lua_State* L) -> int {
+        RM(L).srv_.setPlayerBucket((uint16_t)idArg(L, 1), (uint32_t)luaL_checkinteger(L, 2));
+        return 0;
+    });
+    rt.reg("GetPlayerRoutingBucket", [](lua_State* L) -> int {
+        lua_pushinteger(L, RM(L).srv_.authorityState().bucketOf((uint16_t)idArg(L, 1)));
+        return 1;
+    });
+    rt.reg("SetEntityRoutingBucket", [](lua_State* L) -> int {
+        RM(L).srv_.setEntityBucket((uint16_t)idArg(L, 1), (uint32_t)luaL_checkinteger(L, 2));
+        return 0;
+    });
+    rt.reg("GetEntityRoutingBucket", [](lua_State* L) -> int {
+        int id = idArg(L, 1);
+        auto& a = RM(L).srv_.authorityState();
+        lua_pushinteger(L, id >= kFirstWorldEntity ? a.bucketOfEntity((uint16_t)id) : a.bucketOf((uint16_t)id));
+        return 1;
+    });
+    // SetStateBagValue("global" | "player:3" | "entity:1025", chave, valor) — valor nil apaga. Replicado aos clientes v2.
+    rt.reg("SetStateBagValue", [](lua_State* L) -> int {
+        std::string bag = luaL_checkstring(L, 1), key = luaL_checkstring(L, 2);
+        std::string js = lua_isnoneornil(L, 3) ? std::string() : Runtime::from(L)->toJson(L, 3).dump();
+        lua_pushboolean(L, RM(L).srv_.setStateBag(bag, key, js));
+        return 1;
+    });
+    rt.reg("GetStateBagValue", [](lua_State* L) -> int {
+        auto* e = RM(L).srv_.authorityState().getBag(luaL_checkstring(L, 1), luaL_checkstring(L, 2));
+        if (!e) return lua_pushnil(L), 1;
+        Runtime::from(L)->pushJson(L, json::parse(e->json, nullptr, false));
+        return 1;
+    });
+    // GetVehiclePedIsIn(jogador) -> veículo (0 = a pé). GetPedInVehicleSeat(veículo, assento) com -1 = motorista (como no FiveM).
+    rt.reg("GetVehiclePedIsIn", [](lua_State* L) -> int {
+        auto* p = RM(L).srv_.authorityState().get((uint16_t)idArg(L, 1));
+        lua_pushinteger(L, p && p->c.vehicle != lvnet::sync2::kNoVehicle ? p->c.vehicle : 0);
+        return 1;
+    });
+    rt.reg("GetPedInVehicleSeat", [](lua_State* L) -> int {
+        int veh = idArg(L, 1), seat = (int)luaL_checkinteger(L, 2) + 1;
+        for (auto& [s, p] : RM(L).srv_.authorityState().occupants((uint16_t)veh))
+            if (s == seat) return lua_pushinteger(L, p), 1;
+        lua_pushinteger(L, 0);
+        return 1;
+    });
     rt.reg("DropPlayer", [](lua_State* L) -> int {
         int id = idArg(L, 1);
         std::string why = luaL_optstring(L, 2, "Removido pelo servidor");

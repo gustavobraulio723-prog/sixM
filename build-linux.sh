@@ -34,6 +34,7 @@ $CXX $FLAGS $NET $SCRIPT $SERVER online/voice/voice_settings.cpp online/voice/vo
 $CXX $FLAGS $NET $SCRIPT $SERVER online/tests/base6m_tests.cpp "${LUA_OBJS[@]}" -o "$OUT/base6m_tests"
 $CXX $FLAGS online/tests/chat_tests.cpp -o "$OUT/chat_tests"
 $CXX $FLAGS online/tests/onesync_tests.cpp online/net/protocol.cpp -o "$OUT/onesync_tests"
+$CXX $FLAGS $NET $SCRIPT $SERVER online/tests/authority_tests.cpp "${LUA_OBJS[@]}" -o "$OUT/authority_tests"
 # recursos de exemplo ao lado do servidor
 rm -rf "$OUT/resources" && cp -r online/server/resources "$OUT/resources"
 ls -la "$OUT"

@@ -49,6 +49,7 @@ pub mod pvp;
 pub mod pvpraio;
 pub mod scripts;
 pub mod spawn;
+pub mod sync2;
 pub mod tela;
 pub mod carregando;
 pub mod carro;

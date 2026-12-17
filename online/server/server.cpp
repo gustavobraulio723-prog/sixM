@@ -327,6 +327,38 @@ Config Config::load(const std::string& path, std::string* error) {
         onum("orphanSeconds", os.orphanSeconds, 1, 86400);
         onum("migrateDwellMs", os.migrateDwellMs, 0, 60000);
     }
+    // Sync v2 (servidor autoritativo): "sync": 2 ou {"version": 2, "footSpeed": 15, ...}. Liga o OneSync.
+    if (j.contains("sync") && j["sync"].is_number()) c.sync.version = std::clamp(j["sync"].get<int>(), 1, 2);
+    if (j.contains("sync") && j["sync"].is_object()) {
+        auto& sj = j["sync"];
+        auto& sc = c.sync;
+        auto snum = [&](const char* k, auto& v, double lo, double hi) {
+            if (sj.contains(k) && sj[k].is_number()) v = (std::remove_reference_t<decltype(v)>)std::clamp(sj[k].get<double>(), lo, hi);
+        };
+        sc.version = sj.contains("version") && sj["version"].is_number() ? std::clamp(sj["version"].get<int>(), 1, 2) : 2;
+        snum("footSpeed", sc.footSpeed, 1, 1000);
+        snum("climbSpeed", sc.climbSpeed, 1, 1000);
+        snum("fallSpeed", sc.fallSpeed, 1, 1000);
+        snum("vehicleSpeed", sc.vehicleSpeed, 1, 1000);
+        snum("slack", sc.slack, 0, 100);
+        snum("boundXY", sc.boundXY, 100, 1000000);
+        snum("minZ", sc.minZ, -100000, 0);
+        snum("maxZ", sc.maxZ, 0, 100000);
+        snum("maxStatesPerSecond", sc.maxStatesPerSecond, 5, 1000);
+        snum("teleportGraceMs", sc.teleportGraceMs, 100, 60000);
+        snum("correctionMs", sc.correctionMs, 20, 10000);
+        snum("kickViolations", sc.kickViolations, 0, 100000);
+        snum("seatRadius", sc.seatRadius, 1, 100);
+        snum("seatLeash", sc.seatLeash, 1, 1000);
+        if (sj.contains("trustClientVehicleFlag") && sj["trustClientVehicleFlag"].is_boolean()) sc.trustClientVehicleFlag = sj["trustClientVehicleFlag"].get<bool>();
+        if (sj.contains("clientBags") && sj["clientBags"].is_boolean()) sc.clientBags = sj["clientBags"].get<bool>();
+        if (sj.contains("tickRate") && sj["tickRate"].is_number()) c.tickRate = std::clamp(sj["tickRate"].get<int>(), 5, 120);
+    }
+    if (c.sync.enabled()) {
+        c.onesync.enabled = true; // veículos são entidades do servidor (OneSync) no v2
+        c.onesync.maxSpeed = std::max(c.onesync.maxSpeed, c.sync.vehicleSpeed);
+        c.tickRate = std::clamp(c.tickRate, 5, 60);
+    }
     if (c.name.size() > 80) c.name.resize(80);
     return c;
 }
@@ -405,6 +437,12 @@ bool Server::start(const Config& cfg, std::string* err) {
     cfg_ = cfg;
     combat_ = combat::Combat(cfg.combat);
     sync_ = onesync::World(cfg.onesync);
+    auth_ = authority::Authority(cfg.sync);
+    if (cfg.sync.enabled()) {
+        sync_.visible = [this](uint16_t player, uint16_t ent) { return auth_.bucketOf(player) == auth_.bucketOfEntity(ent); };
+        log("sync v2 ligado: servidor autoritativo, " + std::to_string(cfg.tickRate) + " ticks/s, a pé " +
+            std::to_string((int)cfg.sync.footSpeed) + " m/s, veículo " + std::to_string((int)cfg.sync.vehicleSpeed) + " m/s");
+    }
     if (cfg.onesync.enabled) log("OneSync ligado: raio " + std::to_string((int)cfg.onesync.radius) + " m, orcamento " + std::to_string(cfg.onesync.bytesPerSecond) + " B/s por jogador");
     if (!udp_.open(cfg.port, err)) return false;
     std::string tcpErr;
@@ -532,6 +570,25 @@ void Server::handlePacket(const Address& from, const uint8_t* data, int n) {
             c->rtt = rtt;
             if (ack > c->ackTick && ack <= tick_) c->ackTick = ack;
             p.flags &= 0x0FFF; // os 4 bits altos são do servidor (tipo de entidade)
+            if (cfg_.sync.enabled()) { // v2: o State é uma proposta; o servidor confere e só então aceita
+                float vp[3];
+                auto* pa = auth_.get(c->id);
+                bool hasVp = pa && pa->c.vehicle != lvnet::sync2::kNoVehicle && vehiclePos(pa->c.vehicle, vp);
+                auto mv = auth_.propose(c->id, p, ct, now, hasVp ? vp : nullptr);
+                if (auth_.shouldKick(c->id)) {
+                    removeClient(c->id, std::string("Movimento inválido (") + authority::moveName(mv) + ")", true);
+                    return;
+                }
+                if (mv != authority::Move::Ok) break;
+                c->state = p;
+                c->hasState = true;
+                c->lastStateAt = now;
+                if (hasExt) {
+                    c->ext = std::move(ext);
+                    c->extCapable = true;
+                }
+                break;
+            }
             if (c->hasState && !(p.flags & kTeleportFlag) && now >= c->teleportGraceUntil) {
                 float dt = std::max(0.05f, (now - c->lastStateAt) / 1000.f);
                 float dx = p.x - c->state.x, dy = p.y - c->state.y, dz = p.z - c->state.z;
@@ -623,6 +680,10 @@ void Server::handlePacket(const Address& from, const uint8_t* data, int n) {
             if (a.is_discarded()) break;
             if (!a.is_array()) a = json::array({a});
             uint16_t src = c->id;
+            if (name.rfind("__v2:", 0) == 0) {
+                if (cfg_.sync.enabled()) v2Event(*c, name, a);
+                break;
+            }
             if (!res_->triggerNet(name, a, src)) {
                 log("evento \"" + name + "\" de " + c->name + " ignorado (nenhum recurso fez RegisterNetEvent)");
                 break;
@@ -687,6 +748,11 @@ void Server::handlePacket(const Address& from, const uint8_t* data, int n) {
             return;
         }
         default:
+            if ((uint8_t)type == lvnet::sync2::kMsgHello) {
+                uint8_t proto = b.u8();
+                if (b.ok() && cfg_.sync.enabled()) v2Hello(*c, proto);
+                break;
+            }
             if (cfg_.onesync.enabled && lvnet::sync::isSyncMsg((uint8_t)type)) sync_.onMessage(c->id, (uint8_t)type, b, now);
             break;
         }
@@ -761,6 +827,7 @@ void Server::handleHello(const Address& from, Reader& r) {
     c.lastRecv = c.joinedAt = nowMs();
     auto& ref = clients_[id] = std::move(c);
     combat_.join(id, ref.joinedAt);
+    auth_.join(id, ref.joinedAt);
     sendWelcome(ref);
     log(ref.name + " entrou (id " + std::to_string(id) + ", " + from.str() + ", cliente " + version + ") · " +
         std::to_string(clients_.size()) + "/" + std::to_string(cfg_.maxPlayers));
@@ -862,6 +929,7 @@ void Server::removeClient(uint16_t id, const std::string& reason, bool notify) {
     if (it == clients_.end()) return;
     clients_.erase(it);
     combat_.leave(id);
+    if (uint16_t veh = auth_.leave(id); veh != lvnet::sync2::kNoVehicle) v2Unseated(id, veh);
     sync_.playerLeft(id);
     log(name + " saiu (" + reason + ") · " + std::to_string(clients_.size()) + "/" + std::to_string(cfg_.maxPlayers));
     broadcastChat(kServerId, name + " saiu do servidor");
@@ -880,6 +948,7 @@ void Server::tick() {
         if (!saveAll(&serr)) log("erro ao salvar contas: " + serr);
     }
     combatTick(now);
+    if (cfg_.sync.enabled()) v2Tick(now);
     std::map<uint16_t, uint64_t> snapBytes;
     for (auto& [id, c] : clients_) {
         uint64_t before = c.bytesOut;
@@ -939,12 +1008,14 @@ void Server::sendSnapshot(Client& c) {
             return dx * dx + dy * dy + dz * dz;
         };
         for (auto& [id, o] : clients_) {
-            if (id == c.id || !o.hasState) continue;
+            if (id == c.id || !o.hasState || !auth_.sameBucket(c.id, id)) continue;
             float d2 = dist2(o.state.x, o.state.y, o.state.z);
             if (d2 <= r2) near.push_back({d2, id, true});
         }
         size_t players = near.size();
+        uint32_t myBucket = auth_.bucketOf(c.id);
         for (auto& [id, e] : world_) {
+            if (auth_.bucketOfEntity(id) != myBucket) continue;
             float d2 = dist2(e.x, e.y, e.z);
             if (d2 <= r2) near.push_back({d2, id, false});
         }
@@ -1071,7 +1142,10 @@ uint16_t Server::createEntity(const WorldEntity& e) {
     return 0;
 }
 
-bool Server::deleteEntity(uint16_t id) { return world_.erase(id) > 0; }
+bool Server::deleteEntity(uint16_t id) {
+    auth_.dropBag("entity:" + std::to_string(id));
+    return world_.erase(id) > 0; // assentos: v2Tick vê que o veículo sumiu e faz todos descerem
+}
 
 void Server::sendEventTo(uint16_t player, const std::string& name, const std::string& argsJson) {
     for (auto& [id, c] : clients_)
@@ -1099,6 +1173,7 @@ void Server::teleportPlayer(uint16_t id, float x, float y, float z, float headin
     c.hasState = true;
     c.lastStateAt = nowMs();
     c.teleportGraceUntil = c.lastStateAt + 3000; // o cliente ainda manda posições antigas até processar o teleporte
+    auth_.teleport(id, x, y, z, heading, c.lastStateAt);
     sendEventTo(id, "__lv:teleport", json::array({x, y, z, heading}).dump());
 }
 
@@ -1109,7 +1184,7 @@ void Server::relayVoice(Client& from, uint16_t seq, uint8_t range, const uint8_t
     if (r <= 0 || !from.hasState) return;
     float r2 = r * r;
     for (auto& [id, to] : clients_) {
-        if (id == from.id || !to.hasState) continue;
+        if (id == from.id || !to.hasState || !auth_.sameBucket(from.id, id)) continue;
         float dx = to.state.x - from.state.x, dy = to.state.y - from.state.y, dz = to.state.z - from.state.z;
         if (dx * dx + dy * dy + dz * dz > r2) continue; // só quem está perto ouve (e só para quem está perto o servidor gasta banda)
         Writer w(n + 32);
@@ -1158,7 +1233,7 @@ void Server::handleShot(Client& c, Reader& b, int64_t now) {
     float lagS = std::clamp(c.rtt, 0, 500) / 1000.f + 0.1f; // atraso: o cliente viu o alvo ~rtt + interpolação atrás
     float extra = std::min(4.f, std::sqrt(c.state.vx * c.state.vx + c.state.vy * c.state.vy + c.state.vz * c.state.vz) * lagS);
     auto t = clients_.find(s.target);
-    if (s.target != combat::kNoTarget && t != clients_.end() && t->second.hasState) {
+    if (s.target != combat::kNoTarget && t != clients_.end() && t->second.hasState && auth_.sameBucket(c.id, s.target)) {
         auto& ts = t->second.state;
         tp = {ts.x, ts.y, ts.z};
         tpp = &tp;
@@ -1291,6 +1366,12 @@ std::string Server::console(const std::string& line) {
     if (cmd == "help" || cmd == "ajuda")
         return "comandos do console:\n  start/stop/restart/ensure <recurso>\n  refresh (procura recursos novos)\n  resources (lista)\n  entities\n  save, accounts, money, give (contas)\n  adminhelp (administração)\n"
                "  e qualquer comando registrado por recursos (RegisterCommand)";
+    if (cmd == "sync") return authorityJson();
+    if (cmd == "syncset") {
+        auto sp = arg.find(' ');
+        if (sp == std::string::npos) return "uso: syncset <chave> <valor>";
+        return v2Set(arg.substr(0, sp), arg.substr(sp + 1));
+    }
     if (cmd == "refresh") return res_->refresh();
     if (cmd == "save") return saveAll(&err) ? "contas salvas em " + cfg_.accountsFile : "erro: " + err;
     if (cmd == "accounts") return std::to_string(accounts_.accountCount()) + " contas em " + cfg_.accountsFile;
@@ -1835,6 +1916,226 @@ std::string Server::adminCommand(uint16_t source, const std::string& line, bool*
         return s;
     }
     return "";
+}
+
+// ------------------------------------------------------------------ sync v2 (servidor autoritativo; ver authority.h)
+
+bool Server::vehiclePos(uint16_t veh, float out[3]) const {
+    if (auto it = sync_.ents.find(veh); it != sync_.ents.end()) {
+        for (int i = 0; i < 3; i++) out[i] = it->second.state.pos[i] / 100.f;
+        return true;
+    }
+    if (auto it = world_.find(veh); it != world_.end() && it->second.kind == EntityKind::Vehicle) {
+        out[0] = it->second.x, out[1] = it->second.y, out[2] = it->second.z;
+        return true;
+    }
+    return false;
+}
+
+void Server::v2BroadcastBucket(const std::string& name, const json& args, uint32_t bucket) {
+    std::string a = args.dump();
+    for (auto& [id, c] : clients_)
+        if (c.v2 && auth_.bucketOf(id) == bucket) sendEventTo(id, name, a);
+}
+
+void Server::v2Hello(Client& c, uint8_t proto) {
+    if (c.v2) return; // repetido (o cliente manda até o welcome chegar; o welcome é confiável)
+    if (proto != lvnet::sync2::kProto) {
+        log(c.name + ": sync v2 com protocolo " + std::to_string(proto) + " (servidor " + std::to_string(lvnet::sync2::kProto) +
+            "); fica no caminho antigo");
+        return;
+    }
+    c.v2 = true;
+    sendEventTo(c.id, "__v2:welcome", json::array({lvnet::sync2::kProto, cfg_.tickRate, auth_.bucketOf(c.id), v2ConfigJson()}).dump());
+    v2SendBagsTo(c);
+    // quem já está sentado em veículos do mesmo bucket
+    for (auto& [veh, list] : auth_.seats)
+        for (size_t i = 0; i < list.size(); i++)
+            if (list[i] != 0xFFFF && auth_.sameBucket(c.id, list[i]))
+                sendEventTo(c.id, "__v2:seat", json::array({list[i], veh, (int)i}).dump());
+}
+
+// O que o cliente precisa saber das regras (tudo vem do server.json do dono; o jogador não escolhe nada disso).
+json Server::v2ConfigJson() {
+    auto& a = auth_.cfg;
+    return {{"tickRate", cfg_.tickRate}, {"footSpeed", a.footSpeed}, {"vehicleSpeed", a.vehicleSpeed}, {"seatRadius", a.seatRadius},
+            {"clientBags", a.clientBags}, {"onesync", cfg_.onesync.enabled}, {"combat", cfg_.combat.enabled},
+            {"maxHealth", cfg_.combat.maxHealth}, {"respawnMs", cfg_.combat.respawnMs}};
+}
+
+// Console "syncset <chave> <valor>": muda uma regra do v2 com o servidor rodando e avisa todos ("__v2:config").
+std::string Server::v2Set(const std::string& key, const std::string& val) {
+    std::lock_guard lk(m_);
+    if (!cfg_.sync.enabled()) return "sync v2 desligado (\"sync\": 2 no server.json)";
+    auto& a = auth_.cfg;
+    double v = std::atof(val.c_str());
+    if (key == "footSpeed") a.footSpeed = (float)std::clamp(v, 1.0, 1000.0);
+    else if (key == "vehicleSpeed") a.vehicleSpeed = (float)std::clamp(v, 1.0, 1000.0), sync_.cfg.maxSpeed = std::max(sync_.cfg.maxSpeed, a.vehicleSpeed);
+    else if (key == "climbSpeed") a.climbSpeed = (float)std::clamp(v, 1.0, 1000.0);
+    else if (key == "fallSpeed") a.fallSpeed = (float)std::clamp(v, 1.0, 1000.0);
+    else if (key == "slack") a.slack = (float)std::clamp(v, 0.0, 100.0);
+    else if (key == "seatRadius") a.seatRadius = (float)std::clamp(v, 1.0, 100.0);
+    else if (key == "kickViolations") a.kickViolations = (int)std::clamp(v, 0.0, 100000.0);
+    else if (key == "clientBags") a.clientBags = val == "1" || val == "true";
+    else if (key == "trustClientVehicleFlag") a.trustClientVehicleFlag = val == "1" || val == "true";
+    else if (key == "tickRate") cfg_.tickRate = (int)std::clamp(v, 5.0, 60.0);
+    else return "chave desconhecida: " + key;
+    std::string args = json::array({v2ConfigJson()}).dump();
+    for (auto& [id, c] : clients_)
+        if (c.v2) sendEventTo(id, "__v2:config", args);
+    return "sync " + key + " = " + val;
+}
+
+void Server::v2SendBagsTo(Client& c) {
+    for (auto& [bag, keys] : auth_.bags) {
+        if (!auth_.bagVisibleTo(bag, c.id)) continue;
+        for (auto& [k, e] : keys)
+            sendEventTo(c.id, "__v2:bag", "[" + json(bag).dump() + "," + json(k).dump() + "," + e.json + "," + std::to_string(e.version) + "]");
+    }
+}
+
+void Server::v2Unseated(uint16_t player, uint16_t veh) {
+    if (auth_.driverOf(veh) == 0xFFFF) sync_.clearOccupied(veh); // sem motorista: o OneSync pode reatribuir o dono
+    v2BroadcastBucket("__v2:seat", json::array({player, veh, -1}), auth_.bucketOfEntity(veh));
+    if (res_) res_->trigger("lv:playerLeftVehicle", json::array({player, veh}), player);
+}
+
+void Server::v2Event(Client& c, const std::string& name, const json& a) {
+    int64_t now = nowMs();
+    if (name == "__v2:seat") {
+        if (a.size() < 2 || !a[0].is_number_integer() || !a[1].is_number_integer()) return;
+        int veh = a[0].get<int>(), seat = a[1].get<int>();
+        if (veh < 0 || veh > 0xFFFF) return;
+        if (seat < 0) {
+            auto* p = auth_.get(c.id);
+            if (p && p->c.vehicle == (uint16_t)veh) {
+                auth_.unseat(c.id);
+                v2Unseated(c.id, (uint16_t)veh);
+            }
+            return;
+        }
+        float vp[3];
+        bool has = vehiclePos((uint16_t)veh, vp);
+        uint16_t before = auth_.get(c.id) ? auth_.get(c.id)->c.vehicle : lvnet::sync2::kNoVehicle;
+        auto r = auth_.sit(c.id, (uint16_t)veh, seat, has ? vp : nullptr);
+        if (r != authority::SeatNo::Ok) {
+            sendEventTo(c.id, "__v2:seatno", json::array({veh, seat, (int)r}).dump());
+            return;
+        }
+        if (before != lvnet::sync2::kNoVehicle && before != (uint16_t)veh) v2Unseated(c.id, before);
+        if (seat == 0) sync_.assignOwner((uint16_t)veh, c.id, now); // motorista simula o carro
+        v2BroadcastBucket("__v2:seat", json::array({c.id, veh, seat}), auth_.bucketOfEntity((uint16_t)veh));
+        if (res_) res_->trigger("lv:playerEnteredVehicle", json::array({c.id, veh, seat}), c.id);
+        return;
+    }
+    if (name == "__v2:bag") {
+        if (!cfg_.sync.clientBags || a.size() < 2 || !a[0].is_string()) return void(auth_.stats.bagDenied++);
+        std::string key = a[0].get<std::string>();
+        auth_.setBag("player:" + std::to_string(c.id), key, a[1].is_null() ? std::string() : a[1].dump());
+        return;
+    }
+}
+
+void Server::v2Tick(int64_t now) {
+    // veículos que sumiram (OneSync apagou / script deletou): todos descem
+    std::vector<uint16_t> gone;
+    for (auto& [veh, list] : auth_.seats) {
+        float vp[3];
+        if (!vehiclePos(veh, vp)) gone.push_back(veh);
+    }
+    for (auto veh : gone) {
+        uint32_t b = auth_.bucketOfEntity(veh);
+        for (auto p : auth_.vehicleGone(veh)) v2BroadcastBucket("__v2:seat", json::array({p, veh, -1}), b);
+    }
+    // o motorista sentado continua dono (o OneSync pode ter migrado por distância/queda de pacote)
+    for (auto& [veh, list] : auth_.seats)
+        if (!list.empty() && list[0] != 0xFFFF) sync_.assignOwner(veh, list[0], now);
+    // correções
+    for (auto& [id, c] : clients_) {
+        if (!c.v2 || !auth_.takeCorrection(id, now)) continue;
+        auto* p = auth_.get(id);
+        Writer w(64);
+        writeHeader(w, c.token);
+        size_t at = beginMsg(w, (Msg)lvnet::sync2::kMsgCorrect);
+        w.u32(p->rejectedTime);
+        w.u8(authority::reasonOf(p->lastReject));
+        for (float v : p->c.pos) w.f32(v);
+        w.f32(p->c.heading);
+        for (float v : p->c.vel) w.f32(v);
+        w.u16(p->c.vehicle);
+        w.u8((uint8_t)p->c.seat);
+        endMsg(w, at);
+        c.bytesOut += w.size();
+        udp_.send(c.addr, w.data(), (int)w.size());
+    }
+    // state bags alterados
+    if (!auth_.pending.empty()) {
+        auto changes = std::move(auth_.pending);
+        auth_.pending.clear();
+        for (auto& ch : changes)
+            for (auto& [id, c] : clients_) {
+                if (!c.v2) continue;
+                if (ch.key.empty()) { // bag inteiro sumiu: manda para todos (quem não tinha ignora)
+                    sendEventTo(id, "__v2:bagdrop", json::array({ch.bag}).dump());
+                    continue;
+                }
+                if (!auth_.bagVisibleTo(ch.bag, id)) continue;
+                sendEventTo(id, "__v2:bag", "[" + json(ch.bag).dump() + "," + json(ch.key).dump() + "," +
+                                                (ch.json.empty() ? std::string("null") : ch.json) + "," + std::to_string(ch.version) + "]");
+            }
+    }
+}
+
+void Server::setPlayerBucket(uint16_t id, uint32_t bucket) {
+    std::lock_guard lk(m_);
+    auto it = clients_.find(id);
+    if (it == clients_.end()) return;
+    uint32_t old = auth_.bucketOf(id);
+    if (old == bucket) return;
+    uint16_t veh = auth_.setPlayerBucket(id, bucket);
+    if (veh != lvnet::sync2::kNoVehicle) {
+        if (auth_.driverOf(veh) == 0xFFFF) sync_.clearOccupied(veh);
+        v2BroadcastBucket("__v2:seat", json::array({id, veh, -1}), auth_.bucketOfEntity(veh));
+    }
+    if (it->second.v2) {
+        sendEventTo(id, "__v2:bucket", json::array({bucket}).dump());
+        v2SendBagsTo(it->second);
+    }
+}
+
+void Server::setEntityBucket(uint16_t ent, uint32_t bucket) {
+    std::lock_guard lk(m_);
+    auth_.setEntityBucket(ent, bucket);
+    for (auto& [veh, list] : auth_.seats) // quem estava sentado e ficou noutro bucket desce
+        if (veh == ent)
+            for (auto p : std::vector<uint16_t>(list.begin(), list.end()))
+                if (p != 0xFFFF && auth_.bucketOf(p) != bucket) {
+                    auth_.unseat(p);
+                    v2BroadcastBucket("__v2:seat", json::array({p, ent, -1}), auth_.bucketOf(p));
+                    break;
+                }
+}
+
+bool Server::setStateBag(const std::string& bag, const std::string& key, const std::string& js) {
+    std::lock_guard lk(m_);
+    return auth_.setBag(bag, key, js);
+}
+
+std::string Server::authorityJson() {
+    std::lock_guard lk(m_);
+    json j;
+    j["enabled"] = cfg_.sync.enabled();
+    j["tickRate"] = cfg_.tickRate;
+    j["accepted"] = auth_.stats.accepted;
+    j["corrections"] = auth_.stats.corrections;
+    json rj = json::object();
+    for (auto& [m, n] : auth_.stats.rejected) rj[authority::moveName(m)] = n;
+    j["rejected"] = rj;
+    j["seatsOk"] = auth_.stats.seatsOk;
+    j["seatsDenied"] = auth_.stats.seatsDenied;
+    j["bagSets"] = auth_.stats.bagSets;
+    j["v2Clients"] = std::count_if(clients_.begin(), clients_.end(), [](auto& kv) { return kv.second.v2; });
+    return j.dump();
 }
 
 } // namespace lvserver
