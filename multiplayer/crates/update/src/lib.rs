@@ -96,6 +96,26 @@ pub struct Manifesto {
     pub arquivo: String,
     /// URL do download (lista assinada: baseUrl + caminho + ?v=sha). None = ao lado do manifesto antigo.
     pub url: Option<String>,
+    /// Os outros arquivos de `mods/` que saem junto com este core (lista assinada). Ver `Extra`.
+    pub extras: Vec<Extra>,
+}
+
+/// Um arquivo de `mods/` que precisa andar junto com o core (v114c: o `multisix-nui.exe` mudou o protocolo da memória
+/// compartilhada no v113c e quem só trocou o core ficou sem as páginas NUI). Fica fora: `sixm-core.bin` (é o core),
+/// `sixm_client.dll` (o loader, carregado a sessão toda) e `sixm.ini` (configuração do jogador).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Extra {
+    pub nome: String,
+    pub size: u64,
+    pub sha256: String,
+    pub url: String,
+}
+
+/// Fora da sincronização dos extras.
+const NAO_EXTRAS: [&str; 3] = [NOME_CORE, "sixm_client.dll", "sixm.ini"];
+
+fn nome_seguro(n: &str) -> bool {
+    !n.is_empty() && n.len() <= 64 && !n.starts_with('.') && n.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
 /// URL da lista assinada do canal deste PC (`<pasta do VODKA>\channel.txt`; sem arquivo = stable).
@@ -155,6 +175,22 @@ pub fn parse_lista(texto: &str) -> Result<Manifesto, String> {
     let build = v.get("version").and_then(|x| x.as_str()).unwrap_or("").to_string();
     let mut m = parse_manifesto(&serde_json::json!({"build": build, "size": size, "sha256": sha256, "arquivo": NOME_CORE}).to_string())?;
     m.url = Some(format!("{base}{CAMINHO_CORE}?v={}", &m.sha256[..16]));
+    for e in v.get("files").and_then(|f| f.as_array()).into_iter().flatten() {
+        let Some(nome) = e.get("path").and_then(|p| p.as_str()).and_then(|p| p.strip_prefix("mods/")) else { continue };
+        if NAO_EXTRAS.iter().any(|x| x.eq_ignore_ascii_case(nome)) {
+            continue;
+        }
+        if !nome_seguro(nome) {
+            return Err(format!("nome de arquivo invalido na lista: mods/{nome:?}"));
+        }
+        let sha256 = e.get("sha256").and_then(|x| x.as_str()).unwrap_or("").to_ascii_lowercase();
+        let size = e.get("size").and_then(|x| x.as_u64()).unwrap_or(0);
+        if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) || !(1..=TAM_MAX).contains(&size) {
+            return Err(format!("entrada invalida na lista: mods/{nome}"));
+        }
+        let url = format!("{base}mods/{nome}?v={}", &sha256[..16]);
+        m.extras.push(Extra { nome: nome.to_string(), size, sha256, url });
+    }
     Ok(m)
 }
 
@@ -177,7 +213,7 @@ pub fn parse_manifesto(texto: &str) -> Result<Manifesto, String> {
     if build.is_empty() || build.len() > 64 || !build.bytes().all(|b| b.is_ascii_graphic()) {
         return Err("build do manifesto invalido".into());
     }
-    Ok(Manifesto { build, size, sha256, arquivo, url: None })
+    Ok(Manifesto { build, size, sha256, arquivo, url: None, extras: Vec::new() })
 }
 
 /// URL do arquivo: o mesmo "diretório" do manifesto, com o nome do arquivo.
@@ -315,12 +351,22 @@ pub struct Gravador {
     h: Sha256,
     total: u64,
     esperado: Manifesto,
+    /// `sixm-core.bin`: confere também o PE x64 + `sixm_run`. Os extras só tamanho + SHA-256.
+    core: bool,
 }
 
 impl Gravador {
     pub fn novo(destino: &Path, m: &Manifesto) -> Result<Gravador, String> {
         let f = std::fs::File::create(destino).map_err(|e| format!("nao consegui criar {}: {e}", destino.display()))?;
-        Ok(Gravador { destino: destino.to_path_buf(), f, h: Sha256::new(), total: 0, esperado: m.clone() })
+        Ok(Gravador { destino: destino.to_path_buf(), f, h: Sha256::new(), total: 0, esperado: m.clone(), core: true })
+    }
+
+    /// Para um extra (sem a conferência de PE do core).
+    pub fn extra(destino: &Path, e: &Extra) -> Result<Gravador, String> {
+        let m = Manifesto { build: String::new(), size: e.size, sha256: e.sha256.clone(), arquivo: e.nome.clone(), url: None, extras: Vec::new() };
+        let mut g = Gravador::novo(destino, &m)?;
+        g.core = false;
+        Ok(g)
     }
 
     pub fn escrever(&mut self, p: &[u8]) -> Result<(), String> {
@@ -342,6 +388,9 @@ impl Gravador {
             let got = hex(&self.h.clone().finalize());
             if got != self.esperado.sha256 {
                 return Err(format!("SHA-256 diferente (recebi {got})"));
+            }
+            if !self.core {
+                return Ok(());
             }
             let bytes = std::fs::read(&self.destino).map_err(|e| format!("nao consegui reler: {e}"))?;
             sanidade_core(&bytes)
@@ -402,8 +451,10 @@ pub fn verificar(http: &dyn Http, dir: &Path, est: &mut Estado, forcado: bool) -
     if forcado && decisao == Decisao::Ruim {
         decisao = Decisao::Baixar;
     }
+    let extras = if decisao == Decisao::Ruim { Vec::new() } else { sincronizar_extras(http, dir, &m)? };
     match decisao {
-        Decisao::Atual => Ok(None),
+        Decisao::Atual if extras.is_empty() => Ok(None),
+        Decisao::Atual => Ok(Some(format!("arquivos junto do core atualizados: {}", extras.join(", ")))),
         Decisao::Ruim => Err(format!("o build {} ja derrubou o jogo antes; nao tento de novo", m.build)),
         Decisao::Baixar => {
             baixar_e_aplicar(http, dir, &m)?;
@@ -427,6 +478,60 @@ pub fn baixar_e_aplicar(http: &dyn Http, dir: &Path, m: &Manifesto) -> Result<()
     }
     g.fechar()?;
     aplicar(dir, &tmp)
+}
+
+/// Põe `novo` no lugar de `alvo` com segurança: rename direto; se o Windows recusar (o arquivo está aberto, ex. o
+/// `multisix-nui.exe` rodando ou o `sixm_voice.dll` carregado), o atual vai para `<nome>.velho` (renomear um exe/dll em
+/// uso é permitido) e o novo entra. O que já está rodando continua sendo o antigo até reabrir.
+pub fn trocar_arquivo(novo: &Path, alvo: &Path) -> Result<(), String> {
+    if std::fs::rename(novo, alvo).is_ok() {
+        return Ok(());
+    }
+    let velho = alvo.with_file_name(format!("{}.velho", alvo.file_name().and_then(|n| n.to_str()).unwrap_or("x")));
+    let _ = std::fs::remove_file(&velho);
+    if alvo.exists() {
+        std::fs::rename(alvo, &velho).map_err(|e| format!("nao consegui tirar {} do lugar: {e}", alvo.display()))?;
+    }
+    std::fs::rename(novo, alvo).map_err(|e| {
+        let _ = std::fs::rename(&velho, alvo);
+        format!("nao consegui trocar {}: {e}", alvo.display())
+    })
+}
+
+/// Os extras da pasta que não batem com a lista.
+pub fn extras_diferentes<'a>(dir: &Path, m: &'a Manifesto) -> Vec<&'a Extra> {
+    m.extras.iter().filter(|e| sha256_arquivo(&dir.join(&e.nome)).as_deref() != Some(e.sha256.as_str())).collect()
+}
+
+/// Baixa cada extra que não bate (para `<nome>.novo`, confere tamanho + SHA-256, troca). Devolve os nomes trocados.
+/// Para no primeiro erro (o que já foi trocado fica: cada arquivo trocado é o oficial).
+pub fn sincronizar_extras(http: &dyn Http, dir: &Path, m: &Manifesto) -> Result<Vec<String>, String> {
+    // sobra de uma troca anterior (o processo antigo já fechou)
+    for e in &m.extras {
+        let _ = std::fs::remove_file(dir.join(format!("{}.velho", e.nome)));
+    }
+    let mut trocados = Vec::new();
+    for e in extras_diferentes(dir, m) {
+        let tmp = dir.join(format!("{}.novo", e.nome));
+        let mut g = Gravador::extra(&tmp, e)?;
+        if let Err(err) = http.arquivo(&e.url, &mut |p| g.escrever(p)) {
+            g.abortar();
+            return Err(format!("{}: {err}", e.nome));
+        }
+        g.fechar().map_err(|err| format!("{}: {err}", e.nome))?;
+        trocar_arquivo(&tmp, &dir.join(&e.nome)).inspect_err(|_| {
+            let _ = std::fs::remove_file(&tmp);
+        })?;
+        trocados.push(e.nome.clone());
+    }
+    Ok(trocados)
+}
+
+/// Lê a lista assinada e deixa os extras iguais a ela (usado pelo cliente quando o `multisix-nui.exe` fala outro
+/// protocolo). Devolve os nomes trocados.
+pub fn atualizar_extras(http: &dyn Http, dir: &Path) -> Result<Vec<String>, String> {
+    let m = ler_oficial(http, &url_da_lista(dir))?;
+    sincronizar_extras(http, dir, &m)
 }
 
 #[derive(Default)]
@@ -687,10 +792,10 @@ pub mod winhttp {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Gate {
     /// O arquivo que roda é o oficial.
-    Liberado { build: String },
+    Liberado { build: String, extras: Vec<String> },
     /// O `sixm-core.bin` da pasta agora é o oficial (`baixou` = foi preciso baixar). Quem chamou ainda roda outro
     /// arquivo: o cliente precisa recarregar, o `sixm-play` pode abrir o jogo.
-    Atualizado { build: String, baixou: bool },
+    Atualizado { build: String, baixou: bool, extras: Vec<String> },
     /// Não deu para ficar na versão oficial (sem internet, GitHub fora, download corrompido...). Quem chamou NÃO deixa jogar.
     Bloqueado(String),
 }
@@ -733,18 +838,27 @@ pub fn garantir_versao(http: &dyn Http, dir: &Path, rodando: Option<&str>, tenta
                 continue;
             }
         };
+        // v114c: os arquivos que andam junto com o core (multisix-nui.exe, sixm_voice.dll, WebView2Loader.dll) também
+        // precisam ser os da lista, senão um core novo conversa com um multisix-nui.exe velho.
+        let extras = match sincronizar_extras(http, dir, &m) {
+            Ok(x) => x,
+            Err(e) => {
+                ultimo = format!("nao consegui baixar os arquivos da versao oficial {} ({e})", m.build);
+                continue;
+            }
+        };
         let disco = sha256_arquivo(&dir.join(NOME_CORE));
         let atual = rodando.map(str::to_string).or_else(|| disco.clone());
         if atual.as_deref() == Some(m.sha256.as_str()) {
-            return Gate::Liberado { build: m.build };
+            return Gate::Liberado { build: m.build, extras };
         }
         if disco.as_deref() == Some(m.sha256.as_str()) {
-            return Gate::Atualizado { build: m.build, baixou: false };
+            return Gate::Atualizado { build: m.build, baixou: false, extras };
         }
         match baixar_e_aplicar(http, dir, &m) {
             Ok(()) => {
                 salvar_estado(dir, &Estado { aplicado: Some(m.sha256.clone()), confirmado: true, partidas: 0, ruim: Vec::new() });
-                return Gate::Atualizado { build: m.build, baixou: true };
+                return Gate::Atualizado { build: m.build, baixou: true, extras };
             }
             Err(e) => ultimo = format!("nao consegui baixar a versao oficial {} ({e})", m.build),
         }
@@ -774,7 +888,7 @@ mod tests {
     }
 
     fn manifesto_de(bytes: &[u8]) -> Manifesto {
-        Manifesto { build: "t1".into(), size: bytes.len() as u64, sha256: hex(&Sha256::digest(bytes)), arquivo: "sixm-core.bin".into(), url: None }
+        Manifesto { build: "t1".into(), size: bytes.len() as u64, sha256: hex(&Sha256::digest(bytes)), arquivo: "sixm-core.bin".into(), url: None, extras: Vec::new() }
     }
 
     fn tmp(nome: &str) -> PathBuf {
@@ -1033,9 +1147,9 @@ mod tests {
         let m = manifesto_de(&oficial);
         std::fs::write(d.join(NOME_CORE), &oficial).unwrap();
         let http = Falso { manifesto: json_de(&m), corpo: Vec::new(), pedidos: Default::default() };
-        assert_eq!(garantir_versao(&http, &d, Some(&m.sha256), 3, &sem_espera), Gate::Liberado { build: "t1".into() });
+        assert_eq!(garantir_versao(&http, &d, Some(&m.sha256), 3, &sem_espera), Gate::Liberado { build: "t1".into(), extras: vec![] });
         // sem saber o arquivo em execucao (sixm-play) vale o da pasta
-        assert_eq!(garantir_versao(&http, &d, None, 3, &sem_espera), Gate::Liberado { build: "t1".into() });
+        assert_eq!(garantir_versao(&http, &d, None, 3, &sem_espera), Gate::Liberado { build: "t1".into(), extras: vec![] });
         assert_eq!(http.pedidos.borrow().len(), 4, "so leu lista + assinatura (2x), nao baixou nada");
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -1049,7 +1163,7 @@ mod tests {
         std::fs::write(d.join(NOME_CORE), &antigo).unwrap();
         let http = Falso { manifesto: json_de(&m), corpo: oficial.clone(), pedidos: Default::default() };
         let antigo_sha = hex(&Sha256::digest(&antigo));
-        assert_eq!(garantir_versao(&http, &d, Some(&antigo_sha), 3, &sem_espera), Gate::Atualizado { build: "t1".into(), baixou: true });
+        assert_eq!(garantir_versao(&http, &d, Some(&antigo_sha), 3, &sem_espera), Gate::Atualizado { build: "t1".into(), baixou: true, extras: vec![] });
         assert_eq!(std::fs::read(d.join(NOME_CORE)).unwrap(), oficial);
         assert!(carregar_estado(&d).confirmado);
         let _ = std::fs::remove_dir_all(&d);
@@ -1062,7 +1176,7 @@ mod tests {
         let m = manifesto_de(&oficial);
         std::fs::write(d.join(NOME_CORE), &oficial).unwrap();
         let http = Falso { manifesto: json_de(&m), corpo: Vec::new(), pedidos: Default::default() };
-        assert_eq!(garantir_versao(&http, &d, Some("aa"), 3, &sem_espera), Gate::Atualizado { build: "t1".into(), baixou: false });
+        assert_eq!(garantir_versao(&http, &d, Some("aa"), 3, &sem_espera), Gate::Atualizado { build: "t1".into(), baixou: false, extras: vec![] });
         assert_eq!(http.pedidos.borrow().len(), 2, "nao baixou de novo");
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -1110,5 +1224,118 @@ mod tests {
         assert_eq!(c.nivel_efetivo(), 1);
         c.set("versao_obrigatoria", "1");
         assert!(c.obrigatoria);
+    }
+
+    /// Http falso com vários arquivos por nome (lista + assinatura + downloads).
+    struct Varios {
+        lista: String,
+        arquivos: Vec<(String, Vec<u8>)>,
+        pedidos: std::cell::RefCell<Vec<String>>,
+    }
+    impl Http for Varios {
+        fn texto(&self, url: &str) -> Result<String, String> {
+            self.pedidos.borrow_mut().push(url.to_string());
+            if url.split('?').next().unwrap_or("").ends_with(".sig") {
+                return Ok(assinar(&self.lista));
+            }
+            Ok(self.lista.clone())
+        }
+        fn arquivo(&self, url: &str, pedaco: &mut dyn FnMut(&[u8]) -> Result<(), String>) -> Result<(), String> {
+            self.pedidos.borrow_mut().push(url.to_string());
+            let caminho = url.split('?').next().unwrap_or("");
+            let (_, corpo) = self.arquivos.iter().find(|(n, _)| caminho.ends_with(&format!("/mods/{n}"))).ok_or("404")?;
+            for c in corpo.chunks(1000) {
+                pedaco(c)?;
+            }
+            Ok(())
+        }
+    }
+
+    fn lista_com(core: &[u8], extras: &[(&str, &[u8])]) -> String {
+        let f = |p: &str, b: &[u8]| serde_json::json!({"path": p, "size": b.len(), "sha256": hex(&Sha256::digest(b))});
+        let mut files = vec![f("mods/sixm-core.bin", core), f("mods/sixm_client.dll", b"loader"), f("mods/sixm.ini", b"ini"), f("vodka.exe", b"jogo")];
+        files.extend(extras.iter().map(|(n, b)| f(&format!("mods/{n}"), b)));
+        serde_json::json!({"manifestVersion": 2, "version": "t1", "baseUrl": "https://x.test/setup/", "files": files}).to_string()
+    }
+
+    #[test]
+    fn lista_traz_os_extras_e_deixa_loader_e_ini_de_fora() {
+        let core = pe_falso(&[1; 2_000_000]);
+        let m = parse_lista(&lista_com(&core, &[("multisix-nui.exe", b"nui"), ("sixm_voice.dll", b"voz"), ("WebView2Loader.dll", b"wv")])).unwrap();
+        let nomes: Vec<_> = m.extras.iter().map(|e| e.nome.as_str()).collect();
+        assert_eq!(nomes, ["multisix-nui.exe", "sixm_voice.dll", "WebView2Loader.dll"]);
+        assert!(m.extras[0].url.starts_with("https://x.test/setup/mods/multisix-nui.exe?v="));
+        assert!(parse_lista(&lista_com(&core, &[("../x.exe", b"x")])).is_err(), "nome perigoso recusado");
+        // a lista publicada de verdade tem os tres
+        let raiz = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../hosting/setup-manifest.json");
+        if let Ok(t) = std::fs::read_to_string(raiz) {
+            let m = parse_lista(&t).unwrap();
+            for n in ["multisix-nui.exe", "sixm_voice.dll", "WebView2Loader.dll"] {
+                assert!(m.extras.iter().any(|e| e.nome == n), "{n} na lista real");
+            }
+        }
+    }
+
+    #[test]
+    fn gate_atualiza_o_nui_mesmo_com_o_core_em_dia() {
+        // o caso do v113c: core novo, multisix-nui.exe velho
+        let d = tmp("g-extras");
+        let core = pe_falso(&[7; 2_000_000]);
+        std::fs::write(d.join(NOME_CORE), &core).unwrap();
+        std::fs::write(d.join("multisix-nui.exe"), b"nui velho").unwrap();
+        std::fs::write(d.join("sixm_voice.dll"), b"voz").unwrap();
+        let lista = lista_com(&core, &[("multisix-nui.exe", b"nui novo"), ("sixm_voice.dll", b"voz"), ("WebView2Loader.dll", b"wv")]);
+        let http = Varios { lista, arquivos: vec![("multisix-nui.exe".into(), b"nui novo".to_vec()), ("WebView2Loader.dll".into(), b"wv".to_vec())], pedidos: Default::default() };
+        let sha = hex(&Sha256::digest(&core));
+        let r = garantir_versao(&http, &d, Some(&sha), 1, &sem_espera);
+        assert_eq!(r, Gate::Liberado { build: "t1".into(), extras: vec!["multisix-nui.exe".into(), "WebView2Loader.dll".into()] });
+        assert_eq!(std::fs::read(d.join("multisix-nui.exe")).unwrap(), b"nui novo");
+        assert_eq!(std::fs::read(d.join("WebView2Loader.dll")).unwrap(), b"wv");
+        assert!(!d.join("multisix-nui.exe.novo").exists());
+        // segunda vez: nada a baixar
+        let antes = http.pedidos.borrow().len();
+        assert_eq!(garantir_versao(&http, &d, Some(&sha), 1, &sem_espera), Gate::Liberado { build: "t1".into(), extras: vec![] });
+        assert_eq!(http.pedidos.borrow().len(), antes + 2);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn extra_corrompido_bloqueia_e_nao_troca() {
+        let d = tmp("g-extra-ruim");
+        let core = pe_falso(&[7; 2_000_000]);
+        std::fs::write(d.join(NOME_CORE), &core).unwrap();
+        std::fs::write(d.join("multisix-nui.exe"), b"nui velho").unwrap();
+        let lista = lista_com(&core, &[("multisix-nui.exe", b"nui novo")]);
+        let http = Varios { lista, arquivos: vec![("multisix-nui.exe".into(), b"nui NOVO".to_vec())], pedidos: Default::default() };
+        let r = garantir_versao(&http, &d, None, 2, &sem_espera);
+        assert!(matches!(&r, Gate::Bloqueado(t) if t.contains("multisix-nui.exe") && t.contains("SHA-256")), "{r:?}");
+        assert_eq!(std::fs::read(d.join("multisix-nui.exe")).unwrap(), b"nui velho");
+        assert!(!d.join("multisix-nui.exe.novo").exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn verificar_tambem_troca_os_extras() {
+        let d = tmp("v-extras");
+        let core = pe_falso(&[7; 2_000_000]);
+        std::fs::write(d.join(NOME_CORE), &core).unwrap();
+        let lista = lista_com(&core, &[("multisix-nui.exe", b"nui novo")]);
+        let http = Varios { lista, arquivos: vec![("multisix-nui.exe".into(), b"nui novo".to_vec())], pedidos: Default::default() };
+        let mut est = Estado::default();
+        assert!(verificar(&http, &d, &mut est, true).unwrap().unwrap().contains("multisix-nui.exe"));
+        assert_eq!(verificar(&http, &d, &mut est, true).unwrap(), None);
+        assert_eq!(atualizar_extras(&http, &d).unwrap(), Vec::<String>::new());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn trocar_arquivo_substitui() {
+        let d = tmp("troca");
+        std::fs::write(d.join("a.novo"), b"novo").unwrap();
+        std::fs::write(d.join("a"), b"velho").unwrap();
+        trocar_arquivo(&d.join("a.novo"), &d.join("a")).unwrap();
+        assert_eq!(std::fs::read(d.join("a")).unwrap(), b"novo");
+        assert!(!d.join("a.novo").exists());
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

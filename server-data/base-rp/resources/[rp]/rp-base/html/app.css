@@ -1,4 +1,4 @@
-/* rp-base: telas dentro do jogo na linguagem "plus A" do multiSIX (plus-a/plus-a.css).
+/* rp-base: telas dentro do jogo na linguagem "plus A" do multiSIX (plus-a/plus-a-jogo.css).
    1rem = 100px numa tela de 1080 de altura: tudo escala junto com a resolução.
    Regra de movimento: anima forte ao abrir, fechar e mexer; parado, só coisa pequena se mexe
    (a página é copiada para o jogo só onde mudou, então animação grande parada custa quadro). */

@@ -1,4 +1,4 @@
-/* Garagem (exemplo de NUI) na linguagem "plus A" do multiSIX: plus-a/plus-a.css traz cores, letra e ouro. */
+/* Garagem (exemplo de NUI) na linguagem "plus A" do multiSIX: plus-a/plus-a-jogo.css traz cores, letra e ouro. */
 html { font-size: min(calc(100vh / 10.8), calc(100vw / 19.2)); }
 * { box-sizing: border-box; margin: 0; }
 html, body { background: transparent; height: 100%; overflow: hidden; }

@@ -996,6 +996,13 @@ impl Scripts {
         self.pages = pages;
     }
 
+    /// O multisix-nui.exe foi reaberto (v114c: depois de trocar um exe de protocolo diferente): abre de novo as páginas.
+    pub fn html_recriar(&mut self) {
+        for p in &self.pages {
+            self.html_out.push(serde_json::json!({"op": "create", "res": p.resource, "folder": p.folder.to_string_lossy(), "page": p.page}));
+        }
+    }
+
     /// fetch(`https://<recurso>/<nome>`) de uma página: chama o RegisterNUICallback; a resposta vai em `html_out`.
     pub fn html_callback(&mut self, res: &str, name: &str, body: &str, id: i64) {
         let data: Value = serde_json::from_str(body).unwrap_or_else(|_| Value::String(body.to_string()));

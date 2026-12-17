@@ -15,6 +15,8 @@ bool isMaximized();
 void close();
 void setTopmost(bool on); // tela de carregamento: fica por cima da janela do jogo até conectar
 void restore();
+// HTML (WebView2): arrasta ou redimensiona a janela a partir de um clique na página. ht = HTCAPTION, HTLEFT...
+void nonClientDrag(int ht);
 // Regiões do cabeçalho que NÃO arrastam a janela (botões, abas). Pixels do cliente, refeitas a cada frame.
 void beginNoDrag();
 void addNoDrag(float x0, float y0, float x1, float y1);

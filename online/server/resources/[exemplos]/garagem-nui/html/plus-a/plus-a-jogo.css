@@ -1,4 +1,5 @@
-/* multiSIX "plus A": a linguagem visual aprovada (launcher e telas dentro do jogo).
+/* multiSIX "plus A" para as telas DENTRO DO JOGO (NUI). O launcher usa plus-a.css; este arquivo é independente dele
+   (fundo transparente, medidas em rem, nomes com prefixo pa-) e segue a mesma linguagem aprovada.
    Palco quase preto, letreiro condensado itálico pesado (Archivo), ouro metálico ILUMINADO
    (luz em cima, borda de baixo mais escura, aro interno, faixa de brilho), superfícies cheias e
    macias (nada de caixa com contorno), canto reto, movimento com propósito.

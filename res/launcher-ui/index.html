@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>multiSIX</title>
+<link rel="preload" href="plus-a/fonts/Archivo-Italic.woff" as="font" type="font/woff" crossorigin>
+<link rel="preload" href="plus-a/fonts/Archivo.woff" as="font" type="font/woff" crossorigin>
+<link rel="stylesheet" href="plus-a/plus-a.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body class="boot">
+<div class="viewport">
+<div class="stage" id="stage">
+  <div class="grain" aria-hidden="true"></div>
+  <div class="bg" id="bg"><img id="bgimg" src="" width="1920" height="1080" alt=""><div class="dimmer"></div></div>
+  <div class="drag" data-ht="2"></div>
+
+  <header class="top">
+    <a class="logo" data-go="home" aria-label="multiSIX, início"><img src="plus-a/logo/multisix-logo.svg" width="195" height="70" alt="multiSIX"></a>
+    <nav class="nav" aria-label="Principal">
+      <a data-go="home" aria-current="page">Início</a>
+      <a data-go="servers" data-tab="all">Servidores</a>
+      <a data-go="servers" data-tab="fav">Favoritos</a>
+      <a data-go="servers" data-tab="hist">Histórico</a>
+    </nav>
+    <div class="top-right">
+      <label class="search">
+        <span data-icon="search"></span>
+        <span class="sr">Buscar servidor</span>
+        <input id="q" type="search" name="q" placeholder="Buscar servidor…" autocomplete="off" spellcheck="false">
+        <kbd>Ctrl K</kbd>
+      </label>
+      <button class="iconbtn" data-go="settings" aria-label="Configurações"><span data-icon="gear"></span></button>
+      <button class="user" data-go="settings" data-sec="conta" aria-label="Conta">
+        <span class="av" aria-hidden="true" id="av">?</span>
+        <span class="who"><b id="uname">Jogador</b><small id="ustate">Online</small></span>
+      </button>
+    </div>
+  </header>
+
+  <!-- ============ INÍCIO (aprovado: direcao-1-plus-a-home) ============ -->
+  <section class="page on" id="p-home">
+    <main>
+      <section class="hero" id="hero" aria-labelledby="t">
+        <p class="kicker" id="h-kicker">Servidor em destaque</p>
+        <h1 class="title" id="t"><span class="mask"><span id="h-title">&nbsp;</span></span></h1>
+        <p class="lede" id="h-lede">&nbsp;</p>
+        <div class="row">
+          <button class="play" id="h-play"><span id="h-playlbl">Jogar</span><kbd>Enter</kbd></button>
+          <button class="ghost" id="h-fav" aria-pressed="false"><span data-icon="star"></span>Favorito</button>
+          <div class="stats">
+            <div class="stat" style="--n:0"><b class="num" id="h-pl">0<small>/0</small></b><span>Jogadores</span></div>
+            <div class="stat" style="--n:1"><b class="num" id="h-ms">—<small> ms</small></b><span>Ping</span></div>
+            <div class="stat" style="--n:2"><b id="h-x">—</b><span id="h-xs">—</span></div>
+          </div>
+        </div>
+      </section>
+
+      <aside class="news" aria-labelledby="n">
+        <h2 id="n">Novidades</h2>
+        <div id="news"></div>
+      </aside>
+
+      <section class="rail" aria-labelledby="s">
+        <div class="rail-head">
+          <h2 id="s">Servidores</h2>
+          <div class="chips" role="group" aria-label="Filtrar por modo" id="h-chips"></div>
+          <a class="all" data-go="servers" data-tab="all">Ver todos <span data-icon="arrow"></span></a>
+        </div>
+        <ul class="tiles" id="tiles"></ul>
+      </section>
+    </main>
+    <footer class="hints">
+      <span><kbd>Enter</kbd>Jogar</span>
+      <span><kbd>F</kbd>Favoritar</span>
+      <span><kbd>A</kbd><kbd>D</kbd>Trocar servidor</span>
+      <span><kbd>Tab</kbd>Filtros</span>
+      <span class="ver num" id="h-ver">&nbsp;</span>
+    </footer>
+  </section>
+
+  <!-- ============ SERVIDORES (lista vertical) ============ -->
+  <section class="page" id="p-servers">
+    <div class="sv-head"><h1><span class="mask"><span>Servidores</span></span></h1><span class="count" id="sv-count"></span></div>
+    <div class="sv-bar">
+      <div class="chips" role="group" aria-label="Filtros" id="sv-chips" style="margin-left:0"></div>
+      <span class="lbl">Ordenar</span>
+      <div class="seg" id="sv-sort"><i class="knob"></i><button data-sort="players" aria-pressed="true">Jogadores</button><button data-sort="ping" aria-pressed="false">Ping</button><button data-sort="name" aria-pressed="false">Nome</button></div>
+    </div>
+    <div class="sv-cols"><span>#</span><span></span><span>Servidor</span><span>Jogadores</span><span>Ping</span><span></span><span></span></div>
+    <div class="sv-list" id="sv-list"></div>
+    <aside class="sv-side" id="sv-side"></aside>
+    <footer class="hints">
+      <span><kbd>Enter</kbd>Jogar</span>
+      <span><kbd>W</kbd><kbd>S</kbd>Trocar servidor</span>
+      <span><kbd>F</kbd>Favoritar</span>
+      <span><kbd>Esc</kbd>Voltar</span>
+      <span class="ver num" id="sv-ver">&nbsp;</span>
+    </footer>
+  </section>
+
+  <!-- ============ CONFIGURAÇÕES ============ -->
+  <section class="page" id="p-settings">
+    <div class="st-nav">
+      <p class="kicker">Configurações</p>
+      <h1><span class="mask"><span>Ajustes</span></span></h1>
+      <ul id="st-nav"><i class="ind" id="st-ind"></i></ul>
+    </div>
+    <div class="st-body" id="st-body"></div>
+    <footer class="hints">
+      <span><kbd>W</kbd><kbd>S</kbd>Seções</span>
+      <span><kbd>Esc</kbd>Voltar</span>
+      <span class="ver num" id="st-ver">&nbsp;</span>
+    </footer>
+  </section>
+
+  <!-- ============ CONECTANDO / ATUALIZANDO (aprovado: direcao-1-plus-a-conectando) ============ -->
+  <section class="page" id="p-connect">
+    <main>
+      <section class="c-main">
+        <p class="kicker" id="c-kicker">Entrando em</p>
+        <h1 class="c-name" id="c-name">&nbsp;</h1>
+        <div class="mask"><p class="c-pct num" role="progressbar" aria-valuemin="0" aria-valuemax="100"><span id="pct">0</span><i>%</i></p></div>
+      </section>
+      <aside class="c-side" aria-label="Etapas"><ul class="steps" id="c-steps"></ul></aside>
+      <div class="c-bar" aria-hidden="true" id="c-bar"><i></i></div>
+      <footer class="c-foot">
+        <dl>
+          <div><dt>Arquivo</dt><dd class="file" id="c-file">—</dd></div>
+          <div><dt>Velocidade</dt><dd class="num" id="c-rate">—</dd></div>
+          <div><dt>Falta</dt><dd class="num" id="c-eta">—</dd></div>
+        </dl>
+        <button class="ghost cancel" id="c-cancel">Cancelar <kbd>Esc</kbd></button>
+      </footer>
+    </main>
+  </section>
+
+  <div class="veil" id="veil" hidden></div>
+  <div class="toast" id="toast" hidden></div>
+
+  <div class="edge t" data-ht="12"></div><div class="edge l" data-ht="10"></div><div class="edge r" data-ht="11"></div>
+  <div class="edge b" data-ht="15"></div><div class="edge bl" data-ht="16"></div><div class="edge br" data-ht="17"></div>
+  <div class="winbar">
+    <button data-win="min" aria-label="Minimizar"><svg viewBox="0 0 10 10"><path d="M0 5h10" stroke="currentColor"/></svg></button>
+    <button data-win="max" aria-label="Maximizar"><svg viewBox="0 0 10 10"><rect x=".5" y=".5" width="9" height="9" fill="none" stroke="currentColor"/></svg></button>
+    <button data-win="close" class="x" aria-label="Fechar"><svg viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10" stroke="currentColor"/></svg></button>
+  </div>
+</div>
+</div>
+<div id="splash"><iframe id="splash-frame" src="splash.html" title="Abrindo o multiSIX"></iframe></div>
+<script src="icons.js"></script>
+<script src="mock.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

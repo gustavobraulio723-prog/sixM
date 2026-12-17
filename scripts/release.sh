@@ -55,6 +55,7 @@ cp hosting/setup/mods/sixm.ini "$STAGE/mods/sixm.ini"   # só configuração loc
 cp build-mingw/6M.exe "$STAGE/6M-launcher/"
 cp third_party/webview2/x64/WebView2Loader.dll "$STAGE/6M-launcher/"
 cp launcher.config.json "$STAGE/6M-launcher/"
+cp -r build-mingw/ui "$STAGE/6M-launcher/ui"   # interface HTML do launcher (plus-a)
 cp build-mingw/6M-Setup.exe "$STAGE/"
 if [[ $LOCAL_CORE == 1 ]]; then
   cp "$WIN/sixm_client.dll" "$STAGE/mods/sixm-core.bin"

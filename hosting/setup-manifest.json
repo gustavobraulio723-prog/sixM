@@ -1,17 +1,17 @@
 {
   "manifestVersion": 2,
   "channel": "stable",
-  "version": "2026.12.17.1744",
+  "version": "2026.12.17.1825",
   "baseUrl": "https://raw.githubusercontent.com/gustavobraulio723-prog/sixM/main/hosting/setup/",
   "launcher": "6M-launcher/6M.exe",
   "bootstrapper": "6M-Setup.exe",
   "gameExecutable": "game_scarlett_master.exe",
-  "clientBuild": "481f47793da2",
+  "clientBuild": "877a16ea0d6a",
   "files": [
     {
       "path": "6M-Setup.exe",
       "size": 2249728,
-      "sha256": "ac6502117f64b936026a4d54738914d308b5fda96db264ee5e7cf056b4766ffc"
+      "sha256": "2e767ed7bb1d008adec014ac17192d3cec558211cbaba8ec5e7ab325bb42edcf"
     },
     {
       "path": "LEIA-ME-6M.txt",
@@ -25,8 +25,8 @@
     },
     {
       "path": "sixm-play.exe",
-      "size": 4953600,
-      "sha256": "586cb720fe3425e0afba28a29635e60ac52ec16eb5ea390f2a6c87ef867cff04"
+      "size": 5027328,
+      "sha256": "0bf8e5f7a032e95e0ec0c69511f081357212c3d6b66799b07105ee76c42dccdd"
     },
     {
       "path": "vodka-launcher.exe",
@@ -40,8 +40,8 @@
     },
     {
       "path": "6M-launcher/6M.exe",
-      "size": 4072448,
-      "sha256": "7a9fac4a746b008f02cae8b4d0b741c8ebca74e3613ceebf942178f626f4cc69"
+      "size": 4127744,
+      "sha256": "161614511341f56c2988f4677fb13065af53fad90618cedc203e68d2e5a06c75"
     },
     {
       "path": "6M-launcher/WebView2Loader.dll",
@@ -55,19 +55,214 @@
       "keep": true
     },
     {
+      "path": "6M-launcher/ui/app.css",
+      "size": 22007,
+      "sha256": "3a32121a5580bad855b051a8d4bf99dc1706377263cec98bd78492a374ff960b"
+    },
+    {
+      "path": "6M-launcher/ui/app.js",
+      "size": 45995,
+      "sha256": "ebb256131621f5387e3ef3a6de3340035e1bda7d4eb985877bfbf4e35da99395"
+    },
+    {
+      "path": "6M-launcher/ui/icons.js",
+      "size": 3985,
+      "sha256": "9280a92cdca6807891c45b17aee8283cdd74cac1ed60e350b248206a383b6e37"
+    },
+    {
+      "path": "6M-launcher/ui/index.html",
+      "size": 7550,
+      "sha256": "5ee0cfebb88ab042353acdc032b85ea0391cee2ff6b42250e59d16307d658ae8"
+    },
+    {
+      "path": "6M-launcher/ui/news.json",
+      "size": 310,
+      "sha256": "dcdb7caf61f4e97b56ccda73f6bec21d798b14a32f22321af6f46e83f428ca3d"
+    },
+    {
+      "path": "6M-launcher/ui/splash.html",
+      "size": 317485,
+      "sha256": "cb6b814d16abfbe8c4250889efe0d60487392740b0b6e687f6af593ac26074c6"
+    },
+    {
+      "path": "6M-launcher/ui/plus-a/LICENSES.txt",
+      "size": 353,
+      "sha256": "b0de2f8bb9c37eb222795bce657e6486a91aaceda205450fe725b9a5cd267c2d"
+    },
+    {
+      "path": "6M-launcher/ui/plus-a/README.md",
+      "size": 720,
+      "sha256": "57eed4be624813618a95246414cf7afcfa783fcadf773acef9abe394996568e6"
+    },
+    {
+      "path": "6M-launcher/ui/plus-a/plus-a.css",
+      "size": 19088,
+      "sha256": "f8ba65d8592ba13a099d528be0b31a188558210ca1dec44962b5fd93da6af9a2"
+    },
+    {
+      "path": "6M-launcher/ui/plus-a/fonts/Archivo-Italic.woff",
+      "size": 121212,
+      "sha256": "009a52fac06f11d1dee776db95911fa3fa31f8482047556fb261a03abf5dc933"
+    },
+    {
+      "path": "6M-launcher/ui/plus-a/fonts/Archivo.woff",
+      "size": 107340,
+      "sha256": "fedaa3f2a9c0932f907220068ea7a7dd415a33c6c21f58b3cc6e86299cbe2be9"
+    },
+    {
+      "path": "6M-launcher/ui/plus-a/fonts/OFL-archivo.txt",
+      "size": 4388,
+      "sha256": "108b4e57c9c796d3d38d0428ca7ee39de47ad93187302718d9b2d8864b9b716b"
+    },
+    {
+      "path": "6M-launcher/ui/plus-a/img/baixada-tile.jpg",
+      "size": 43924,
+      "sha256": "530bc93e14de88aa0ceae71ab61ea54616d75061a96feb7c1a42faa6c55ff316"
+    },
+    {
+      "path": "6M-launcher/ui/plus-a/img/baixada-wide.jpg",
+      "size": 161453,
+      "sha256": "4e3a89deebc01d8a131f86dc3dfe3c812509e09f14c27148c51a8b0a878ea900"
+    },
+    {
+      "path": "6M-launcher/ui/plus-a/img/capital-tile.jpg",
+      "size": 82845,
+      "sha256": "900549df7bc13d801e5e6e46eb2e41041ca95243453ff89b84d1437cca237b38"
+    },
+    {
+      "path": "6M-launcher/ui/plus-a/img/capital-wide.jpg",
+      "size": 265066,
+      "sha256": "0f270fcaf5bab330daffb86aba1beb2b850682c508eed8758b3d9ec96c3d44fc"
+    },
+    {
+      "path": "6M-launcher/ui/plus-a/img/costa-tile.jpg",
+      "size": 71957,
+      "sha256": "d08b8ef03888d40a7653fa3deaacffcf1a2670a880d0c912b508a11a5ccdb538"
+    },
+    {
+      "path": "6M-launcher/ui/plus-a/img/costa-wide.jpg",
+      "size": 263850,
+      "sha256": "d666d851add994e5cf176b543509cd58533eacdb3642a3e6d7309e182916ad85"
+    },
+    {
+      "path": "6M-launcher/ui/plus-a/img/distrito-tile.jpg",
+      "size": 44466,
+      "sha256": "36758913fee0b7489aaa97fc7fc703227e6389890aa51c540bee787fed0e9445"
+    },
+    {
+      "path": "6M-launcher/ui/plus-a/img/distrito-wide.jpg",
+      "size": 240530,
+      "sha256": "8ee3ff1cc1d88597295fdf324e74a32996c36a44b49872a54fa407636f202fab"
+    },
+    {
+      "path": "6M-launcher/ui/plus-a/img/drift-tile.jpg",
+      "size": 46635,
+      "sha256": "c56ece95f17d4204809c2bdcb14cf11cf51e1c45bc9bfa2ce51bbb2abccf40eb"
+    },
+    {
+      "path": "6M-launcher/ui/plus-a/img/drift-wide.jpg",
+      "size": 188896,
+      "sha256": "5af339cd0baad6c988423f16cae818924b97d5ae07f05a77711f33bc7b1b6f9a"
+    },
+    {
+      "path": "6M-launcher/ui/plus-a/img/folhas-tile.jpg",
+      "size": 48818,
+      "sha256": "5eb859a1e05ef27998000d0d8f1931e43f243c3b1c868aac61302a2ae9e7647d"
+    },
+    {
+      "path": "6M-launcher/ui/plus-a/img/folhas-wide.jpg",
+      "size": 100713,
+      "sha256": "e6e443441c86f099661bd7cc6d73e5c5b1cd11bb03d5212b4a60a128ab070172"
+    },
+    {
+      "path": "6M-launcher/ui/plus-a/img/livre-tile.jpg",
+      "size": 38582,
+      "sha256": "34284d9a9a92f0aa189e4f515188194aa3a8a57e8fcc1d2c9d95fc8e4a090dec"
+    },
+    {
+      "path": "6M-launcher/ui/plus-a/img/livre-wide.jpg",
+      "size": 128652,
+      "sha256": "417d5012d1a94f407b282de57a8aa3595d21b04bb771bc844da8e79f6bfa7c28"
+    },
+    {
+      "path": "6M-launcher/ui/plus-a/img/morro-tile.jpg",
+      "size": 69066,
+      "sha256": "013916fd358f5e9096921c45fc3d645c0dcfc73cd138a1cf711f69e7f115966b"
+    },
+    {
+      "path": "6M-launcher/ui/plus-a/img/morro-wide.jpg",
+      "size": 242572,
+      "sha256": "5c0f07d47b0a11deef1d344cce3d6cf64ae8b9d732d3e26d2f55390b81968cc8"
+    },
+    {
+      "path": "6M-launcher/ui/plus-a/img/palmas-tile.jpg",
+      "size": 75776,
+      "sha256": "eeec19980f2d6604317a7204c5c0c3dc92ba00dc4b40364ed8d49f205db45a7a"
+    },
+    {
+      "path": "6M-launcher/ui/plus-a/img/palmas-wide.jpg",
+      "size": 211859,
+      "sha256": "8ea0f10b34726a503f7e11a8654dac17353b04dccf9df3b12a67987055a7770b"
+    },
+    {
+      "path": "6M-launcher/ui/plus-a/img/por-do-sol-tile.jpg",
+      "size": 41695,
+      "sha256": "e245792968ae2ccb1caa45f9050dd4803e392f8f5d7e480b2dceea9303a2b332"
+    },
+    {
+      "path": "6M-launcher/ui/plus-a/img/por-do-sol-wide.jpg",
+      "size": 117040,
+      "sha256": "4ef1391da7932f16c1ab89423cd80b05003f839a12ff5747406770525fa17ead"
+    },
+    {
+      "path": "6M-launcher/ui/plus-a/img/porto-tile.jpg",
+      "size": 29817,
+      "sha256": "9302eaf00f83467b7942ceedf1b746d5f879b8fe2a4078b611f9aa6d1584eea3"
+    },
+    {
+      "path": "6M-launcher/ui/plus-a/img/porto-wide.jpg",
+      "size": 110623,
+      "sha256": "beed272e7dfbeb3f81adcf8a838a08e0e341f4aeccc579b42b3a6c435cad183b"
+    },
+    {
+      "path": "6M-launcher/ui/plus-a/img/trilhas-tile.jpg",
+      "size": 123873,
+      "sha256": "929060c23d9ec608ec3fe1d5b43ce641a35c324c8432ea1c37d9f018da4de4cf"
+    },
+    {
+      "path": "6M-launcher/ui/plus-a/img/trilhas-wide.jpg",
+      "size": 421311,
+      "sha256": "2b552f0bdd5e782bc0b3495aadc859e612a14946783a339840cd02eadc766c0c"
+    },
+    {
+      "path": "6M-launcher/ui/plus-a/logo/multisix-logo-flat.svg",
+      "size": 19876,
+      "sha256": "6427b30983ea53af307697f9880e31c75f09ba84734b9d8d612dbf490a2e858f"
+    },
+    {
+      "path": "6M-launcher/ui/plus-a/logo/multisix-logo.svg",
+      "size": 20313,
+      "sha256": "a70ccf63be3037743aab0791d66ecadc93db5c5cc27ace3c2ff5d1dbd79c8960"
+    },
+    {
+      "path": "6M-launcher/ui/plus-a/logo/multisix-monograma.svg",
+      "size": 3492,
+      "sha256": "a03c76f88f8ed8769d11754b73c15e25f6987c83dfa8bff11d79aff7dbde5baf"
+    },
+    {
       "path": "mods/WebView2Loader.dll",
       "size": 195424,
       "sha256": "aab9cedc175f7c4173a864e4d8b5708ccde7a2bd5fd07ea7365e85944e6aaff3"
     },
     {
       "path": "mods/multisix-nui.exe",
-      "size": 1181696,
-      "sha256": "e67bda956a65e374249c5bc320f6bec06d02294f451bf6d4e262635df91b9527"
+      "size": 1182208,
+      "sha256": "316e77606d1b5271cec7342b0147549a2328ef9de267c5c23008136f267a2408"
     },
     {
       "path": "mods/sixm-core.bin",
-      "size": 37936128,
-      "sha256": "481f47793da2928b008d0dbeb2d9573d684a10a20b7f051e8b3718d9f5bd5405"
+      "size": 38133760,
+      "sha256": "877a16ea0d6a6e1367ef6c514dd46077c0b26a5016f5a4b3584862eb2df6e084"
     },
     {
       "path": "mods/sixm.ini",
@@ -78,12 +273,12 @@
     {
       "path": "mods/sixm_client.dll",
       "size": 2079744,
-      "sha256": "fa84944d5a3beea8902ace77e4880fb15762af5176a9a4b4b205448272f0106c"
+      "sha256": "60ee1496ed5f5b8970acef7e275ee932995a9c87e23fe37421dbb696809b9e08"
     },
     {
       "path": "mods/sixm_voice.dll",
       "size": 1778176,
-      "sha256": "c9d0a17fa4862976d8d21cd82c6149731f6c8a39d6a733ef835046663e2b9b5b"
+      "sha256": "e6caf8161436d5bcf057297a38f09255a2ee3176b61f1e44852228578b660487"
     }
   ]
 }

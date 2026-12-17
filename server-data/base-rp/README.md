@@ -32,7 +32,7 @@ Os admins estão em `server.json`, em `"admins": ["Oliveira", "Reflexo"]` (pelo 
   mochila fechada), para o chão ou para a faixa "Dar a ...". Um clique no item abre as opções; dois cliques usam.
   A arte de cada item é um SVG em `rp-base/html/plus-a/itens/` com o mesmo nome do item no `Config.itens`
   (item sem arte aparece como uma caixa).
-- **Telas**: tudo em `rp-base/html` (HTML/CSS/JS), na linguagem visual "plus A" do multiSIX (`html/plus-a/plus-a.css`).
+- **Telas**: tudo em `rp-base/html` (HTML/CSS/JS), na linguagem visual "plus A" do multiSIX (`html/plus-a/plus-a-jogo.css`).
   A tela de carregamento do servidor é `html/carregando.html`.
   Água e refrigerante matam a sede, sanduíche e hambúrguer a fome, bandagem dá vida.
 - **Banco** (tecla **E** perto do banco): depositar, sacar, transferir e ver o extrato.

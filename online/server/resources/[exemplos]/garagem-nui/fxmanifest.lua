@@ -12,7 +12,7 @@ files {
     'html/style.css',
     'html/app.js',
     'html/img/*.svg',
-    'html/plus-a/plus-a.css',
+    'html/plus-a/plus-a-jogo.css',
     'html/plus-a/fonts/*.woff',
 }
 

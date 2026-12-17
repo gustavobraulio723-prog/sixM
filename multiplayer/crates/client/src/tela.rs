@@ -234,7 +234,7 @@ impl Fonts {
 
 // ---------------------------------------------------------------- chat
 
-pub const ACCENT: Rgba = Rgba(226, 185, 95, 1.0); // ouro da linguagem "plus A" (design/plus-a/plus-a.css)
+pub const ACCENT: Rgba = Rgba(226, 185, 95, 1.0); // ouro da linguagem "plus A" (design/plus-a/plus-a-jogo.css)
 const PANEL: Rgba = Rgba(8, 7, 6, 0.78);
 const PANEL_INPUT: Rgba = Rgba(8, 7, 6, 0.9);
 const TEXT: Rgba = Rgba(255, 255, 255, 1.0);

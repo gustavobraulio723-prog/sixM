@@ -15,6 +15,13 @@ struct R { float x0, y0, x1, y1; };
 static std::vector<R> g_cur, g_next;
 
 void setWindow(void* hwnd) { g_hwnd = (HWND)hwnd; }
+void nonClientDrag(int ht) {
+    if (!g_hwnd) return;
+    ReleaseCapture();
+    POINT pt;
+    GetCursorPos(&pt);
+    SendMessageW(g_hwnd, WM_NCLBUTTONDOWN, (WPARAM)ht, MAKELPARAM(pt.x, pt.y));
+}
 void wake() { if (g_hwnd) PostMessageW(g_hwnd, WM_APP, 0, 0); }
 
 std::optional<std::filesystem::path> pickFolder(const std::wstring& title, const std::filesystem::path& initial) {
