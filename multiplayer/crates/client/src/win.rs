@@ -391,6 +391,9 @@ fn run(generation: u32) -> bool {
     if let Some(l) = crate::atividades::vivo::restaurar(&SelfMem) {
         log.line(&l);
     }
+    if let Some(l) = crate::atividades::vivo::restaurar_blips(&SelfMem) {
+        log.line(&l);
+    }
     crate::clima::vivo::ligar(false);
     crate::hud::vivo::ligar(false);
     crate::pausa::vivo::desligar();
@@ -631,6 +634,9 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     }
     // Primeira entrada (primeira.rs): ligado por padrão; conferido na imagem aqui, roda do gancho de scripts.
     let mut atividades_feito = false;
+    let mut blips_feito = false;
+    // v106: quando a abertura foi mandada encerrar (cru::ABERTURA_ENCERRAR), para mundo_branco_atividades_cedo.
+    let mut abertura_fim: Option<Instant> = None;
     let mut primeira_pronto;
     {
         let (ok, linhas) = crate::primeira::vivo::iniciar(&cfg.primeira, mem, base);
@@ -1867,9 +1873,22 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
         if pos.is_some() {
             let desde = *jogador_desde.get_or_insert(now);
             let pronto = crate::primeira::jogador_pronto() || !cfg.primeira.ligado || now.duration_since(desde) > Duration::from_secs(60);
-            if pronto && !atividades_feito && cfg.branco.ligado && cfg.branco.atividades == 1 && now.duration_since(desde) > Duration::from_secs(2) {
+            if abertura_fim.is_none() && crate::cru::ABERTURA_ENCERRAR.load(std::sync::atomic::Ordering::Acquire) {
+                abertura_fim = Some(now);
+                if cfg.branco.ligado && cfg.branco.cedo_atividades == 1 {
+                    log.line("mundo_branco: abertura encerrada; atividades/blips da historia entram em 3 s (mundo_branco_atividades_cedo)");
+                }
+            }
+            // v106: com mundo_branco_atividades_cedo, 3 s depois de a abertura ser encerrada (ela sai em ~0.2 s, v97c..v105c).
+            let cedo_ok = cfg.branco.cedo_atividades == 1 && abertura_fim.is_some_and(|t| now.duration_since(t) > Duration::from_secs(3));
+            let pronto_atv = pronto || cedo_ok;
+            if pronto_atv && !atividades_feito && cfg.branco.ligado && cfg.branco.atividades == 1 && now.duration_since(desde) > Duration::from_secs(2) {
                 atividades_feito = true;
-                log.line(&crate::atividades::vivo::aplicar(mem, base));
+                log.line(&format!("{} (t {:.1} s com jogador)", crate::atividades::vivo::aplicar(mem, base), now.duration_since(desde).as_secs_f32()));
+            }
+            if pronto_atv && !blips_feito && cfg.branco.ligado && cfg.branco.blips == 1 && now.duration_since(desde) > Duration::from_secs(2) {
+                blips_feito = true;
+                log.line(&format!("{} (t {:.1} s com jogador)", crate::atividades::vivo::aplicar_blips(mem, base), now.duration_since(desde).as_secs_f32()));
             }
             if pronto && !jogador_pedido && now.duration_since(desde) > Duration::from_secs(2) {
                 jogador_pedido = true;

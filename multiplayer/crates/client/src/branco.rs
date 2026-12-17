@@ -33,11 +33,17 @@ pub struct Config {
     pub transito: u8,
     /// `mundo_branco_atividades = 0|1` (default 0): lojas/casas/interacoes/eventos do mundo (atividades.rs).
     pub atividades: u8,
+    /// v106 `mundo_branco_blips = 0|1` (default 0): o story000 não cria ícones (atividades.rs, BLIPS).
+    pub blips: u8,
+    /// v106 `mundo_branco_atividades_cedo = 0|1` (default 0): atividades/blips entram 3 s depois de a abertura
+    /// ser encerrada (cru::ABERTURA_ENCERRAR), sem esperar o "jogador pronto" (que nos logs v100c..v105c nunca
+    /// veio e caía nos 60 s; atividades entravam 50..60 s depois da abertura).
+    pub cedo_atividades: u8,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { ligado: false, cedo: 1, transito: 1, atividades: 0 }
+        Config { ligado: false, cedo: 1, transito: 1, atividades: 0, blips: 0, cedo_atividades: 0 }
     }
 }
 
@@ -50,6 +56,8 @@ impl Config {
             "mundo_branco_cedo" if n <= 2 => self.cedo = n,
             "mundo_branco_transito" if n <= 2 => self.transito = n,
             "mundo_branco_atividades" if n <= 1 => self.atividades = n,
+            "mundo_branco_blips" if n <= 1 => self.blips = n,
+            "mundo_branco_atividades_cedo" if n <= 1 => self.cedo_atividades = n,
             _ => return false,
         }
         true
@@ -107,6 +115,9 @@ mod testes {
         assert!(!c.set("mundo_branco", "x") && c.ligado);
         assert!(c.set("mundo_branco_transito", "0") && c.transito == 0);
         assert!(!c.set("outra", "1"));
+        assert!(c.set("mundo_branco_blips", "1") && c.blips == 1);
+        assert!(!c.set("mundo_branco_blips", "2") && c.blips == 1);
+        assert!(c.set("mundo_branco_atividades_cedo", "1") && c.cedo_atividades == 1);
     }
 
     #[test]
@@ -119,7 +130,7 @@ mod testes {
 
     #[test]
     fn preset_e_chave_explicita_ganha() {
-        let b = Config { ligado: true, cedo: 1, transito: 0, atividades: 0 };
+        let b = Config { ligado: true, cedo: 1, transito: 0, ..Config::default() };
         let mut cru = crate::cru::Config::default();
         assert!(cru.set("cru_hud", "2") && cru.set("cru_matar_jeito", "1"));
         let (mut z, mut a) = (crate::zerado::Config::default(), crate::autosave::Config::default());

@@ -282,6 +282,12 @@ pub fn uninstall() -> Result<(), String> {
 /// Replaces the first bytes of the interpreter while every other thread is suspended and none
 /// of them is executing inside those bytes.
 fn write_site(target: *mut u8, patch: &[u8; PATCH_LEN]) -> Result<(), String> {
+    write_code(target, patch)
+}
+
+/// v106: same as `write_site` for any length (all other threads suspended, none with RIP inside the bytes).
+pub fn write_code(target: *mut u8, patch: &[u8]) -> Result<(), String> {
+    let len = patch.len();
     // Collect thread ids and open handles first: nothing may allocate while threads are suspended.
     let (pid, me) = unsafe { (GetCurrentProcessId(), GetCurrentThreadId()) };
     let mut handles: Vec<*mut c_void> = Vec::with_capacity(4096);
@@ -305,7 +311,7 @@ fn write_site(target: *mut u8, patch: &[u8; PATCH_LEN]) -> Result<(), String> {
         CloseHandle(snap);
     }
 
-    let (lo, hi) = (target as u64, target as u64 + PATCH_LEN as u64);
+    let (lo, hi) = (target as u64, target as u64 + len as u64);
     let mut done = false;
     let mut protect_failed = false;
     for _attempt in 0..50 {
@@ -327,11 +333,11 @@ fn write_site(target: *mut u8, patch: &[u8; PATCH_LEN]) -> Result<(), String> {
             }
             if !inside {
                 let mut old = 0u32;
-                if VirtualProtect(target.cast(), PATCH_LEN, 0x40, &mut old) != 0 {
-                    std::ptr::copy_nonoverlapping(patch.as_ptr(), target, PATCH_LEN);
+                if VirtualProtect(target.cast(), len, 0x40, &mut old) != 0 {
+                    std::ptr::copy_nonoverlapping(patch.as_ptr(), target, len);
                     let mut ignored = 0u32;
-                    VirtualProtect(target.cast(), PATCH_LEN, old, &mut ignored);
-                    FlushInstructionCache(GetCurrentProcess(), target.cast(), PATCH_LEN);
+                    VirtualProtect(target.cast(), len, old, &mut ignored);
+                    FlushInstructionCache(GetCurrentProcess(), target.cast(), len);
                     done = true;
                 } else {
                     protect_failed = true;
@@ -352,7 +358,7 @@ fn write_site(target: *mut u8, patch: &[u8; PATCH_LEN]) -> Result<(), String> {
     if done {
         Ok(())
     } else if protect_failed {
-        Err("VirtualProtect on the interpreter entry failed".into())
+        Err("VirtualProtect on the code bytes failed".into())
     } else {
         Err("a thread was inside the first bytes on every attempt".into())
     }
