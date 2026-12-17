@@ -22,6 +22,7 @@
 use crate::hud::Nat;
 
 pub const PLAYER_ID: Nat = Nat { nome: "PLAYER_ID", hash: 0xBE0F_39BF_DF49_C015, rva: 0x022D_3120 };
+pub const PED_ID: Nat = Nat { nome: "PLAYER_PED_ID", hash: 0x6471_F11F_F69D_8A77, rva: 0x0450_4480 };
 pub const CONTROLE_ON: Nat = Nat { nome: "IS_PLAYER_CONTROL_ON", hash: 0xBF30_72E0_CFFA_E89E, rva: 0x0450_3000 };
 pub const SET_CONTROLE: Nat = Nat { nome: "SET_PLAYER_CONTROL", hash: 0xD9EE_36D7_A7D5_5161, rva: 0x0450_7D60 };
 pub const TELA_PRETA: Nat = Nat { nome: "IS_SCREEN_FADED_OUT", hash: 0x20D0_07B8_0AB8_D37F, rva: 0x03CD_4910 };
@@ -30,7 +31,7 @@ pub const FECHAR_CARREGANDO: Nat = Nat { nome: "SHUTDOWN_LOADING_SCREEN", hash: 
 pub const SPINNER_OFF: Nat = Nat { nome: "BUSYSPINNER_OFF", hash: 0xF157_B2F9_A70B_BE46, rva: 0x044B_CCC0 };
 #[allow(dead_code)]
 pub const DESFAZER_PRETO: Nat = Nat { nome: "_REVOKE_SCREEN_FADE_OUT", hash: 0x4CEE_DCC2_4AA1_0604, rva: 0x03CD_6350 };
-pub const TODAS: [Nat; 7] = [PLAYER_ID, CONTROLE_ON, SET_CONTROLE, TELA_PRETA, CARREGANDO, FECHAR_CARREGANDO, SPINNER_OFF];
+pub const TODAS: [Nat; 8] = [PED_ID, PLAYER_ID, CONTROLE_ON, SET_CONTROLE, TELA_PRETA, CARREGANDO, FECHAR_CARREGANDO, SPINNER_OFF];
 
 /// Sinal para o freemode/spawn (wt-freemode, v84f): o jogador existe, tem controle e a tela está livre há
 /// `LIVRE_MS`. Daí em diante o modelo freemode e o ponto de nascer da base assumem.
@@ -231,6 +232,11 @@ pub mod vivo {
         v.proximo_ms = agora + INTERVALO_MS;
         // SAFETY: handlers conferidos (hash) em `iniciar`; thread de script; células como medido no cabeçalho.
         unsafe {
+            // v97c: PLAYER_ID leu null+0x80 no jogo (crash 0xC0000005 aos 39 s, larp+0x22D3143)
+            // quando ainda nao ha ped local; so chama depois que PLAYER_PED_ID (seguro, usado pelo cru) da um ped.
+            if n(base, PED_ID, &[]) & 0xFFFF_FFFF == 0 {
+                return;
+            }
             let pid = n(base, PLAYER_ID, &[]) & 0xFFFF_FFFF;
             let l = Leitura {
                 controle: n(base, CONTROLE_ON, &[pid]) & 0xFF != 0,
