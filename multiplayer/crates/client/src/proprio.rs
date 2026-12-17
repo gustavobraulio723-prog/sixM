@@ -517,12 +517,132 @@ pub mod vivo {
         true
     }
 
+    // ---- v88c: escuro do story000 (fade por (id do thread, chave)) ----
+    // [file] VISE cam-hud-streaming + capstone: _INITIATE_SCREEN_FADE_OUT 0x03CD38F0 chama 0x03CE15F0 em
+    // 0x03CD3940 (`E8 AB DC 00 00`, 8 args: ecx = chave, ...). O pedido é guardado por (id do thread atual,
+    // chave) (0x01DC53D0). _REVOKE_SCREEN_FADE_OUT 0x03CD6350 -> 0x03CDEE60 -> 0x01DC5300(ger, 3, chave) usa o
+    // id do thread ATUAL (0x04F61E80 <- [[TLS+0x1478]+8]+0x348). Por isso: gravamos (objeto, id, chave) de cada
+    // escurecimento e, para desfazer, chamamos o revogar com o contexto atual apontando para AQUELE thread.
+    pub const FADE_SITE: u32 = 0x03CD_3940;
+    pub const FADE_SITE_ANTES: [u8; 5] = [0xE8, 0xAB, 0xDC, 0x00, 0x00];
+    pub const FADE_IMPL: u32 = 0x03CE_15F0;
+    pub const REVOGAR: u32 = 0x03CD_6350;
+    const FADES_MAX: usize = 16;
+    static FADES: [[AtomicU64; 3]; FADES_MAX] = [const { [const { AtomicU64::new(0) }; 3] }; FADES_MAX];
+    static FADES_N: AtomicU64 = AtomicU64::new(0);
+    static FADE_CTX: AtomicU64 = AtomicU64::new(0);
+
+    unsafe extern "system" fn fade_out(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64) -> u64 {
+        let base = BASE.load(Ordering::Relaxed);
+        unsafe {
+            let tls = tls_base();
+            if tls != 0 {
+                let ctx = std::ptr::read((tls + TLS_CTX) as *const u64);
+                if plaus(ctx) {
+                    let obj = std::ptr::read((ctx + CTX_THREAD) as *const u64);
+                    if plaus(obj) {
+                        let id = std::ptr::read((obj + T_ID) as *const u32) as u64;
+                        let chave = a & 0xFFFF_FFFF;
+                        let n = FADES_N.load(Ordering::Relaxed) as usize;
+                        let ja = (0..n.min(FADES_MAX)).any(|i| FADES[i][0].load(Ordering::Relaxed) == obj && FADES[i][1].load(Ordering::Relaxed) == id && FADES[i][2].load(Ordering::Relaxed) == chave);
+                        if !ja {
+                            let i = n % FADES_MAX;
+                            FADES[i][0].store(obj, Ordering::Relaxed);
+                            FADES[i][1].store(id, Ordering::Relaxed);
+                            FADES[i][2].store(chave, Ordering::Relaxed);
+                            FADES_N.store((n + 1) as u64, Ordering::Release);
+                        }
+                    }
+                }
+            }
+            let f0: unsafe extern "system" fn(u64, u64, u64, u64, u64, u64, u64, u64) -> u64 =
+                std::mem::transmute((base + FADE_IMPL as u64) as usize);
+            f0(a, b, c, d, e, f, g, h)
+        }
+    }
+
+    fn ganchar_fade(mem: &dyn Mem, base: u64) -> String {
+        let site = base + FADE_SITE as u64;
+        if mem.bytes(site, 5).as_deref() != Some(&FADE_SITE_ANTES[..]) {
+            return "fade: 0x03CD3940 nao bate; escuro dos scripts nao registrado".into();
+        }
+        unsafe {
+            // Página a menos de 2 GiB do site (o call é rel32): `jmp [rip+0]; abs64`.
+            let mut stub: *mut u8 = std::ptr::null_mut();
+            let mut a = site.saturating_sub(0x7000_0000) & !0xFFFF;
+            while a < site + 0x7000_0000 {
+                let p = VirtualAlloc(a as *mut _, 0x1000, 0x3000, 0x40) as *mut u8;
+                if !p.is_null() {
+                    stub = p;
+                    break;
+                }
+                a += 0x10000;
+            }
+            if stub.is_null() {
+                return "fade: sem pagina perto do jogo; nao registrado".into();
+            }
+            let mut b = vec![0xFF, 0x25, 0, 0, 0, 0];
+            b.extend_from_slice(&(fade_out as *const () as usize as u64).to_le_bytes());
+            std::ptr::copy_nonoverlapping(b.as_ptr(), stub, b.len());
+            let rel = (stub as i64 - (site as i64 + 5)) as i32;
+            let mut novo = [0xE8u8, 0, 0, 0, 0];
+            novo[1..].copy_from_slice(&rel.to_le_bytes());
+            if !escrever_codigo(site as *mut u8, &novo) {
+                return "fade: VirtualProtect falhou".into();
+            }
+        }
+        "fade: escurecimentos dos scripts registrados (0x03CD3940 -> nosso)".into()
+    }
+
+    /// Desfaz cada escurecimento registrado como se fosse o próprio thread que pediu. Só thread de script.
+    pub fn revogar_escuros(base: u64, ms: u32) -> Vec<String> {
+        let mut l = Vec::new();
+        let n = (FADES_N.load(Ordering::Acquire) as usize).min(FADES_MAX);
+        if n == 0 {
+            l.push("fade: nenhum escurecimento de script registrado (o escuro nao veio de _INITIATE_SCREEN_FADE_OUT)".into());
+            return l;
+        }
+        unsafe {
+            let mut ctx = FADE_CTX.load(Ordering::Relaxed);
+            if ctx == 0 {
+                ctx = VirtualAlloc(std::ptr::null_mut(), CTX_TAM, 0x3000, 0x04) as u64;
+                if ctx == 0 {
+                    return vec!["fade: VirtualAlloc".into()];
+                }
+                FADE_CTX.store(ctx, Ordering::Relaxed);
+            }
+            let tls = tls_base();
+            if tls == 0 {
+                return vec!["fade: sem TLS".into()];
+            }
+            let slot = (tls + TLS_CTX) as *mut u64;
+            for i in 0..n {
+                let obj = FADES[i][0].load(Ordering::Relaxed);
+                let id = FADES[i][1].load(Ordering::Relaxed) as u32;
+                let chave = FADES[i][2].load(Ordering::Relaxed);
+                let vivo = std::ptr::read_volatile((obj + T_ID) as *const u32);
+                if vivo != id || id == 0 {
+                    l.push(format!("fade: thread id {id} (chave {chave:#x}) nao existe mais; pulado"));
+                    continue;
+                }
+                std::ptr::write((ctx + CTX_THREAD) as *mut u64, obj);
+                let antes = std::ptr::read(slot);
+                std::ptr::write(slot, ctx);
+                crate::hook::call_native(base, REVOGAR, &[chave, ms as u64, 0]);
+                std::ptr::write(slot, antes);
+                l.push(format!("fade: _REVOKE_SCREEN_FADE_OUT chave {chave:#x} como thread id {id} ({obj:#x})"));
+            }
+        }
+        l
+    }
+
     pub fn iniciar(cfg: &Config, mem: &dyn Mem, base: u64) -> Vec<String> {
         BASE.store(base, Ordering::Release);
         let mut l = vec![format!("proprio: thread_proprio {} thread_proprio_story {} sem_save {}", cfg.thread as u8, cfg.story, cfg.sem_save as u8)];
         if cfg.sem_save {
             l.push(aplicar_sem_save(mem, base));
         }
+        l.push(ganchar_fade(mem, base));
         if cfg.thread {
             match conferir(mem, base, &CODIGO_THREAD) {
                 Ok(()) => {
@@ -607,6 +727,23 @@ pub mod vivo {
             Ok(_) => "sem_save: _CONTINUE_STORY_MODE pedido (Story000 continuar, sem prologo)".into(),
             Err(e) => format!("sem_save: _CONTINUE_STORY_MODE falhou ({e})"),
         })
+    }
+
+    /// Só na saída da DLL (win.rs), NÃO no encerrar do thread.
+    pub fn restaurar_fade() -> Vec<String> {
+        let mut l = Vec::new();
+        let base = BASE.load(Ordering::Acquire);
+        if base != 0 {
+            let site = (base + FADE_SITE as u64) as *mut u8;
+            // SAFETY: site do jogo conferido em ganchar_fade; volta o call original antes da DLL sair.
+            if unsafe { std::ptr::read_volatile(site) } == 0xE8
+                && unsafe { std::slice::from_raw_parts(site, 5) } != FADE_SITE_ANTES
+                && unsafe { escrever_codigo(site, &FADE_SITE_ANTES) }
+            {
+                l.push("fade: 0x03CD3940 devolvido".into());
+            }
+        }
+        l
     }
 
     pub fn restaurar() -> Vec<String> {

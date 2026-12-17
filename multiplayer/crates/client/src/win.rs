@@ -368,6 +368,9 @@ fn run(generation: u32) -> bool {
     if let Some(l) = crate::autosave::vivo::restaurar() {
         log.line(&l);
     }
+    for l in crate::proprio::vivo::restaurar_fade() {
+        log.line(&l);
+    }
     for l in crate::proprio::vivo::restaurar() {
         log.line(&l);
     }

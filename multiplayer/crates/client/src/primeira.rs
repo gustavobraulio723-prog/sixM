@@ -216,7 +216,10 @@ pub mod vivo {
                         n(base, FECHAR_CARREGANDO, &[]);
                         n(base, SPINNER_OFF, &[]);
                     }
-                    Acao::DesfazerPreto => {} // só log: ver o cabeçalho (_REVOKE_SCREEN_FADE_OUT é por thread)
+                    Acao::DesfazerPreto => {
+                        // v88c: revoga cada escurecimento como o thread que pediu (proprio::vivo::revogar_escuros).
+                        linhas.extend(crate::proprio::vivo::revogar_escuros(base, 500));
+                    }
                     Acao::DarControle => {
                         n(base, SET_CONTROLE, &[pid, 1, 0]);
                     }
