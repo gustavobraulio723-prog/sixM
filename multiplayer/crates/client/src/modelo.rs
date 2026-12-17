@@ -125,6 +125,111 @@ pub struct Config {
     /// `modelo_roupa_m` / `modelo_roupa_f`: itens vestidos depois da troca por sexo.
     pub roupa_m: Vec<u64>,
     pub roupa_f: Vec<u64>,
+    /// `modelo_jogador` (chave do DONO DO SERVIDOR): personagem com que o jogador nasce. Ver [`Jogador`].
+    pub jogador: Jogador,
+}
+
+/// Personagem padrão do jogador (freemode). GTA VI 1.0.2.1 NÃO tem ped "mp_m_freemode": os nomes de ped não
+/// estão no exe nem nos RPF que temos (common.rpf/script.rpf: só veículos/props; VISE confirma zero nomes de ped
+/// no exe). Então o "freemode" é um ped humano GENÉRICO escolhido no jogo, na lista de modelos registrados
+/// (`game::modelinfo`), sem os dois protagonistas, testado um por um até um servir.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub enum Jogador {
+    /// Nada escrito: vira `Auto` quando há servidor (`server = ...`), senão `Historia` (ver `resolver`).
+    #[default]
+    Padrao,
+    /// `historia` / `0`: fica Jason/Lucia.
+    Historia,
+    /// `auto` / `freemode` / `1`: ped humano genérico (freemode).
+    Auto,
+    /// `<nome>` / `0xhash`: modelo fixo do dono.
+    Fixo(u64),
+}
+
+impl Jogador {
+    pub fn parse(v: &str) -> Option<Jogador> {
+        match v.trim().to_ascii_lowercase().as_str() {
+            "" => None,
+            "0" | "historia" | "story" | "off" => Some(Jogador::Historia),
+            "1" | "auto" | "freemode" => Some(Jogador::Auto),
+            _ => parse_modelo(v).map(Jogador::Fixo),
+        }
+    }
+    /// `Padrao` vira `Auto` conectado a um servidor multiSIX, `Historia` sem servidor.
+    pub fn resolver(self, tem_servidor: bool) -> Jogador {
+        match self {
+            Jogador::Padrao if tem_servidor => Jogador::Auto,
+            Jogador::Padrao => Jogador::Historia,
+            j => j,
+        }
+    }
+}
+
+/// Hashes que nunca servem de freemode: os 2 protagonistas ([file] 0x00051B90) e 2 bichos que a VISE achou
+/// como padrão PSO no exe (`a_c_alligator_01`, `a_c_sharktiger`; não medido por nós, só exclusão).
+pub const NAO_FREEMODE: [u64; 4] = [0xFBF1_DAE4_1545_B75D, 0x6B13_B6B4_3F95_9856, 0xE164_99EB_1B7A_6734, 0xD5F0_871D_3934_37EF];
+
+/// Candidatos do `Auto`: sem repetição, sem os de [`NAO_FREEMODE`], embaralhados pela semente (cada jogador
+/// pega um diferente), no máximo `max`. Os que já se viu como humanos na rua (`vistos`) vão primeiro.
+pub fn candidatos_auto(registrados: &[u64], vistos: &[u64], semente: u64, max: usize) -> Vec<u64> {
+    let ok = |h: &u64| *h != 0 && !NAO_FREEMODE.contains(h);
+    let mut out: Vec<u64> = Vec::new();
+    for h in vistos.iter().filter(|h| ok(h)) {
+        if !out.contains(h) {
+            out.push(*h);
+        }
+    }
+    let mut resto: Vec<u64> = registrados.iter().copied().filter(|h| ok(h) && !out.contains(h)).collect();
+    resto.sort_unstable();
+    resto.dedup();
+    let mut x = semente | 1;
+    for i in (1..resto.len()).rev() {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        resto.swap(i, (x % (i as u64 + 1)) as usize);
+    }
+    out.extend(resto);
+    out.truncate(max);
+    out
+}
+
+/// Todos os modelos de PED registrados no jogo (`game::modelinfo`, medido no exe). Lê pela `Mem` (leitura
+/// ruim = falha, não crash). Para em 0x3FFFFF slots (máscara do GetByIndex).
+pub fn modelos_ped(mem: &dyn crate::mem::Mem, base: u64) -> Vec<u64> {
+    use crate::game::modelinfo as mi;
+    let (Some(slots), Some(passo), Some(max), Some(bitmap)) =
+        (mem.u64(base + mi::SLOT_BASE as u64), mem.u32(base + mi::SLOT_PASSO as u64), mem.u32(base + mi::SLOT_MAX as u64), mem.u64(base + mi::SLOT_BITMAP as u64))
+    else {
+        return Vec::new();
+    };
+    if slots == 0 || bitmap == 0 || passo == 0 || max == 0 || max > 0x3F_FFFF {
+        return Vec::new();
+    }
+    let Some(bits) = mem.bytes(bitmap, max.div_ceil(8) as usize) else { return Vec::new() };
+    let mut out = Vec::new();
+    for i in 0..max as u64 {
+        if (bits[(i >> 3) as usize] >> (i & 7)) & 1 == 0 {
+            continue;
+        }
+        let Some(info) = mem.u64(slots + i * passo as u64).filter(|p| *p != 0) else { continue };
+        if mem.u8(info + mi::INFO_TIPO).map(|t| t & 7) != Some(mi::TIPO_PED) {
+            continue;
+        }
+        if let Some(h) = mem.u64(info + mi::INFO_HASH).filter(|h| *h != 0) {
+            out.push(h);
+        }
+    }
+    out
+}
+
+/// `__lv:modelo` ["auto" | "historia" | "<nome>" | "0xhash"]: o servidor troca o personagem na hora.
+pub fn parse_evento(nome: &str, args: &str) -> Option<Jogador> {
+    if nome != "__lv:modelo" {
+        return None;
+    }
+    let a = args.trim().strip_prefix('[')?.strip_suffix(']')?.trim().trim_matches('"');
+    Jogador::parse(a)
 }
 
 impl Config {
@@ -136,6 +241,11 @@ impl Config {
             "modelo_m" => self.m = parse_modelo(v),
             "modelo_f" => self.f = parse_modelo(v),
             "modelo_esconder" => self.manter_antigo = v == "0",
+            "modelo_jogador" => {
+                if let Some(j) = Jogador::parse(v) {
+                    self.jogador = j;
+                }
+            }
             "modelo_roupa_m" | "modelo_roupa_f" => {
                 let parts: Vec<&str> = v.split(|c: char| c == ',' || c.is_whitespace()).filter(|s| !s.is_empty()).collect();
                 let itens = if parts.is_empty() { Vec::new() } else { parse_itens(&parts).unwrap_or_default() };
@@ -171,6 +281,8 @@ pub enum Pedido {
     Voltar,
     Vestir(Vec<u64>),
     Listar,
+    /// Freemode: tenta cada modelo da lista (ped humano que aceite virar jogador) até um servir.
+    Auto(Vec<u64>),
 }
 
 /// Linha de log com a lista de modelos vistos (`N modelos`), em ordem de quantidade.
@@ -214,6 +326,9 @@ pub mod vivo {
         roupa_depois: Option<Vec<u64>>,
         manter_antigo: bool,
         conferido: Option<bool>,
+        /// Freemode (`Pedido::Auto`): candidatos ainda não tentados.
+        resto: Vec<u64>,
+        auto: bool,
     }
 
     static LIGADO: AtomicBool = AtomicBool::new(false);
@@ -224,8 +339,35 @@ pub mod vivo {
     pub fn configurar(cfg: &Config) {
         LIGADO.store(cfg.ligado, Ordering::Release);
         if let Ok(mut g) = ESTADO.lock() {
-            let v = g.get_or_insert_with(|| Vivo { passo: Passo::Parado, fila: Vec::new(), log: Vec::new(), original: None, roupa_depois: None, manter_antigo: false, conferido: None });
+            let v = g.get_or_insert_with(|| Vivo { passo: Passo::Parado, fila: Vec::new(), log: Vec::new(), original: None, roupa_depois: None, manter_antigo: false, conferido: None, resto: Vec::new(), auto: false });
             v.manter_antigo = cfg.manter_antigo;
+        }
+    }
+
+    /// Liga a troca de modelo mesmo com `modelo = 0` (o dono do servidor pediu personagem freemode/fixo).
+    pub fn ligar() {
+        LIGADO.store(true, Ordering::Release);
+    }
+
+    /// Próximo candidato do freemode (ou desiste e fica o protagonista).
+    fn seguir(v: &mut Vivo) {
+        if !v.auto {
+            return;
+        }
+        if v.resto.is_empty() {
+            v.auto = false;
+            v.log.push("modelo: freemode: nenhum candidato serviu; fica o personagem da historia".into());
+        } else {
+            let m = v.resto.remove(0);
+            v.log.push(format!("modelo: freemode: tentando {m:#018x} ({} na fila)", v.resto.len()));
+            v.fila.insert(0, Pedido::Trocar { modelo: m, roupa: Vec::new() });
+        }
+    }
+
+    unsafe fn esconder(base: u64, e: Ent) {
+        unsafe {
+            hook::call_native(base, native::SET_ENTITY_VISIBLE, &[e.0, e.1, 0]);
+            hook::call_native(base, native::SET_ENTITY_ALPHA, &[e.0, e.1, 0, 0]);
         }
     }
 
@@ -355,6 +497,13 @@ pub mod vivo {
                         v.roupa_depois = Some(itens);
                         Passo::Parado
                     }
+                    Pedido::Auto(lista) => {
+                        v.log.push(format!("modelo: freemode: {} candidato(s)", lista.len()));
+                        v.auto = true;
+                        v.resto = lista;
+                        seguir(v);
+                        Passo::Parado
+                    }
                     Pedido::Voltar => match v.original {
                         Some(o) if o != me => {
                             trocar(base, v, me, o);
@@ -370,6 +519,7 @@ pub mod vivo {
                         let ped = unsafe { hook::call_native(base, g::IS_MODEL_A_PED, &[modelo]) }[0] & 1 != 0;
                         if !valido || !ped {
                             v.log.push(format!("modelo: {modelo:#x} recusado (IS_MODEL_VALID {valido}, IS_MODEL_A_PED {ped})"));
+                            seguir(v);
                             Passo::Parado
                         } else {
                             unsafe { hook::call_native(base, native::REQUEST_MODEL, &[modelo]) };
@@ -389,6 +539,7 @@ pub mod vivo {
                     Passo::Criando { modelo, roupa, pos, ignorar, ate: now + Duration::from_secs(15) }
                 } else if now > ate {
                     v.log.push(format!("modelo: {modelo:#x} nao carregou em 20 s"));
+                    seguir(v);
                     Passo::Parado
                 } else {
                     unsafe { hook::call_native(base, native::REQUEST_MODEL, &[modelo]) };
@@ -398,12 +549,14 @@ pub mod vivo {
             Passo::Criando { modelo, roupa, pos, ignorar, ate } => {
                 if now > ate {
                     v.log.push(format!("modelo: nenhum script criou o ped em 15 s ({})", spawn::survey()));
+                    seguir(v);
                     Passo::Parado
                 } else {
                     match unsafe { spawn::create(base, thread, modelo, pos, 0.0) } {
                         spawn::Outcome::NoToken => Passo::Criando { modelo, roupa, pos, ignorar, ate },
                         spawn::Outcome::Refused(why) => {
                             v.log.push(format!("modelo: criar recusado: {why}"));
+                            seguir(v);
                             Passo::Parado
                         }
                         spawn::Outcome::Queued { token, task, .. } => {
@@ -416,19 +569,36 @@ pub mod vivo {
             Passo::Procurando { modelo, roupa, pos, ignorar, visto, prox, ate } => {
                 if now > ate {
                     v.log.push("modelo: o ped novo nao apareceu em 10 s".into());
+                    seguir(v);
                     Passo::Parado
                 } else if now < prox {
                     Passo::Procurando { modelo, roupa, pos, ignorar, visto, prox, ate }
                 } else {
                     let achado = unsafe { mais_perto(base, pos, 5.0) }.filter(|e| *e != me && Some(*e) != ignorar && unsafe { modelo_de(base, *e) } == modelo);
                     match achado.filter(|a| visto == Some(*a)) {
+                        Some(novo) if v.auto && unsafe { hook::call_native(base, native::IS_PED_HUMAN, &[novo.0, novo.1]) }[0] & 1 == 0 => {
+                            unsafe { esconder(base, novo) };
+                            v.log.push(format!("modelo: freemode: {modelo:#x} nao e humano; escondido"));
+                            seguir(v);
+                            Passo::Parado
+                        }
                         Some(novo) => {
                             unsafe {
                                 hook::call_native(base, native::SET_ENTITY_VISIBLE, &[novo.0, novo.1, 1]);
                                 hook::call_native(base, native::SET_ENTITY_ALPHA, &[novo.0, novo.1, 255, 0]);
                             }
-                            if trocar(base, v, me, novo) && !roupa.is_empty() {
-                                v.roupa_depois = Some(roupa);
+                            if trocar(base, v, me, novo) {
+                                if v.auto {
+                                    v.log.push(format!("modelo: freemode: jogador agora e {modelo:#018x}"));
+                                }
+                                v.auto = false;
+                                v.resto.clear();
+                                if !roupa.is_empty() {
+                                    v.roupa_depois = Some(roupa);
+                                }
+                            } else if v.auto {
+                                unsafe { esconder(base, novo) };
+                                seguir(v);
                             }
                             Passo::Parado
                         }
@@ -572,6 +742,86 @@ mod tests {
         assert!(!c.manter_antigo);
         c.set("modelo_esconder", "0");
         assert!(c.manter_antigo);
+    }
+
+    #[test]
+    fn jogador() {
+        assert_eq!(Jogador::parse("auto"), Some(Jogador::Auto));
+        assert_eq!(Jogador::parse("Freemode"), Some(Jogador::Auto));
+        assert_eq!(Jogador::parse("historia"), Some(Jogador::Historia));
+        assert_eq!(Jogador::parse("0x11"), Some(Jogador::Fixo(0x11)));
+        assert_eq!(Jogador::parse(""), None);
+        assert_eq!(Jogador::Padrao.resolver(true), Jogador::Auto);
+        assert_eq!(Jogador::Padrao.resolver(false), Jogador::Historia);
+        assert_eq!(Jogador::Historia.resolver(true), Jogador::Historia);
+        let mut c = Config::default();
+        assert!(c.set("modelo_jogador", "0x22"));
+        assert_eq!(c.jogador, Jogador::Fixo(0x22));
+        assert_eq!(parse_evento("__lv:modelo", r#"["auto"]"#), Some(Jogador::Auto));
+        assert_eq!(parse_evento("__lv:modelo", r#"["historia"]"#), Some(Jogador::Historia));
+        assert_eq!(parse_evento("__lv:outro", r#"["auto"]"#), None);
+    }
+
+    #[test]
+    fn padrao_com_servidor_e_freemode() {
+        let c = crate::net::parse_ini("server = 127.0.0.1:30120\n");
+        assert_eq!(c.modelo.jogador.resolver(c.server.is_some()), Jogador::Auto);
+        let c = crate::net::parse_ini("");
+        assert_eq!(c.modelo.jogador.resolver(c.server.is_some()), Jogador::Historia);
+        let c = crate::net::parse_ini("server = 127.0.0.1:30120\nmodelo_jogador = historia\n");
+        assert_eq!(c.modelo.jogador, Jogador::Historia);
+        // dono do servidor manda pelo __lv:config
+        let l = crate::servidor_cfg::parse_evento("__lv:config", r#"["modelo_jogador=0x33", "spawn_pontos=1,2,3; 4,5,6,90", "spawn_espera=5"]"#).unwrap();
+        assert_eq!(l.len(), 3);
+        let t = crate::servidor_cfg::juntar("server = 127.0.0.1:30120\n", Some(&crate::servidor_cfg::arquivo(&l)));
+        let c = crate::net::parse_ini(&t);
+        assert_eq!(c.modelo.jogador, Jogador::Fixo(0x33));
+        assert_eq!(c.nascer.lista().len(), 2);
+        assert_eq!(c.nascer.espera_s, 5);
+    }
+
+    #[test]
+    fn candidatos() {
+        let regs = [0xFBF1_DAE4_1545_B75D, 5, 6, 7, 6, 0, 8, 9, 10];
+        let c = candidatos_auto(&regs, &[9, 0x6B13_B6B4_3F95_9856], 42, 16);
+        assert_eq!(c[0], 9, "visto na rua vem primeiro");
+        assert_eq!(c.len(), 6);
+        assert!(!c.contains(&0xFBF1_DAE4_1545_B75D) && !c.contains(&0));
+        let mut o = c.clone();
+        o.sort();
+        assert_eq!(o, vec![5, 6, 7, 8, 9, 10]);
+        let muitos: Vec<u64> = (100..200).collect();
+        assert_ne!(candidatos_auto(&muitos, &[], 1, 16), candidatos_auto(&muitos, &[], 2, 16), "cada semente embaralha diferente");
+        assert_eq!(candidatos_auto(&regs, &[], 1, 2).len(), 2);
+    }
+
+    #[test]
+    fn lista_de_peds_da_memoria() {
+        use crate::game::modelinfo as mi;
+        let base = 0x1_4000_0000u64;
+        let mut m = crate::mem::FakeMem::default();
+        let slots = 0x2000_0000u64;
+        let bitmap = 0x2100_0000u64;
+        m.put_u64(base + mi::SLOT_BASE as u64, slots);
+        m.put(base + mi::SLOT_PASSO as u64, 8u32.to_le_bytes().to_vec());
+        m.put(base + mi::SLOT_MAX as u64, 4u32.to_le_bytes().to_vec());
+        m.put_u64(base + mi::SLOT_BITMAP as u64, bitmap);
+        m.put(bitmap, vec![0b1011]);
+        // slot 0: ped, slot 1: veículo, slot 2: livre (bit 0), slot 3: ped
+        let infos = [0x3000_0000u64, 0x3000_1000, 0x3000_2000, 0x3000_3000];
+        let mut tab = Vec::new();
+        for i in infos {
+            tab.extend_from_slice(&i.to_le_bytes());
+        }
+        m.put(slots, tab);
+        for (i, (tipo, h)) in [(6u8, 0xAAu64), (5, 0xBB), (6, 0xCC), (0x0E, 0xDD)].iter().enumerate() {
+            let mut info = vec![0u8; 0xA0];
+            info[0x60..0x68].copy_from_slice(&h.to_le_bytes());
+            info[0x99] = *tipo;
+            m.put(infos[i], info);
+        }
+        assert_eq!(modelos_ped(&m, base), vec![0xAA, 0xDD]);
+        assert!(modelos_ped(&crate::mem::FakeMem::default(), base).is_empty());
     }
 
     #[test]

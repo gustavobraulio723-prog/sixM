@@ -138,6 +138,25 @@ pub mod modelo {
     pub const MODEL_HASH_FN: u32 = 0x04F6_6DE0;
 }
 
+/// Lista de TODOS os modelos registrados (CModelInfo), para achar peds genéricos sem nome (freemode).
+/// [file] 2026-12-16, capstone no exe (SHA-256 e95020b2...8993):
+/// - `CModelInfo::GetByIndex` 0x04E929D0: `and ecx,0x3fffff`; bitmap = [rip] -> 0x076D5CC0 (bit `i&7` do byte `i>>3`);
+///   base = [rip] -> 0x076D5C98; `imul ecx,[rip]` -> 0x076D5CA0 (u32 passo); `mov rax,[base+i*passo]` = info.
+/// - `GetMaxModelSlots` 0x026777A0: `mov eax,[rip]` -> 0x076D5CA8 (u32).
+/// - IS_MODEL_A_PED impl 0x020F31C0: `(byte [info+0x99] & 7) == 6` = ped.
+/// - Predicado "é protagonista" 0x00051B90: `mov rax,[info+0x60]`, compara com 0x6B13B6B43F959856 / 0xFBF1DAE41545B75D
+///   (então +0x60 = hash u64 do modelo).
+/// [runtime] nada lido no jogo ainda.
+pub mod modelinfo {
+    pub const SLOT_BASE: u32 = 0x076D_5C98;
+    pub const SLOT_PASSO: u32 = 0x076D_5CA0;
+    pub const SLOT_MAX: u32 = 0x076D_5CA8;
+    pub const SLOT_BITMAP: u32 = 0x076D_5CC0;
+    pub const INFO_TIPO: u64 = 0x99;
+    pub const TIPO_PED: u8 = 6;
+    pub const INFO_HASH: u64 = 0x60;
+}
+
 /// Puppets that look like the remote player: name tag projection, calm AI, outfit copy.
 /// Every handler below: [file] 2026-12-15 objdump/capstone of the user's exe (SHA-256 e95020b2...),
 /// the negative-arg-count path writes the catalogue hash (checked), and a 4-level direct-call

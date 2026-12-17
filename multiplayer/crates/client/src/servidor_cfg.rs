@@ -42,8 +42,8 @@ pub fn decidir(antes: &str, depois: &str) -> Vec<String> {
 pub const CHAVES: &[&str] = &[
     "mundo_branco", "mundo_branco_", "cru", "cru_", "zerado", "sem_autosave", "primeira_vez_auto", "thread_proprio",
     "thread_proprio_story", "sem_save", "entrada", "entrada_pos", "entrada_sessao", "combat", "combate_", "pvp", "pvp_",
-    "clima", "clima_", "hora", "blips", "blip_", "icones", "icones_", "armas", "carros", "carro_", "modelo", "personagem",
-    "spawn", "puppets", "menu_esc_", "pausa", "pausa_", "hud", "hud_", "onesync", "onesync_",
+    "clima", "clima_", "hora", "blips", "blip_", "icones", "icones_", "armas", "carros", "carro_", "modelo", "modelo_", "personagem",
+    "spawn", "spawn_padrao", "spawn_espera", "spawn_pontos", "puppets", "menu_esc_", "pausa", "pausa_", "hud", "hud_", "onesync", "onesync_",
 ];
 
 pub fn do_servidor(k: &str) -> bool {

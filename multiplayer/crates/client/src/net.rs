@@ -79,6 +79,8 @@ pub struct Config {
     pub armas: crate::armas::Config,
     /// `modelo = 0|1` e `modelo_*`: personagem próprio no lugar do protagonista (`modelo.rs`). Desligado por padrão.
     pub modelo: crate::modelo::Config,
+    /// `spawn_padrao`, `spawn_espera`, `spawn_pontos`: nascer freemode sem ponto do servidor (`freemode.rs`).
+    pub nascer: crate::freemode::Config,
     /// `onesync = 0|1`, `onesync_ocupados`: entidades em rede com dono (`onesync.rs`). Desligado por padrão.
     pub onesync: crate::onesync::Config,
 }
@@ -103,7 +105,7 @@ impl Default for LookConfig {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, walk: false, protocol: crate::link::Protocol::Lv, entrada: crate::entrada::Mode::Off, entrada_pos: None, entrada_sessao: crate::entrada::SessionMode::Off, cru: crate::cru::Config::default(), branco: crate::branco::Config::default(), branco_log: Vec::new(), combat: false, pvp: crate::pvp::Config::default(), personagem: None, auto_continuar: false, look: LookConfig::default(), blip: crate::blip::Config::default(), icones: crate::icones::Config::padrao(), clima: crate::clima::Config::default(), hud: crate::hud::Config::default(), pausa: crate::pausa::Config::default(), autosave: crate::autosave::Config::default(), primeira: crate::primeira::Config::default(), proprio: crate::proprio::Config::default(), atualizar: crate::atualizar::Config::default(), menu_limpo: false, perf: true, dev: crate::dev::Config::default(), carro: crate::carro::Config::default(), armas: crate::armas::Config::default(), modelo: crate::modelo::Config::default(), zerado: crate::zerado::Config::default(), onesync: crate::onesync::Config::default() }
+        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, walk: false, protocol: crate::link::Protocol::Lv, entrada: crate::entrada::Mode::Off, entrada_pos: None, entrada_sessao: crate::entrada::SessionMode::Off, cru: crate::cru::Config::default(), branco: crate::branco::Config::default(), branco_log: Vec::new(), combat: false, pvp: crate::pvp::Config::default(), personagem: None, auto_continuar: false, look: LookConfig::default(), blip: crate::blip::Config::default(), icones: crate::icones::Config::padrao(), clima: crate::clima::Config::default(), hud: crate::hud::Config::default(), pausa: crate::pausa::Config::default(), autosave: crate::autosave::Config::default(), primeira: crate::primeira::Config::default(), proprio: crate::proprio::Config::default(), atualizar: crate::atualizar::Config::default(), menu_limpo: false, perf: true, dev: crate::dev::Config::default(), carro: crate::carro::Config::default(), armas: crate::armas::Config::default(), modelo: crate::modelo::Config::default(), nascer: crate::freemode::Config::default(), zerado: crate::zerado::Config::default(), onesync: crate::onesync::Config::default() }
     }
 }
 
@@ -122,6 +124,9 @@ pub fn parse_ini(text: &str) -> Config {
             "probe" => cfg.probe = v == "1",
             "puppets" => cfg.puppets = v == "1",
             "spawn" => cfg.spawn = v == "1",
+            k @ ("spawn_padrao" | "spawn_espera" | "spawn_pontos") => {
+                cfg.nascer.set(k, v);
+            }
             "walk" => cfg.walk = v == "1",
             "entrada" => cfg.entrada = crate::entrada::Mode::parse(v).unwrap_or(cfg.entrada),
             "entrada_pos" => cfg.entrada_pos = crate::entrada::parse_pos(v),

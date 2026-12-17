@@ -57,6 +57,33 @@ impl Mem for SelfMem {
     }
 }
 
+/// Personagem freemode / fixo / história (modelo.rs). Lê a lista de modelos de ped no cliente (não no gancho).
+fn pedir_jogador(mem: &dyn crate::mem::Mem, base: u64, j: crate::modelo::Jogador, semente: u64) -> String {
+    use crate::modelo::{vivo, Jogador, Pedido};
+    if let Err(e) = hook::install(base) {
+        return format!("script hook failed: {e}");
+    }
+    match j {
+        Jogador::Padrao | Jogador::Historia => {
+            vivo::ligar();
+            format!("historia ({})", vivo::pedir(Pedido::Voltar))
+        }
+        Jogador::Fixo(h) => {
+            vivo::ligar();
+            vivo::pedir(Pedido::Trocar { modelo: h, roupa: Vec::new() })
+        }
+        Jogador::Auto => {
+            let regs = crate::modelo::modelos_ped(mem, base);
+            let c = crate::modelo::candidatos_auto(&regs, &[], semente, 16);
+            if c.is_empty() {
+                return format!("freemode: nenhum modelo de ped lido da lista do jogo ({} lidos); fica o da historia", regs.len());
+            }
+            vivo::ligar();
+            format!("freemode: {} modelos de ped registrados, {} candidatos; {}", regs.len(), c.len(), vivo::pedir(Pedido::Auto(c)))
+        }
+    }
+}
+
 fn dll_path() -> PathBuf {
     let mut buf = [0u16; 1024];
     // SAFETY: valid buffer; MODULE is this DLL's handle from DllMain.
@@ -666,6 +693,20 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     let mut voz_estado: Option<voz::Estado> = None;
     let mut local_combat = combat::Local::default();
     let mut server_tp: Option<([f32; 3], u8)> = None;
+    // freemode (freemode.rs / modelo.rs): ponto padrão sem teleporte do servidor; personagem genérico
+    let mut nascer = crate::freemode::Relogio::default();
+    // sem `modelo_jogador` escrito, conectado a um servidor = ped genérico (modelo.rs)
+    let mut jogador_modelo = cfg.modelo.jogador.resolver(cfg.server.is_some());
+    let mut jogador_pedido = false;
+    let mut jogador_trocou = false;
+    let mut jogador_desde: Option<Instant> = None;
+    log.line(&format!(
+        "freemode: personagem {:?}, nascer padrao {} (espera {} s, {} ponto(s)); nada disto rodou no jogo",
+        jogador_modelo,
+        if cfg.nascer.ativo(cfg.server.is_some()) { "ligado" } else { "desligado" },
+        cfg.nascer.espera_s,
+        cfg.nascer.lista().len()
+    ));
     let mut next_tp = Instant::now();
     let mut next_combat = Instant::now();
     let mut combat_error = String::new();
@@ -1370,6 +1411,15 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
         for (name, args) in &events.server_events {
             if let Some((to, _heading)) = combat::parse_teleport(name, args) {
                 server_tp = Some((to, 0u8));
+                nascer.servidor_mandou();
+            }
+            if name == "__lv:respawn" {
+                nascer.servidor_mandou();
+            }
+            if let Some(j) = crate::modelo::parse_evento(name, args) {
+                log.line(&format!("modelo: servidor pediu personagem {j:?}"));
+                jogador_modelo = j.resolver(true);
+                jogador_pedido = false;
             }
             if let Some((id, look)) = crate::look::parse_server(name, args) {
                 if Some(id) != s.my_id() {
@@ -1389,6 +1439,14 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 }
                 for l in crate::servidor_cfg::decidir(&antes, &texto) {
                     log.line(&l);
+                }
+                // personagem: vale na hora (as outras chaves valem pela recarga do cliente, servidor_cfg::decidir)
+                if let Some(j) = linhas.iter().find(|(k, _)| k == "modelo_jogador").and_then(|(_, v)| crate::modelo::Jogador::parse(v)) {
+                    if j != jogador_modelo {
+                        log.line(&format!("modelo: servidor (config) pediu personagem {j:?}"));
+                        jogador_modelo = j;
+                        jogador_pedido = false;
+                    }
                 }
             }
             if let Some(p) = crate::armas::parse_evento(name, args) {
@@ -1471,6 +1529,30 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 chat.push(l);
             }
             let _ = write_output(dir, "sixm-chat.txt", chat.render().as_bytes());
+        }
+        // freemode: personagem (2 s depois de o jogador existir) e ponto padrão (sem teleporte do servidor)
+        if pos.is_some() {
+            let desde = *jogador_desde.get_or_insert(now);
+            if !jogador_pedido && now.duration_since(desde) > Duration::from_secs(2) {
+                jogador_pedido = true;
+                let ja_trocou = jogador_trocou;
+                jogador_trocou |= !matches!(jogador_modelo, crate::modelo::Jogador::Historia | crate::modelo::Jogador::Padrao);
+                let semente = crate::modelo::model_hash(&cfg.name) ^ (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64));
+                if jogador_trocou || ja_trocou {
+                    let r = pedir_jogador(mem, base, jogador_modelo, semente);
+                    log.line(&format!("modelo: personagem {jogador_modelo:?}: {r}"));
+                }
+            }
+            let semente = crate::modelo::model_hash(&cfg.name) ^ (std::process::id() as u64) << 20;
+            let ms = now.duration_since(started).as_millis() as u64;
+            if let Some(p) = nascer.tick(&cfg.nascer, cfg.server.is_some(), true, ms, semente) {
+                log.line(&format!("freemode: servidor nao mandou ponto em {} s; nascendo em {:.1} {:.1} {:.1}", cfg.nascer.espera_s, p[0], p[1], p[2]));
+                if server_tp.is_none() {
+                    server_tp = Some(([p[0], p[1], p[2]], 0u8));
+                }
+            }
+        } else {
+            jogador_desde = None;
         }
         if let (Some((to, tries)), true) = (server_tp, pos.is_some()) {
             if now >= next_tp {

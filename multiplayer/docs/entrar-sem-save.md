@@ -24,7 +24,7 @@
    mundo, depois de 40 toques ou 150 s. Log: `auto_continuar: ...`.
 
 ## Não feito / desconhecido
-- Ped "freemode" (outro modelo): nenhuma native de troca de modelo do jogador medida. Fica o personagem da história.
+- Ped "freemode": feito em `freemode.md` (ped genérico da lista de modelos do jogo + `_CHANGE_PLAYER_TO_PED`; nascer padrão sem ponto do servidor). Não visto no jogo.
 - Sem save e sem `save_base`: o prólogo continua (`entrada_sessao = 2` só pede o mesmo NEWGAME).
 
 ## Receita (UMA abertura do jogo)
