@@ -93,7 +93,7 @@ pub struct Plano {
 }
 
 /// v93c: mundo visível por este tempo (sem controle) -> encerrar a abertura 0xf024c932.
-pub const VISIVEL_MS: u64 = 2_000;
+pub const VISIVEL_MS: u64 = 300;
 
 fn preso(desde: &mut Option<u64>, agora: u64, cond: bool) -> bool {
     if !cond {
