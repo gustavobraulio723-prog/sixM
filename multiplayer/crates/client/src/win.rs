@@ -108,10 +108,10 @@ fn portao_versao(cfg: &sixm_update::Config, dir: &std::path::Path, log: &mut Log
     if let Some(sha) = &rodando {
         crate::lv::definir_build(sha);
     }
-    let espera = |i: u32| std::thread::sleep(Duration::from_secs(2 << i.min(2)));
+    let espera = |i: u32| std::thread::sleep(Duration::from_secs([2u64, 4, 8, 15, 30, 30, 30][i.min(6) as usize]));
     let marca = dir.join("sixm-gate.txt");
     let pid = std::process::id();
-    match sixm_update::garantir_versao(&sixm_update::winhttp::WinHttp, dir, rodando.as_deref(), 4, &espera) {
+    match sixm_update::garantir_versao(&sixm_update::winhttp::WinHttp, dir, rodando.as_deref(), 8, &espera) {
         sixm_update::Gate::Liberado { build } => {
             let _ = std::fs::remove_file(&marca);
             log.line(&format!("versao: este cliente e o oficial (build {build})"));

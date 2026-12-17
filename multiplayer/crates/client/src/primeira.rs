@@ -31,7 +31,7 @@ pub const FECHAR_CARREGANDO: Nat = Nat { nome: "SHUTDOWN_LOADING_SCREEN", hash: 
 pub const SPINNER_OFF: Nat = Nat { nome: "BUSYSPINNER_OFF", hash: 0xF157_B2F9_A70B_BE46, rva: 0x044B_CCC0 };
 #[allow(dead_code)]
 pub const DESFAZER_PRETO: Nat = Nat { nome: "_REVOKE_SCREEN_FADE_OUT", hash: 0x4CEE_DCC2_4AA1_0604, rva: 0x03CD_6350 };
-pub const TODAS: [Nat; 8] = [PED_ID, PLAYER_ID, CONTROLE_ON, SET_CONTROLE, TELA_PRETA, CARREGANDO, FECHAR_CARREGANDO, SPINNER_OFF];
+pub const TODAS: [Nat; 4] = [TELA_PRETA, CARREGANDO, FECHAR_CARREGANDO, SPINNER_OFF];
 
 /// Sinal para o freemode/spawn (wt-freemode, v84f): o jogador existe, tem controle e a tela está livre há
 /// `LIVRE_MS`. Daí em diante o modelo freemode e o ponto de nascer da base assumem.
@@ -232,14 +232,10 @@ pub mod vivo {
         v.proximo_ms = agora + INTERVALO_MS;
         // SAFETY: handlers conferidos (hash) em `iniciar`; thread de script; células como medido no cabeçalho.
         unsafe {
-            // v97c: PLAYER_ID leu null+0x80 no jogo (crash 0xC0000005 aos 39 s, larp+0x22D3143)
-            // quando ainda nao ha ped local; so chama depois que PLAYER_PED_ID (seguro, usado pelo cru) da um ped.
-            if n(base, PED_ID, &[]) & 0xFFFF_FFFF == 0 {
-                return;
-            }
-            let pid = n(base, PLAYER_ID, &[]) & 0xFFFF_FFFF;
+            // v99c: PLAYER_ID (0x022D3120) le null+0x80 nesta build mesmo com ped local (crash larp+0x22D3143
+            // em v97c e v98c). Nao e mais chamado: controle conta como 'nao' e DarControle so registra.
             let l = Leitura {
-                controle: n(base, CONTROLE_ON, &[pid]) & 0xFF != 0,
+                controle: false,
                 preto: n(base, TELA_PRETA, &[]) & 0xFF != 0,
                 carregando: n(base, CARREGANDO, &[]) & 0xFF != 0,
             };
@@ -264,7 +260,7 @@ pub mod vivo {
                         linhas.extend(crate::proprio::vivo::revogar_escuros(base, 500));
                     }
                     Acao::DarControle => {
-                        n(base, SET_CONTROLE, &[pid, 1, 0]);
+                        linhas.push("primeira_vez: DarControle pulado (PLAYER_ID derruba o jogo nesta build)".into());
                     }
                     Acao::EncerrarAbertura => {
                         crate::cru::ABERTURA_ENCERRAR.store(true, Ordering::Release);

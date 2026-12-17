@@ -718,25 +718,38 @@ fn com_tentativas<T>(n: u32, esperar: &dyn Fn(u32), mut f: impl FnMut() -> Resul
 /// abriu o jogo, passa `None` e vale o arquivo da pasta). Qualquer falha em saber qual é a versão oficial é `Bloqueado`:
 /// sem manifesto não há como provar que a versão está certa.
 pub fn garantir_versao(http: &dyn Http, dir: &Path, rodando: Option<&str>, tentativas: u32, esperar: &dyn Fn(u32)) -> Gate {
-    let m = match com_tentativas(tentativas, esperar, || ler_oficial(http, &url_da_lista(dir))) {
-        Ok(m) => m,
-        Err(e) => return Gate::Bloqueado(format!("nao consegui confirmar a versao oficial no GitHub ({e})")),
-    };
-    let disco = sha256_arquivo(&dir.join(NOME_CORE));
-    let atual = rodando.map(str::to_string).or_else(|| disco.clone());
-    if atual.as_deref() == Some(m.sha256.as_str()) {
-        return Gate::Liberado { build: m.build };
-    }
-    if disco.as_deref() == Some(m.sha256.as_str()) {
-        return Gate::Atualizado { build: m.build, baixou: false };
-    }
-    match com_tentativas(tentativas, esperar, || baixar_e_aplicar(http, dir, &m)) {
-        Ok(()) => {
-            salvar_estado(dir, &Estado { aplicado: Some(m.sha256.clone()), confirmado: true, partidas: 0, ruim: Vec::new() });
-            Gate::Atualizado { build: m.build, baixou: true }
+    // v99c: logo depois de um release o GitHub pode entregar a lista velha junto com o arquivo novo (tamanho nao bate).
+    // Cada tentativa le a lista DE NOVO antes de baixar, em vez de repetir o download contra a lista velha.
+    let n = tentativas.max(1);
+    let mut ultimo = String::new();
+    for i in 0..n {
+        if i > 0 {
+            esperar(i - 1);
         }
-        Err(e) => Gate::Bloqueado(format!("nao consegui baixar a versao oficial {} ({e})", m.build)),
+        let m = match ler_oficial(http, &url_da_lista(dir)) {
+            Ok(m) => m,
+            Err(e) => {
+                ultimo = format!("nao consegui confirmar a versao oficial no GitHub ({e})");
+                continue;
+            }
+        };
+        let disco = sha256_arquivo(&dir.join(NOME_CORE));
+        let atual = rodando.map(str::to_string).or_else(|| disco.clone());
+        if atual.as_deref() == Some(m.sha256.as_str()) {
+            return Gate::Liberado { build: m.build };
+        }
+        if disco.as_deref() == Some(m.sha256.as_str()) {
+            return Gate::Atualizado { build: m.build, baixou: false };
+        }
+        match baixar_e_aplicar(http, dir, &m) {
+            Ok(()) => {
+                salvar_estado(dir, &Estado { aplicado: Some(m.sha256.clone()), confirmado: true, partidas: 0, ruim: Vec::new() });
+                return Gate::Atualizado { build: m.build, baixou: true };
+            }
+            Err(e) => ultimo = format!("nao consegui baixar a versao oficial {} ({e})", m.build),
+        }
     }
+    Gate::Bloqueado(ultimo)
 }
 
 /// Lê o SHA-256 do arquivo em execução (o módulo carregado) para passar a `garantir_versao`.

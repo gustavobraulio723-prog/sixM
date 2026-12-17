@@ -179,8 +179,8 @@ fn garantir_versao_oficial(mods: &Path) -> Result<(), String> {
     }
     #[cfg(windows)]
     {
-        let espera = |i: u32| std::thread::sleep(std::time::Duration::from_secs(1 << i.min(2)));
-        match sixm_update::garantir_versao(&sixm_update::winhttp::WinHttp, mods, None, 3, &espera) {
+        let espera = |i: u32| std::thread::sleep(std::time::Duration::from_secs([2u64, 4, 8, 15, 30, 30, 30][i.min(6) as usize]));
+        match sixm_update::garantir_versao(&sixm_update::winhttp::WinHttp, mods, None, 8, &espera) {
             sixm_update::Gate::Liberado { .. } | sixm_update::Gate::Atualizado { .. } => Ok(()),
             sixm_update::Gate::Bloqueado(motivo) => Err(format!(
                 "O 6M so abre com a versao mais nova e nao consegui deixar o jogo nela.\n\n{motivo}\n\nConfira a internet e tente de novo."
