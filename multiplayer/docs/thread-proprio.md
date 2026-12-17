@@ -101,3 +101,10 @@ Servidor manda ao jogador entrar:
   classificar os manipuladores (a tabela tem 65536 entradas de 8 bytes).
 - **RPF**: o índice continua criptografado (a chave não está em claro no exe; dados-do-jogo.md). Os dados dos
   arquivos são zlib comum, mas sem nome; o dump da memória (acima) é o caminho para o story000.
+
+## v83u
+- **`N dumpscript` despeja o código inteiro** (`[programa+0xE8]`) e o pool (`[programa+0xF0]`) em blocos de 0x1000
+  até a primeira página ilegível (máx. 16 MiB). Antes só saíam 0x1000 bytes de cada ponteiro.
+- **Desmontador offline da VM**: `tools/vm/` + `docs/script-vm.md`. 530 slots na tabela de despacho (487
+  manipuladores), todos classificados por emulação isolada; nativas resolvidas por RVA (chave do programa).
+  Correção: `[quadro+0x10]` é a base das locais na pilha da VM, não tabela de constantes.

@@ -124,6 +124,11 @@ pub const PROG_QTD: u64 = 0x144;
 pub const PROG_TAB: u64 = 0x148;
 pub const PROG_ENT: u64 = 0x18;
 pub const DESPACHO: u32 = 0x0655_3900;
+/// [prog+0xE8] = base do código (o pc salvo é `pc - [prog+0xE8]`, 0x03DE74CB e 0x03DE581B).
+pub const PROG_CODIGO: u64 = 0xE8;
+/// [prog+0xF0] = pool de dados (tabela do switch: 0x03DE58FA).
+pub const PROG_POOL: u64 = 0xF0;
+const DUMP_MAX: usize = 16 << 20;
 
 fn linha_hex(t: &mut String, addr: u64, b: &[u8]) {
     for (i, c) in b.chunks(32).enumerate() {
@@ -153,6 +158,21 @@ pub fn despejar_programa(mem: &dyn Mem, base: u64, hash: u32) -> Result<String, 
     let pb = mem.bytes(prog, 0x400).ok_or("programa ilegivel")?;
     t.push_str("## programa (0x400)\n");
     linha_hex(&mut t, prog, &pb);
+    // v83u: código ([prog+0xE8], base do pc: 0x03DE74CB) e pool ([prog+0xF0], tabelas de switch: 0x03DE58FA)
+    // inteiros, em blocos de 0x1000 até a primeira página ilegível (máx. 16 MiB). tools/vm/disasm.py lê isto.
+    for (off, nome) in [(PROG_CODIGO, "codigo"), (PROG_POOL, "pool")] {
+        if let Some(p) = mem.u64(prog + off).filter(|p| plaus(*p)) {
+            let mut todo = Vec::new();
+            while todo.len() < DUMP_MAX {
+                match mem.bytes(p + todo.len() as u64, 0x1000) {
+                    Some(b) => todo.extend_from_slice(&b),
+                    None => break,
+                }
+            }
+            t.push_str(&format!("## {nome} [programa+{off:#x}] -> {p:#x} ({} bytes)\n", todo.len()));
+            linha_hex(&mut t, p, &todo);
+        }
+    }
     let qtd = mem.u32(prog + PROG_QTD).unwrap_or(0).min(4096) as u64;
     let tab = mem.u64(prog + PROG_TAB).filter(|p| plaus(*p));
     if let Some(tab) = tab {
@@ -171,7 +191,7 @@ pub fn despejar_programa(mem: &dyn Mem, base: u64, hash: u32) -> Result<String, 
     }
     for k in 0..0x80u64 {
         let p = u64::from_le_bytes(pb[k as usize * 8..k as usize * 8 + 8].try_into().unwrap());
-        if plaus(p) && Some(p) != tab {
+        if plaus(p) && Some(p) != tab && k * 8 != PROG_CODIGO && k * 8 != PROG_POOL {
             if let Some(b) = mem.bytes(p, 0x1000) {
                 t.push_str(&format!("## programa+{:#x} -> {p:#x}\n", k * 8));
                 linha_hex(&mut t, p, &b);

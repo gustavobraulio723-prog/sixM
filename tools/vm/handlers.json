@@ -1,0 +1,9062 @@
+{
+"meta": {
+"exe_sha256_prefix": "e95020b2",
+"table_rva": 106248448,
+"slots": 530,
+"distinct_handlers": 487
+},
+"slots": [
+{
+"slot": 0,
+"op": 0,
+"handler": 64890494,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "",
+"calls": [],
+"name": "nop",
+"cat": "stack"
+},
+{
+"slot": 1,
+"op": 33853,
+"handler": 64890390,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "1",
+"pseudo": "push0 = L[f0]",
+"calls": [],
+"cat": "local",
+"name": "local.push(L[f0])"
+},
+{
+"slot": 2,
+"op": 2170,
+"handler": 64902030,
+"len": 2,
+"fields": [],
+"sp": "1",
+"pseudo": "push0 = L[0]",
+"calls": [],
+"cat": "local",
+"name": "local.push(L[0])"
+},
+{
+"slot": 3,
+"op": 36023,
+"handler": 64902030,
+"len": 2,
+"fields": [],
+"sp": "1",
+"pseudo": "push0 = L[1]",
+"calls": [],
+"cat": "local",
+"name": "local.push(L[1])"
+},
+{
+"slot": 4,
+"op": 4340,
+"handler": 64902030,
+"len": 2,
+"fields": [],
+"sp": "1",
+"pseudo": "push0 = L[2]",
+"calls": [],
+"cat": "local",
+"name": "local.push(L[2])"
+},
+{
+"slot": 5,
+"op": 38193,
+"handler": 64902030,
+"len": 2,
+"fields": [],
+"sp": "1",
+"pseudo": "push0 = L[3]",
+"calls": [],
+"cat": "local",
+"name": "local.push(L[3])"
+},
+{
+"slot": 6,
+"op": 6510,
+"handler": 64902030,
+"len": 2,
+"fields": [],
+"sp": "1",
+"pseudo": "push0 = L[4]",
+"calls": [],
+"cat": "local",
+"name": "local.push(L[4])"
+},
+{
+"slot": 7,
+"op": 40363,
+"handler": 64903758,
+"len": 4,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+1
+]
+],
+"sp": "f1",
+"pseudo": "push0 = L[f0]; push1 = L[f0+1]; push2 = L[f0+2]; push3 = L[f0+3]; push4 = L[f0+4]",
+"calls": [],
+"cat": "local",
+"name": "local.push(L[f0])"
+},
+{
+"slot": 8,
+"op": 8680,
+"handler": 64899907,
+"len": 4,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+1
+]
+],
+"sp": "f1",
+"pseudo": "",
+"calls": [],
+"cat": "local",
+"name": "local.op"
+},
+{
+"slot": 9,
+"op": 42533,
+"handler": 64905534,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "-1",
+"pseudo": "L[f0] = t1",
+"calls": [],
+"cat": "local",
+"name": "local.store(L[f0])"
+},
+{
+"slot": 10,
+"op": 10850,
+"handler": 64905578,
+"len": 4,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+1
+]
+],
+"sp": "-1*f1",
+"pseudo": "L[f0] = t5; L[f0+1] = t4; L[f0+2] = t3; L[f0+3] = t2; L[f0+4] = t1",
+"calls": [],
+"cat": "local",
+"name": "local.store(L[f0])"
+},
+{
+"slot": 11,
+"op": 44703,
+"handler": 64899987,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "1",
+"pseudo": "push0 = &L[3]",
+"calls": [],
+"cat": "local",
+"name": "local.push(&L[3])"
+},
+{
+"slot": 12,
+"op": 13020,
+"handler": 64904125,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "1",
+"pseudo": "push0 = V[f0]",
+"calls": [],
+"cat": "framevar",
+"name": "framevar.push(V[f0])"
+},
+{
+"slot": 13,
+"op": 46873,
+"handler": 64902931,
+"len": 2,
+"fields": [],
+"sp": "1",
+"pseudo": "push0 = V[0]",
+"calls": [],
+"cat": "framevar",
+"name": "framevar.push(V[0])"
+},
+{
+"slot": 14,
+"op": 15190,
+"handler": 64902931,
+"len": 2,
+"fields": [],
+"sp": "1",
+"pseudo": "push0 = V[1]",
+"calls": [],
+"cat": "framevar",
+"name": "framevar.push(V[1])"
+},
+{
+"slot": 15,
+"op": 49043,
+"handler": 64902931,
+"len": 2,
+"fields": [],
+"sp": "1",
+"pseudo": "push0 = V[2]",
+"calls": [],
+"cat": "framevar",
+"name": "framevar.push(V[2])"
+},
+{
+"slot": 16,
+"op": 17360,
+"handler": 64902931,
+"len": 2,
+"fields": [],
+"sp": "1",
+"pseudo": "push0 = V[3]",
+"calls": [],
+"cat": "framevar",
+"name": "framevar.push(V[3])"
+},
+{
+"slot": 17,
+"op": 51213,
+"handler": 64902931,
+"len": 2,
+"fields": [],
+"sp": "1",
+"pseudo": "push0 = V[4]",
+"calls": [],
+"cat": "framevar",
+"name": "framevar.push(V[4])"
+},
+{
+"slot": 18,
+"op": 19530,
+"handler": 64902931,
+"len": 2,
+"fields": [],
+"sp": "1",
+"pseudo": "push0 = V[5]",
+"calls": [],
+"cat": "framevar",
+"name": "framevar.push(V[5])"
+},
+{
+"slot": 19,
+"op": 53383,
+"handler": 64902931,
+"len": 2,
+"fields": [],
+"sp": "1",
+"pseudo": "push0 = V[6]",
+"calls": [],
+"cat": "framevar",
+"name": "framevar.push(V[6])"
+},
+{
+"slot": 20,
+"op": 21700,
+"handler": 64901673,
+"len": 4,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+1
+]
+],
+"sp": "f1",
+"pseudo": "push0 = V[f0]; push1 = V[f0+1]; push2 = V[f0+2]; push3 = V[f0+3]; push4 = V[f0+4]",
+"calls": [],
+"cat": "framevar",
+"name": "framevar.push(V[f0])"
+},
+{
+"slot": 21,
+"op": 55553,
+"handler": 64902289,
+"len": 4,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+1
+]
+],
+"sp": "f1",
+"pseudo": "",
+"calls": [],
+"cat": "framevar",
+"name": "framevar.op"
+},
+{
+"slot": 22,
+"op": 23870,
+"handler": 64905125,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "1",
+"pseudo": "push0 = &V[3]",
+"calls": [],
+"cat": "framevar",
+"name": "framevar.push(&V[3])"
+},
+{
+"slot": 23,
+"op": 57723,
+"handler": 64902338,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "-1",
+"pseudo": "V[f0] = t1",
+"calls": [],
+"cat": "framevar",
+"name": "framevar.store(V[f0])"
+},
+{
+"slot": 24,
+"op": 26040,
+"handler": 64901630,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "V[0] = t1",
+"calls": [],
+"cat": "framevar",
+"name": "framevar.store(V[0])"
+},
+{
+"slot": 25,
+"op": 59893,
+"handler": 64901630,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "V[1] = t1",
+"calls": [],
+"cat": "framevar",
+"name": "framevar.store(V[1])"
+},
+{
+"slot": 26,
+"op": 28210,
+"handler": 64901630,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "V[2] = t1",
+"calls": [],
+"cat": "framevar",
+"name": "framevar.store(V[2])"
+},
+{
+"slot": 27,
+"op": 62063,
+"handler": 64901630,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "V[3] = t1",
+"calls": [],
+"cat": "framevar",
+"name": "framevar.store(V[3])"
+},
+{
+"slot": 28,
+"op": 30380,
+"handler": 64901630,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "V[4] = t1",
+"calls": [],
+"cat": "framevar",
+"name": "framevar.store(V[4])"
+},
+{
+"slot": 29,
+"op": 64233,
+"handler": 64901630,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "V[5] = t1",
+"calls": [],
+"cat": "framevar",
+"name": "framevar.store(V[5])"
+},
+{
+"slot": 30,
+"op": 32550,
+"handler": 64901630,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "V[6] = t1",
+"calls": [],
+"cat": "framevar",
+"name": "framevar.store(V[6])"
+},
+{
+"slot": 31,
+"op": 867,
+"handler": 64899605,
+"len": 4,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+1
+]
+],
+"sp": "-1*f1",
+"pseudo": "V[f0] = t5; V[f0+1] = t4; V[f0+2] = t3; V[f0+3] = t2; V[f0+4] = t1",
+"calls": [],
+"cat": "framevar",
+"name": "framevar.store(V[f0])"
+},
+{
+"slot": 32,
+"op": 34720,
+"handler": 64903505,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "0",
+"pseudo": "V[f0] = t1",
+"calls": [],
+"cat": "framevar",
+"name": "framevar.store(V[f0])"
+},
+{
+"slot": 33,
+"op": 3037,
+"handler": 64902437,
+"len": 2,
+"fields": [],
+"sp": "1",
+"pseudo": "push0 = 0x0",
+"calls": [],
+"imm": 0,
+"name": "push 0",
+"cat": "push"
+},
+{
+"slot": 34,
+"op": 36890,
+"handler": 64902437,
+"len": 2,
+"fields": [],
+"sp": "1",
+"pseudo": "push0 = 0x1",
+"calls": [],
+"imm": 1,
+"name": "push 1",
+"cat": "push"
+},
+{
+"slot": 35,
+"op": 5207,
+"handler": 64902437,
+"len": 2,
+"fields": [],
+"sp": "1",
+"pseudo": "push0 = 0x2",
+"calls": [],
+"imm": 2,
+"name": "push 2",
+"cat": "push"
+},
+{
+"slot": 36,
+"op": 39060,
+"handler": 64902437,
+"len": 2,
+"fields": [],
+"sp": "1",
+"pseudo": "push0 = 0x3",
+"calls": [],
+"imm": 3,
+"name": "push 3",
+"cat": "push"
+},
+{
+"slot": 37,
+"op": 7377,
+"handler": 64902437,
+"len": 2,
+"fields": [],
+"sp": "1",
+"pseudo": "push0 = 0x4",
+"calls": [],
+"imm": 4,
+"name": "push 4",
+"cat": "push"
+},
+{
+"slot": 38,
+"op": 41230,
+"handler": 64902437,
+"len": 2,
+"fields": [],
+"sp": "1",
+"pseudo": "push0 = 0x5",
+"calls": [],
+"imm": 5,
+"name": "push 5",
+"cat": "push"
+},
+{
+"slot": 39,
+"op": 9547,
+"handler": 64902437,
+"len": 2,
+"fields": [],
+"sp": "1",
+"pseudo": "push0 = 0x6",
+"calls": [],
+"imm": 6,
+"name": "push 6",
+"cat": "push"
+},
+{
+"slot": 40,
+"op": 43400,
+"handler": 64902437,
+"len": 2,
+"fields": [],
+"sp": "1",
+"pseudo": "push0 = 0x7",
+"calls": [],
+"imm": 7,
+"name": "push 7",
+"cat": "push"
+},
+{
+"slot": 41,
+"op": 11717,
+"handler": 64902437,
+"len": 2,
+"fields": [],
+"sp": "1",
+"pseudo": "push0 = 0x8",
+"calls": [],
+"imm": 8,
+"name": "push 8",
+"cat": "push"
+},
+{
+"slot": 42,
+"op": 45570,
+"handler": 64902437,
+"len": 2,
+"fields": [],
+"sp": "1",
+"pseudo": "push0 = 0x9",
+"calls": [],
+"imm": 9,
+"name": "push 9",
+"cat": "push"
+},
+{
+"slot": 43,
+"op": 13887,
+"handler": 64901341,
+"len": 2,
+"fields": [],
+"sp": "1",
+"pseudo": "push0 = f(...)",
+"calls": [],
+"imm": 18446744073709551615,
+"name": "push 0xffffffffffffffff",
+"cat": "push"
+},
+{
+"slot": 44,
+"op": 47740,
+"handler": 64909455,
+"len": 2,
+"fields": [],
+"sp": "1",
+"pseudo": "push0 = f(...)",
+"calls": [],
+"imm": 1065353216,
+"name": "push 0x3f800000",
+"cat": "push"
+},
+{
+"slot": 45,
+"op": 16057,
+"handler": 64902192,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "1",
+"pseudo": "push0 = 0x3",
+"calls": [],
+"name": "push.imm8",
+"cat": "push"
+},
+{
+"slot": 46,
+"op": 49910,
+"handler": 64898074,
+"len": 6,
+"fields": [
+[
+0,
+4
+]
+],
+"sp": "1",
+"pseudo": "push0 = f(...)",
+"calls": [],
+"name": "push.imm32",
+"cat": "push"
+},
+{
+"slot": 47,
+"op": 18227,
+"handler": 64898074,
+"len": 6,
+"fields": [
+[
+0,
+4
+]
+],
+"sp": "1",
+"pseudo": "push0 = f(...)",
+"calls": [],
+"name": "push.imm32",
+"cat": "push"
+},
+{
+"slot": 48,
+"op": 52080,
+"handler": 64906277,
+"len": 10,
+"fields": [
+[
+0,
+8
+]
+],
+"sp": "1",
+"pseudo": "push0 = f(...)",
+"calls": [],
+"name": "push.imm64",
+"cat": "push"
+},
+{
+"slot": 49,
+"op": 20397,
+"handler": 64898596,
+"len": 6,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+1
+],
+[
+2,
+1
+],
+[
+3,
+1
+]
+],
+"sp": "4",
+"pseudo": "push0 = 0x3; push1 = 0x5; push2 = 0x2; push3 = 0x7",
+"calls": [],
+"cat": "stack",
+"name": "stack.push(0x3)"
+},
+{
+"slot": 50,
+"op": 54250,
+"handler": 64908222,
+"len": 18,
+"fields": [
+[
+0,
+4
+],
+[
+4,
+4
+],
+[
+8,
+4
+],
+[
+12,
+4
+]
+],
+"sp": "4",
+"pseudo": "push0 = f(...); push1 = f(...); push2 = f(...); push3 = f(...)",
+"calls": [],
+"cat": "stack",
+"name": "stack.push(f(...))"
+},
+{
+"slot": 51,
+"op": 22567,
+"handler": 64900787,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "1",
+"pseudo": "push0 = 0x8",
+"calls": [],
+"name": "push.imm8",
+"cat": "push"
+},
+{
+"slot": 52,
+"op": 56420,
+"handler": 64911015,
+"len": 6,
+"fields": [
+[
+0,
+4
+]
+],
+"sp": "1",
+"pseudo": "push0 = f(...); OTHER+1*f0+0x40000000 = f(...); OTHER+1*f0+0x40000020 = f(...)",
+"calls": [],
+"name": "push.pool",
+"cat": "push",
+"pool_field": 0
+},
+{
+"slot": 53,
+"op": 24737,
+"handler": 64904890,
+"len": 2,
+"fields": [],
+"sp": "1",
+"pseudo": "push0 = t1",
+"calls": [],
+"cat": "stack",
+"name": "stack.push(t1)"
+},
+{
+"slot": 54,
+"op": 58590,
+"handler": 64899058,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "f0",
+"pseudo": "",
+"calls": [
+[
+"direct",
+99878240
+]
+],
+"cat": "helper",
+"name": "helper.op"
+},
+{
+"slot": 55,
+"op": 26907,
+"handler": 64910986,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "1",
+"pseudo": "push0 = t3",
+"calls": [],
+"imm": 0,
+"name": "push 0",
+"cat": "push"
+},
+{
+"slot": 56,
+"op": 60760,
+"handler": 64906405,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "0",
+"pseudo": "t1 = u8[t1+1*f0+0x8]",
+"calls": [],
+"cat": "memory",
+"name": "memory.t1=u8[t1+1*f0+0x8]"
+},
+{
+"slot": 57,
+"op": 29077,
+"handler": 64901744,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "0",
+"pseudo": "t1 = u8[t1+1*f0+0x8]",
+"calls": [],
+"cat": "memory",
+"name": "memory.t1=u8[t1+1*f0+0x8]"
+},
+{
+"slot": 58,
+"op": 62930,
+"handler": 64898489,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "0",
+"pseudo": "t1 = u16[t1+1*f0+0x8]",
+"calls": [],
+"cat": "memory",
+"name": "memory.t1=u16[t1+1*f0+0x8]"
+},
+{
+"slot": 59,
+"op": 31247,
+"handler": 64911646,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "0",
+"pseudo": "t1 = u16[t1+1*f0+0x8]",
+"calls": [],
+"cat": "memory",
+"name": "memory.t1=u16[t1+1*f0+0x8]"
+},
+{
+"slot": 60,
+"op": 65100,
+"handler": 64908679,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "0",
+"pseudo": "t1 = u32[t1+1*f0+0x8]",
+"calls": [],
+"cat": "memory",
+"name": "memory.t1=u32[t1+1*f0+0x8]"
+},
+{
+"slot": 61,
+"op": 33417,
+"handler": 64905907,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "1",
+"pseudo": "push0 = 0x0",
+"calls": [],
+"cat": "local",
+"name": "local.push(0x0)"
+},
+{
+"slot": 62,
+"op": 1734,
+"handler": 64903011,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "0",
+"pseudo": "t1 = [t1+1*f0+0x8]",
+"calls": [],
+"cat": "memory",
+"name": "memory.t1=[t1+1*f0+0x8]"
+},
+{
+"slot": 63,
+"op": 35587,
+"handler": 64901894,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "1",
+"pseudo": "push0 = 0x0",
+"calls": [],
+"cat": "local",
+"name": "local.push(0x0)"
+},
+{
+"slot": 64,
+"op": 3904,
+"handler": 64900648,
+"len": 4,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+1
+]
+],
+"sp": "?",
+"pseudo": "",
+"calls": [
+[
+"direct",
+99878240
+]
+],
+"cat": "helper",
+"name": "helper.op"
+},
+{
+"slot": 65,
+"op": 37757,
+"handler": 64899761,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "0",
+"pseudo": "t1 = &[t1+11]",
+"calls": [],
+"cat": "stack",
+"name": "stack.t1=&[t1+11]"
+},
+{
+"slot": 66,
+"op": 6074,
+"handler": 64899457,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "0",
+"pseudo": "t1 = u8[t1+1*f0+0x18]",
+"calls": [],
+"cat": "memory",
+"name": "memory.t1=u8[t1+1*f0+0x18]"
+},
+{
+"slot": 67,
+"op": 39927,
+"handler": 64899480,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "0",
+"pseudo": "t1 = u8[t1+1*f0+0x18]",
+"calls": [],
+"cat": "memory",
+"name": "memory.t1=u8[t1+1*f0+0x18]"
+},
+{
+"slot": 68,
+"op": 8244,
+"handler": 64899784,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "0",
+"pseudo": "t1 = u16[t1+1*f0+0x18]",
+"calls": [],
+"cat": "memory",
+"name": "memory.t1=u16[t1+1*f0+0x18]"
+},
+{
+"slot": 69,
+"op": 42097,
+"handler": 64900867,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "0",
+"pseudo": "t1 = u16[t1+1*f0+0x18]",
+"calls": [],
+"cat": "memory",
+"name": "memory.t1=u16[t1+1*f0+0x18]"
+},
+{
+"slot": 70,
+"op": 10414,
+"handler": 64902110,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "0",
+"pseudo": "t1 = u32[t1+1*f0+0x18]",
+"calls": [],
+"cat": "memory",
+"name": "memory.t1=u32[t1+1*f0+0x18]"
+},
+{
+"slot": 71,
+"op": 44267,
+"handler": 64903442,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "0",
+"pseudo": "t1 = [t1+1*f0+0x18]",
+"calls": [],
+"cat": "memory",
+"name": "memory.t1=[t1+1*f0+0x18]"
+},
+{
+"slot": 72,
+"op": 12584,
+"handler": 64906342,
+"len": 4,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+1
+]
+],
+"sp": "?",
+"pseudo": "",
+"calls": [
+[
+"direct",
+99878240
+]
+],
+"cat": "helper",
+"name": "helper.op"
+},
+{
+"slot": 73,
+"op": 46437,
+"handler": 64909249,
+"len": 4,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+1
+]
+],
+"sp": "-1*f0+0x1",
+"pseudo": "t3 = 0x0",
+"calls": [],
+"cat": "stack",
+"name": "stack.t3=0x0"
+},
+{
+"slot": 74,
+"op": 14754,
+"handler": 64895422,
+"len": 4,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+1
+]
+],
+"sp": "-1*f0+0x1",
+"pseudo": "t3 = 0x0",
+"calls": [],
+"cat": "stack",
+"name": "stack.t3=0x0"
+},
+{
+"slot": 75,
+"op": 48607,
+"handler": 64898782,
+"len": 4,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+1
+]
+],
+"sp": "-1*f0+0x1",
+"pseudo": "t3 = 0x0",
+"calls": [],
+"cat": "stack",
+"name": "stack.t3=0x0"
+},
+{
+"slot": 76,
+"op": 16924,
+"handler": 64902214,
+"len": 4,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+1
+]
+],
+"sp": "-1*f0+0x1",
+"pseudo": "t3 = 0x0",
+"calls": [],
+"cat": "stack",
+"name": "stack.t3=0x0"
+},
+{
+"slot": 77,
+"op": 50777,
+"handler": 64907330,
+"len": 4,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+1
+]
+],
+"sp": "-1*f0+0x1",
+"pseudo": "t3 = 0x0",
+"calls": [],
+"cat": "stack",
+"name": "stack.t3=0x0"
+},
+{
+"slot": 78,
+"op": 19094,
+"handler": 64894936,
+"len": 4,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+1
+]
+],
+"sp": "-1*f0+0x1",
+"pseudo": "t3 = push-2.375",
+"calls": [],
+"cat": "stack",
+"name": "stack.t3=push-2.375"
+},
+{
+"slot": 79,
+"op": 52947,
+"handler": 64899833,
+"len": 5,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+1
+],
+[
+2,
+1
+]
+],
+"sp": "?",
+"pseudo": "",
+"calls": [
+[
+"direct",
+99878256
+]
+],
+"cat": "helper",
+"name": "helper.op"
+},
+{
+"slot": 80,
+"op": 21264,
+"handler": 64905661,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "0",
+"pseudo": "t1 = u8[t1+f0]",
+"calls": [],
+"cat": "memory",
+"name": "memory.t1=u8[t1+f0]"
+},
+{
+"slot": 81,
+"op": 55117,
+"handler": 64895397,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "0",
+"pseudo": "t1 = u8[t1+f0]",
+"calls": [],
+"cat": "memory",
+"name": "memory.t1=u8[t1+f0]"
+},
+{
+"slot": 82,
+"op": 23434,
+"handler": 64901245,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "0",
+"pseudo": "t1 = u16[t1+f0]",
+"calls": [],
+"cat": "memory",
+"name": "memory.t1=u16[t1+f0]"
+},
+{
+"slot": 83,
+"op": 57287,
+"handler": 64908728,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "0",
+"pseudo": "t1 = u16[t1+f0]",
+"calls": [],
+"cat": "memory",
+"name": "memory.t1=u16[t1+f0]"
+},
+{
+"slot": 84,
+"op": 25604,
+"handler": 64898951,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "0",
+"pseudo": "t1 = u32[t1+f0]",
+"calls": [],
+"cat": "memory",
+"name": "memory.t1=u32[t1+f0]"
+},
+{
+"slot": 85,
+"op": 59457,
+"handler": 64907297,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "1",
+"pseudo": "push0 = 0x0",
+"calls": [],
+"cat": "local",
+"name": "local.push(0x0)"
+},
+{
+"slot": 86,
+"op": 27774,
+"handler": 64898554,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "0",
+"pseudo": "t1 = [t1+f0]",
+"calls": [],
+"cat": "memory",
+"name": "memory.t1=[t1+f0]"
+},
+{
+"slot": 87,
+"op": 61627,
+"handler": 64907391,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "1",
+"pseudo": "push0 = 0x0",
+"calls": [],
+"cat": "local",
+"name": "local.push(0x0)"
+},
+{
+"slot": 88,
+"op": 29944,
+"handler": 64898975,
+"len": 4,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+1
+]
+],
+"sp": "?",
+"pseudo": "",
+"calls": [
+[
+"direct",
+99878240
+]
+],
+"cat": "helper",
+"name": "helper.op"
+},
+{
+"slot": 89,
+"op": 63797,
+"handler": 64909069,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "0",
+"pseudo": "t1 = &[t1+3]",
+"calls": [],
+"cat": "stack",
+"name": "stack.t1=&[t1+3]"
+},
+{
+"slot": 90,
+"op": 32114,
+"handler": 64901446,
+"len": 4,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+1
+]
+],
+"sp": "1",
+"pseudo": "push0 = 0x0",
+"calls": [],
+"cat": "module",
+"name": "module.push(0x0)"
+},
+{
+"slot": 91,
+"op": 431,
+"handler": 64895910,
+"len": 4,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+1
+]
+],
+"sp": "1",
+"pseudo": "push0 = 0x0",
+"calls": [],
+"cat": "module",
+"name": "module.push(0x0)"
+},
+{
+"slot": 92,
+"op": 34284,
+"handler": 64906457,
+"len": 4,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+1
+]
+],
+"sp": "1",
+"pseudo": "push0 = 0x0",
+"calls": [],
+"cat": "module",
+"name": "module.push(0x0)"
+},
+{
+"slot": 93,
+"op": 2601,
+"handler": 64900103,
+"len": 4,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+1
+]
+],
+"sp": "1",
+"pseudo": "push0 = 0x0",
+"calls": [],
+"cat": "module",
+"name": "module.push(0x0)"
+},
+{
+"slot": 94,
+"op": 36454,
+"handler": 64896121,
+"len": 4,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+1
+]
+],
+"sp": "1",
+"pseudo": "push0 = 0x0",
+"calls": [],
+"cat": "module",
+"name": "module.push(0x0)"
+},
+{
+"slot": 95,
+"op": 4771,
+"handler": 64908031,
+"len": 4,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+1
+]
+],
+"sp": "1",
+"pseudo": "push0 = 0x0",
+"calls": [],
+"cat": "module",
+"name": "module.push(0x0)"
+},
+{
+"slot": 96,
+"op": 38624,
+"handler": 64902621,
+"len": 5,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+1
+],
+[
+2,
+1
+]
+],
+"sp": "?",
+"pseudo": "",
+"calls": [
+[
+"direct",
+99878240
+]
+],
+"cat": "module",
+"name": "module.op"
+},
+{
+"slot": 97,
+"op": 6941,
+"handler": 64899267,
+"len": 4,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+1
+]
+],
+"sp": "1",
+"pseudo": "push0 = f(...)",
+"calls": [],
+"cat": "module",
+"name": "module.push(f(...))"
+},
+{
+"slot": 98,
+"op": 40794,
+"handler": 64896511,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "0",
+"pseudo": "",
+"calls": [
+[
+"direct",
+64920496
+],
+[
+"direct",
+99878240
+]
+],
+"cat": "helper",
+"name": "helper.op"
+},
+{
+"slot": 99,
+"op": 9111,
+"handler": 64910027,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "-2",
+"pseudo": "u8[t2+1*f0+0x8] = t2",
+"calls": [],
+"cat": "memory",
+"name": "memory.store(u8[t2+1*f0+0x8])"
+},
+{
+"slot": 100,
+"op": 42964,
+"handler": 64907689,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "-2",
+"pseudo": "u16[t2+1*f0+0x8] = t2",
+"calls": [],
+"cat": "memory",
+"name": "memory.store(u16[t2+1*f0+0x8])"
+},
+{
+"slot": 101,
+"op": 11281,
+"handler": 64905015,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "-2",
+"pseudo": "u32[t2+1*f0+0x8] = t1",
+"calls": [],
+"cat": "memory",
+"name": "memory.store(u32[t2+1*f0+0x8])"
+},
+{
+"slot": 102,
+"op": 45134,
+"handler": 64902865,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "-2",
+"pseudo": "[t2+1*f0+0x8] = t1",
+"calls": [],
+"cat": "memory",
+"name": "memory.store([t2+1*f0+0x8])"
+},
+{
+"slot": 103,
+"op": 13451,
+"handler": 64901954,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "-2",
+"pseudo": "[t2+1*f0+0x8] = t1",
+"calls": [],
+"cat": "memory",
+"name": "memory.store([t2+1*f0+0x8])"
+},
+{
+"slot": 104,
+"op": 47304,
+"handler": 64901085,
+"len": 4,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+1
+]
+],
+"sp": "?",
+"pseudo": "",
+"calls": [
+[
+"direct",
+99878256
+]
+],
+"cat": "helper",
+"name": "helper.op"
+},
+{
+"slot": 105,
+"op": 15621,
+"handler": 64900708,
+"len": 4,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+1
+]
+],
+"sp": "-1*f1-0x1",
+"pseudo": "u32[t6+1*f0+0x8] = t5; u32[t6+1*f0+0xc] = t4; u32[t6+1*f0+0x10] = t3; u32[t6+1*f0+0x14] = t2; u32[t6+1*f0+0x18] = t1",
+"calls": [],
+"cat": "memory",
+"name": "memory.store(u32[t6+1*f0+0x8])"
+},
+{
+"slot": 106,
+"op": 49474,
+"handler": 64900543,
+"len": 4,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+1
+]
+],
+"sp": "-1*f1-0x1",
+"pseudo": "",
+"calls": [
+[
+"direct",
+99878256
+]
+],
+"cat": "helper",
+"name": "helper.op"
+},
+{
+"slot": 107,
+"op": 17791,
+"handler": 64900954,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "-2",
+"pseudo": "u8[t2+1*f0+0x18] = t2",
+"calls": [],
+"cat": "memory",
+"name": "memory.store(u8[t2+1*f0+0x18])"
+},
+{
+"slot": 108,
+"op": 51644,
+"handler": 64901858,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "-2",
+"pseudo": "u16[t2+1*f0+0x18] = t2",
+"calls": [],
+"cat": "memory",
+"name": "memory.store(u16[t2+1*f0+0x18])"
+},
+{
+"slot": 109,
+"op": 19961,
+"handler": 64902519,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "-2",
+"pseudo": "u32[t2+1*f0+0x18] = t1",
+"calls": [],
+"cat": "memory",
+"name": "memory.store(u32[t2+1*f0+0x18])"
+},
+{
+"slot": 110,
+"op": 53814,
+"handler": 64904837,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "-2",
+"pseudo": "[t2+1*f0+0x18] = t1",
+"calls": [],
+"cat": "memory",
+"name": "memory.store([t2+1*f0+0x18])"
+},
+{
+"slot": 111,
+"op": 22131,
+"handler": 64907437,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "-2",
+"pseudo": "[t2+1*f0+0x18] = t1",
+"calls": [],
+"cat": "memory",
+"name": "memory.store([t2+1*f0+0x18])"
+},
+{
+"slot": 112,
+"op": 55984,
+"handler": 64909475,
+"len": 4,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+1
+]
+],
+"sp": "?",
+"pseudo": "",
+"calls": [
+[
+"direct",
+99878256
+]
+],
+"cat": "helper",
+"name": "helper.op"
+},
+{
+"slot": 113,
+"op": 24301,
+"handler": 64896304,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "-2",
+"pseudo": "u8[t2+f0] = t2",
+"calls": [],
+"cat": "memory",
+"name": "memory.store(u8[t2+f0])"
+},
+{
+"slot": 114,
+"op": 58154,
+"handler": 64898916,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "-2",
+"pseudo": "u16[t2+f0] = t2",
+"calls": [],
+"cat": "memory",
+"name": "memory.store(u16[t2+f0])"
+},
+{
+"slot": 115,
+"op": 26471,
+"handler": 64902404,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "-2",
+"pseudo": "u32[t2+f0] = t1",
+"calls": [],
+"cat": "memory",
+"name": "memory.store(u32[t2+f0])"
+},
+{
+"slot": 116,
+"op": 60324,
+"handler": 64907547,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "-2",
+"pseudo": "[t2+f0] = t1",
+"calls": [],
+"cat": "memory",
+"name": "memory.store([t2+f0])"
+},
+{
+"slot": 117,
+"op": 28641,
+"handler": 64894868,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "-2",
+"pseudo": "[t2+f0] = t1",
+"calls": [],
+"cat": "memory",
+"name": "memory.store([t2+f0])"
+},
+{
+"slot": 118,
+"op": 62494,
+"handler": 64899712,
+"len": 4,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+1
+]
+],
+"sp": "?",
+"pseudo": "",
+"calls": [
+[
+"direct",
+99878256
+]
+],
+"cat": "helper",
+"name": "helper.op"
+},
+{
+"slot": 119,
+"op": 30811,
+"handler": 64905164,
+"len": 4,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+1
+]
+],
+"sp": "-1*f1-0x1",
+"pseudo": "u32[t6+f0] = t5; u32[t6+1*f0+0x4] = t4; u32[t6+1*f0+0x8] = t3; u32[t6+1*f0+0xc] = t2; u32[t6+1*f0+0x10] = t1",
+"calls": [],
+"cat": "memory",
+"name": "memory.store(u32[t6+f0])"
+},
+{
+"slot": 120,
+"op": 64664,
+"handler": 64911124,
+"len": 4,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+1
+]
+],
+"sp": "-1*f1-0x1",
+"pseudo": "",
+"calls": [
+[
+"direct",
+99878240
+]
+],
+"cat": "helper",
+"name": "helper.op"
+},
+{
+"slot": 121,
+"op": 32981,
+"handler": 64900315,
+"len": 4,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+1
+]
+],
+"sp": "-1",
+"pseudo": "OTHER+1*f1+0x80000000:u8 = CTX.20.148+0xc:u32",
+"calls": [],
+"cat": "module",
+"name": "module.OTHER+1*f1+0x80000000:u8=CTX.20.148+0xc:u32"
+},
+{
+"slot": 122,
+"op": 1298,
+"handler": 64907827,
+"len": 4,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+1
+]
+],
+"sp": "-1",
+"pseudo": "OTHER+1*f1+0x80000000:u16 = CTX.20.148+0xc:u32",
+"calls": [],
+"cat": "module",
+"name": "module.OTHER+1*f1+0x80000000:u16=CTX.20.148+0xc:u32"
+},
+{
+"slot": 123,
+"op": 35151,
+"handler": 64898135,
+"len": 4,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+1
+]
+],
+"sp": "-1",
+"pseudo": "OTHER+1*f1+0x80000000:u32 = t1",
+"calls": [],
+"cat": "module",
+"name": "module.store(OTHER+1*f1+0x80000000:u32)"
+},
+{
+"slot": 124,
+"op": 3468,
+"handler": 64905267,
+"len": 4,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+1
+]
+],
+"sp": "-1",
+"pseudo": "OTHER+1*f1+0x80000000 = t1",
+"calls": [],
+"cat": "module",
+"name": "module.store(OTHER+1*f1+0x80000000)"
+},
+{
+"slot": 125,
+"op": 37321,
+"handler": 64896833,
+"len": 5,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+1
+],
+[
+2,
+1
+]
+],
+"sp": "?",
+"pseudo": "",
+"calls": [
+[
+"direct",
+99878240
+]
+],
+"cat": "module",
+"name": "module.op"
+},
+{
+"slot": 126,
+"op": 5638,
+"handler": 64904906,
+"len": 7,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+4
+]
+],
+"sp": "1",
+"pseudo": "push0 = 0x0",
+"calls": [
+[
+"direct",
+82248592
+]
+],
+"cat": "module",
+"name": "module.push(0x0)"
+},
+{
+"slot": 127,
+"op": 39491,
+"handler": 64897461,
+"len": 7,
+"fields": [
+[
+0,
+4
+],
+[
+4,
+2
+]
+],
+"sp": "0",
+"pseudo": "t1 = 0x0",
+"calls": [
+[
+"direct",
+88028432
+],
+[
+"direct",
+82248592
+]
+],
+"cat": "memory",
+"name": "memory.t1=0x0"
+},
+{
+"slot": 128,
+"op": 7808,
+"handler": 64914167,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "",
+"calls": [],
+"name": "drop",
+"cat": "stack"
+},
+{
+"slot": 129,
+"op": 41661,
+"handler": 64905247,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "-1*f0",
+"pseudo": "",
+"calls": [],
+"name": "dropn",
+"cat": "stack"
+},
+{
+"slot": 130,
+"op": 9978,
+"handler": 64904002,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "0",
+"pseudo": "t3 = t1",
+"calls": [
+[
+"direct",
+99878256
+]
+],
+"cat": "helper",
+"name": "helper.store(t3)"
+},
+{
+"slot": 131,
+"op": 43831,
+"handler": 64903465,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "0",
+"pseudo": "FRAME+0x10 = &L[0]; CTX+0x70 = &CTX.70+24",
+"calls": [
+[
+"direct",
+99878272
+]
+],
+"cat": "local",
+"name": "local.FRAME+0x10=&L[0]"
+},
+{
+"slot": 132,
+"op": 12148,
+"handler": 64903034,
+"len": 4,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+1
+]
+],
+"sp": "0",
+"pseudo": "FRAME+0x10 = &L[0]; FRAME+0x18 = &CTX.70+0; CTX+0x70 = &V[0]; CTX+0x70 = &CTX.70+24",
+"calls": [
+[
+"direct",
+99878272
+],
+[
+"direct",
+99878272
+]
+],
+"cat": "local",
+"name": "local.FRAME+0x10=&L[0]"
+},
+{
+"slot": 133,
+"op": 46001,
+"handler": 64903159,
+"len": 7,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+4
+]
+],
+"sp": "0",
+"pseudo": "",
+"calls": [
+[
+"direct",
+64889744
+]
+],
+"name": "call",
+"cat": "call"
+},
+{
+"slot": 134,
+"op": 14318,
+"handler": 64903556,
+"len": 5,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+2
+]
+],
+"sp": "0",
+"pseudo": "",
+"calls": [
+[
+"direct",
+64889744
+]
+],
+"name": "call",
+"cat": "call"
+},
+{
+"slot": 135,
+"op": 48171,
+"handler": 64904196,
+"len": 8,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+4
+],
+[
+5,
+1
+]
+],
+"sp": "0",
+"pseudo": "",
+"calls": [
+[
+"direct",
+88028432
+],
+[
+"direct",
+64889744
+]
+],
+"name": "call",
+"cat": "call"
+},
+{
+"slot": 136,
+"op": 16488,
+"handler": 64904196,
+"len": 6,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+2
+],
+[
+3,
+1
+]
+],
+"sp": "0",
+"pseudo": "",
+"calls": [
+[
+"direct",
+88028432
+],
+[
+"direct",
+64889744
+]
+],
+"name": "call",
+"cat": "call"
+},
+{
+"slot": 137,
+"op": 50341,
+"handler": 64904196,
+"len": 5,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+1
+],
+[
+2,
+1
+]
+],
+"sp": "0",
+"pseudo": "",
+"calls": [
+[
+"direct",
+88028432
+],
+[
+"direct",
+64889744
+]
+],
+"name": "call",
+"cat": "call"
+},
+{
+"slot": 138,
+"op": 18658,
+"handler": 64908806,
+"len": 4,
+"fields": [
+[
+0,
+2
+]
+],
+"sp": "496",
+"pseudo": "push0 = 0x0; push1 = 0x0; push2 = 0x0; push3 = 0x0; push4 = 0x0; push5 = 0x0; push6 = 0x0; push7 = 0x0; push8 = 0x0; push9 = 0x0; push10 = 0x0; push11 = 0x0; push12 = 0x0; push13 = 0x0; push14 = 0x0; push15 = 0x0; push16 = 0x0; push17 = 0x0; push18 = 0x0; push19 = 0x0; push20 = 0x0; push21 = 0x0; push22 = 0x0; push23 = 0x0; push24 = 0x0; push25 = 0x0; push26 = 0x0; push27 = 0x0; push28 = 0x0; push29 = 0x0; push30 = 0x0; push31 = 0x0; push32 = 0x0; push33 = 0x0; push34 = 0x0; push35 = 0x0; push36 = 0x0; push37 = 0x0; push38 = 0x0; push39 = 0x0; push40 = 0x0; push41 = 0x0; push42 = 0x0; push43 = 0x0; push44 = 0x0; push45 = 0x0; push46 = 0x0; push47 = 0x0; push48 = 0x0; push49 = 0x0; push50 = 0x0; push51 = 0x0; push52 = 0x0; push53 = 0x0; push54 = 0x0; push55 = 0x0; push56 = 0x0; push57 = 0x0; push58 = 0x0; push59 = 0x0; push60 = 0x0; push61 = 0x0; push62 = 0x0; push63 = 0x0; push64 = 0x0; push65 = 0x0; push66 = 0x0; push67 = 0x0; push68 = 0x0; push69 = 0x0; push70 = 0x0; push71 = 0x0; push72 = 0x0; push73 = 0x0; push74 = 0x0; push75 = 0x0; push76 = 0x0; push77 = 0x0; push78 = 0x0; push79 = 0x0; push80 = 0x0; push81 = 0x0; push82 = 0x0; push83 = 0x0; push84 = 0x0; push85 = 0x0; push86 = 0x0; push87 = 0x0; push88 = 0x0; push89 = 0x0; push90 = 0x0; push91 = 0x0; push92 = 0x0; push93 = 0x0; push94 = 0x0; push95 = 0x0; push96 = 0x0; push97 = 0x0; push98 = 0x0; push99 = 0x0; push100 = 0x0; push101 = 0x0; push102 = 0x0; push103 = 0x0; push104 = 0x0; push105 = 0x0; push106 = 0x0; push107 = 0x0; push108 = 0x0; push109 = 0x0; push110 = 0x0; push111 = 0x0; push112 = 0x0; push113 = 0x0; push114 = 0x0; push115 = 0x0; push116 = 0x0; push117 = 0x0; push118 = 0x0; push119 = 0x0; push120 = 0x0; push121 = 0x0; push122 = 0x0; push123 = 0x0; push124 = 0x0; push125 = 0x0; push126 = 0x0; push127 = 0x0; push128 = 0x0; push129 = 0x0; push130 = 0x0; push131 = 0x0; push132 = 0x0; push133 = 0x0; push134 = 0x0; push135 = 0x0; push136 = 0x0; push137 = 0x0; push138 = 0x0; push139 = 0x0; push140 = 0x0; push141 = 0x0; push142 = 0x0; push143 = 0x0; push144 = 0x0; push145 = 0x0; push146 = 0x0; push147 = 0x0; push148 = 0x0; push149 = 0x0; push150 = 0x0; push151 = 0x0; push152 = 0x0; push153 = 0x0; push154 = 0x0; push155 = 0x0; push156 = 0x0; push157 = 0x0; push158 = 0x0; push159 = 0x0; push160 = 0x0; push161 = 0x0; push162 = 0x0; push163 = 0x0; push164 = 0x0; push165 = 0x0; push166 = 0x0; push167 = 0x0; push168 = 0x0; push169 = 0x0; push170 = 0x0; push171 = 0x0; push172 = 0x0; push173 = 0x0; push174 = 0x0; push175 = 0x0; push176 = 0x0; push177 = 0x0; push178 = 0x0; push179 = 0x0; push180 = 0x0; push181 = 0x0; push182 = 0x0; push183 = 0x0; push184 = 0x0; push185 = 0x0; push186 = 0x0; push187 = 0x0; push188 = 0x0; push189 = 0x0; push190 = 0x0; push191 = 0x0; push192 = 0x0; push193 = 0x0; push194 = 0x0; push195 = 0x0; push196 = 0x0; push197 = 0x0; push198 = 0x0; push199 = 0x0; push200 = 0x0; push201 = 0x0; push202 = 0x0; push203 = 0x0; push204 = 0x0; push205 = 0x0; push206 = 0x0; push207 = 0x0; push208 = 0x0; push209 = 0x0; push210 = 0x0; push211 = 0x0; push212 = 0x0; push213 = 0x0; push214 = 0x0; push215 = 0x0; push216 = 0x0; push217 = 0x0; push218 = 0x0; push219 = 0x0; push220 = 0x0; push221 = 0x0; push222 = 0x0; push223 = 0x0; push224 = 0x0; push225 = 0x0; push226 = 0x0; push227 = 0x0; push228 = 0x0; push229 = 0x0; push230 = 0x0; push231 = 0x0; push232 = 0x0; push233 = 0x0; push234 = 0x0; push235 = 0x0; push236 = 0x0; push237 = 0x0; push238 = 0x0; push239 = 0x0; push240 = 0x0; push241 = 0x0; push242 = 0x0; push243 = 0x0; push244 = 0x0; push245 = 0x0; push246 = 0x0; push247 = 0x0; push248 = 0x0; push249 = 0x0; push250 = 0x0; push251 = 0x0; push252 = 0x0; push253 = 0x0; push254 = 0x0; push255 = 0x0; push256 = 0x0; push257 = 0x0; push258 = 0x0; push259 = 0x0; push260 = 0x0; push261 = 0x0; push262 = 0x0; push263 = 0x0; push264 = 0x0; push265 = 0x0; push266 = 0x0; push267 = 0x0; push268 = 0x0; push269 = 0x0; push270 = 0x0; push271 = 0x0; push272 = 0x0; push273 = 0x0; push274 = 0x0; push275 = 0x0; push276 = 0x0; push277 = 0x0; push278 = 0x0; push279 = 0x0; push280 = 0x0; push281 = 0x0; push282 = 0x0; push283 = 0x0; push284 = 0x0; push285 = 0x0; push286 = 0x0; push287 = 0x0; push288 = 0x0; push289 = 0x0; push290 = 0x0; push291 = 0x0; push292 = 0x0; push293 = 0x0; push294 = 0x0; push295 = 0x0; push296 = 0x0; push297 = 0x0; push298 = 0x0; push299 = 0x0; push300 = 0x0; push301 = 0x0; push302 = 0x0; push303 = 0x0; push304 = 0x0; push305 = 0x0; push306 = 0x0; push307 = 0x0; push308 = 0x0; push309 = 0x0; push310 = 0x0; push311 = 0x0; push312 = 0x0; push313 = 0x0; push314 = 0x0; push315 = 0x0; push316 = 0x0; push317 = 0x0; push318 = 0x0; push319 = 0x0; push320 = 0x0; push321 = 0x0; push322 = 0x0; push323 = 0x0; push324 = 0x0; push325 = 0x0; push326 = 0x0; push327 = 0x0; push328 = 0x0; push329 = 0x0; push330 = 0x0; push331 = 0x0; push332 = 0x0; push333 = 0x0; push334 = 0x0; push335 = 0x0; push336 = 0x0; push337 = 0x0; push338 = 0x0; push339 = 0x0; push340 = 0x0; push341 = 0x0; push342 = 0x0; push343 = 0x0; push344 = 0x0; push345 = 0x0; push346 = 0x0; push347 = 0x0; push348 = 0x0; push349 = 0x0; push350 = 0x0; push351 = 0x0; push352 = 0x0; push353 = 0x0; push354 = 0x0; push355 = 0x0; push356 = 0x0; push357 = 0x0; push358 = 0x0; push359 = 0x0; push360 = 0x0; push361 = 0x0; push362 = 0x0; push363 = 0x0; push364 = 0x0; push365 = 0x0; push366 = 0x0; push367 = 0x0; push368 = 0x0; push369 = 0x0; push370 = 0x0; push371 = 0x0; push372 = 0x0; push373 = 0x0; push374 = 0x0; push375 = 0x0; push376 = 0x0; push377 = 0x0; push378 = 0x0; push379 = 0x0; push380 = 0x0; push381 = 0x0; push382 = 0x0; push383 = 0x0; push384 = 0x0; push385 = 0x0; push386 = 0x0; push387 = 0x0; push388 = 0x0; push389 = 0x0; push390 = 0x0; push391 = 0x0; push392 = 0x0; push393 = 0x0; push394 = 0x0; push395 = 0x0; push396 = 0x0; push397 = 0x0; push398 = 0x0; push399 = 0x0; push400 = 0x0; push401 = 0x0; push402 = 0x0; push403 = 0x0; push404 = 0x0; push405 = 0x0; push406 = 0x0; push407 = 0x0; push408 = 0x0; push409 = 0x0; push410 = 0x0; push411 = 0x0; push412 = 0x0; push413 = 0x0; push414 = 0x0; push415 = 0x0; push416 = 0x0; push417 = 0x0; push418 = 0x0; push419 = 0x0; push420 = 0x0; push421 = 0x0; push422 = 0x0; push423 = 0x0; push424 = 0x0; push425 = 0x0; push426 = 0x0; push427 = 0x0; push428 = 0x0; push429 = 0x0; push430 = 0x0; push431 = 0x0; push432 = 0x0; push433 = 0x0; push434 = 0x0; push435 = 0x0; push436 = 0x0; push437 = 0x0; push438 = 0x0; push439 = 0x0; push440 = 0x0; push441 = 0x0; push442 = 0x0; push443 = 0x0; push444 = 0x0; push445 = 0x0; push446 = 0x0; push447 = 0x0; push448 = 0x0; push449 = 0x0; push450 = 0x0; push451 = 0x0; push452 = 0x0; push453 = 0x0; push454 = 0x0; push455 = 0x0; push456 = 0x0; push457 = 0x0; push458 = 0x0; push459 = 0x0; push460 = 0x0; push461 = 0x0; push462 = 0x0; push463 = 0x0; push464 = 0x0; push465 = 0x0; push466 = 0x0; push467 = 0x0; push468 = 0x0; push469 = 0x0; push470 = 0x0; push471 = 0x0; push472 = 0x0; push473 = 0x0; push474 = 0x0; push475 = 0x0; push476 = 0x0; push477 = 0x0; push478 = 0x0; push479 = 0x0; push480 = 0x0; push481 = 0x0; push482 = 0x0; push483 = 0x0; push484 = 0x0; push485 = 0x0; push486 = 0x0; push487 = 0x0; push488 = 0x0; push489 = 0x0; push490 = 0x0; push491 = 0x0; push492 = 0x0; push493 = 0x0; push494 = 0x0; push495 = 0x0",
+"calls": [
+[
+"direct",
+64889424
+]
+],
+"len_note": "medido com operandos pequenos",
+"cat": "helper",
+"name": "helper.push(0x0)"
+},
+{
+"slot": 139,
+"op": 52511,
+"handler": 64910353,
+"len": 8,
+"fields": [
+[
+0,
+4
+],
+[
+4,
+1
+],
+[
+5,
+1
+]
+],
+"sp": "-1*f1+0x1",
+"pseudo": "t6 = 0x0",
+"calls": [],
+"name": "native",
+"cat": "native",
+"native": {
+"fn_field": 0,
+"argc_field": 1,
+"retc_field": 2
+}
+},
+{
+"slot": 140,
+"op": 20828,
+"handler": 64912990,
+"len": 6,
+"fields": [
+[
+0,
+2
+],
+[
+2,
+2
+]
+],
+"sp": "?",
+"pseudo": "FRAME.30+0x30:u32 = f(...); FRAME+0x30 = 0x0",
+"calls": [
+[
+"direct",
+99878240
+]
+],
+"cat": "helper",
+"name": "helper.FRAME.30+0x30:u32=f(...)"
+},
+{
+"slot": 141,
+"op": 54681,
+"handler": 64895532,
+"len": 7,
+"fields": [
+[
+0,
+4
+],
+[
+4,
+1
+]
+],
+"sp": "0",
+"pseudo": "t1 = 0x0",
+"calls": [],
+"cat": "memory",
+"name": "memory.t1=0x0"
+},
+{
+"slot": 142,
+"op": 22998,
+"handler": 64895532,
+"len": 4,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+1
+]
+],
+"sp": "0",
+"pseudo": "",
+"calls": [
+[
+"direct",
+87899360
+]
+],
+"cat": "memory",
+"name": "memory.op"
+},
+{
+"slot": 143,
+"op": 56851,
+"handler": 64900927,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "0",
+"pseudo": "t3 = &[t3+8]",
+"calls": [],
+"cat": "stack",
+"name": "stack.t3=&[t3+8]"
+},
+{
+"slot": 144,
+"op": 25168,
+"handler": 64903984,
+"len": null,
+"fields": [],
+"sp": "-2101248",
+"pseudo": "CTX+0x70 = &FRAME.20+0",
+"calls": [],
+"name": "ret",
+"cat": "call"
+},
+{
+"slot": 145,
+"op": 59021,
+"handler": 64908574,
+"len": null,
+"fields": [],
+"sp": "-2101247",
+"pseudo": "L[0] = t1; CTX+0x70 = &FRAME.20+0",
+"calls": [],
+"name": "ret",
+"cat": "call"
+},
+{
+"slot": 146,
+"op": 27338,
+"handler": 64912000,
+"len": null,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "1*f0-0x201000",
+"pseudo": "L[0] = t3; L[1] = t2; L[2] = t1; CTX+? = &FRAME.20+0",
+"calls": [],
+"name": "ret",
+"cat": "call"
+},
+{
+"slot": 147,
+"op": 61191,
+"handler": 64896775,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "0",
+"pseudo": "t1 = &CALLRET+256",
+"calls": [
+[
+"direct",
+11449744
+]
+],
+"cat": "helper",
+"name": "helper.t1=&CALLRET+256"
+},
+{
+"slot": 148,
+"op": 29508,
+"handler": 64901010,
+"len": 2,
+"fields": [],
+"sp": "-3",
+"pseudo": "",
+"calls": [
+[
+"direct",
+87850800
+]
+],
+"cat": "memory",
+"name": "memory.op"
+},
+{
+"slot": 149,
+"op": 63361,
+"handler": 64906070,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "1",
+"pseudo": "push0 = 0x0",
+"calls": [
+[
+"direct",
+8180848
+],
+[
+"direct",
+87850976
+]
+],
+"cat": "helper",
+"name": "helper.push(0x0)"
+},
+{
+"slot": 150,
+"op": 31678,
+"handler": 64911271,
+"len": 6,
+"fields": [
+[
+0,
+4
+]
+],
+"sp": "0",
+"pseudo": "t1 = 0x0",
+"calls": [
+[
+"direct",
+8180848
+]
+],
+"cat": "helper",
+"name": "helper.t1=0x0"
+},
+{
+"slot": 151,
+"op": 65531,
+"handler": 64897102,
+"len": 7,
+"fields": [
+[
+0,
+4
+],
+[
+4,
+1
+]
+],
+"sp": "2",
+"pseudo": "push1 = t1; push0 = t2; t1 = t3; t2 = t4; t3 = t5; t4 = 0x0; t5 = 0x0",
+"calls": [
+[
+"direct",
+8180848
+]
+],
+"cat": "helper",
+"name": "helper.push(t1)"
+},
+{
+"slot": 152,
+"op": 33848,
+"handler": 64902369,
+"len": 2,
+"fields": [],
+"sp": "1",
+"pseudo": "push0 = &CALLRET+512",
+"calls": [
+[
+"direct",
+18999376
+],
+[
+"direct",
+19733824
+]
+],
+"cat": "helper",
+"name": "helper.push(&CALLRET+512)"
+},
+{
+"slot": 153,
+"op": 2165,
+"handler": 64909090,
+"len": 6,
+"fields": [
+[
+0,
+4
+]
+],
+"sp": "1",
+"pseudo": "push0 = &CALLRET+256",
+"calls": [
+[
+"direct",
+19733824
+]
+],
+"cat": "helper",
+"name": "helper.push(&CALLRET+256)"
+},
+{
+"slot": 154,
+"op": 36018,
+"handler": 64895458,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = 0x0",
+"calls": [],
+"cat": "memory",
+"name": "memory.t2=0x0"
+},
+{
+"slot": 155,
+"op": 4335,
+"handler": 64901821,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = f(...)",
+"calls": [],
+"cat": "memory",
+"name": "memory.t2=f(...)"
+},
+{
+"slot": 156,
+"op": 38188,
+"handler": 64909302,
+"len": 6,
+"fields": [
+[
+0,
+4
+]
+],
+"sp": "0",
+"pseudo": "",
+"calls": [],
+"jump": {
+"off": 0,
+"size": 4,
+"base": 2,
+"cond": false,
+"falls": []
+},
+"name": "jmp",
+"cat": "jump"
+},
+{
+"slot": 157,
+"op": 6505,
+"handler": 64896738,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "0",
+"pseudo": "",
+"calls": [],
+"jump": {
+"off": 0,
+"size": 1,
+"base": 2,
+"cond": false,
+"falls": []
+},
+"name": "jmp",
+"cat": "jump"
+},
+{
+"slot": 158,
+"op": 40358,
+"handler": 64903383,
+"len": 10,
+"fields": [
+[
+0,
+4
+]
+],
+"sp": "-1",
+"pseudo": "",
+"calls": [],
+"cat": "stack",
+"name": "stack.op"
+},
+{
+"slot": 159,
+"op": 8675,
+"handler": 64911880,
+"len": 6,
+"fields": [],
+"sp": "-1",
+"pseudo": "",
+"calls": [],
+"jump": {
+"off": 0,
+"size": 4,
+"base": 2,
+"cond": true,
+"falls": [
+6
+]
+},
+"name": "jz",
+"cat": "jump"
+},
+{
+"slot": 160,
+"op": 42528,
+"handler": 64899927,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "-1",
+"pseudo": "",
+"calls": [],
+"jump": {
+"off": 0,
+"size": 1,
+"base": 2,
+"cond": true,
+"falls": [
+3
+]
+},
+"name": "jz",
+"cat": "jump"
+},
+{
+"slot": 161,
+"op": 10845,
+"handler": 64909033,
+"len": 6,
+"fields": [
+[
+0,
+4
+]
+],
+"sp": "-1",
+"pseudo": "",
+"calls": [],
+"jump": {
+"off": 0,
+"size": 4,
+"base": 2,
+"cond": true,
+"falls": [
+6
+]
+},
+"name": "jzq",
+"cat": "jump"
+},
+{
+"slot": 162,
+"op": 44698,
+"handler": 64898026,
+"len": 6,
+"fields": [
+[
+0,
+4
+]
+],
+"sp": "-1",
+"pseudo": "",
+"calls": [],
+"jump": {
+"off": 0,
+"size": 4,
+"base": 2,
+"cond": true,
+"falls": [
+6
+]
+},
+"name": "jif.ineg",
+"cat": "jump"
+},
+{
+"slot": 163,
+"op": 13015,
+"handler": 64906788,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "-1",
+"pseudo": "",
+"calls": [],
+"jump": {
+"off": 0,
+"size": 1,
+"base": 2,
+"cond": true,
+"falls": [
+3
+]
+},
+"name": "jif.ineg",
+"cat": "jump"
+},
+{
+"slot": 164,
+"op": 46868,
+"handler": 64896683,
+"len": 6,
+"fields": [
+[
+0,
+4
+]
+],
+"sp": "-1",
+"pseudo": "",
+"calls": [],
+"jump": {
+"off": 0,
+"size": 4,
+"base": 2,
+"cond": true,
+"falls": [
+6
+]
+},
+"name": "jif.qneg",
+"cat": "jump"
+},
+{
+"slot": 165,
+"op": 15185,
+"handler": 64905941,
+"len": 6,
+"fields": [],
+"sp": "-2",
+"pseudo": "",
+"calls": [],
+"jump": {
+"off": 0,
+"size": 4,
+"base": 2,
+"cond": true,
+"falls": [
+6
+]
+},
+"name": "jieq",
+"cat": "jump"
+},
+{
+"slot": 166,
+"op": 49038,
+"handler": 64896437,
+"len": 6,
+"fields": [
+[
+0,
+4
+]
+],
+"sp": "-2",
+"pseudo": "",
+"calls": [],
+"jump": {
+"off": 0,
+"size": 4,
+"base": 2,
+"cond": true,
+"falls": [
+6
+]
+},
+"name": "jqeq",
+"cat": "jump"
+},
+{
+"slot": 167,
+"op": 17355,
+"handler": 64906652,
+"len": 6,
+"fields": [
+[
+0,
+4
+]
+],
+"sp": "-2",
+"pseudo": "",
+"calls": [],
+"jump": {
+"off": 0,
+"size": 4,
+"base": 2,
+"cond": true,
+"falls": [
+6
+]
+},
+"name": "jfeq",
+"cat": "jump"
+},
+{
+"slot": 168,
+"op": 51208,
+"handler": 64912906,
+"len": 6,
+"fields": [
+[
+0,
+4
+]
+],
+"sp": "-2",
+"pseudo": "",
+"calls": [],
+"jump": {
+"off": 0,
+"size": 4,
+"base": 2,
+"cond": true,
+"falls": [
+6
+]
+},
+"name": "jdne",
+"cat": "jump"
+},
+{
+"slot": 169,
+"op": 19525,
+"handler": 64898366,
+"len": 6,
+"fields": [
+[
+0,
+4
+]
+],
+"sp": "-2",
+"pseudo": "",
+"calls": [],
+"jump": {
+"off": 0,
+"size": 4,
+"base": 2,
+"cond": true,
+"falls": [
+6
+]
+},
+"name": "jisub",
+"cat": "jump"
+},
+{
+"slot": 170,
+"op": 53378,
+"handler": 64902250,
+"len": 6,
+"fields": [
+[
+0,
+4
+]
+],
+"sp": "-2",
+"pseudo": "",
+"calls": [],
+"jump": {
+"off": 0,
+"size": 4,
+"base": 2,
+"cond": true,
+"falls": [
+6
+]
+},
+"name": "jqsub",
+"cat": "jump"
+},
+{
+"slot": 171,
+"op": 21695,
+"handler": 64907800,
+"len": 6,
+"fields": [
+[
+0,
+4
+]
+],
+"sp": "-2",
+"pseudo": "",
+"calls": [],
+"jump": {
+"off": 0,
+"size": 4,
+"base": 2,
+"cond": true,
+"falls": [
+6
+]
+},
+"name": "jfne",
+"cat": "jump"
+},
+{
+"slot": 172,
+"op": 55548,
+"handler": 64912906,
+"len": 6,
+"fields": [
+[
+0,
+4
+]
+],
+"sp": "-2",
+"pseudo": "",
+"calls": [],
+"jump": {
+"off": 0,
+"size": 4,
+"base": 2,
+"cond": true,
+"falls": [
+6
+]
+},
+"name": "jdne",
+"cat": "jump"
+},
+{
+"slot": 173,
+"op": 23865,
+"handler": 64897068,
+"len": 6,
+"fields": [
+[
+0,
+4
+]
+],
+"sp": "-2",
+"pseudo": "",
+"calls": [],
+"jump": {
+"off": 0,
+"size": 4,
+"base": 2,
+"cond": true,
+"falls": [
+6
+]
+},
+"name": "jigt",
+"cat": "jump"
+},
+{
+"slot": 174,
+"op": 57718,
+"handler": 64902158,
+"len": 6,
+"fields": [
+[
+0,
+4
+]
+],
+"sp": "-2",
+"pseudo": "",
+"calls": [],
+"jump": {
+"off": 0,
+"size": 4,
+"base": 2,
+"cond": true,
+"falls": [
+6
+]
+},
+"name": "jiugt",
+"cat": "jump"
+},
+{
+"slot": 175,
+"op": 26035,
+"handler": 64908640,
+"len": 6,
+"fields": [
+[
+0,
+4
+]
+],
+"sp": "-2",
+"pseudo": "",
+"calls": [],
+"jump": {
+"off": 0,
+"size": 4,
+"base": 2,
+"cond": true,
+"falls": [
+6
+]
+},
+"name": "jqgt",
+"cat": "jump"
+},
+{
+"slot": 176,
+"op": 59888,
+"handler": 64894483,
+"len": 6,
+"fields": [
+[
+0,
+4
+]
+],
+"sp": "-2",
+"pseudo": "",
+"calls": [],
+"jump": {
+"off": 0,
+"size": 4,
+"base": 2,
+"cond": true,
+"falls": [
+6
+]
+},
+"name": "jqugt",
+"cat": "jump"
+},
+{
+"slot": 177,
+"op": 28205,
+"handler": 64899096,
+"len": 6,
+"fields": [
+[
+0,
+4
+]
+],
+"sp": "-2",
+"pseudo": "",
+"calls": [],
+"jump": {
+"off": 0,
+"size": 4,
+"base": 2,
+"cond": true,
+"falls": [
+6
+]
+},
+"name": "jfgt",
+"cat": "jump"
+},
+{
+"slot": 178,
+"op": 62058,
+"handler": 64906315,
+"len": 6,
+"fields": [
+[
+0,
+4
+]
+],
+"sp": "-2",
+"pseudo": "",
+"calls": [],
+"jump": {
+"off": 0,
+"size": 4,
+"base": 2,
+"cond": true,
+"falls": [
+6
+]
+},
+"name": "jdgt",
+"cat": "jump"
+},
+{
+"slot": 179,
+"op": 30375,
+"handler": 64913992,
+"len": 6,
+"fields": [
+[
+0,
+4
+]
+],
+"sp": "-2",
+"pseudo": "",
+"calls": [],
+"jump": {
+"off": 0,
+"size": 4,
+"base": 2,
+"cond": true,
+"falls": [
+6
+]
+},
+"name": "jige",
+"cat": "jump"
+},
+{
+"slot": 180,
+"op": 64228,
+"handler": 64898866,
+"len": 6,
+"fields": [
+[
+0,
+4
+]
+],
+"sp": "-2",
+"pseudo": "",
+"calls": [],
+"jump": {
+"off": 0,
+"size": 4,
+"base": 2,
+"cond": true,
+"falls": [
+6
+]
+},
+"name": "jiuge",
+"cat": "jump"
+},
+{
+"slot": 181,
+"op": 32545,
+"handler": 64906722,
+"len": 6,
+"fields": [
+[
+0,
+4
+]
+],
+"sp": "-2",
+"pseudo": "",
+"calls": [],
+"jump": {
+"off": 0,
+"size": 4,
+"base": 2,
+"cond": true,
+"falls": [
+6
+]
+},
+"name": "jqge",
+"cat": "jump"
+},
+{
+"slot": 182,
+"op": 862,
+"handler": 64894413,
+"len": 6,
+"fields": [
+[
+0,
+4
+]
+],
+"sp": "-2",
+"pseudo": "",
+"calls": [],
+"jump": {
+"off": 0,
+"size": 4,
+"base": 2,
+"cond": true,
+"falls": [
+6
+]
+},
+"name": "jquge",
+"cat": "jump"
+},
+{
+"slot": 183,
+"op": 34715,
+"handler": 64900076,
+"len": 6,
+"fields": [
+[
+0,
+4
+]
+],
+"sp": "-2",
+"pseudo": "",
+"calls": [],
+"jump": {
+"off": 0,
+"size": 4,
+"base": 2,
+"cond": true,
+"falls": [
+6
+]
+},
+"name": "jfge",
+"cat": "jump"
+},
+{
+"slot": 184,
+"op": 3032,
+"handler": 64909329,
+"len": 6,
+"fields": [
+[
+0,
+4
+]
+],
+"sp": "-2",
+"pseudo": "",
+"calls": [],
+"jump": {
+"off": 0,
+"size": 4,
+"base": 2,
+"cond": true,
+"falls": [
+6
+]
+},
+"name": "jdge",
+"cat": "jump"
+},
+{
+"slot": 185,
+"op": 36885,
+"handler": 64896462,
+"len": 6,
+"fields": [],
+"sp": "-2",
+"pseudo": "",
+"calls": [],
+"jump": {
+"off": 0,
+"size": 4,
+"base": 2,
+"cond": true,
+"falls": [
+6
+]
+},
+"name": "jilt",
+"cat": "jump"
+},
+{
+"slot": 186,
+"op": 5202,
+"handler": 64904787,
+"len": 6,
+"fields": [],
+"sp": "-2",
+"pseudo": "",
+"calls": [],
+"jump": {
+"off": 0,
+"size": 4,
+"base": 2,
+"cond": true,
+"falls": [
+6
+]
+},
+"name": "jiult",
+"cat": "jump"
+},
+{
+"slot": 187,
+"op": 39055,
+"handler": 64894320,
+"len": 6,
+"fields": [
+[
+0,
+4
+]
+],
+"sp": "-2",
+"pseudo": "",
+"calls": [],
+"jump": {
+"off": 0,
+"size": 4,
+"base": 2,
+"cond": true,
+"falls": [
+6
+]
+},
+"name": "jqlt",
+"cat": "jump"
+},
+{
+"slot": 188,
+"op": 7372,
+"handler": 64901275,
+"len": 6,
+"fields": [
+[
+0,
+4
+]
+],
+"sp": "-2",
+"pseudo": "",
+"calls": [],
+"jump": {
+"off": 0,
+"size": 4,
+"base": 2,
+"cond": true,
+"falls": [
+6
+]
+},
+"name": "jqult",
+"cat": "jump"
+},
+{
+"slot": 189,
+"op": 41225,
+"handler": 64911541,
+"len": 6,
+"fields": [
+[
+0,
+4
+]
+],
+"sp": "-2",
+"pseudo": "",
+"calls": [],
+"jump": {
+"off": 0,
+"size": 4,
+"base": 2,
+"cond": true,
+"falls": [
+6
+]
+},
+"name": "jflt",
+"cat": "jump"
+},
+{
+"slot": 190,
+"op": 9542,
+"handler": 64899503,
+"len": 6,
+"fields": [
+[
+0,
+4
+]
+],
+"sp": "-2",
+"pseudo": "",
+"calls": [],
+"jump": {
+"off": 0,
+"size": 4,
+"base": 2,
+"cond": true,
+"falls": [
+6
+]
+},
+"name": "jdlt",
+"cat": "jump"
+},
+{
+"slot": 191,
+"op": 43395,
+"handler": 64909771,
+"len": 6,
+"fields": [],
+"sp": "-2",
+"pseudo": "",
+"calls": [],
+"jump": {
+"off": 0,
+"size": 4,
+"base": 2,
+"cond": true,
+"falls": [
+6
+]
+},
+"name": "jile",
+"cat": "jump"
+},
+{
+"slot": 192,
+"op": 11712,
+"handler": 64898719,
+"len": 6,
+"fields": [],
+"sp": "-2",
+"pseudo": "",
+"calls": [],
+"jump": {
+"off": 0,
+"size": 4,
+"base": 2,
+"cond": true,
+"falls": [
+6
+]
+},
+"name": "jiule",
+"cat": "jump"
+},
+{
+"slot": 193,
+"op": 45565,
+"handler": 64909356,
+"len": 6,
+"fields": [
+[
+0,
+4
+]
+],
+"sp": "-2",
+"pseudo": "",
+"calls": [],
+"jump": {
+"off": 0,
+"size": 4,
+"base": 2,
+"cond": true,
+"falls": [
+6
+]
+},
+"name": "jqle",
+"cat": "jump"
+},
+{
+"slot": 194,
+"op": 13882,
+"handler": 64898680,
+"len": 6,
+"fields": [
+[
+0,
+4
+]
+],
+"sp": "-2",
+"pseudo": "",
+"calls": [],
+"jump": {
+"off": 0,
+"size": 4,
+"base": 2,
+"cond": true,
+"falls": [
+6
+]
+},
+"name": "jqule",
+"cat": "jump"
+},
+{
+"slot": 195,
+"op": 47735,
+"handler": 64909730,
+"len": 6,
+"fields": [
+[
+0,
+4
+]
+],
+"sp": "-2",
+"pseudo": "",
+"calls": [],
+"jump": {
+"off": 0,
+"size": 4,
+"base": 2,
+"cond": true,
+"falls": [
+6
+]
+},
+"name": "jfle",
+"cat": "jump"
+},
+{
+"slot": 196,
+"op": 16052,
+"handler": 64899179,
+"len": 6,
+"fields": [
+[
+0,
+4
+]
+],
+"sp": "-2",
+"pseudo": "",
+"calls": [],
+"jump": {
+"off": 0,
+"size": 4,
+"base": 2,
+"cond": true,
+"falls": [
+6
+]
+},
+"name": "jdle",
+"cat": "jump"
+},
+{
+"slot": 197,
+"op": 49905,
+"handler": 64911106,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = 0x0",
+"calls": [],
+"name": "inot",
+"cat": "arith"
+},
+{
+"slot": 198,
+"op": 18222,
+"handler": 64901229,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = 0x0",
+"calls": [],
+"name": "qnot",
+"cat": "arith"
+},
+{
+"slot": 199,
+"op": 52075,
+"handler": 64914206,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = 0x1",
+"calls": [],
+"name": "itobool",
+"cat": "arith"
+},
+{
+"slot": 200,
+"op": 20392,
+"handler": 64904059,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = 0x1",
+"calls": [],
+"name": "qtobool",
+"cat": "arith"
+},
+{
+"slot": 201,
+"op": 54245,
+"handler": 64896353,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = 0x0",
+"calls": [],
+"name": "ieq",
+"cat": "arith"
+},
+{
+"slot": 202,
+"op": 22562,
+"handler": 64909001,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = 0x0",
+"calls": [],
+"name": "qeq",
+"cat": "arith"
+},
+{
+"slot": 203,
+"op": 56415,
+"handler": 64899959,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = 0x0",
+"calls": [],
+"name": "feq",
+"cat": "arith"
+},
+{
+"slot": 204,
+"op": 24732,
+"handler": 64914251,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = 0x0",
+"calls": [],
+"name": "deq",
+"cat": "arith"
+},
+{
+"slot": 205,
+"op": 58585,
+"handler": 64906005,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = 0x1",
+"calls": [],
+"name": "igt",
+"cat": "arith"
+},
+{
+"slot": 206,
+"op": 26902,
+"handler": 64898528,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = 0x1",
+"calls": [],
+"name": "iugt",
+"cat": "arith"
+},
+{
+"slot": 207,
+"op": 60755,
+"handler": 64912874,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = 0x1",
+"calls": [],
+"name": "qgt",
+"cat": "arith"
+},
+{
+"slot": 208,
+"op": 29072,
+"handler": 64905465,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = 0x1",
+"calls": [],
+"name": "qugt",
+"cat": "arith"
+},
+{
+"slot": 209,
+"op": 62925,
+"handler": 64898818,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = 0x1",
+"calls": [],
+"name": "fgt",
+"cat": "arith"
+},
+{
+"slot": 210,
+"op": 31242,
+"handler": 64914177,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = 0x1",
+"calls": [],
+"name": "dgt",
+"cat": "arith"
+},
+{
+"slot": 211,
+"op": 65095,
+"handler": 64907752,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = 0x0",
+"calls": [],
+"name": "ilt",
+"cat": "arith"
+},
+{
+"slot": 212,
+"op": 33412,
+"handler": 64901134,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = 0x0",
+"calls": [],
+"name": "iult",
+"cat": "arith"
+},
+{
+"slot": 213,
+"op": 1729,
+"handler": 64895882,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = 0x0",
+"calls": [],
+"name": "qlt",
+"cat": "arith"
+},
+{
+"slot": 214,
+"op": 35582,
+"handler": 64911721,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = 0x0",
+"calls": [],
+"name": "qult",
+"cat": "arith"
+},
+{
+"slot": 215,
+"op": 3899,
+"handler": 64906428,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = 0x0",
+"calls": [],
+"name": "flt",
+"cat": "arith"
+},
+{
+"slot": 216,
+"op": 37752,
+"handler": 64901056,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = 0x0",
+"calls": [],
+"name": "dlt",
+"cat": "arith"
+},
+{
+"slot": 217,
+"op": 6069,
+"handler": 64896749,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = 0x1",
+"calls": [],
+"name": "ine",
+"cat": "arith"
+},
+{
+"slot": 218,
+"op": 39922,
+"handler": 64914109,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = 0x1",
+"calls": [],
+"name": "qne",
+"cat": "arith"
+},
+{
+"slot": 219,
+"op": 8239,
+"handler": 64909423,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = 0x1",
+"calls": [],
+"name": "fne",
+"cat": "arith"
+},
+{
+"slot": 220,
+"op": 42092,
+"handler": 64905054,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = 0x1",
+"calls": [],
+"name": "dne",
+"cat": "arith"
+},
+{
+"slot": 221,
+"op": 10409,
+"handler": 64901199,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = 0x1",
+"calls": [],
+"name": "ige",
+"cat": "arith"
+},
+{
+"slot": 222,
+"op": 44262,
+"handler": 64898400,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = 0x1",
+"calls": [],
+"name": "iuge",
+"cat": "arith"
+},
+{
+"slot": 223,
+"op": 12579,
+"handler": 64894827,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = 0x1",
+"calls": [],
+"name": "qge",
+"cat": "arith"
+},
+{
+"slot": 224,
+"op": 46432,
+"handler": 64914026,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = 0x1",
+"calls": [],
+"name": "quge",
+"cat": "arith"
+},
+{
+"slot": 225,
+"op": 14749,
+"handler": 64910911,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = 0x1",
+"calls": [],
+"name": "fge",
+"cat": "arith"
+},
+{
+"slot": 226,
+"op": 48602,
+"handler": 64908504,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = 0x1",
+"calls": [],
+"name": "dge",
+"cat": "arith"
+},
+{
+"slot": 227,
+"op": 16919,
+"handler": 64905975,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = 0x0",
+"calls": [],
+"name": "ile",
+"cat": "arith"
+},
+{
+"slot": 228,
+"op": 50772,
+"handler": 64903348,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = 0x0",
+"calls": [],
+"name": "iule",
+"cat": "arith"
+},
+{
+"slot": 229,
+"op": 19089,
+"handler": 64902066,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = 0x0",
+"calls": [],
+"name": "qle",
+"cat": "arith"
+},
+{
+"slot": 230,
+"op": 52942,
+"handler": 64900287,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = 0x0",
+"calls": [],
+"name": "qule",
+"cat": "arith"
+},
+{
+"slot": 231,
+"op": 21259,
+"handler": 64899238,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = 0x0",
+"calls": [],
+"name": "fle",
+"cat": "arith"
+},
+{
+"slot": 232,
+"op": 55112,
+"handler": 64898753,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = 0x0",
+"calls": [],
+"name": "dle",
+"cat": "arith"
+},
+{
+"slot": 233,
+"op": 23429,
+"handler": 64898333,
+"len": 2,
+"fields": [],
+"sp": "-2",
+"pseudo": "t3 = t1",
+"calls": [],
+"cat": "stack",
+"name": "stack.store(t3)"
+},
+{
+"slot": 234,
+"op": 57282,
+"handler": 64897939,
+"len": 4,
+"fields": [
+[
+1,
+1
+]
+],
+"sp": "0",
+"pseudo": "t1 = 0x5",
+"calls": [],
+"cat": "stack",
+"name": "stack.t1=0x5"
+},
+{
+"slot": 235,
+"op": 25599,
+"handler": 64897771,
+"len": 10,
+"fields": [
+[
+4,
+4
+]
+],
+"sp": "0",
+"pseudo": "t1 = f(...)",
+"calls": [],
+"cat": "stack",
+"name": "stack.t1=f(...)"
+},
+{
+"slot": 236,
+"op": 59452,
+"handler": 64897854,
+"len": 18,
+"fields": [
+[
+8,
+8
+]
+],
+"sp": "0",
+"pseudo": "t1 = f(...)",
+"calls": [],
+"cat": "stack",
+"name": "stack.t1=f(...)"
+},
+{
+"slot": 237,
+"op": 27769,
+"handler": 64898058,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = u8[t1+0x0]",
+"calls": [],
+"cat": "memory",
+"name": "memory.t1=u8[t1+0x0]"
+},
+{
+"slot": 238,
+"op": 61622,
+"handler": 64898512,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = u8[t1+0x0]",
+"calls": [],
+"cat": "memory",
+"name": "memory.t1=u8[t1+0x0]"
+},
+{
+"slot": 239,
+"op": 29939,
+"handler": 64898900,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = u16[t1+0x0]",
+"calls": [],
+"cat": "memory",
+"name": "memory.t1=u16[t1+0x0]"
+},
+{
+"slot": 240,
+"op": 63792,
+"handler": 64899807,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = u16[t1+0x0]",
+"calls": [],
+"cat": "memory",
+"name": "memory.t1=u16[t1+0x0]"
+},
+{
+"slot": 241,
+"op": 32109,
+"handler": 64901160,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = u32[t1+0x0]",
+"calls": [],
+"cat": "memory",
+"name": "memory.t1=u32[t1+0x0]"
+},
+{
+"slot": 242,
+"op": 426,
+"handler": 64902475,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = [t1+0x0]",
+"calls": [],
+"cat": "memory",
+"name": "memory.t1=[t1+0x0]"
+},
+{
+"slot": 243,
+"op": 34279,
+"handler": 64904145,
+"len": 4,
+"fields": [
+[
+0,
+2
+]
+],
+"sp": "?",
+"pseudo": "",
+"calls": [
+[
+"direct",
+99878256
+]
+],
+"cat": "helper",
+"name": "helper.op"
+},
+{
+"slot": 244,
+"op": 2596,
+"handler": 64907365,
+"len": 2,
+"fields": [],
+"sp": "-2",
+"pseudo": "u8[t2+0x0] = t2",
+"calls": [],
+"cat": "memory",
+"name": "memory.store(u8[t2+0x0])"
+},
+{
+"slot": 245,
+"op": 36449,
+"handler": 64909395,
+"len": 2,
+"fields": [],
+"sp": "-2",
+"pseudo": "u16[t2+0x0] = t2",
+"calls": [],
+"cat": "memory",
+"name": "memory.store(u16[t2+0x0])"
+},
+{
+"slot": 246,
+"op": 4766,
+"handler": 64911854,
+"len": 2,
+"fields": [],
+"sp": "-2",
+"pseudo": "u32[t2+0x0] = t1",
+"calls": [],
+"cat": "memory",
+"name": "memory.store(u32[t2+0x0])"
+},
+{
+"slot": 247,
+"op": 38619,
+"handler": 64894508,
+"len": 2,
+"fields": [],
+"sp": "-2",
+"pseudo": "[t2+0x0] = t1",
+"calls": [],
+"cat": "memory",
+"name": "memory.store([t2+0x0])"
+},
+{
+"slot": 248,
+"op": 6936,
+"handler": 64896576,
+"len": 2,
+"fields": [],
+"sp": "-2",
+"pseudo": "[t2+0x0] = t1",
+"calls": [],
+"cat": "memory",
+"name": "memory.store([t2+0x0])"
+},
+{
+"slot": 249,
+"op": 40789,
+"handler": 64899206,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "0",
+"pseudo": "t3 = [t3+0x0]",
+"calls": [],
+"cat": "memory",
+"name": "memory.t3=[t3+0x0]"
+},
+{
+"slot": 250,
+"op": 9106,
+"handler": 64902496,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = f(...)",
+"calls": [],
+"name": "iadd",
+"cat": "arith"
+},
+{
+"slot": 251,
+"op": 42959,
+"handler": 64907581,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = f(...)",
+"calls": [],
+"name": "iadd",
+"cat": "arith"
+},
+{
+"slot": 252,
+"op": 11276,
+"handler": 64911079,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = &[t129+32768]",
+"calls": [],
+"name": "fadd",
+"cat": "arith"
+},
+{
+"slot": 253,
+"op": 45129,
+"handler": 64894598,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = f(...)",
+"calls": [],
+"name": "dadd",
+"cat": "arith"
+},
+{
+"slot": 254,
+"op": 13446,
+"handler": 64898657,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = f(...)",
+"calls": [],
+"name": "isub",
+"cat": "arith"
+},
+{
+"slot": 255,
+"op": 47299,
+"handler": 64902596,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = f(...)",
+"calls": [],
+"name": "isub",
+"cat": "arith"
+},
+{
+"slot": 256,
+"op": 15616,
+"handler": 64908701,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = f(...)",
+"calls": [],
+"name": "fsub",
+"cat": "arith"
+},
+{
+"slot": 257,
+"op": 49469,
+"handler": 64914323,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = f(...)",
+"calls": [],
+"name": "dsub",
+"cat": "arith"
+},
+{
+"slot": 258,
+"op": 17786,
+"handler": 64898123,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = &[t1+1]",
+"calls": [],
+"cat": "stack",
+"name": "stack.t1=&[t1+1]"
+},
+{
+"slot": 259,
+"op": 51639,
+"handler": 64902995,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "0",
+"pseudo": "L[f0]:u32 = f(...)",
+"calls": [],
+"cat": "local",
+"name": "local.L[f0]:u32=f(...)"
+},
+{
+"slot": 260,
+"op": 19956,
+"handler": 64910006,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "0",
+"pseudo": "V[f0]:u32 = &V[0x1/8]",
+"calls": [],
+"cat": "framevar",
+"name": "framevar.V[f0]:u32=&V[0x1/8]"
+},
+{
+"slot": 261,
+"op": 53809,
+"handler": 64894774,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "-1",
+"pseudo": "u32[t1+1*f0+0x8] = f(...)",
+"calls": [],
+"cat": "memory",
+"name": "memory.u32[t1+1*f0+0x8]=f(...)"
+},
+{
+"slot": 262,
+"op": 22126,
+"handler": 64900982,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "-1",
+"pseudo": "u32[t1+f0] = f(...)",
+"calls": [],
+"cat": "memory",
+"name": "memory.u32[t1+f0]=f(...)"
+},
+{
+"slot": 263,
+"op": 55979,
+"handler": 64908438,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "1",
+"pseudo": "L[f0]:u32 = f(...); push0 = L[f0]:u32",
+"calls": [],
+"cat": "local",
+"name": "local.L[f0]:u32=f(...)"
+},
+{
+"slot": 264,
+"op": 24296,
+"handler": 64894557,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "1",
+"pseudo": "V[f0]:u32 = &V[0x1/8]; push0 = V[f0]:u32",
+"calls": [],
+"cat": "framevar",
+"name": "framevar.V[f0]:u32=&V[0x1/8]"
+},
+{
+"slot": 265,
+"op": 58149,
+"handler": 64900915,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = &[t0+65535]",
+"calls": [],
+"cat": "stack",
+"name": "stack.t1=&[t0+65535]"
+},
+{
+"slot": 266,
+"op": 26466,
+"handler": 64908785,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "0",
+"pseudo": "L[f0]:u32 = f(...)",
+"calls": [],
+"cat": "local",
+"name": "local.L[f0]:u32=f(...)"
+},
+{
+"slot": 267,
+"op": 60319,
+"handler": 64894855,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "0",
+"pseudo": "V[f0]:u32 = f(...)",
+"calls": [],
+"cat": "framevar",
+"name": "framevar.V[f0]:u32=f(...)"
+},
+{
+"slot": 268,
+"op": 28636,
+"handler": 64902453,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "-1",
+"pseudo": "u32[t1+1*f0+0x8] = f(...)",
+"calls": [],
+"cat": "memory",
+"name": "memory.u32[t1+1*f0+0x8]=f(...)"
+},
+{
+"slot": 269,
+"op": 62489,
+"handler": 64911692,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "-1",
+"pseudo": "u32[t1+f0] = f(...)",
+"calls": [],
+"cat": "memory",
+"name": "memory.u32[t1+f0]=f(...)"
+},
+{
+"slot": 270,
+"op": 30806,
+"handler": 64898583,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "1",
+"pseudo": "L[f0]:u32 = f(...); push0 = L[f0]:u32",
+"calls": [],
+"cat": "local",
+"name": "local.L[f0]:u32=f(...)"
+},
+{
+"slot": 271,
+"op": 64659,
+"handler": 64907639,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "1",
+"pseudo": "V[f0]:u32 = f(...); push0 = V[f0]:u32",
+"calls": [],
+"cat": "framevar",
+"name": "framevar.V[f0]:u32=f(...)"
+},
+{
+"slot": 272,
+"op": 32976,
+"handler": 64894803,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = 0x0",
+"calls": [],
+"name": "imul",
+"cat": "arith"
+},
+{
+"slot": 273,
+"op": 1293,
+"handler": 64903530,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = f(...)",
+"calls": [],
+"name": "imul",
+"cat": "arith"
+},
+{
+"slot": 274,
+"op": 35146,
+"handler": 64914355,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = 0x0",
+"calls": [],
+"name": "fmul",
+"cat": "arith"
+},
+{
+"slot": 275,
+"op": 3463,
+"handler": 64901927,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = 0x0",
+"calls": [],
+"name": "dmul",
+"cat": "arith"
+},
+{
+"slot": 276,
+"op": 37316,
+"handler": 64912818,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = 0x1",
+"calls": [],
+"name": "idiv",
+"cat": "arith"
+},
+{
+"slot": 277,
+"op": 5633,
+"handler": 64900890,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = 0x1",
+"calls": [],
+"name": "iudiv",
+"cat": "arith"
+},
+{
+"slot": 278,
+"op": 39486,
+"handler": 64911776,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = 0x1",
+"calls": [],
+"name": "qdiv",
+"cat": "arith"
+},
+{
+"slot": 279,
+"op": 7803,
+"handler": 64900806,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = 0x1",
+"calls": [],
+"name": "qudiv",
+"cat": "arith"
+},
+{
+"slot": 280,
+"op": 41656,
+"handler": 64911912,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = f(...)",
+"calls": [],
+"name": "fdiv",
+"cat": "arith"
+},
+{
+"slot": 281,
+"op": 9973,
+"handler": 64901314,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = f(...)",
+"calls": [],
+"name": "ddiv",
+"cat": "arith"
+},
+{
+"slot": 282,
+"op": 43826,
+"handler": 64914055,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = f(...)",
+"calls": [],
+"name": "imod",
+"cat": "arith"
+},
+{
+"slot": 283,
+"op": 12143,
+"handler": 64902970,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = f(...)",
+"calls": [],
+"name": "iumod",
+"cat": "arith"
+},
+{
+"slot": 284,
+"op": 45996,
+"handler": 64894625,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = f(...)",
+"calls": [],
+"cat": "stack",
+"name": "stack.t2=f(...)"
+},
+{
+"slot": 285,
+"op": 14313,
+"handler": 64906761,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = f(...)",
+"calls": [],
+"name": "qumod",
+"cat": "arith"
+},
+{
+"slot": 286,
+"op": 48166,
+"handler": 64897969,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = t2",
+"calls": [
+[
+"direct",
+99878944
+]
+],
+"cat": "helper",
+"name": "helper.store(t2)"
+},
+{
+"slot": 287,
+"op": 16483,
+"handler": 64910299,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = t2",
+"calls": [
+[
+"direct",
+99879008
+]
+],
+"cat": "helper",
+"name": "helper.store(t2)"
+},
+{
+"slot": 288,
+"op": 50336,
+"handler": 64901423,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = &[t0+0]",
+"calls": [],
+"name": "iand",
+"cat": "arith"
+},
+{
+"slot": 289,
+"op": 18653,
+"handler": 64894573,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = &[t0+0]",
+"calls": [],
+"name": "iand",
+"cat": "arith"
+},
+{
+"slot": 290,
+"op": 52506,
+"handler": 64907729,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = &[t3+0]",
+"calls": [],
+"name": "ior",
+"cat": "arith"
+},
+{
+"slot": 291,
+"op": 20823,
+"handler": 64899123,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = &[t3+0]",
+"calls": [],
+"name": "ior",
+"cat": "arith"
+},
+{
+"slot": 292,
+"op": 54676,
+"handler": 64914228,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = f(...)",
+"calls": [],
+"name": "ixor",
+"cat": "arith"
+},
+{
+"slot": 293,
+"op": 22993,
+"handler": 64906697,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = f(...)",
+"calls": [],
+"name": "ixor",
+"cat": "arith"
+},
+{
+"slot": 294,
+"op": 56846,
+"handler": 64899010,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = f(...)",
+"calls": [],
+"name": "ibnot",
+"cat": "arith"
+},
+{
+"slot": 295,
+"op": 25163,
+"handler": 64894400,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = f(...)",
+"calls": [],
+"name": "ibnot",
+"cat": "arith"
+},
+{
+"slot": 296,
+"op": 59016,
+"handler": 64908388,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = t2",
+"calls": [],
+"name": "ishl",
+"cat": "arith"
+},
+{
+"slot": 297,
+"op": 27333,
+"handler": 64901175,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = t2",
+"calls": [],
+"name": "qshl",
+"cat": "arith"
+},
+{
+"slot": 298,
+"op": 61186,
+"handler": 64895847,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = t2",
+"calls": [],
+"name": "isar",
+"cat": "arith"
+},
+{
+"slot": 299,
+"op": 29503,
+"handler": 64911669,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = t2",
+"calls": [],
+"name": "iushr",
+"cat": "arith"
+},
+{
+"slot": 300,
+"op": 63356,
+"handler": 64905686,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = t2",
+"calls": [],
+"name": "qsar",
+"cat": "arith"
+},
+{
+"slot": 301,
+"op": 31673,
+"handler": 64900008,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = t2",
+"calls": [],
+"name": "qushr",
+"cat": "arith"
+},
+{
+"slot": 302,
+"op": 65526,
+"handler": 64895870,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = f(...)",
+"calls": [],
+"name": "ineg",
+"cat": "arith"
+},
+{
+"slot": 303,
+"op": 33843,
+"handler": 64912845,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = f(...)",
+"calls": [],
+"name": "ineg",
+"cat": "arith"
+},
+{
+"slot": 304,
+"op": 2160,
+"handler": 64908411,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = f(...)",
+"calls": [],
+"name": "fneg",
+"cat": "arith"
+},
+{
+"slot": 305,
+"op": 36013,
+"handler": 64902900,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = f(...)",
+"calls": [],
+"name": "dneg",
+"cat": "arith"
+},
+{
+"slot": 306,
+"op": 4330,
+"handler": 64899027,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = t1",
+"calls": [],
+"name": "iabs",
+"cat": "arith"
+},
+{
+"slot": 307,
+"op": 38183,
+"handler": 64896094,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = t1",
+"calls": [],
+"name": "qabs",
+"cat": "arith"
+},
+{
+"slot": 308,
+"op": 6500,
+"handler": 64914291,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = t1",
+"calls": [],
+"name": "fabs",
+"cat": "arith"
+},
+{
+"slot": 309,
+"op": 40353,
+"handler": 64910339,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = f(...)",
+"calls": [],
+"name": "fsqrt",
+"cat": "arith"
+},
+{
+"slot": 310,
+"op": 8670,
+"handler": 64907782,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = 0x0",
+"calls": [],
+"cat": "stack",
+"name": "stack.t1=0x0"
+},
+{
+"slot": 311,
+"op": 42523,
+"handler": 64904075,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = t2",
+"calls": [
+[
+"direct",
+99878816
+]
+],
+"cat": "helper",
+"name": "helper.store(t2)"
+},
+{
+"slot": 312,
+"op": 10840,
+"handler": 64901767,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = t2",
+"calls": [
+[
+"direct",
+99878816
+]
+],
+"cat": "helper",
+"name": "helper.store(t2)"
+},
+{
+"slot": 313,
+"op": 44693,
+"handler": 64899530,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = t2",
+"calls": [
+[
+"direct",
+99879088
+]
+],
+"cat": "helper",
+"name": "helper.store(t2)"
+},
+{
+"slot": 314,
+"op": 13010,
+"handler": 64898004,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = t1",
+"calls": [
+[
+"direct",
+99878832
+]
+],
+"cat": "helper",
+"name": "helper.store(t1)"
+},
+{
+"slot": 315,
+"op": 46863,
+"handler": 64896331,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = t1",
+"calls": [
+[
+"direct",
+99879056
+]
+],
+"cat": "helper",
+"name": "helper.store(t1)"
+},
+{
+"slot": 316,
+"op": 15180,
+"handler": 64894652,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = t1",
+"calls": [
+[
+"direct",
+99878768
+]
+],
+"cat": "helper",
+"name": "helper.store(t1)"
+},
+{
+"slot": 317,
+"op": 49033,
+"handler": 64894438,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = t1",
+"calls": [
+[
+"direct",
+99878720
+]
+],
+"cat": "helper",
+"name": "helper.store(t1)"
+},
+{
+"slot": 318,
+"op": 17350,
+"handler": 64914082,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = t1",
+"calls": [
+[
+"direct",
+99878976
+]
+],
+"cat": "helper",
+"name": "helper.store(t1)"
+},
+{
+"slot": 319,
+"op": 51203,
+"handler": 64912968,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = t1",
+"calls": [
+[
+"direct",
+99879040
+]
+],
+"cat": "helper",
+"name": "helper.store(t1)"
+},
+{
+"slot": 320,
+"op": 19520,
+"handler": 64911939,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = t2",
+"calls": [],
+"cat": "helper",
+"name": "helper.store(t2)"
+},
+{
+"slot": 321,
+"op": 53373,
+"handler": 64911807,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = t2",
+"calls": [],
+"name": "imax",
+"cat": "arith"
+},
+{
+"slot": 322,
+"op": 21690,
+"handler": 64911753,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = t2",
+"calls": [],
+"name": "iumax",
+"cat": "arith"
+},
+{
+"slot": 323,
+"op": 55543,
+"handler": 64911830,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = t2",
+"calls": [],
+"name": "qmax",
+"cat": "arith"
+},
+{
+"slot": 324,
+"op": 23860,
+"handler": 64911972,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = t2",
+"calls": [],
+"name": "qumax",
+"cat": "arith"
+},
+{
+"slot": 325,
+"op": 57713,
+"handler": 64913968,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = t2",
+"calls": [],
+"name": "fmax",
+"cat": "arith"
+},
+{
+"slot": 326,
+"op": 26030,
+"handler": 64914145,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = t1",
+"calls": [],
+"name": "imin",
+"cat": "arith"
+},
+{
+"slot": 327,
+"op": 59883,
+"handler": 64894460,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = t1",
+"calls": [],
+"name": "iumin",
+"cat": "arith"
+},
+{
+"slot": 328,
+"op": 28200,
+"handler": 64894674,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = t1",
+"calls": [],
+"name": "qmin",
+"cat": "arith"
+},
+{
+"slot": 329,
+"op": 62053,
+"handler": 64896413,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = t1",
+"calls": [],
+"name": "qumin",
+"cat": "arith"
+},
+{
+"slot": 330,
+"op": 30370,
+"handler": 64898104,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = t1",
+"calls": [],
+"name": "fmin",
+"cat": "arith"
+},
+{
+"slot": 331,
+"op": 64223,
+"handler": 64899684,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = 0x0",
+"calls": [],
+"name": "fround",
+"cat": "arith"
+},
+{
+"slot": 332,
+"op": 32540,
+"handler": 64902094,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = 0x0",
+"calls": [],
+"name": "ffloor",
+"cat": "arith"
+},
+{
+"slot": 333,
+"op": 857,
+"handler": 64904821,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = f(...)",
+"calls": [],
+"name": "fceil",
+"cat": "arith"
+},
+{
+"slot": 334,
+"op": 34710,
+"handler": 64908354,
+"len": 2,
+"fields": [],
+"sp": "-2",
+"pseudo": "t3 = t1",
+"calls": [],
+"name": "iclamp",
+"cat": "arith"
+},
+{
+"slot": 335,
+"op": 3027,
+"handler": 64910943,
+"len": 2,
+"fields": [],
+"sp": "-2",
+"pseudo": "t3 = t1",
+"calls": [],
+"cat": "stack",
+"name": "stack.store(t3)"
+},
+{
+"slot": 336,
+"op": 36880,
+"handler": 64894291,
+"len": 2,
+"fields": [],
+"sp": "-2",
+"pseudo": "t3 = t1",
+"calls": [],
+"name": "fclamp",
+"cat": "arith"
+},
+{
+"slot": 337,
+"op": 5197,
+"handler": 64896379,
+"len": 2,
+"fields": [],
+"sp": "-2",
+"pseudo": "t3 = t3",
+"calls": [],
+"name": "flerp",
+"cat": "arith"
+},
+{
+"slot": 338,
+"op": 39050,
+"handler": 64899570,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = 0x1",
+"calls": [],
+"name": "isign",
+"cat": "arith"
+},
+{
+"slot": 339,
+"op": 7367,
+"handler": 64903315,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = 0x1",
+"calls": [],
+"name": "qsign",
+"cat": "arith"
+},
+{
+"slot": 340,
+"op": 41220,
+"handler": 64908533,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = 0x1",
+"calls": [],
+"name": "fsign",
+"cat": "arith"
+},
+{
+"slot": 341,
+"op": 9537,
+"handler": 64912858,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = 0x0",
+"calls": [],
+"name": "isx8",
+"cat": "arith"
+},
+{
+"slot": 342,
+"op": 43390,
+"handler": 64912858,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = 0x0",
+"calls": [],
+"name": "isx8",
+"cat": "arith"
+},
+{
+"slot": 343,
+"op": 11707,
+"handler": 64916019,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = 0x0",
+"calls": [],
+"name": "izx8",
+"cat": "arith"
+},
+{
+"slot": 344,
+"op": 45560,
+"handler": 64916019,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = 0x0",
+"calls": [],
+"name": "izx8",
+"cat": "arith"
+},
+{
+"slot": 345,
+"op": 13877,
+"handler": 64915948,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = 0x0",
+"calls": [],
+"name": "isx16",
+"cat": "arith"
+},
+{
+"slot": 346,
+"op": 47730,
+"handler": 64915948,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = 0x0",
+"calls": [],
+"name": "isx16",
+"cat": "arith"
+},
+{
+"slot": 347,
+"op": 16047,
+"handler": 64892384,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = 0x0",
+"calls": [],
+"name": "izx16",
+"cat": "arith"
+},
+{
+"slot": 348,
+"op": 49900,
+"handler": 64892384,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = 0x0",
+"calls": [],
+"name": "izx16",
+"cat": "arith"
+},
+{
+"slot": 349,
+"op": 18217,
+"handler": 64919077,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "",
+"calls": [],
+"name": "nop",
+"cat": "stack"
+},
+{
+"slot": 350,
+"op": 52070,
+"handler": 64893203,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = 0x0",
+"calls": [],
+"name": "f2i",
+"cat": "arith"
+},
+{
+"slot": 351,
+"op": 20387,
+"handler": 64894248,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = 0x0",
+"calls": [],
+"name": "d2i",
+"cat": "arith"
+},
+{
+"slot": 352,
+"op": 54240,
+"handler": 64899756,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "",
+"calls": [],
+"name": "nop",
+"cat": "stack"
+},
+{
+"slot": 353,
+"op": 22557,
+"handler": 64908491,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = t1",
+"calls": [],
+"cat": "stack",
+"name": "stack.store(t1)"
+},
+{
+"slot": 354,
+"op": 56410,
+"handler": 64914680,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = 0x0",
+"calls": [],
+"name": "f2i",
+"cat": "arith"
+},
+{
+"slot": 355,
+"op": 24727,
+"handler": 64916004,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = 0x0",
+"calls": [],
+"name": "d2i",
+"cat": "arith"
+},
+{
+"slot": 356,
+"op": 58580,
+"handler": 64916876,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = t1",
+"calls": [],
+"cat": "stack",
+"name": "stack.store(t1)"
+},
+{
+"slot": 357,
+"op": 26897,
+"handler": 64917916,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = f(...)",
+"calls": [],
+"name": "i2f",
+"cat": "arith"
+},
+{
+"slot": 358,
+"op": 60750,
+"handler": 64919060,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = f(...)",
+"calls": [],
+"cat": "stack",
+"name": "stack.t1=f(...)"
+},
+{
+"slot": 359,
+"op": 29067,
+"handler": 64890904,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = f(...)",
+"calls": [],
+"name": "q2f",
+"cat": "arith"
+},
+{
+"slot": 360,
+"op": 62920,
+"handler": 64891592,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = f(...)",
+"calls": [],
+"cat": "stack",
+"name": "stack.t1=f(...)"
+},
+{
+"slot": 361,
+"op": 31237,
+"handler": 64891975,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = 0x0",
+"calls": [],
+"name": "d2f",
+"cat": "arith"
+},
+{
+"slot": 362,
+"op": 65090,
+"handler": 64892778,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = f(...)",
+"calls": [],
+"name": "i2d",
+"cat": "arith"
+},
+{
+"slot": 363,
+"op": 33407,
+"handler": 64893876,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = f(...)",
+"calls": [],
+"cat": "stack",
+"name": "stack.t1=f(...)"
+},
+{
+"slot": 364,
+"op": 1724,
+"handler": 64898089,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = f(...)",
+"calls": [],
+"name": "q2d",
+"cat": "arith"
+},
+{
+"slot": 365,
+"op": 35577,
+"handler": 64906031,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = f(...)",
+"calls": [],
+"cat": "stack",
+"name": "stack.t1=f(...)"
+},
+{
+"slot": 366,
+"op": 3894,
+"handler": 64914618,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = f(...)",
+"calls": [],
+"name": "f2d",
+"cat": "arith"
+},
+{
+"slot": 367,
+"op": 37747,
+"handler": 64915296,
+"len": 4,
+"fields": [
+[
+0,
+2
+]
+],
+"sp": "2",
+"pseudo": "push1 = t1; push0 = t2; t1 = t3; t2 = t4; t3 = t5; t4 = t6; t5 = t7; t6 = t8; t7 = t9; t8 = t10; t9 = t11; t10 = t12; t11 = t13; t12 = t14; t13 = t15; t14 = t16; t15 = t17; t16 = t18; t17 = t19; t18 = t20; t19 = t21; t20 = t22; t21 = t23; t22 = t24; t23 = t25; t24 = t26; t25 = t27; t26 = t28; t27 = t29; t28 = t30; t29 = t31; t30 = t32; t31 = t33; t32 = t34; t33 = t35; t34 = t36; t35 = t37; t36 = t38; t37 = t39; t38 = t40; t39 = t41; t40 = t42; t41 = t43; t42 = t44; t43 = t45; t44 = t46; t45 = t47; t46 = t48; t47 = t49; t48 = t50; t49 = t51; t50 = t52; t51 = t53; t52 = t54; t53 = t55; t54 = t56; t55 = t57; t56 = t58; t57 = t59; t58 = t60; t59 = t61; t60 = t62; t61 = t63; t62 = t64; t63 = t65; t64 = t66; t65 = t67; t66 = t68; t67 = t69; t68 = t70; t69 = t71; t70 = t72; t71 = t73; t72 = t74; t73 = t75; t74 = t76; t75 = t77; t76 = t78; t77 = t79; t78 = t80; t79 = t81; t80 = t82; t81 = t83; t82 = t84; t83 = t85; t84 = t86; t85 = t87; t86 = t88; t87 = t89; t88 = t90; t89 = t91; t90 = t92; t91 = t93; t92 = t94; t93 = t95; t94 = t96; t95 = t97; t96 = t98; t97 = t99; t98 = t100; t99 = t101; t100 = t102; t101 = t103; t102 = t104; t103 = t105; t104 = t106; t105 = t107; t106 = t108; t107 = t109; t108 = t110; t109 = t111; t110 = t112; t111 = t113; t112 = t114; t113 = t115; t114 = t116; t115 = t117; t116 = t118; t117 = t119; t118 = t120; t119 = t121; t120 = t122; t121 = t123; t122 = t124; t123 = t125; t124 = t126; t125 = t127; t126 = t128; t127 = t129; t128 = t130; t129 = t131; t130 = t132; t131 = t133; t132 = t134; t133 = t135; t134 = t136; t135 = t137; t136 = t138; t137 = t139; t138 = t140; t139 = t141; t140 = t142; t141 = t143; t142 = t144; t143 = t145; t144 = t146; t145 = t147; t146 = t148; t147 = t149; t148 = t150; t149 = t151; t150 = t152; t151 = t153; t152 = t154; t153 = t155; t154 = t156; t155 = t157; t156 = t158; t157 = t159; t158 = t160; t159 = t161; t160 = t162; t161 = t163; t162 = t164; t163 = t165; t164 = t166; t165 = t167; t166 = t168; t167 = t169; t168 = t170; t169 = t171; t170 = t172; t171 = t173; t172 = t174; t173 = t175; t174 = t176; t175 = t177; t176 = t178; t177 = t179; t178 = t180; t179 = t181; t180 = t182; t181 = t183; t182 = t184; t183 = t185; t184 = t186; t185 = t187; t186 = t188; t187 = t189; t188 = t190; t189 = t191; t190 = t192; t191 = t193; t192 = t194; t193 = t195; t194 = t196; t195 = t197; t196 = t198; t197 = t199; t198 = t200; t199 = t201; t200 = t202; t201 = t203; t202 = t204; t203 = t205; t204 = t206; t205 = t207; t206 = t208; t207 = t209; t208 = t210; t209 = t211; t210 = t212; t211 = t213; t212 = t214; t213 = t215; t214 = t216; t215 = t217; t216 = t218; t217 = t219; t218 = t220; t219 = t221; t220 = t222; t221 = t223; t222 = t224; t223 = t225; t224 = t226; t225 = t227; t226 = t228; t227 = t229; t228 = t230; t229 = t231; t230 = t232; t231 = t233; t232 = t234; t233 = t235; t234 = t236; t235 = t237; t236 = t238; t237 = t239; t238 = t240; t239 = t241; t240 = t242; t241 = t243; t242 = t244; t243 = t245; t244 = t246; t245 = t247; t246 = t248; t247 = t249; t248 = t250; t249 = t251; t250 = t252; t251 = t253; t252 = t254; t253 = t255; t254 = t256; t255 = t257; t256 = t258; t257 = t259; t258 = t260; t259 = t261; t260 = t262; t261 = t263; t262 = t264; t263 = t265; t264 = t266; t265 = t267; t266 = t268; t267 = t269; t268 = t270; t269 = t271; t270 = t272; t271 = t273; t272 = t274; t273 = t275; t274 = t276; t275 = t277; t276 = t278; t277 = t279; t278 = t280; t279 = t281; t280 = t282; t281 = t283; t282 = t284; t283 = t285; t284 = t286; t285 = t287; t286 = t288; t287 = t289; t288 = t290; t289 = t291; t290 = t292; t291 = t293; t292 = t294; t293 = t295; t294 = t296; t295 = t297; t296 = t298; t297 = t299; t298 = 0x0; t299 = 0x0; t300 = 0x0; t301 = 0x0; t302 = 0x0; t303 = 0x0; t304 = 0x0; t305 = 0x0; t306 = 0x0; t307 = 0x0; t308 = 0x0; t309 = 0x0; t310 = 0x0; t311 = 0x0; t312 = 0x0; t313 = 0x0; t314 = 0x0; t315 = 0x0; t316 = 0x0; t317 = 0x0; t318 = 0x0; t319 = 0x0; t320 = 0x0; t321 = 0x0; t322 = 0x0; t323 = 0x0; t324 = 0x0; t325 = 0x0; t326 = 0x0; t327 = 0x0; t328 = 0x0; t329 = 0x0; t330 = 0x0; t331 = 0x0; t332 = 0x0; t333 = 0x0; t334 = 0x0; t335 = 0x0; t336 = 0x0; t337 = 0x0; t338 = 0x0; t339 = 0x0; t340 = 0x0; t341 = 0x0; t342 = 0x0; t343 = 0x0; t344 = 0x0; t345 = 0x0; t346 = 0x0; t347 = 0x0; t348 = 0x0; t349 = 0x0; t350 = 0x0; t351 = 0x0; t352 = 0x0; t353 = 0x0; t354 = 0x0; t355 = 0x0; t356 = 0x0; t357 = 0x0; t358 = 0x0; t359 = 0x0; t360 = 0x0; t361 = 0x0; t362 = 0x0; t363 = 0x0; t364 = 0x0; t365 = 0x0; t366 = 0x0; t367 = 0x0; t368 = 0x0; t369 = 0x0; t370 = 0x0; t371 = 0x0; t372 = 0x0; t373 = 0x0; t374 = 0x0; t375 = 0x0; t376 = 0x0; t377 = 0x0; t378 = 0x0; t379 = 0x0; t380 = 0x0; t381 = 0x0; t382 = 0x0; t383 = 0x0; t384 = 0x0; t385 = 0x0; t386 = 0x0; t387 = 0x0; t388 = 0x0; t389 = 0x0; t390 = 0x0; t391 = 0x0; t392 = 0x0; t393 = 0x0; t394 = 0x0; t395 = 0x0; t396 = 0x0; t397 = 0x0; t398 = 0x0; t399 = 0x0; t400 = 0x0; t401 = 0x0; t402 = 0x0; t403 = 0x0; t404 = 0x0; t405 = 0x0; t406 = 0x0; t407 = 0x0; t408 = 0x0; t409 = 0x0; t410 = 0x0; t411 = 0x0; t412 = 0x0; t413 = 0x0; t414 = 0x0; t415 = 0x0; t416 = 0x0; t417 = 0x0; t418 = 0x0; t419 = 0x0; t420 = 0x0; t421 = 0x0; t422 = 0x0; t423 = 0x0; t424 = 0x0; t425 = 0x0; t426 = 0x0; t427 = 0x0; t428 = 0x0; t429 = 0x0; t430 = 0x0; t431 = 0x0; t432 = 0x0; t433 = 0x0; t434 = 0x0; t435 = 0x0; t436 = 0x0; t437 = 0x0; t438 = 0x0; t439 = 0x0; t440 = 0x0; t441 = 0x0; t442 = 0x0; t443 = 0x0; t444 = 0x0; t445 = 0x0; t446 = 0x0; t447 = 0x0; t448 = 0x0; t449 = 0x0; t450 = 0x0; t451 = 0x0; t452 = 0x0; t453 = 0x0; t454 = 0x0; t455 = 0x0; t456 = 0x0; t457 = 0x0; t458 = 0x0; t459 = 0x0; t460 = 0x0; t461 = 0x0; t462 = 0x0; t463 = 0x0; t464 = 0x0; t465 = 0x0; t466 = 0x0; t467 = 0x0; t468 = 0x0; t469 = 0x0; t470 = 0x0; t471 = 0x0; t472 = 0x0; t473 = 0x0; t474 = 0x0; t475 = 0x0; t476 = 0x0; t477 = 0x0; t478 = 0x0; t479 = 0x0; t480 = 0x0; t481 = 0x0; t482 = 0x0; t483 = 0x0; t484 = 0x0; t485 = 0x0; t486 = 0x0; t487 = 0x0; t488 = 0x0; t489 = 0x0; t490 = 0x0; t491 = 0x0; t492 = 0x0; t493 = 0x0; t494 = 0x0; t495 = 0x0; t496 = 0x0; t497 = 0x0; t498 = 0x0; t499 = 0x0; t500 = 0x0; t501 = 0x0; t502 = 0x0; t503 = 0x0; t504 = 0x0; t505 = 0x0; t506 = 0x0; t507 = 0x0; t508 = 0x0; t509 = 0x0; t510 = 0x0; t511 = 0x0; t512 = 0x0; t513 = 0x0; t514 = 0x0; t515 = 0x0; t516 = 0x0; t517 = 0x0; t518 = 0x0; t519 = 0x0; t520 = 0x0; t521 = 0x0; t522 = 0x0; t523 = 0x0; t524 = 0x0; t525 = 0x0; t526 = 0x0; t527 = 0x0; t528 = 0x0; t529 = 0x0; t530 = 0x0; t531 = 0x0; t532 = 0x0; t533 = 0x0; t534 = 0x0; t535 = 0x0; t536 = 0x0; t537 = 0x0; t538 = 0x0; t539 = 0x0; t540 = 0x0; t541 = 0x0; t542 = 0x0; t543 = 0x0; t544 = 0x0; t545 = 0x0; t546 = 0x0; t547 = 0x0; t548 = 0x0; t549 = 0x0; t550 = 0x0; t551 = 0x0; t552 = 0x0; t553 = 0x0; t554 = 0x0; t555 = 0x0; t556 = 0x0; t557 = 0x0; t558 = 0x0; t559 = 0x0; t560 = 0x0; t561 = 0x0; t562 = 0x0; t563 = 0x0; t564 = 0x0; t565 = 0x0; t566 = 0x0; t567 = 0x0; t568 = 0x0; t569 = 0x0; t570 = 0x0; t571 = 0x0; t572 = 0x0; t573 = 0x0; t574 = 0x0; t575 = 0x0; t576 = 0x0; t577 = 0x0; t578 = 0x0; t579 = 0x0; t580 = 0x0; t581 = 0x0; t582 = 0x0; t583 = 0x0; t584 = 0x0; t585 = 0x0; t586 = 0x0; t587 = 0x0; t588 = 0x0; t589 = 0x0; t590 = 0x0; t591 = 0x0; t592 = 0x0; t593 = 0x0; t594 = 0x0; t595 = 0x0; t596 = 0x0; t597 = 0x0; t598 = 0x0; t599 = 0x0; t600 = 0x0; t601 = 0x0; t602 = 0x0; t603 = 0x0; t604 = 0x0; t605 = 0x0; t606 = 0x0; t607 = 0x0; t608 = 0x0; t609 = 0x0; t610 = 0x0; t611 = 0x0; t612 = 0x0; t613 = 0x0; t614 = 0x0; t615 = 0x0; t616 = 0x0; t617 = 0x0; t618 = 0x0; t619 = 0x0; t620 = 0x0; t621 = 0x0; t622 = 0x0; t623 = 0x0; t624 = 0x0; t625 = 0x0; t626 = 0x0; t627 = 0x0; t628 = 0x0; t629 = 0x0; t630 = 0x0; t631 = 0x0; t632 = 0x0; t633 = 0x0; t634 = 0x0; t635 = 0x0; t636 = 0x0; t637 = 0x0; t638 = 0x0; t639 = 0x0; t640 = 0x0; t641 = 0x0; t642 = 0x0; t643 = 0x0; t644 = 0x0; t645 = 0x0; t646 = 0x0; t647 = 0x0; t648 = 0x0; t649 = 0x0; t650 = 0x0; t651 = 0x0; t652 = 0x0; t653 = 0x0; t654 = 0x0; t655 = 0x0; t656 = 0x0; t657 = 0x0; t658 = 0x0; t659 = 0x0; t660 = 0x0; t661 = 0x0; t662 = 0x0; t663 = 0x0; t664 = 0x0; t665 = 0x0; t666 = 0x0; t667 = 0x0; t668 = 0x0; t669 = 0x0; t670 = 0x0; t671 = 0x0; t672 = 0x0; t673 = 0x0; t674 = 0x0; t675 = 0x0; t676 = 0x0; t677 = 0x0; t678 = 0x0; t679 = 0x0; t680 = 0x0; t681 = 0x0; t682 = 0x0; t683 = 0x0; t684 = 0x0; t685 = 0x0; t686 = 0x0; t687 = 0x0; t688 = 0x0; t689 = 0x0; t690 = 0x0; t691 = 0x0; t692 = 0x0; t693 = 0x0; t694 = 0x0; t695 = 0x0; t696 = 0x0; t697 = 0x0; t698 = 0x0; t699 = 0x0; t700 = 0x0; t701 = 0x0; t702 = 0x0; t703 = 0x0; t704 = 0x0; t705 = 0x0; t706 = 0x0; t707 = 0x0; t708 = 0x0; t709 = 0x0; t710 = 0x0; t711 = 0x0; t712 = 0x0; t713 = 0x0; t714 = 0x0; t715 = 0x0; t716 = 0x0; t717 = 0x0; t718 = 0x0; t719 = 0x0; t720 = 0x0; t721 = 0x0; t722 = 0x0; t723 = 0x0; t724 = 0x0; t725 = 0x0; t726 = 0x0; t727 = 0x0; t728 = 0x0; t729 = 0x0; t730 = 0x0; t731 = 0x0; t732 = 0x0; t733 = 0x0; t734 = 0x0; t735 = 0x0; t736 = 0x0; t737 = 0x0; t738 = 0x0; t739 = 0x0; t740 = 0x0; t741 = 0x0; t742 = 0x0; t743 = 0x0; t744 = 0x0; t745 = 0x0; t746 = 0x0; t747 = 0x0; t748 = 0x0; t749 = 0x0; t750 = 0x0; t751 = 0x0; t752 = 0x0; t753 = 0x0; t754 = 0x0; t755 = 0x0; t756 = 0x0; t757 = 0x0; t758 = 0x0; t759 = 0x0; t760 = 0x0; t761 = 0x0; t762 = 0x0; t763 = 0x0; t764 = 0x0; t765 = 0x0; t766 = 0x0; t767 = 0x0; t768 = 0x0; t769 = 0x0; t770 = 0x0; t771 = 0x0; t772 = 0x0; t773 = 0x0; t774 = 0x0; t775 = 0x0; t776 = 0x0; t777 = 0x0; t778 = 0x0; t779 = 0x0; t780 = 0x0; t781 = 0x0; t782 = 0x0; t783 = 0x0; t784 = 0x0; t785 = 0x0; t786 = 0x0; t787 = 0x0; t788 = 0x0; t789 = 0x0; t790 = 0x0; t791 = 0x0; t792 = 0x0; t793 = 0x0",
+"calls": [],
+"len_note": "estatico: 1a leitura [rsi+K] do proximo operando",
+"cat": "stack",
+"name": "stack.push(t1)"
+},
+{
+"slot": 368,
+"op": 6064,
+"handler": 64916660,
+"len": 4,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+1
+]
+],
+"sp": "1*f0+0x1",
+"pseudo": "push3 = t1; push2 = t2; push1 = t3; push0 = t4; t1 = f(...)",
+"calls": [
+[
+"direct",
+99878272
+]
+],
+"cat": "helper",
+"name": "helper.push(t1)"
+},
+{
+"slot": 369,
+"op": 39917,
+"handler": 64917576,
+"len": 4,
+"fields": [
+[
+0,
+2
+]
+],
+"sp": "1",
+"pseudo": "push0 = t1; t1 = t2; t2 = t3; t3 = t4; t4 = t5; t5 = t6; t6 = t7; t7 = t8; t8 = t9; t9 = t10; t10 = t11; t11 = t12; t12 = t13; t13 = t14; t14 = t15; t15 = t16; t16 = t17; t17 = t18; t18 = t19; t19 = t20; t20 = t21; t21 = t22; t22 = t23; t23 = t24; t24 = t25; t25 = t26; t26 = t27; t27 = t28; t28 = t29; t29 = t30; t30 = t31; t31 = t32; t32 = t33; t33 = t34; t34 = t35; t35 = t36; t36 = t37; t37 = t38; t38 = t39; t39 = t40; t40 = t41; t41 = t42; t42 = t43; t43 = t44; t44 = t45; t45 = t46; t46 = t47; t47 = t48; t48 = t49; t49 = t50; t50 = t51; t51 = t52; t52 = t53; t53 = t54; t54 = t55; t55 = t56; t56 = t57; t57 = t58; t58 = t59; t59 = t60; t60 = t61; t61 = t62; t62 = t63; t63 = t64; t64 = t65; t65 = t66; t66 = t67; t67 = t68; t68 = t69; t69 = t70; t70 = t71; t71 = t72; t72 = t73; t73 = t74; t74 = t75; t75 = t76; t76 = t77; t77 = t78; t78 = t79; t79 = t80; t80 = t81; t81 = t82; t82 = t83; t83 = t84; t84 = t85; t85 = t86; t86 = t87; t87 = t88; t88 = t89; t89 = t90; t90 = t91; t91 = t92; t92 = t93; t93 = t94; t94 = t95; t95 = t96; t96 = t97; t97 = t98; t98 = t99; t99 = t100; t100 = t101; t101 = t102; t102 = t103; t103 = t104; t104 = t105; t105 = t106; t106 = t107; t107 = t108; t108 = t109; t109 = t110; t110 = t111; t111 = t112; t112 = t113; t113 = t114; t114 = t115; t115 = t116; t116 = t117; t117 = t118; t118 = t119; t119 = t120; t120 = t121; t121 = t122; t122 = t123; t123 = t124; t124 = t125; t125 = t126; t126 = t127; t127 = t128; t128 = t129; t129 = t130; t130 = t131; t131 = t132; t132 = t133; t133 = t134; t134 = t135; t135 = t136; t136 = t137; t137 = t138; t138 = t139; t139 = t140; t140 = t141; t141 = t142; t142 = t143; t143 = t144; t144 = t145; t145 = t146; t146 = t147; t147 = t148; t148 = t149; t149 = t150; t150 = t151; t151 = t152; t152 = t153; t153 = t154; t154 = t155; t155 = t156; t156 = t157; t157 = t158; t158 = t159; t159 = t160; t160 = t161; t161 = t162; t162 = t163; t163 = t164; t164 = t165; t165 = t166; t166 = t167; t167 = t168; t168 = t169; t169 = t170; t170 = t171; t171 = t172; t172 = t173; t173 = t174; t174 = t175; t175 = t176; t176 = t177; t177 = t178; t178 = t179; t179 = t180; t180 = t181; t181 = t182; t182 = t183; t183 = t184; t184 = t185; t185 = t186; t186 = t187; t187 = t188; t188 = t189; t189 = t190; t190 = t191; t191 = t192; t192 = t193; t193 = t194; t194 = t195; t195 = t196; t196 = t197; t197 = t198; t198 = t199; t199 = t200; t200 = t201; t201 = t202; t202 = t203; t203 = t204; t204 = t205; t205 = t206; t206 = t207; t207 = t208; t208 = t209; t209 = t210; t210 = t211; t211 = t212; t212 = t213; t213 = t214; t214 = t215; t215 = t216; t216 = t217; t217 = t218; t218 = t219; t219 = t220; t220 = t221; t221 = t222; t222 = t223; t223 = t224; t224 = t225; t225 = t226; t226 = t227; t227 = t228; t228 = t229; t229 = t230; t230 = t231; t231 = t232; t232 = t233; t233 = t234; t234 = t235; t235 = t236; t236 = t237; t237 = t238; t238 = t239; t239 = t240; t240 = t241; t241 = t242; t242 = t243; t243 = t244; t244 = t245; t245 = t246; t246 = t247; t247 = t248; t248 = t249; t249 = t250; t250 = t251; t251 = t252; t252 = t253; t253 = t254; t254 = t255; t255 = t256; t256 = t257; t257 = t258; t258 = t259; t259 = t260; t260 = t261; t261 = t262; t262 = t263; t263 = t264; t264 = t265; t265 = t266; t266 = t267; t267 = t268; t268 = t269; t269 = t270; t270 = t271; t271 = t272; t272 = t273; t273 = t274; t274 = t275; t275 = t276; t276 = t277; t277 = t278; t278 = t279; t279 = t280; t280 = t281; t281 = t282; t282 = t283; t283 = t284; t284 = t285; t285 = t286; t286 = t287; t287 = t288; t288 = t289; t289 = t290; t290 = t291; t291 = t292; t292 = t293; t293 = t294; t294 = t295; t295 = t296; t296 = t297; t297 = t298; t298 = t299; t299 = 0x0; t300 = 0x0; t301 = 0x0; t302 = 0x0; t303 = 0x0; t304 = 0x0; t305 = 0x0; t306 = 0x0; t307 = 0x0; t308 = 0x0; t309 = 0x0; t310 = 0x0; t311 = 0x0; t312 = 0x0; t313 = 0x0; t314 = 0x0; t315 = 0x0; t316 = 0x0; t317 = 0x0; t318 = 0x0; t319 = 0x0; t320 = 0x0; t321 = 0x0; t322 = 0x0; t323 = 0x0; t324 = 0x0; t325 = 0x0; t326 = 0x0; t327 = 0x0; t328 = 0x0; t329 = 0x0; t330 = 0x0; t331 = 0x0; t332 = 0x0; t333 = 0x0; t334 = 0x0; t335 = 0x0; t336 = 0x0; t337 = 0x0; t338 = 0x0; t339 = 0x0; t340 = 0x0; t341 = 0x0; t342 = 0x0; t343 = 0x0; t344 = 0x0; t345 = 0x0; t346 = 0x0; t347 = 0x0; t348 = 0x0; t349 = 0x0; t350 = 0x0; t351 = 0x0; t352 = 0x0; t353 = 0x0; t354 = 0x0; t355 = 0x0; t356 = 0x0; t357 = 0x0; t358 = 0x0; t359 = 0x0; t360 = 0x0; t361 = 0x0; t362 = 0x0; t363 = 0x0; t364 = 0x0; t365 = 0x0; t366 = 0x0; t367 = 0x0; t368 = 0x0; t369 = 0x0; t370 = 0x0; t371 = 0x0; t372 = 0x0; t373 = 0x0; t374 = 0x0; t375 = 0x0; t376 = 0x0; t377 = 0x0; t378 = 0x0; t379 = 0x0; t380 = 0x0; t381 = 0x0; t382 = 0x0; t383 = 0x0; t384 = 0x0; t385 = 0x0; t386 = 0x0; t387 = 0x0; t388 = 0x0; t389 = 0x0; t390 = 0x0; t391 = 0x0; t392 = 0x0; t393 = 0x0; t394 = 0x0; t395 = 0x0; t396 = 0x0; t397 = 0x0; t398 = 0x0; t399 = 0x0; t400 = 0x0; t401 = 0x0; t402 = 0x0; t403 = 0x0; t404 = 0x0; t405 = 0x0; t406 = 0x0; t407 = 0x0; t408 = 0x0; t409 = 0x0; t410 = 0x0; t411 = 0x0; t412 = 0x0; t413 = 0x0; t414 = 0x0; t415 = 0x0; t416 = 0x0; t417 = 0x0; t418 = 0x0; t419 = 0x0; t420 = 0x0; t421 = 0x0; t422 = 0x0; t423 = 0x0; t424 = 0x0; t425 = 0x0; t426 = 0x0; t427 = 0x0; t428 = 0x0; t429 = 0x0; t430 = 0x0; t431 = 0x0; t432 = 0x0; t433 = 0x0; t434 = 0x0; t435 = 0x0; t436 = 0x0; t437 = 0x0; t438 = 0x0; t439 = 0x0; t440 = 0x0; t441 = 0x0; t442 = 0x0; t443 = 0x0; t444 = 0x0; t445 = 0x0; t446 = 0x0; t447 = 0x0; t448 = 0x0; t449 = 0x0; t450 = 0x0; t451 = 0x0; t452 = 0x0; t453 = 0x0; t454 = 0x0; t455 = 0x0; t456 = 0x0; t457 = 0x0; t458 = 0x0; t459 = 0x0; t460 = 0x0; t461 = 0x0; t462 = 0x0; t463 = 0x0; t464 = 0x0; t465 = 0x0; t466 = 0x0; t467 = 0x0; t468 = 0x0; t469 = 0x0; t470 = 0x0; t471 = 0x0; t472 = 0x0; t473 = 0x0; t474 = 0x0; t475 = 0x0; t476 = 0x0; t477 = 0x0; t478 = 0x0; t479 = 0x0; t480 = 0x0; t481 = 0x0; t482 = 0x0; t483 = 0x0; t484 = 0x0; t485 = 0x0; t486 = 0x0; t487 = 0x0; t488 = 0x0; t489 = 0x0; t490 = 0x0; t491 = 0x0; t492 = 0x0; t493 = 0x0; t494 = 0x0; t495 = 0x0; t496 = 0x0; t497 = 0x0; t498 = 0x0; t499 = 0x0; t500 = 0x0; t501 = 0x0; t502 = 0x0; t503 = 0x0; t504 = 0x0; t505 = 0x0; t506 = 0x0; t507 = 0x0; t508 = 0x0; t509 = 0x0; t510 = 0x0; t511 = 0x0; t512 = 0x0; t513 = 0x0; t514 = 0x0; t515 = 0x0; t516 = 0x0; t517 = 0x0; t518 = 0x0; t519 = 0x0; t520 = 0x0; t521 = 0x0; t522 = 0x0; t523 = 0x0; t524 = 0x0; t525 = 0x0; t526 = 0x0; t527 = 0x0; t528 = 0x0; t529 = 0x0; t530 = 0x0; t531 = 0x0; t532 = 0x0; t533 = 0x0; t534 = 0x0; t535 = 0x0; t536 = 0x0; t537 = 0x0; t538 = 0x0; t539 = 0x0; t540 = 0x0; t541 = 0x0; t542 = 0x0; t543 = 0x0; t544 = 0x0; t545 = 0x0; t546 = 0x0; t547 = 0x0; t548 = 0x0; t549 = 0x0; t550 = 0x0; t551 = 0x0; t552 = 0x0; t553 = 0x0; t554 = 0x0; t555 = 0x0; t556 = 0x0; t557 = 0x0; t558 = 0x0; t559 = 0x0; t560 = 0x0; t561 = 0x0; t562 = 0x0; t563 = 0x0; t564 = 0x0; t565 = 0x0; t566 = 0x0; t567 = 0x0; t568 = 0x0; t569 = 0x0; t570 = 0x0; t571 = 0x0; t572 = 0x0; t573 = 0x0; t574 = 0x0; t575 = 0x0; t576 = 0x0; t577 = 0x0; t578 = 0x0; t579 = 0x0; t580 = 0x0; t581 = 0x0; t582 = 0x0; t583 = 0x0; t584 = 0x0; t585 = 0x0; t586 = 0x0; t587 = 0x0; t588 = 0x0; t589 = 0x0; t590 = 0x0; t591 = 0x0; t592 = 0x0; t593 = 0x0; t594 = 0x0; t595 = 0x0; t596 = 0x0; t597 = 0x0; t598 = 0x0; t599 = 0x0; t600 = 0x0; t601 = 0x0; t602 = 0x0; t603 = 0x0; t604 = 0x0; t605 = 0x0; t606 = 0x0; t607 = 0x0; t608 = 0x0; t609 = 0x0; t610 = 0x0; t611 = 0x0; t612 = 0x0; t613 = 0x0; t614 = 0x0; t615 = 0x0; t616 = 0x0; t617 = 0x0; t618 = 0x0; t619 = 0x0; t620 = 0x0; t621 = 0x0; t622 = 0x0; t623 = 0x0; t624 = 0x0; t625 = 0x0; t626 = 0x0; t627 = 0x0; t628 = 0x0; t629 = 0x0; t630 = 0x0; t631 = 0x0; t632 = 0x0; t633 = 0x0; t634 = 0x0; t635 = 0x0; t636 = 0x0; t637 = 0x0; t638 = 0x0; t639 = 0x0; t640 = 0x0; t641 = 0x0; t642 = 0x0; t643 = 0x0; t644 = 0x0; t645 = 0x0; t646 = 0x0; t647 = 0x0; t648 = 0x0; t649 = 0x0; t650 = 0x0; t651 = 0x0; t652 = 0x0; t653 = 0x0; t654 = 0x0; t655 = 0x0; t656 = 0x0; t657 = 0x0; t658 = 0x0; t659 = 0x0; t660 = 0x0; t661 = 0x0; t662 = 0x0; t663 = 0x0; t664 = 0x0; t665 = 0x0; t666 = 0x0; t667 = 0x0; t668 = 0x0; t669 = 0x0; t670 = 0x0; t671 = 0x0; t672 = 0x0; t673 = 0x0; t674 = 0x0; t675 = 0x0; t676 = 0x0; t677 = 0x0; t678 = 0x0; t679 = 0x0; t680 = 0x0; t681 = 0x0; t682 = 0x0; t683 = 0x0; t684 = 0x0; t685 = 0x0; t686 = 0x0; t687 = 0x0; t688 = 0x0; t689 = 0x0; t690 = 0x0; t691 = 0x0; t692 = 0x0; t693 = 0x0; t694 = 0x0; t695 = 0x0; t696 = 0x0; t697 = 0x0; t698 = 0x0; t699 = 0x0; t700 = 0x0; t701 = 0x0; t702 = 0x0; t703 = 0x0; t704 = 0x0; t705 = 0x0; t706 = 0x0; t707 = 0x0; t708 = 0x0; t709 = 0x0; t710 = 0x0; t711 = 0x0; t712 = 0x0; t713 = 0x0; t714 = 0x0; t715 = 0x0; t716 = 0x0; t717 = 0x0; t718 = 0x0; t719 = 0x0; t720 = 0x0; t721 = 0x0; t722 = 0x0; t723 = 0x0; t724 = 0x0; t725 = 0x0; t726 = 0x0; t727 = 0x0; t728 = 0x0; t729 = 0x0; t730 = 0x0; t731 = 0x0; t732 = 0x0; t733 = 0x0; t734 = 0x0; t735 = 0x0; t736 = 0x0; t737 = 0x0; t738 = 0x0; t739 = 0x0; t740 = 0x0; t741 = 0x0; t742 = 0x0; t743 = 0x0; t744 = 0x0; t745 = 0x0; t746 = 0x0; t747 = 0x0; t748 = 0x0; t749 = 0x0; t750 = 0x0; t751 = 0x0; t752 = 0x0; t753 = 0x0; t754 = 0x0; t755 = 0x0; t756 = 0x0; t757 = 0x0; t758 = 0x0; t759 = 0x0; t760 = 0x0; t761 = 0x0; t762 = 0x0; t763 = 0x0; t764 = 0x0; t765 = 0x0; t766 = 0x0; t767 = 0x0; t768 = 0x0; t769 = 0x0; t770 = 0x0; t771 = 0x0; t772 = 0x0; t773 = 0x0; t774 = 0x0; t775 = 0x0; t776 = 0x0; t777 = 0x0; t778 = 0x0; t779 = 0x0; t780 = 0x0; t781 = 0x0; t782 = 0x0; t783 = 0x0; t784 = 0x0; t785 = 0x0; t786 = 0x0; t787 = 0x0; t788 = 0x0; t789 = 0x0; t790 = 0x0",
+"calls": [],
+"len_note": "estatico: 1a leitura [rsi+K] do proximo operando",
+"cat": "stack",
+"name": "stack.push(t1)"
+},
+{
+"slot": 370,
+"op": 8234,
+"handler": 64918685,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "0",
+"pseudo": "",
+"calls": [],
+"cat": "stack",
+"name": "stack.op"
+},
+{
+"slot": 371,
+"op": 42087,
+"handler": 64890523,
+"len": 6,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = 0x0",
+"calls": [],
+"cat": "memory",
+"name": "memory.t1=0x0"
+},
+{
+"slot": 372,
+"op": 10404,
+"handler": 64891285,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = &[t1+8]",
+"calls": [],
+"cat": "stack",
+"name": "stack.t1=&[t1+8]"
+},
+{
+"slot": 373,
+"op": 44257,
+"handler": 64891800,
+"len": 4,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+1
+]
+],
+"sp": "0",
+"pseudo": "t5 = 0x0",
+"calls": [
+[
+"direct",
+8180848
+],
+[
+"direct",
+87850976
+]
+],
+"cat": "helper",
+"name": "helper.t5=0x0"
+},
+{
+"slot": 374,
+"op": 12574,
+"handler": 64892480,
+"len": 7,
+"fields": [
+[
+0,
+4
+],
+[
+4,
+1
+]
+],
+"sp": "0",
+"pseudo": "t6 = 0x0",
+"calls": [
+[
+"direct",
+8180848
+],
+[
+"direct",
+87850976
+]
+],
+"cat": "helper",
+"name": "helper.t6=0x0"
+},
+{
+"slot": 375,
+"op": 46427,
+"handler": 64893626,
+"len": 6,
+"fields": [
+[
+0,
+4
+]
+],
+"sp": "-1",
+"pseudo": "",
+"calls": [
+[
+"direct",
+99878256
+]
+],
+"cat": "helper",
+"name": "helper.op"
+},
+{
+"slot": 376,
+"op": 14744,
+"handler": 64897338,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "-1",
+"pseudo": "",
+"calls": [
+[
+"direct",
+99878256
+]
+],
+"cat": "helper",
+"name": "helper.op"
+},
+{
+"slot": 377,
+"op": 48597,
+"handler": 64905497,
+"len": 4,
+"fields": [
+[
+0,
+2
+]
+],
+"sp": "-1",
+"pseudo": "",
+"calls": [
+[
+"direct",
+99878272
+]
+],
+"cat": "helper",
+"name": "helper.op"
+},
+{
+"slot": 378,
+"op": 16914,
+"handler": 64914493,
+"len": 4,
+"fields": [
+[
+0,
+2
+]
+],
+"sp": "-1",
+"pseudo": "t2 = 0x0",
+"calls": [
+[
+"direct",
+99878224
+]
+],
+"cat": "helper",
+"name": "helper.t2=0x0"
+},
+{
+"slot": 379,
+"op": 50767,
+"handler": 64915133,
+"len": 6,
+"fields": [
+[
+0,
+4
+]
+],
+"sp": "0",
+"pseudo": "t1 = &CALLRET+256",
+"calls": [
+[
+"direct",
+11449744
+]
+],
+"cat": "helper",
+"name": "helper.t1=&CALLRET+256"
+},
+{
+"slot": 380,
+"op": 19084,
+"handler": 64916607,
+"len": 2,
+"fields": [],
+"sp": "-2",
+"pseudo": "",
+"calls": [
+[
+"direct",
+20101168
+]
+],
+"cat": "helper",
+"name": "helper.op"
+},
+{
+"slot": 381,
+"op": 52937,
+"handler": 64917844,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = u32[t1+0x8]",
+"calls": [],
+"cat": "memory",
+"name": "memory.t1=u32[t1+0x8]"
+},
+{
+"slot": 382,
+"op": 21254,
+"handler": 64918817,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = 0x0",
+"calls": [],
+"cat": "memory",
+"name": "memory.t2=0x0"
+},
+{
+"slot": 383,
+"op": 55107,
+"handler": 64890847,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = 0x0",
+"calls": [],
+"cat": "memory",
+"name": "memory.t2=0x0"
+},
+{
+"slot": 384,
+"op": 23424,
+"handler": 64891331,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = 0x0",
+"calls": [],
+"cat": "memory",
+"name": "memory.t2=0x0"
+},
+{
+"slot": 385,
+"op": 57277,
+"handler": 64891937,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = 0x0",
+"calls": [],
+"cat": "memory",
+"name": "memory.t2=0x0"
+},
+{
+"slot": 386,
+"op": 25594,
+"handler": 64892741,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = 0x0",
+"calls": [],
+"cat": "memory",
+"name": "memory.t2=0x0"
+},
+{
+"slot": 387,
+"op": 59447,
+"handler": 64893893,
+"len": 2,
+"fields": [],
+"sp": "450245019",
+"pseudo": "",
+"calls": [
+[
+"direct",
+99878240
+]
+],
+"cat": "memory",
+"name": "memory.op"
+},
+{
+"slot": 388,
+"op": 27764,
+"handler": 64898449,
+"len": 2,
+"fields": [],
+"sp": "-3",
+"pseudo": "OTHER+0xf7e70028:u8 = t3",
+"calls": [],
+"cat": "memory",
+"name": "memory.store(OTHER+0xf7e70028:u8)"
+},
+{
+"slot": 389,
+"op": 61617,
+"handler": 64906820,
+"len": 2,
+"fields": [],
+"sp": "-3",
+"pseudo": "OTHER+0xf7e70028:u16 = t3",
+"calls": [],
+"cat": "memory",
+"name": "memory.store(OTHER+0xf7e70028:u16)"
+},
+{
+"slot": 390,
+"op": 29934,
+"handler": 64914637,
+"len": 2,
+"fields": [],
+"sp": "-3",
+"pseudo": "OTHER+0xf7e70028:u32 = t1",
+"calls": [],
+"cat": "memory",
+"name": "memory.store(OTHER+0xf7e70028:u32)"
+},
+{
+"slot": 391,
+"op": 63787,
+"handler": 64915958,
+"len": 2,
+"fields": [],
+"sp": "-3",
+"pseudo": "",
+"calls": [
+[
+"direct",
+87850800
+]
+],
+"cat": "memory",
+"name": "memory.op"
+},
+{
+"slot": 392,
+"op": 32104,
+"handler": 64916819,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "-1*f0-0x2",
+"pseudo": "",
+"calls": [
+[
+"direct",
+87850800
+]
+],
+"cat": "memory",
+"name": "memory.op"
+},
+{
+"slot": 393,
+"op": 421,
+"handler": 64917930,
+"len": 4,
+"fields": [
+[
+0,
+2
+]
+],
+"sp": "1",
+"pseudo": "push0 = V[f0]",
+"calls": [],
+"cat": "framevar",
+"name": "framevar.push(V[f0])"
+},
+{
+"slot": 394,
+"op": 34274,
+"handler": 64919169,
+"len": 6,
+"fields": [
+[
+0,
+2
+],
+[
+2,
+2
+]
+],
+"sp": "333",
+"pseudo": "push0 = V[f0]; push1 = V[f0+1]; push2 = V[f0+2]; push3 = V[f0+3]; push4 = V[f0+4]; push5 = V[f0+5]; push6 = V[f0+6]; push7 = V[f0+7]; push8 = V[f0+8]; push9 = V[f0+9]; push10 = V[f0+10]; push11 = V[f0+11]; push12 = V[f0+12]; push13 = V[f0+13]; push14 = V[f0+14]; push15 = V[f0+15]; push16 = V[f0+16]; push17 = V[f0+17]; push18 = V[f0+18]; push19 = V[f0+19]; push20 = V[f0+20]; push21 = V[f0+21]; push22 = V[f0+22]; push23 = V[f0+23]; push24 = V[f0+24]; push25 = V[f0+25]; push26 = V[f0+26]; push27 = V[f0+27]; push28 = V[f0+28]; push29 = V[f0+29]; push30 = V[f0+30]; push31 = V[f0+31]; push32 = V[f0+32]; push33 = V[f0+33]; push34 = V[f0+34]; push35 = V[f0+35]; push36 = V[f0+36]; push37 = V[f0+37]; push38 = V[f0+38]; push39 = V[f0+39]; push40 = V[f0+40]; push41 = V[f0+41]; push42 = V[f0+42]; push43 = V[f0+43]; push44 = V[f0+44]; push45 = V[f0+45]; push46 = V[f0+46]; push47 = V[f0+47]; push48 = V[f0+48]; push49 = V[f0+49]; push50 = V[f0+50]; push51 = V[f0+51]; push52 = V[f0+52]; push53 = V[f0+53]; push54 = V[f0+54]; push55 = V[f0+55]; push56 = V[f0+56]; push57 = V[f0+57]; push58 = V[f0+58]; push59 = V[f0+59]; push60 = V[f0+60]; push61 = V[f0+61]; push62 = V[f0+62]; push63 = V[f0+63]; push64 = V[f0+64]; push65 = V[f0+65]; push66 = V[f0+66]; push67 = V[f0+67]; push68 = V[f0+68]; push69 = V[f0+69]; push70 = V[f0+70]; push71 = V[f0+71]; push72 = V[f0+72]; push73 = V[f0+73]; push74 = V[f0+74]; push75 = V[f0+75]; push76 = V[f0+76]; push77 = V[f0+77]; push78 = V[f0+78]; push79 = V[f0+79]; push80 = V[f0+80]; push81 = V[f0+81]; push82 = V[f0+82]; push83 = V[f0+83]; push84 = V[f0+84]; push85 = V[f0+85]; push86 = V[f0+86]; push87 = V[f0+87]; push88 = V[f0+88]; push89 = V[f0+89]; push90 = V[f0+90]; push91 = V[f0+91]; push92 = V[f0+92]; push93 = V[f0+93]; push94 = V[f0+94]; push95 = V[f0+95]; push96 = V[f0+96]; push97 = V[f0+97]; push98 = V[f0+98]; push99 = V[f0+99]; push100 = V[f0+100]; push101 = V[f0+101]; push102 = V[f0+102]; push103 = V[f0+103]; push104 = V[f0+104]; push105 = V[f0+105]; push106 = V[f0+106]; push107 = V[f0+107]; push108 = V[f0+108]; push109 = V[f0+109]; push110 = V[f0+110]; push111 = V[f0+111]; push112 = V[f0+112]; push113 = V[f0+113]; push114 = V[f0+114]; push115 = V[f0+115]; push116 = V[f0+116]; push117 = V[f0+117]; push118 = V[f0+118]; push119 = V[f0+119]; push120 = V[f0+120]; push121 = V[f0+121]; push122 = V[f0+122]; push123 = V[f0+123]; push124 = V[f0+124]; push125 = V[f0+125]; push126 = V[f0+126]; push127 = V[f0+127]; push128 = V[f0+128]; push129 = V[f0+129]; push130 = V[f0+130]; push131 = V[f0+131]; push132 = V[f0+132]; push133 = V[f0+133]; push134 = V[f0+134]; push135 = V[f0+135]; push136 = V[f0+136]; push137 = V[f0+137]; push138 = V[f0+138]; push139 = V[f0+139]; push140 = V[f0+140]; push141 = V[f0+141]; push142 = V[f0+142]; push143 = V[f0+143]; push144 = V[f0+144]; push145 = V[f0+145]; push146 = V[f0+146]; push147 = V[f0+147]; push148 = V[f0+148]; push149 = V[f0+149]; push150 = V[f0+150]; push151 = V[f0+151]; push152 = V[f0+152]; push153 = V[f0+153]; push154 = V[f0+154]; push155 = V[f0+155]; push156 = V[f0+156]; push157 = V[f0+157]; push158 = V[f0+158]; push159 = V[f0+159]; push160 = V[f0+160]; push161 = V[f0+161]; push162 = V[f0+162]; push163 = V[f0+163]; push164 = V[f0+164]; push165 = V[f0+165]; push166 = V[f0+166]; push167 = V[f0+167]; push168 = V[f0+168]; push169 = V[f0+169]; push170 = V[f0+170]; push171 = V[f0+171]; push172 = V[f0+172]; push173 = V[f0+173]; push174 = V[f0+174]; push175 = V[f0+175]; push176 = V[f0+176]; push177 = V[f0+177]; push178 = V[f0+178]; push179 = V[f0+179]; push180 = V[f0+180]; push181 = V[f0+181]; push182 = V[f0+182]; push183 = V[f0+183]; push184 = V[f0+184]; push185 = V[f0+185]; push186 = V[f0+186]; push187 = V[f0+187]; push188 = V[f0+188]; push189 = V[f0+189]; push190 = V[f0+190]; push191 = V[f0+191]; push192 = V[f0+192]; push193 = V[f0+193]; push194 = V[f0+194]; push195 = V[f0+195]; push196 = V[f0+196]; push197 = V[f0+197]; push198 = V[f0+198]; push199 = V[f0+199]; push200 = V[f0+200]; push201 = V[f0+201]; push202 = V[f0+202]; push203 = V[f0+203]; push204 = V[f0+204]; push205 = V[f0+205]; push206 = V[f0+206]; push207 = V[f0+207]; push208 = V[f0+208]; push209 = V[f0+209]; push210 = V[f0+210]; push211 = V[f0+211]; push212 = V[f0+212]; push213 = V[f0+213]; push214 = V[f0+214]; push215 = V[f0+215]; push216 = V[f0+216]; push217 = V[f0+217]; push218 = V[f0+218]; push219 = V[f0+219]; push220 = V[f0+220]; push221 = V[f0+221]; push222 = V[f0+222]; push223 = V[f0+223]; push224 = V[f0+224]; push225 = V[f0+225]; push226 = V[f0+226]; push227 = V[f0+227]; push228 = V[f0+228]; push229 = V[f0+229]; push230 = V[f0+230]; push231 = V[f0+231]; push232 = V[f0+232]; push233 = V[f0+233]; push234 = V[f0+234]; push235 = V[f0+235]; push236 = V[f0+236]; push237 = V[f0+237]; push238 = V[f0+238]; push239 = V[f0+239]; push240 = V[f0+240]; push241 = V[f0+241]; push242 = V[f0+242]; push243 = V[f0+243]; push244 = V[f0+244]; push245 = V[f0+245]; push246 = V[f0+246]; push247 = V[f0+247]; push248 = V[f0+248]; push249 = V[f0+249]; push250 = V[f0+250]; push251 = V[f0+251]; push252 = V[f0+252]; push253 = V[f0+253]; push254 = V[f0+254]; push255 = V[f0+255]; push256 = V[f0+256]; push257 = V[f0+257]; push258 = V[f0+258]; push259 = V[f0+259]; push260 = V[f0+260]; push261 = V[f0+261]; push262 = V[f0+262]; push263 = V[f0+263]; push264 = V[f0+264]; push265 = V[f0+265]; push266 = V[f0+266]; push267 = V[f0+267]; push268 = V[f0+268]; push269 = V[f0+269]; push270 = V[f0+270]; push271 = V[f0+271]; push272 = V[f0+272]; push273 = V[f0+273]; push274 = V[f0+274]; push275 = V[f0+275]; push276 = V[f0+276]; push277 = V[f0+277]; push278 = V[f0+278]; push279 = V[f0+279]; push280 = V[f0+280]; push281 = V[f0+281]; push282 = V[f0+282]; push283 = V[f0+283]; push284 = V[f0+284]; push285 = V[f0+285]; push286 = V[f0+286]; push287 = V[f0+287]; push288 = V[f0+288]; push289 = V[f0+289]; push290 = V[f0+290]; push291 = V[f0+291]; push292 = V[f0+292]; push293 = V[f0+293]; push294 = V[f0+294]; push295 = V[f0+295]; push296 = V[f0+296]; push297 = V[f0+297]; push298 = V[f0+298]; push299 = V[f0+299]; push300 = V[f0+300]; push301 = V[f0+301]; push302 = V[f0+302]; push303 = V[f0+303]; push304 = V[f0+304]; push305 = V[f0+305]; push306 = V[f0+306]; push307 = V[f0+307]; push308 = V[f0+308]; push309 = V[f0+309]; push310 = V[f0+310]; push311 = V[f0+311]; push312 = V[f0+312]; push313 = V[f0+313]; push314 = V[f0+314]; push315 = V[f0+315]; push316 = V[f0+316]; push317 = V[f0+317]; push318 = V[f0+318]; push319 = V[f0+319]; push320 = V[f0+320]; push321 = V[f0+321]; push322 = V[f0+322]; push323 = V[f0+323]; push324 = V[f0+324]; push325 = V[f0+325]; push326 = V[f0+326]; push327 = V[f0+327]; push328 = V[f0+328]; push329 = V[f0+329]; push330 = V[f0+330]; push331 = V[f0+331]; push332 = V[f0+332]",
+"calls": [],
+"len_note": "medido com operandos pequenos",
+"cat": "framevar",
+"name": "framevar.push(V[f0])"
+},
+{
+"slot": 395,
+"op": 2591,
+"handler": 64891183,
+"len": 4,
+"fields": [
+[
+0,
+2
+]
+],
+"sp": "1",
+"pseudo": "push0 = &V[1283]",
+"calls": [],
+"cat": "framevar",
+"name": "framevar.push(&V[1283])"
+},
+{
+"slot": 396,
+"op": 36444,
+"handler": 64891663,
+"len": 4,
+"fields": [
+[
+0,
+2
+]
+],
+"sp": "-1",
+"pseudo": "V[f0] = t1",
+"calls": [],
+"cat": "framevar",
+"name": "framevar.store(V[f0])"
+},
+{
+"slot": 397,
+"op": 4761,
+"handler": 64892254,
+"len": 6,
+"fields": [
+[
+0,
+2
+],
+[
+2,
+2
+]
+],
+"sp": "0",
+"pseudo": "V[f0] = 0x0; V[f0+1] = 0x0; V[f0+2] = 0x0; V[f0+3] = 0x0; V[f0+4] = 0x0; V[f0+5] = 0x0; V[f0+6] = 0x0; V[f0+7] = 0x0; V[f0+8] = 0x0; V[f0+9] = 0x0; V[f0+10] = 0x0; V[f0+11] = 0x0; V[f0+12] = 0x0; V[f0+13] = 0x0; V[f0+14] = 0x0; V[f0+15] = 0x0; V[f0+16] = 0x0; V[f0+17] = 0x0; V[f0+18] = 0x0; V[f0+19] = 0x0; V[f0+20] = 0x0; V[f0+21] = 0x0; V[f0+22] = 0x0; V[f0+23] = 0x0; V[f0+24] = 0x0; V[f0+25] = 0x0; V[f0+26] = 0x0; V[f0+27] = 0x0; V[f0+28] = 0x0; V[f0+29] = 0x0; V[f0+30] = 0x0; V[f0+31] = 0x0; V[f0+32] = 0x0; V[f0+33] = 0x0; V[f0+34] = 0x0; V[f0+35] = 0x0; V[f0+36] = 0x0; V[f0+37] = 0x0; V[f0+38] = 0x0; V[f0+39] = 0x0; V[f0+40] = 0x0; V[f0+41] = 0x0; V[f0+42] = 0x0; V[f0+43] = 0x0; V[f0+44] = 0x0; V[f0+45] = 0x0; V[f0+46] = 0x0; V[f0+47] = 0x0; V[f0+48] = 0x0; V[f0+49] = 0x0; V[f0+50] = 0x0; V[f0+51] = 0x0; V[f0+52] = 0x0; V[f0+53] = 0x0; V[f0+54] = 0x0; V[f0+55] = 0x0; V[f0+56] = 0x0; V[f0+57] = 0x0; V[f0+58] = 0x0; V[f0+59] = 0x0; V[f0+60] = 0x0; V[f0+61] = 0x0; V[f0+62] = 0x0; V[f0+63] = 0x0; V[f0+64] = 0x0; V[f0+65] = 0x0; V[f0+66] = 0x0; V[f0+67] = 0x0; V[f0+68] = 0x0; V[f0+69] = 0x0; V[f0+70] = 0x0; V[f0+71] = 0x0; V[f0+72] = 0x0; V[f0+73] = 0x0; V[f0+74] = 0x0; V[f0+75] = 0x0; V[f0+76] = 0x0; V[f0+77] = 0x0; V[f0+78] = 0x0; V[f0+79] = 0x0; V[f0+80] = 0x0; V[f0+81] = 0x0; V[f0+82] = 0x0; V[f0+83] = 0x0; V[f0+84] = 0x0; V[f0+85] = 0x0; V[f0+86] = 0x0; V[f0+87] = 0x0; V[f0+88] = 0x0; V[f0+89] = 0x0; V[f0+90] = 0x0; V[f0+91] = 0x0; V[f0+92] = 0x0; V[f0+93] = 0x0; V[f0+94] = 0x0; V[f0+95] = 0x0; V[f0+96] = 0x0; V[f0+97] = 0x0; V[f0+98] = 0x0; V[f0+99] = 0x0; V[f0+100] = 0x0; V[f0+101] = 0x0; V[f0+102] = 0x0; V[f0+103] = 0x0; V[f0+104] = 0x0; V[f0+105] = 0x0; V[f0+106] = 0x0; V[f0+107] = 0x0; V[f0+108] = 0x0; V[f0+109] = 0x0; V[f0+110] = 0x0; V[f0+111] = 0x0; V[f0+112] = 0x0; V[f0+113] = 0x0; V[f0+114] = 0x0; V[f0+115] = 0x0; V[f0+116] = 0x0; V[f0+117] = 0x0; V[f0+118] = 0x0; V[f0+119] = 0x0; V[f0+120] = 0x0; V[f0+121] = 0x0; V[f0+122] = 0x0; V[f0+123] = 0x0; V[f0+124] = 0x0; V[f0+125] = 0x0; V[f0+126] = 0x0; V[f0+127] = 0x0; V[f0+128] = 0x0; V[f0+129] = 0x0; V[f0+130] = 0x0; V[f0+131] = 0x0; V[f0+132] = 0x0; V[f0+133] = 0x0; V[f0+134] = 0x0; V[f0+135] = 0x0; V[f0+136] = 0x0; V[f0+137] = 0x0; V[f0+138] = 0x0; V[f0+139] = 0x0; V[f0+140] = 0x0; V[f0+141] = 0x0; V[f0+142] = 0x0; V[f0+143] = 0x0; V[f0+144] = 0x0; V[f0+145] = 0x0; V[f0+146] = 0x0; V[f0+147] = 0x0; V[f0+148] = 0x0; V[f0+149] = 0x0; V[f0+150] = 0x0; V[f0+151] = 0x0; V[f0+152] = 0x0; V[f0+153] = 0x0; V[f0+154] = 0x0; V[f0+155] = 0x0; V[f0+156] = 0x0; V[f0+157] = 0x0; V[f0+158] = 0x0; V[f0+159] = 0x0; V[f0+160] = 0x0; V[f0+161] = 0x0; V[f0+162] = 0x0; V[f0+163] = 0x0; V[f0+164] = 0x0; V[f0+165] = 0x0; V[f0+166] = 0x0; V[f0+167] = 0x0; V[f0+168] = 0x0; V[f0+169] = 0x0; V[f0+170] = 0x0; V[f0+171] = 0x0; V[f0+172] = 0x0; V[f0+173] = 0x0; V[f0+174] = 0x0; V[f0+175] = 0x0; V[f0+176] = 0x0; V[f0+177] = 0x0; V[f0+178] = 0x0; V[f0+179] = 0x0; V[f0+180] = 0x0; V[f0+181] = 0x0; V[f0+182] = 0x0; V[f0+183] = 0x0; V[f0+184] = 0x0; V[f0+185] = 0x0; V[f0+186] = 0x0; V[f0+187] = 0x0; V[f0+188] = 0x0; V[f0+189] = 0x0; V[f0+190] = 0x0; V[f0+191] = 0x0; V[f0+192] = 0x0; V[f0+193] = 0x0; V[f0+194] = 0x0; V[f0+195] = 0x0; V[f0+196] = 0x0; V[f0+197] = 0x0; V[f0+198] = 0x0; V[f0+199] = 0x0; V[f0+200] = 0x0; V[f0+201] = 0x0; V[f0+202] = 0x0; V[f0+203] = 0x0; V[f0+204] = 0x0; V[f0+205] = 0x0; V[f0+206] = 0x0; V[f0+207] = 0x0; V[f0+208] = 0x0; V[f0+209] = 0x0; V[f0+210] = 0x0; V[f0+211] = 0x0; V[f0+212] = 0x0; V[f0+213] = 0x0; V[f0+214] = 0x0; V[f0+215] = 0x0; V[f0+216] = 0x0; V[f0+217] = 0x0; V[f0+218] = 0x0; V[f0+219] = 0x0; V[f0+220] = 0x0; V[f0+221] = 0x0; V[f0+222] = 0x0; V[f0+223] = 0x0; V[f0+224] = 0x0; V[f0+225] = 0x0; V[f0+226] = 0x0; V[f0+227] = 0x0; V[f0+228] = 0x0; V[f0+229] = 0x0; V[f0+230] = 0x0; V[f0+231] = 0x0; V[f0+232] = 0x0; V[f0+233] = 0x0; V[f0+234] = 0x0; V[f0+235] = 0x0; V[f0+236] = 0x0; V[f0+237] = 0x0; V[f0+238] = 0x0; V[f0+239] = 0x0; V[f0+240] = 0x0; V[f0+241] = 0x0; V[f0+242] = 0x0; V[f0+243] = 0x0; V[f0+244] = 0x0; V[f0+245] = 0x0; V[f0+246] = 0x0; V[f0+247] = 0x0; V[f0+248] = 0x0; V[f0+249] = 0x0; V[f0+250] = 0x0; V[f0+251] = 0x0; V[f0+252] = 0x0; V[f0+253] = 0x0; V[f0+254] = 0x0; V[f0+255] = 0x0; V[f0+256] = 0x0; V[f0+257] = 0x0; V[f0+258] = 0x0; V[f0+259] = 0x0; V[f0+260] = 0x0; V[f0+261] = 0x0; V[f0+262] = 0x0; V[f0+263] = 0x0; V[f0+264] = 0x0; V[f0+265] = 0x0; V[f0+266] = 0x0; V[f0+267] = 0x0; V[f0+268] = 0x0; V[f0+269] = 0x0; V[f0+270] = 0x0; V[f0+271] = 0x0; V[f0+272] = 0x0; V[f0+273] = 0x0; V[f0+274] = 0x0; V[f0+275] = 0x0; V[f0+276] = 0x0; V[f0+277] = 0x0; V[f0+278] = 0x0; V[f0+279] = 0x0; V[f0+280] = 0x0; V[f0+281] = 0x0; V[f0+282] = 0x0; V[f0+283] = 0x0; V[f0+284] = 0x0; V[f0+285] = 0x0; V[f0+286] = 0x0; V[f0+287] = 0x0; V[f0+288] = 0x0; V[f0+289] = 0x0; V[f0+290] = 0x0; V[f0+291] = 0x0; V[f0+292] = 0x0; V[f0+293] = 0x0; V[f0+294] = 0x0; V[f0+295] = 0x0; V[f0+296] = 0x0; V[f0+297] = 0x0; V[f0+298] = 0x0; V[f0+299] = 0x0; V[f0+300] = 0x0; V[f0+301] = 0x0; V[f0+302] = 0x0; V[f0+303] = 0x0; V[f0+304] = 0x0; V[f0+305] = 0x0; V[f0+306] = 0x0; V[f0+307] = 0x0; V[f0+308] = 0x0; V[f0+309] = 0x0; V[f0+310] = 0x0; V[f0+311] = 0x0; V[f0+312] = 0x0; V[f0+313] = 0x0; V[f0+314] = 0x0; V[f0+315] = 0x0; V[f0+316] = 0x0; V[f0+317] = 0x0; V[f0+318] = 0x0; V[f0+319] = 0x0; V[f0+320] = 0x0; V[f0+321] = 0x0; V[f0+322] = 0x0; V[f0+323] = 0x0; V[f0+324] = 0x0; V[f0+325] = 0x0; V[f0+326] = 0x0; V[f0+327] = 0x0; V[f0+328] = 0x0; V[f0+329] = 0x0; V[f0+330] = 0x0; V[f0+331] = 0x0; V[f0+332] = 0x0; V[f0+333] = 0x0; V[f0+334] = 0x0; V[f0+335] = 0x0; V[f0+336] = 0x0; V[f0+337] = 0x0; V[f0+338] = 0x0; V[f0+339] = 0x0; V[f0+340] = 0x0; V[f0+341] = 0x0; V[f0+342] = 0x0; V[f0+343] = 0x0; V[f0+344] = 0x0; V[f0+345] = 0x0; V[f0+346] = 0x0; V[f0+347] = 0x0; V[f0+348] = 0x0; V[f0+349] = 0x0; V[f0+350] = 0x0; V[f0+351] = 0x0; V[f0+352] = 0x0; V[f0+353] = 0x0; V[f0+354] = 0x0; V[f0+355] = 0x0; V[f0+356] = 0x0; V[f0+357] = 0x0; V[f0+358] = 0x0; V[f0+359] = 0x0; V[f0+360] = 0x0; V[f0+361] = 0x0; V[f0+362] = 0x0; V[f0+363] = 0x0; V[f0+364] = 0x0; V[f0+365] = 0x0; V[f0+366] = 0x0; V[f0+367] = 0x0; V[f0+368] = 0x0; V[f0+369] = 0x0; V[f0+370] = 0x0; V[f0+371] = 0x0; V[f0+372] = 0x0; V[f0+373] = 0x0; V[f0+374] = 0x0; V[f0+375] = 0x0; V[f0+376] = 0x0; V[f0+377] = 0x0; V[f0+378] = 0x0; V[f0+379] = 0x0; V[f0+380] = 0x0; V[f0+381] = 0x0; V[f0+382] = 0x0; V[f0+383] = 0x0; V[f0+384] = 0x0; V[f0+385] = 0x0; V[f0+386] = 0x0; V[f0+387] = 0x0; V[f0+388] = 0x0; V[f0+389] = 0x0; V[f0+390] = 0x0; V[f0+391] = 0x0; V[f0+392] = 0x0; V[f0+393] = 0x0; V[f0+394] = 0x0; V[f0+395] = 0x0; V[f0+396] = 0x0; V[f0+397] = 0x0; V[f0+398] = 0x0; V[f0+399] = 0x0; V[f0+400] = 0x0; V[f0+401] = 0x0; V[f0+402] = 0x0; V[f0+403] = 0x0; V[f0+404] = 0x0; V[f0+405] = 0x0; V[f0+406] = 0x0; V[f0+407] = 0x0; V[f0+408] = 0x0; V[f0+409] = 0x0; V[f0+410] = 0x0; V[f0+411] = 0x0; V[f0+412] = 0x0; V[f0+413] = 0x0; V[f0+414] = 0x0; V[f0+415] = 0x0; V[f0+416] = 0x0; V[f0+417] = 0x0; V[f0+418] = 0x0; V[f0+419] = 0x0; V[f0+420] = 0x0; V[f0+421] = 0x0; V[f0+422] = 0x0; V[f0+423] = 0x0; V[f0+424] = 0x0; V[f0+425] = 0x0; V[f0+426] = 0x0; V[f0+427] = 0x0; V[f0+428] = 0x0; V[f0+429] = 0x0; V[f0+430] = 0x0; V[f0+431] = 0x0; V[f0+432] = 0x0; V[f0+433] = 0x0; V[f0+434] = 0x0; V[f0+435] = 0x0; V[f0+436] = 0x0; V[f0+437] = 0x0; V[f0+438] = 0x0; V[f0+439] = 0x0; V[f0+440] = 0x0; V[f0+441] = 0x0; V[f0+442] = 0x0",
+"calls": [],
+"len_note": "medido com operandos pequenos",
+"cat": "framevar",
+"name": "framevar.V[f0]=0x0"
+},
+{
+"slot": 398,
+"op": 38614,
+"handler": 64893081,
+"len": 6,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+2
+],
+[
+3,
+1
+]
+],
+"sp": "0",
+"pseudo": "FRAME+0x10 = &CODE+16773096; FRAME+0x18 = &CTX.70+0; CTX+0x70 = &V[0]; CTX+0x70 = &CTX.70+4136",
+"calls": [
+[
+"direct",
+99878272
+],
+[
+"direct",
+99878272
+]
+],
+"cat": "framevar",
+"name": "framevar.FRAME+0x10=&CODE+16773096"
+},
+{
+"slot": 399,
+"op": 6931,
+"handler": 64904196,
+"len": 9,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+4
+],
+[
+5,
+2
+]
+],
+"sp": "0",
+"pseudo": "",
+"calls": [
+[
+"direct",
+88028432
+],
+[
+"direct",
+64889744
+]
+],
+"name": "call",
+"cat": "call"
+},
+{
+"slot": 400,
+"op": 40784,
+"handler": 64897461,
+"len": 8,
+"fields": [
+[
+0,
+4
+],
+[
+4,
+2
+]
+],
+"sp": "0",
+"pseudo": "t1 = 0x0",
+"calls": [
+[
+"direct",
+88028432
+],
+[
+"direct",
+82248592
+]
+],
+"cat": "memory",
+"name": "memory.t1=0x0"
+},
+{
+"slot": 401,
+"op": 9101,
+"handler": 64909583,
+"len": 4,
+"fields": [
+[
+0,
+2
+]
+],
+"sp": "1",
+"pseudo": "push0 = 0x0",
+"calls": [
+[
+"direct",
+82248592
+]
+],
+"cat": "helper",
+"name": "helper.push(0x0)"
+},
+{
+"slot": 402,
+"op": 42954,
+"handler": 64914724,
+"len": 5,
+"fields": [
+[
+0,
+2
+],
+[
+2,
+1
+]
+],
+"sp": "1*f0+0x1",
+"pseudo": "push1283 = t1; push1282 = f(...)",
+"calls": [
+[
+"direct",
+99878272
+]
+],
+"cat": "helper",
+"name": "helper.push(t1)"
+},
+{
+"slot": 403,
+"op": 11271,
+"handler": 64916035,
+"len": 4,
+"fields": [
+[
+0,
+2
+]
+],
+"sp": "0",
+"pseudo": "t1 = u8[t1+1*f0+0x8]",
+"calls": [],
+"cat": "memory",
+"name": "memory.t1=u8[t1+1*f0+0x8]"
+},
+{
+"slot": 404,
+"op": 45124,
+"handler": 64917018,
+"len": 4,
+"fields": [
+[
+0,
+2
+]
+],
+"sp": "0",
+"pseudo": "t1 = u8[t1+1*f0+0x8]",
+"calls": [],
+"cat": "memory",
+"name": "memory.t1=u8[t1+1*f0+0x8]"
+},
+{
+"slot": 405,
+"op": 13441,
+"handler": 64918049,
+"len": 4,
+"fields": [
+[
+0,
+2
+]
+],
+"sp": "0",
+"pseudo": "t1 = u16[t1+1*f0+0x8]",
+"calls": [],
+"cat": "memory",
+"name": "memory.t1=u16[t1+1*f0+0x8]"
+},
+{
+"slot": 406,
+"op": 47294,
+"handler": 64919319,
+"len": 4,
+"fields": [
+[
+0,
+2
+]
+],
+"sp": "0",
+"pseudo": "t1 = u16[t1+1*f0+0x8]",
+"calls": [],
+"cat": "memory",
+"name": "memory.t1=u16[t1+1*f0+0x8]"
+},
+{
+"slot": 407,
+"op": 15611,
+"handler": 64891263,
+"len": 4,
+"fields": [
+[
+0,
+2
+]
+],
+"sp": "0",
+"pseudo": "t1 = u32[t1+1*f0+0x8]",
+"calls": [],
+"cat": "memory",
+"name": "memory.t1=u32[t1+1*f0+0x8]"
+},
+{
+"slot": 408,
+"op": 49464,
+"handler": 64891758,
+"len": 4,
+"fields": [
+[
+0,
+2
+]
+],
+"sp": "0",
+"pseudo": "t1 = [t1+1*f0+0x8]",
+"calls": [],
+"cat": "memory",
+"name": "memory.t1=[t1+1*f0+0x8]"
+},
+{
+"slot": 409,
+"op": 17781,
+"handler": 64892421,
+"len": 6,
+"fields": [
+[
+0,
+2
+],
+[
+2,
+2
+]
+],
+"sp": "?",
+"pseudo": "",
+"calls": [
+[
+"direct",
+99878240
+]
+],
+"cat": "helper",
+"name": "helper.op"
+},
+{
+"slot": 410,
+"op": 51634,
+"handler": 64893603,
+"len": 4,
+"fields": [
+[
+0,
+2
+]
+],
+"sp": "0",
+"pseudo": "t1 = &[t1+1291]",
+"calls": [],
+"cat": "stack",
+"name": "stack.t1=&[t1+1291]"
+},
+{
+"slot": 411,
+"op": 19951,
+"handler": 64896705,
+"len": 6,
+"fields": [
+[
+0,
+2
+],
+[
+2,
+2
+]
+],
+"sp": "-1*f0+0x1",
+"pseudo": "t1283 = 0x0",
+"calls": [],
+"cat": "stack",
+"name": "stack.t1283=0x0"
+},
+{
+"slot": 412,
+"op": 53804,
+"handler": 64905082,
+"len": 6,
+"fields": [
+[
+0,
+2
+],
+[
+2,
+2
+]
+],
+"sp": "-1*f0+0x1",
+"pseudo": "t1283 = 0x0",
+"calls": [],
+"cat": "stack",
+"name": "stack.t1283=0x0"
+},
+{
+"slot": 413,
+"op": 22121,
+"handler": 64914585,
+"len": 6,
+"fields": [
+[
+0,
+2
+],
+[
+2,
+2
+]
+],
+"sp": "-1*f0+0x1",
+"pseudo": "t1283 = 0x0",
+"calls": [],
+"cat": "stack",
+"name": "stack.t1283=0x0"
+},
+{
+"slot": 414,
+"op": 55974,
+"handler": 64915575,
+"len": 6,
+"fields": [
+[
+0,
+2
+],
+[
+2,
+2
+]
+],
+"sp": "-1*f0+0x1",
+"pseudo": "t1283 = 0x0",
+"calls": [],
+"cat": "stack",
+"name": "stack.t1283=0x0"
+},
+{
+"slot": 415,
+"op": 24291,
+"handler": 64916767,
+"len": 6,
+"fields": [
+[
+0,
+2
+],
+[
+2,
+2
+]
+],
+"sp": "-1*f0+0x1",
+"pseudo": "t1283 = 0x0",
+"calls": [],
+"cat": "stack",
+"name": "stack.t1283=0x0"
+},
+{
+"slot": 416,
+"op": 58144,
+"handler": 64917880,
+"len": 6,
+"fields": [
+[
+0,
+2
+],
+[
+2,
+2
+]
+],
+"sp": "-1*f0+0x1",
+"pseudo": "t1283 = 0x0",
+"calls": [],
+"cat": "stack",
+"name": "stack.t1283=0x0"
+},
+{
+"slot": 417,
+"op": 26461,
+"handler": 64919091,
+"len": 8,
+"fields": [
+[
+0,
+2
+],
+[
+2,
+2
+],
+[
+4,
+2
+]
+],
+"sp": "?",
+"pseudo": "",
+"calls": [
+[
+"direct",
+99878256
+]
+],
+"cat": "helper",
+"name": "helper.op"
+},
+{
+"slot": 418,
+"op": 60314,
+"handler": 64891222,
+"len": 4,
+"fields": [
+[
+0,
+2
+]
+],
+"sp": "0",
+"pseudo": "t1 = u8[t1+f0]",
+"calls": [],
+"cat": "memory",
+"name": "memory.t1=u8[t1+f0]"
+},
+{
+"slot": 419,
+"op": 28631,
+"handler": 64891707,
+"len": 4,
+"fields": [
+[
+0,
+2
+]
+],
+"sp": "0",
+"pseudo": "t1 = u8[t1+f0]",
+"calls": [],
+"cat": "memory",
+"name": "memory.t1=u8[t1+f0]"
+},
+{
+"slot": 420,
+"op": 62484,
+"handler": 64892362,
+"len": 4,
+"fields": [
+[
+0,
+2
+]
+],
+"sp": "0",
+"pseudo": "t1 = u16[t1+f0]",
+"calls": [],
+"cat": "memory",
+"name": "memory.t1=u16[t1+f0]"
+},
+{
+"slot": 421,
+"op": 30801,
+"handler": 64893217,
+"len": 4,
+"fields": [
+[
+0,
+2
+]
+],
+"sp": "0",
+"pseudo": "t1 = u16[t1+f0]",
+"calls": [],
+"cat": "memory",
+"name": "memory.t1=u16[t1+f0]"
+},
+{
+"slot": 422,
+"op": 64654,
+"handler": 64894536,
+"len": 4,
+"fields": [
+[
+0,
+2
+]
+],
+"sp": "0",
+"pseudo": "t1 = u32[t1+f0]",
+"calls": [],
+"cat": "memory",
+"name": "memory.t1=u32[t1+f0]"
+},
+{
+"slot": 423,
+"op": 32971,
+"handler": 64902132,
+"len": 4,
+"fields": [
+[
+0,
+2
+]
+],
+"sp": "0",
+"pseudo": "t1 = [t1+f0]",
+"calls": [],
+"cat": "memory",
+"name": "memory.t1=[t1+f0]"
+},
+{
+"slot": 424,
+"op": 1288,
+"handler": 64911582,
+"len": 6,
+"fields": [
+[
+0,
+2
+],
+[
+2,
+2
+]
+],
+"sp": "?",
+"pseudo": "",
+"calls": [
+[
+"direct",
+99878240
+]
+],
+"cat": "helper",
+"name": "helper.op"
+},
+{
+"slot": 425,
+"op": 35141,
+"handler": 64915074,
+"len": 4,
+"fields": [
+[
+0,
+2
+]
+],
+"sp": "0",
+"pseudo": "t1 = &[t1+1283]",
+"calls": [],
+"cat": "stack",
+"name": "stack.t1=&[t1+1283]"
+},
+{
+"slot": 426,
+"op": 3458,
+"handler": 64916320,
+"len": 7,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+4
+]
+],
+"sp": "1",
+"pseudo": "push0 = 0x0",
+"calls": [],
+"cat": "module",
+"name": "module.push(0x0)"
+},
+{
+"slot": 427,
+"op": 37311,
+"handler": 64917393,
+"len": 7,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+4
+]
+],
+"sp": "1",
+"pseudo": "push0 = 0x0",
+"calls": [],
+"cat": "module",
+"name": "module.push(0x0)"
+},
+{
+"slot": 428,
+"op": 5628,
+"handler": 64918478,
+"len": 7,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+4
+]
+],
+"sp": "1",
+"pseudo": "push0 = 0x0",
+"calls": [],
+"cat": "module",
+"name": "module.push(0x0)"
+},
+{
+"slot": 429,
+"op": 39481,
+"handler": 64890664,
+"len": 7,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+4
+]
+],
+"sp": "1",
+"pseudo": "push0 = 0x0",
+"calls": [],
+"cat": "module",
+"name": "module.push(0x0)"
+},
+{
+"slot": 430,
+"op": 7798,
+"handler": 64891369,
+"len": 7,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+4
+]
+],
+"sp": "1",
+"pseudo": "push0 = 0x0",
+"calls": [],
+"cat": "module",
+"name": "module.push(0x0)"
+},
+{
+"slot": 431,
+"op": 41651,
+"handler": 64892023,
+"len": 7,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+4
+]
+],
+"sp": "1",
+"pseudo": "push0 = 0x0",
+"calls": [],
+"cat": "module",
+"name": "module.push(0x0)"
+},
+{
+"slot": 432,
+"op": 9968,
+"handler": 64892823,
+"len": 9,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+4
+],
+[
+5,
+2
+]
+],
+"sp": "40*f0+0xa9",
+"pseudo": "",
+"calls": [
+[
+"direct",
+99878240
+]
+],
+"cat": "module",
+"name": "module.op"
+},
+{
+"slot": 433,
+"op": 43821,
+"handler": 64894059,
+"len": 7,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+4
+]
+],
+"sp": "1",
+"pseudo": "push0 = f(...)",
+"calls": [],
+"cat": "module",
+"name": "module.push(f(...))"
+},
+{
+"slot": 434,
+"op": 12138,
+"handler": 64900513,
+"len": 4,
+"fields": [
+[
+0,
+2
+]
+],
+"sp": "-2",
+"pseudo": "u8[t2+1*f0+0x8] = t2",
+"calls": [],
+"cat": "memory",
+"name": "memory.store(u8[t2+1*f0+0x8])"
+},
+{
+"slot": 435,
+"op": 45991,
+"handler": 64910266,
+"len": 4,
+"fields": [
+[
+0,
+2
+]
+],
+"sp": "-2",
+"pseudo": "u16[t2+1*f0+0x8] = t2",
+"calls": [],
+"cat": "memory",
+"name": "memory.store(u16[t2+1*f0+0x8])"
+},
+{
+"slot": 436,
+"op": 14308,
+"handler": 64914844,
+"len": 4,
+"fields": [
+[
+0,
+2
+]
+],
+"sp": "-2",
+"pseudo": "u32[t2+1*f0+0x8] = t1",
+"calls": [],
+"cat": "memory",
+"name": "memory.store(u32[t2+1*f0+0x8])"
+},
+{
+"slot": 437,
+"op": 48161,
+"handler": 64916087,
+"len": 4,
+"fields": [
+[
+0,
+2
+]
+],
+"sp": "-2",
+"pseudo": "[t2+1*f0+0x8] = t1",
+"calls": [],
+"cat": "memory",
+"name": "memory.store([t2+1*f0+0x8])"
+},
+{
+"slot": 438,
+"op": 16478,
+"handler": 64917041,
+"len": 4,
+"fields": [
+[
+0,
+2
+]
+],
+"sp": "-2",
+"pseudo": "[t2+1*f0+0x8] = t1",
+"calls": [],
+"cat": "memory",
+"name": "memory.store([t2+1*f0+0x8])"
+},
+{
+"slot": 439,
+"op": 50331,
+"handler": 64918072,
+"len": 6,
+"fields": [
+[
+0,
+2
+],
+[
+2,
+2
+]
+],
+"sp": "?",
+"pseudo": "",
+"calls": [
+[
+"direct",
+99878256
+]
+],
+"cat": "helper",
+"name": "helper.op"
+},
+{
+"slot": 440,
+"op": 18648,
+"handler": 64890499,
+"len": 4,
+"fields": [
+[
+0,
+2
+]
+],
+"sp": "-2",
+"pseudo": "u8[t2+f0] = t2",
+"calls": [],
+"cat": "memory",
+"name": "memory.store(u8[t2+f0])"
+},
+{
+"slot": 441,
+"op": 52501,
+"handler": 64891299,
+"len": 4,
+"fields": [
+[
+0,
+2
+]
+],
+"sp": "-2",
+"pseudo": "u16[t2+f0] = t2",
+"calls": [],
+"cat": "memory",
+"name": "memory.store(u16[t2+f0])"
+},
+{
+"slot": 442,
+"op": 20818,
+"handler": 64891993,
+"len": 4,
+"fields": [
+[
+0,
+2
+]
+],
+"sp": "-2",
+"pseudo": "u32[t2+f0] = t1",
+"calls": [],
+"cat": "memory",
+"name": "memory.store(u32[t2+f0])"
+},
+{
+"slot": 443,
+"op": 54671,
+"handler": 64892792,
+"len": 4,
+"fields": [
+[
+0,
+2
+]
+],
+"sp": "-2",
+"pseudo": "[t2+f0] = t1",
+"calls": [],
+"cat": "memory",
+"name": "memory.store([t2+f0])"
+},
+{
+"slot": 444,
+"op": 22988,
+"handler": 64893991,
+"len": 4,
+"fields": [
+[
+0,
+2
+]
+],
+"sp": "-2",
+"pseudo": "[t2+f0] = t1",
+"calls": [],
+"cat": "memory",
+"name": "memory.store([t2+f0])"
+},
+{
+"slot": 445,
+"op": 56841,
+"handler": 64900032,
+"len": 6,
+"fields": [
+[
+0,
+2
+],
+[
+2,
+2
+]
+],
+"sp": "?",
+"pseudo": "",
+"calls": [
+[
+"direct",
+99878256
+]
+],
+"cat": "helper",
+"name": "helper.op"
+},
+{
+"slot": 446,
+"op": 25158,
+"handler": 64910069,
+"len": 7,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+4
+]
+],
+"sp": "-1",
+"pseudo": "OTHER+1*f1+0x80000000:u8 = CTX.20.148+0xc:u32",
+"calls": [],
+"cat": "module",
+"name": "module.OTHER+1*f1+0x80000000:u8=CTX.20.148+0xc:u32"
+},
+{
+"slot": 447,
+"op": 59011,
+"handler": 64914875,
+"len": 7,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+4
+]
+],
+"sp": "-1",
+"pseudo": "OTHER+1*f1+0x80000000:u16 = CTX.20.148+0xc:u32",
+"calls": [],
+"cat": "module",
+"name": "module.OTHER+1*f1+0x80000000:u16=CTX.20.148+0xc:u32"
+},
+{
+"slot": 448,
+"op": 27328,
+"handler": 64916123,
+"len": 7,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+4
+]
+],
+"sp": "-1",
+"pseudo": "OTHER+1*f1+0x80000000:u32 = t1",
+"calls": [],
+"cat": "module",
+"name": "module.store(OTHER+1*f1+0x80000000:u32)"
+},
+{
+"slot": 449,
+"op": 61181,
+"handler": 64917192,
+"len": 7,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+4
+]
+],
+"sp": "-1",
+"pseudo": "OTHER+1*f1+0x80000000 = t1",
+"calls": [],
+"cat": "module",
+"name": "module.store(OTHER+1*f1+0x80000000)"
+},
+{
+"slot": 450,
+"op": 29498,
+"handler": 64918196,
+"len": 9,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+4
+],
+[
+5,
+2
+]
+],
+"sp": "-40*f0-0xa9",
+"pseudo": "",
+"calls": [
+[
+"direct",
+99878240
+]
+],
+"cat": "module",
+"name": "module.op"
+},
+{
+"slot": 451,
+"op": 63351,
+"handler": 64890623,
+"len": 7,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+4
+]
+],
+"sp": "1",
+"pseudo": "push0 = 0x0",
+"calls": [],
+"cat": "module",
+"name": "module.push(0x0)"
+},
+{
+"slot": 452,
+"op": 31668,
+"handler": 64891551,
+"len": 7,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+4
+]
+],
+"sp": "1",
+"pseudo": "push0 = 0x0",
+"calls": [],
+"cat": "module",
+"name": "module.push(0x0)"
+},
+{
+"slot": 453,
+"op": 65521,
+"handler": 64892213,
+"len": 7,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+4
+]
+],
+"sp": "1",
+"pseudo": "push0 = 0x0",
+"calls": [],
+"cat": "module",
+"name": "module.push(0x0)"
+},
+{
+"slot": 454,
+"op": 33838,
+"handler": 64893040,
+"len": 7,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+4
+]
+],
+"sp": "1",
+"pseudo": "push0 = 0x0",
+"calls": [],
+"cat": "module",
+"name": "module.push(0x0)"
+},
+{
+"slot": 455,
+"op": 2155,
+"handler": 64894359,
+"len": 7,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+4
+]
+],
+"sp": "1",
+"pseudo": "push0 = 0x0",
+"calls": [],
+"cat": "module",
+"name": "module.push(0x0)"
+},
+{
+"slot": 456,
+"op": 36008,
+"handler": 64901357,
+"len": 7,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+4
+]
+],
+"sp": "1",
+"pseudo": "push0 = 0x0",
+"calls": [],
+"cat": "module",
+"name": "module.push(0x0)"
+},
+{
+"slot": 457,
+"op": 4325,
+"handler": 64911190,
+"len": 9,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+4
+],
+[
+5,
+2
+]
+],
+"sp": "40*f0+0xa9",
+"pseudo": "",
+"calls": [
+[
+"direct",
+99878240
+]
+],
+"cat": "module",
+"name": "module.op"
+},
+{
+"slot": 458,
+"op": 38178,
+"handler": 64915092,
+"len": 7,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+4
+]
+],
+"sp": "1",
+"pseudo": "push0 = f(...)",
+"calls": [],
+"cat": "module",
+"name": "module.push(f(...))"
+},
+{
+"slot": 459,
+"op": 6495,
+"handler": 64916503,
+"len": 9,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+4
+],
+[
+5,
+2
+]
+],
+"sp": "-40*f0-0xa9",
+"pseudo": "",
+"calls": [
+[
+"direct",
+99878240
+]
+],
+"cat": "module",
+"name": "module.op"
+},
+{
+"slot": 460,
+"op": 40348,
+"handler": 64917860,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t1 = u32[t1+0x8]",
+"calls": [],
+"cat": "memory",
+"name": "memory.t1=u32[t1+0x8]"
+},
+{
+"slot": 461,
+"op": 8665,
+"handler": 64918888,
+"len": 6,
+"fields": [
+[
+0,
+2
+],
+[
+2,
+2
+]
+],
+"sp": "0",
+"pseudo": "",
+"calls": [
+[
+"direct",
+33271392
+],
+[
+"direct",
+99878224
+]
+],
+"cat": "helper",
+"name": "helper.op"
+},
+{
+"slot": 462,
+"op": 42518,
+"handler": 64890919,
+"len": 6,
+"fields": [
+[
+2,
+2
+]
+],
+"sp": "0",
+"pseudo": "",
+"calls": [],
+"cat": "stack",
+"name": "stack.op"
+},
+{
+"slot": 463,
+"op": 10835,
+"handler": 64918888,
+"len": 6,
+"fields": [
+[
+0,
+2
+],
+[
+2,
+2
+]
+],
+"sp": "0",
+"pseudo": "",
+"calls": [
+[
+"direct",
+33271392
+]
+],
+"cat": "helper",
+"name": "helper.op"
+},
+{
+"slot": 464,
+"op": 44688,
+"handler": 64890919,
+"len": 6,
+"fields": [
+[
+2,
+2
+]
+],
+"sp": "0",
+"pseudo": "",
+"calls": [],
+"cat": "stack",
+"name": "stack.op"
+},
+{
+"slot": 465,
+"op": 13005,
+"handler": 64893288,
+"len": 4,
+"fields": [
+[
+0,
+2
+]
+],
+"sp": "0",
+"pseudo": "",
+"calls": [
+[
+"direct",
+33271392
+],
+[
+"direct",
+33271392
+],
+[
+"direct",
+33271392
+],
+[
+"direct",
+64920512
+],
+[
+"direct",
+64920928
+],
+[
+"direct",
+64921328
+],
+[
+"direct",
+64921728
+]
+],
+"cat": "memory",
+"name": "memory.op"
+},
+{
+"slot": 466,
+"op": 46858,
+"handler": 64894975,
+"len": 4,
+"fields": [],
+"sp": "0",
+"pseudo": "",
+"calls": [],
+"cat": "stack",
+"name": "stack.op"
+},
+{
+"slot": 467,
+"op": 15175,
+"handler": 64903829,
+"len": 2,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "0",
+"pseudo": "",
+"calls": [
+[
+"direct",
+99878224
+]
+],
+"cat": "memory",
+"name": "memory.op"
+},
+{
+"slot": 468,
+"op": 49028,
+"handler": 64903829,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "0",
+"pseudo": "",
+"calls": [],
+"cat": "memory",
+"name": "memory.op"
+},
+{
+"slot": 469,
+"op": 17345,
+"handler": 64915608,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "",
+"calls": [
+[
+"direct",
+99878224
+]
+],
+"cat": "memory",
+"name": "memory.op"
+},
+{
+"slot": 470,
+"op": 51198,
+"handler": 64916888,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "0",
+"pseudo": "CTX+0x70 = &CTX.70+0; t1 = &CTX.70+0; CTX+0x70 = f(...)",
+"calls": [
+[
+"direct",
+99878272
+]
+],
+"cat": "frame",
+"name": "frame.CTX+0x70=&CTX.70+0"
+},
+{
+"slot": 471,
+"op": 19515,
+"handler": 64917973,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "-1",
+"pseudo": "t2 = f(...)",
+"calls": [],
+"cat": "memory",
+"name": "memory.t2=f(...)"
+},
+{
+"slot": 472,
+"op": 53368,
+"handler": 64919240,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "1",
+"pseudo": "push0 = f(...)",
+"calls": [],
+"name": "push.imm8",
+"cat": "push"
+},
+{
+"slot": 473,
+"op": 21685,
+"handler": 64891244,
+"len": 2,
+"fields": [],
+"sp": "-2",
+"pseudo": "t4 = &[t131+0]; t3 = &[t130+0]",
+"calls": [],
+"cat": "stack",
+"name": "stack.t4=&[t131+0]"
+},
+{
+"slot": 474,
+"op": 55538,
+"handler": 64891781,
+"len": 2,
+"fields": [],
+"sp": "-2",
+"pseudo": "t4 = &PROG+0; t3 = &PROG+0",
+"calls": [],
+"cat": "stack",
+"name": "stack.t4=&PROG+0"
+},
+{
+"slot": 475,
+"op": 23855,
+"handler": 64892461,
+"len": 2,
+"fields": [],
+"sp": "-2",
+"pseudo": "t4 = 0x0; t3 = 0x0",
+"calls": [],
+"cat": "stack",
+"name": "stack.t4=0x0"
+},
+{
+"slot": 476,
+"op": 57708,
+"handler": 64893834,
+"len": 2,
+"fields": [],
+"sp": "-2",
+"pseudo": "t4 = 0x0; t3 = 0x0",
+"calls": [],
+"cat": "stack",
+"name": "stack.t4=0x0"
+},
+{
+"slot": 477,
+"op": 26025,
+"handler": 64898847,
+"len": 2,
+"fields": [],
+"sp": "-2",
+"pseudo": "t4 = t2; t3 = t1",
+"calls": [],
+"cat": "stack",
+"name": "stack.store(t4)"
+},
+{
+"slot": 478,
+"op": 59878,
+"handler": 64908756,
+"len": 2,
+"fields": [],
+"sp": "-2",
+"pseudo": "t4 = t4; t3 = t3",
+"calls": [],
+"cat": "stack",
+"name": "stack.store(t4)"
+},
+{
+"slot": 479,
+"op": 28195,
+"handler": 64914695,
+"len": 2,
+"fields": [],
+"sp": "-4",
+"pseudo": "t6 = t2; t5 = t1",
+"calls": [],
+"cat": "stack",
+"name": "stack.store(t6)"
+},
+{
+"slot": 480,
+"op": 62048,
+"handler": 64916058,
+"len": 2,
+"fields": [],
+"sp": "-4",
+"pseudo": "t6 = t6; t5 = t5",
+"calls": [],
+"cat": "stack",
+"name": "stack.store(t6)"
+},
+{
+"slot": 481,
+"op": 30365,
+"handler": 64917167,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t3 = 0x0; t2 = 0x0",
+"calls": [],
+"cat": "stack",
+"name": "stack.t3=0x0"
+},
+{
+"slot": 482,
+"op": 64218,
+"handler": 64918443,
+"len": 2,
+"fields": [],
+"sp": "-4",
+"pseudo": "t6 = t6; t5 = &[t5+0]",
+"calls": [],
+"cat": "stack",
+"name": "stack.store(t6)"
+},
+{
+"slot": 483,
+"op": 32535,
+"handler": 64890885,
+"len": 2,
+"fields": [],
+"sp": "-3",
+"pseudo": "t4 = 0x0",
+"calls": [],
+"cat": "stack",
+"name": "stack.t4=0x0"
+},
+{
+"slot": 484,
+"op": 852,
+"handler": 64891645,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t2 = 0x0; t1 = 0x0",
+"calls": [],
+"cat": "stack",
+"name": "stack.t2=0x0"
+},
+{
+"slot": 485,
+"op": 34705,
+"handler": 64892337,
+"len": 2,
+"fields": [],
+"sp": "1",
+"pseudo": "t1 = t1; push0 = t1",
+"calls": [],
+"cat": "stack",
+"name": "stack.store(t1)"
+},
+{
+"slot": 486,
+"op": 3022,
+"handler": 64893239,
+"len": 2,
+"fields": [],
+"sp": "-3",
+"pseudo": "t4 = 0x0",
+"calls": [],
+"cat": "stack",
+"name": "stack.t4=0x0"
+},
+{
+"slot": 487,
+"op": 36875,
+"handler": 64894698,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "t2 = 0x0; t1 = 0x0",
+"calls": [],
+"cat": "stack",
+"name": "stack.t2=0x0"
+},
+{
+"slot": 488,
+"op": 5192,
+"handler": 64903730,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t3 = t3; t2 = t1",
+"calls": [],
+"cat": "stack",
+"name": "stack.store(t3)"
+},
+{
+"slot": 489,
+"op": 39045,
+"handler": 64914387,
+"len": 14,
+"fields": [
+[
+0,
+8
+],
+[
+8,
+8
+]
+],
+"sp": "2",
+"pseudo": "push0 = f(...); push1 = f(...)",
+"calls": [],
+"cat": "stack",
+"name": "stack.push(f(...))"
+},
+{
+"slot": 490,
+"op": 7362,
+"handler": 64915918,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "2",
+"pseudo": "push0 = L[f0]; push1 = L[f0+1]",
+"calls": [],
+"cat": "local",
+"name": "local.push(L[f0])"
+},
+{
+"slot": 491,
+"op": 41215,
+"handler": 64916983,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "-2",
+"pseudo": "L[f0] = t2; L[f0+1] = t1",
+"calls": [],
+"cat": "local",
+"name": "local.store(L[f0])"
+},
+{
+"slot": 492,
+"op": 9532,
+"handler": 64918007,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "2",
+"pseudo": "push0 = V[f0]; push1 = V[f0+1]",
+"calls": [],
+"cat": "framevar",
+"name": "framevar.push(V[f0])"
+},
+{
+"slot": 493,
+"op": 43385,
+"handler": 64919266,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "-2",
+"pseudo": "V[f0] = t2; V[f0+1] = t1",
+"calls": [],
+"cat": "framevar",
+"name": "framevar.store(V[f0])"
+},
+{
+"slot": 494,
+"op": 11702,
+"handler": 64914550,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "0",
+"pseudo": "V[f0] = t2; V[f0+1] = t1",
+"calls": [],
+"cat": "framevar",
+"name": "framevar.store(V[f0])"
+},
+{
+"slot": 495,
+"op": 45555,
+"handler": 64892397,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "1",
+"pseudo": "t1 = [t1+1*f0+0x8]; push0 = [t1+1*f0+0x10]",
+"calls": [],
+"cat": "memory",
+"name": "memory.t1=[t1+1*f0+0x8]"
+},
+{
+"slot": 496,
+"op": 13872,
+"handler": 64891729,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "-3",
+"pseudo": "[t3+1*f0+0x8] = t2; [t3+1*f0+0x10] = t1",
+"calls": [],
+"cat": "memory",
+"name": "memory.store([t3+1*f0+0x8])"
+},
+{
+"slot": 497,
+"op": 47725,
+"handler": 64900833,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "1",
+"pseudo": "t1 = [t1+1*f0+0x18]; push0 = [t1+1*f0+0x20]",
+"calls": [],
+"cat": "memory",
+"name": "memory.t1=[t1+1*f0+0x18]"
+},
+{
+"slot": 498,
+"op": 16042,
+"handler": 64894262,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "-3",
+"pseudo": "[t3+1*f0+0x18] = t2; [t3+1*f0+0x20] = t1",
+"calls": [],
+"cat": "memory",
+"name": "memory.store([t3+1*f0+0x18])"
+},
+{
+"slot": 499,
+"op": 49895,
+"handler": 64898426,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "1",
+"pseudo": "t1 = [t1+f0]; push0 = [t1+1*f0+0x8]",
+"calls": [],
+"cat": "memory",
+"name": "memory.t1=[t1+f0]"
+},
+{
+"slot": 500,
+"op": 18212,
+"handler": 64907606,
+"len": 3,
+"fields": [
+[
+0,
+1
+]
+],
+"sp": "-3",
+"pseudo": "[t3+f0] = t2; [t3+1*f0+0x8] = t1",
+"calls": [],
+"cat": "memory",
+"name": "memory.store([t3+f0])"
+},
+{
+"slot": 501,
+"op": 52065,
+"handler": 64905710,
+"len": 7,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+4
+]
+],
+"sp": "2",
+"pseudo": "push0 = 0x0; push1 = 0x0",
+"calls": [],
+"cat": "module",
+"name": "module.push(0x0)"
+},
+{
+"slot": 502,
+"op": 20382,
+"handler": 64909805,
+"len": 7,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+4
+]
+],
+"sp": "-2",
+"pseudo": "OTHER+1*f1+0x80000000 = t2; OTHER+1*f1+0x80000008 = t1",
+"calls": [],
+"cat": "module",
+"name": "module.store(OTHER+1*f1+0x80000000)"
+},
+{
+"slot": 503,
+"op": 54235,
+"handler": 64902553,
+"len": 4,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+1
+]
+],
+"sp": "-1*f0+0x2",
+"pseudo": "t3 = push-2.375; t2 = push-1.375",
+"calls": [],
+"cat": "stack",
+"name": "stack.t3=push-2.375"
+},
+{
+"slot": 504,
+"op": 22552,
+"handler": 64897813,
+"len": 7,
+"fields": [
+[
+0,
+1
+],
+[
+1,
+4
+]
+],
+"sp": "2",
+"pseudo": "push0 = 0x0; push1 = 0x0",
+"calls": [],
+"cat": "module",
+"name": "module.push(0x0)"
+},
+{
+"slot": 505,
+"op": 56405,
+"handler": 64906865,
+"len": null,
+"fields": [
+[
+0,
+8
+]
+],
+"sp": "0",
+"pseudo": "",
+"calls": [
+[
+"direct",
+64889744
+]
+],
+"name": "ret",
+"cat": "call"
+},
+{
+"slot": 506,
+"op": 24722,
+"handler": 64901398,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "t2 = 0x0",
+"calls": [],
+"cat": "stack",
+"name": "stack.t2=0x0"
+},
+{
+"slot": 507,
+"op": 58575,
+"handler": 64909992,
+"len": 7,
+"fields": [],
+"sp": "0",
+"pseudo": "",
+"calls": [],
+"name": "nop7",
+"cat": "stack"
+},
+{
+"slot": 508,
+"op": 26892,
+"handler": 64909992,
+"len": 7,
+"fields": [],
+"sp": "0",
+"pseudo": "",
+"calls": [],
+"name": "nop7",
+"cat": "stack"
+},
+{
+"slot": 509,
+"op": 60745,
+"handler": 64901270,
+"len": 8,
+"fields": [],
+"sp": "0",
+"pseudo": "",
+"calls": [],
+"name": "nop8",
+"cat": "stack"
+},
+{
+"slot": 510,
+"op": 29062,
+"handler": 64904872,
+"len": 8,
+"fields": [],
+"sp": "0",
+"pseudo": "",
+"calls": [],
+"name": "nop8",
+"cat": "stack"
+},
+{
+"slot": 511,
+"op": 62915,
+"handler": 64902591,
+"len": 4,
+"fields": [],
+"sp": "0",
+"pseudo": "",
+"calls": [],
+"name": "nop4",
+"cat": "stack"
+},
+{
+"slot": 512,
+"op": 31232,
+"handler": 64905049,
+"len": 4,
+"fields": [],
+"sp": "0",
+"pseudo": "",
+"calls": [],
+"name": "nop4",
+"cat": "stack"
+},
+{
+"slot": 513,
+"op": 65085,
+"handler": 64902591,
+"len": 4,
+"fields": [],
+"sp": "0",
+"pseudo": "",
+"calls": [],
+"name": "nop4",
+"cat": "stack"
+},
+{
+"slot": 514,
+"op": 33402,
+"handler": 64905049,
+"len": 4,
+"fields": [],
+"sp": "0",
+"pseudo": "",
+"calls": [],
+"name": "nop4",
+"cat": "stack"
+},
+{
+"slot": 515,
+"op": 1719,
+"handler": 64902965,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "",
+"calls": [],
+"name": "nop",
+"cat": "stack"
+},
+{
+"slot": 516,
+"op": 35572,
+"handler": 64905120,
+"len": 6,
+"fields": [],
+"sp": "0",
+"pseudo": "",
+"calls": [],
+"name": "nop6",
+"cat": "stack"
+},
+{
+"slot": 517,
+"op": 3889,
+"handler": 64904872,
+"len": 8,
+"fields": [],
+"sp": "0",
+"pseudo": "",
+"calls": [],
+"name": "nop8",
+"cat": "stack"
+},
+{
+"slot": 518,
+"op": 37742,
+"handler": 64899022,
+"len": 7,
+"fields": [],
+"sp": "0",
+"pseudo": "",
+"calls": [],
+"name": "nop7",
+"cat": "stack"
+},
+{
+"slot": 519,
+"op": 6059,
+"handler": 64902855,
+"len": 7,
+"fields": [],
+"sp": "0",
+"pseudo": "",
+"calls": [],
+"name": "nop7",
+"cat": "stack"
+},
+{
+"slot": 520,
+"op": 39912,
+"handler": 64902860,
+"len": 6,
+"fields": [],
+"sp": "0",
+"pseudo": "",
+"calls": [],
+"name": "nop6",
+"cat": "stack"
+},
+{
+"slot": 521,
+"op": 8229,
+"handler": 64899053,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "",
+"calls": [],
+"name": "nop",
+"cat": "stack"
+},
+{
+"slot": 522,
+"op": 42082,
+"handler": 64905013,
+"len": 6,
+"fields": [],
+"sp": "0",
+"pseudo": "",
+"calls": [],
+"name": "nop6",
+"cat": "stack"
+},
+{
+"slot": 523,
+"op": 10399,
+"handler": 64905115,
+"len": 6,
+"fields": [],
+"sp": "-1",
+"pseudo": "",
+"calls": [],
+"name": "drop",
+"cat": "stack"
+},
+{
+"slot": 524,
+"op": 44252,
+"handler": 64899823,
+"len": 2,
+"fields": [],
+"sp": "-1",
+"pseudo": "",
+"calls": [],
+"name": "drop",
+"cat": "stack"
+},
+{
+"slot": 525,
+"op": 12569,
+"handler": 64903997,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "",
+"calls": [],
+"name": "nop",
+"cat": "stack"
+},
+{
+"slot": 526,
+"op": 46422,
+"handler": 64902491,
+"len": 2,
+"fields": [],
+"sp": "0",
+"pseudo": "",
+"calls": [],
+"name": "nop",
+"cat": "stack"
+},
+{
+"slot": 527,
+"op": 14739,
+"handler": 64903378,
+"len": 6,
+"fields": [],
+"sp": "0",
+"pseudo": "",
+"calls": [],
+"name": "nop6",
+"cat": "stack"
+},
+{
+"slot": 528,
+"op": 48592,
+"handler": 64899148,
+"len": 6,
+"fields": [],
+"sp": "2",
+"pseudo": "push1 = 0x0; push0 = 0x0",
+"calls": [],
+"cat": "stack",
+"name": "stack.push(0x0)"
+},
+{
+"slot": 529,
+"op": 16909,
+"handler": 64902025,
+"len": 7,
+"fields": [],
+"sp": "0",
+"pseudo": "",
+"calls": [],
+"name": "nop7",
+"cat": "stack"
+}
+]
+}
