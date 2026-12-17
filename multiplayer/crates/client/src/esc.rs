@@ -582,11 +582,14 @@ pub fn medir_widgets(mem: &dyn Mem, base: u64, regioes: &[(u64, usize)], agora: 
     // na nossa própria memória.
     let mut ocultos: Vec<u64> = Vec::new();
     let mut parou = false;
+    // O relógio só é lido a cada 64 Ki qwords: lido a cada qword, a varredura de ~6 GB levava mais de 90 s e travava o jogo.
+    let mut n1 = 0u32;
     let lidos1 = varrer(mem, regioes, |a, v| {
         if v == vt_linha {
             ocultos.push(!a);
         }
-        if ocultos.len() > 4000 || agora().saturating_sub(t0) > limite_ms {
+        n1 = n1.wrapping_add(1);
+        if ocultos.len() > 4000 || (n1 & 0xFFFF == 0 && agora().saturating_sub(t0) > limite_ms) {
             parou = true;
             return false;
         }
@@ -601,11 +604,13 @@ pub fn medir_widgets(mem: &dyn Mem, base: u64, regioes: &[(u64, usize)], agora: 
     let eh_linha = |v: u64| ocultos.binary_search(&!v).is_ok();
     // 2ª varredura: qwords que apontam para uma linha; runs de endereços consecutivos = vetor de filhos.
     let mut hits: Vec<(u64, u64)> = Vec::new();
+    let mut n2 = 0u32;
     let lidos2 = varrer(mem, regioes, |a, v| {
         if eh_linha(v) {
             hits.push((a, v));
         }
-        hits.len() < 20_000 && agora().saturating_sub(t0) <= limite_ms
+        n2 = n2.wrapping_add(1);
+        hits.len() < 20_000 && (n2 & 0xFFFF != 0 || agora().saturating_sub(t0) <= limite_ms)
     });
     hits.sort_unstable();
     t.push_str(&format!("varredura 2: {} MiB, {} ponteiros para linhas\n", lidos2 >> 20, hits.len()));
