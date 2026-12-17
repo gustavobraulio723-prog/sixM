@@ -20,7 +20,7 @@ server_script 'server/inicio.lua'
 client_script 'client/main.lua'
 
 loadscreen 'html/carregando.html'
-ui_page 'html/index.html'
+-- v120c: sem ui_page; HUD, avisos, inventário e banco são telas nativas (client/main.lua), como o chat
 files {
     'html/index.html', 'html/app.css', 'html/app.js',
     'html/carregando.html', 'html/plus-a/img/costa-wide.jpg',

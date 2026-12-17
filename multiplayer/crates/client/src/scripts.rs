@@ -1459,10 +1459,60 @@ mod tests {
         let ev = s.poll().server_events;
         let criar = ev.iter().find(|(n, _)| n == "rp:criarPersonagem").unwrap_or_else(|| panic!("{ev:?}"));
         assert!(criar.1.contains("\"nome\":\"Lu\"") && criar.1.contains("\"sobrenome\":\"Reis\"") && criar.1.contains("\"idade\":25"), "{}", criar.1);
-        // entrou: a tela sai e o teclado volta para o jogo
+        // entrou: a tela de personagem sai, o teclado volta para o jogo e ficam só HUD, avisos e dica (sem foco)
         s.server_event("rp:entrou", r#"[{"id":8}]"#);
+        let out = s.poll();
+        assert!(out.logs.iter().all(|l| !l.contains("rro")), "{:?}", out.logs);
+        assert!(!s.screens.focused());
+        let nomes: Vec<String> = s.screens.names().into_iter().map(|(_, n)| n).collect();
+        assert_eq!(nomes, ["rp_hud", "rp_avisos", "rp_dica"]);
+        s.server_event("rp:hud", r#"[{"vida":200,"vidaMax":200,"colete":0,"fome":90,"sede":80,"carteira":1500,"banco":3000,"hora":"21:03","id":1,"personagem":8}]"#);
+        let out = s.poll();
+        assert!(out.logs.iter().all(|l| !l.contains("rro")), "{:?}", out.logs);
+        // I abre o inventário: tela nova POR ÚLTIMO (recebe o teclado), com o foco
+        assert!(s.run_command("inventario"));
+        assert!(s.poll().server_events.contains(&("rp:inv:abrir".to_string(), "[]".to_string())));
+        s.server_event("rp:inv", r#"[{"abrir":true,"itens":[{"item":"agua","nome":"Água","qtd":3,"peso":0.5,"usavel":true}],"peso":1.5,"max":30,"perto":[{"id":2,"nome":"Reflexo"}],"chao":[]}]"#);
+        let out = s.poll();
+        assert!(out.logs.iter().all(|l| !l.contains("rro")), "{:?}", out.logs);
+        assert!(s.screens.focused());
+        assert_eq!(s.screens.names().last().unwrap().1, "rp_inventario");
+        // um aviso chegando com o inventário aberto não rouba o teclado (atualiza a tela de avisos, não cria outra)
+        s.server_event("rp:notify", r#"[{"tipo":"sucesso","texto":"Você bebeu água"}]"#);
         s.poll();
-        assert!(s.screens.is_empty() && !s.screens.focused());
+        assert_eq!(s.screens.names().last().unwrap().1, "rp_inventario");
+        // seta + Enter escolhem o item; aparecem os botões; usar e dar mandam para o servidor
+        assert!(s.input(&Key::Down, false, 1920.0, &mut f));
+        assert!(s.input(&Key::Enter, false, 1920.0, &mut f));
+        s.poll();
+        let rt = s.runtimes.iter().position(|r| r.name == "rp-base").unwrap();
+        s.runtimes[rt].nui("inv_usar", &json!({})).unwrap();
+        s.runtimes[rt].nui("inv_dar", &json!({"dados": {"alvo": 2}, "valores": {"qtd": "2"}})).unwrap();
+        s.runtimes[rt].nui("inv_atalho", &json!({"dados": {"slot": 1}})).unwrap();
+        let ev = s.poll().server_events;
+        assert!(ev.contains(&("rp:inv:usar".to_string(), "[\"agua\"]".to_string())), "{ev:?}");
+        assert!(ev.contains(&("rp:inv:dar".to_string(), "[\"agua\",2,2]".to_string())), "{ev:?}");
+        // Esc fecha; a tecla 1 usa o item do atalho
+        s.input(&Key::Escape, false, 1920.0, &mut f);
+        s.poll();
+        assert!(!s.screens.focused());
+        assert!(s.run_command("atalho1"));
+        assert!(s.poll().server_events.contains(&("rp:inv:usar".to_string(), "[\"agua\"]".to_string())));
+        // banco: digitar o valor vai para o campo (o teclado é da tela do banco)
+        s.server_event("rp:banco", r#"[{"abrir":true,"agencia":"Banco Central","conta":8,"carteira":1500,"banco":3000,"extrato":[{"quando":1,"valor":-50,"detalhe":"Saque"}]}]"#);
+        let out = s.poll();
+        assert!(out.logs.iter().all(|l| !l.contains("rro")), "{:?}", out.logs);
+        assert!(s.screens.focused());
+        for c in "50".chars() {
+            assert!(s.input(&Key::Char(c), false, 1920.0, &mut f));
+        }
+        let rt = s.runtimes.iter().position(|r| r.name == "rp-base").unwrap();
+        s.runtimes[rt].nui("banco_depositar", &json!({"valores": {"valor": "50"}})).unwrap();
+        assert!(s.poll().server_events.contains(&("rp:banco:depositar".to_string(), "[50]".to_string())));
+        s.server_event("rp:banco", r#"[{"fechar":true}]"#);
+        s.poll();
+        assert!(!s.screens.focused());
+        assert_eq!(s.screens.names().len(), 3, "sobram HUD, avisos e dica");
     }
 
     #[test]
