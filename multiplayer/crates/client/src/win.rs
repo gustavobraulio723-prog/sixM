@@ -1093,7 +1093,9 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                         _ => tela_canvas.insert(crate::tela::Canvas::new(w, h)),
                     };
                     let fonts = tela_fonts.get_or_insert_with(crate::tela::Fonts::load);
-                    if loadscreen_html.is_some() && layer.nui_content() {
+                    // v118c: depois que a página apareceu uma vez, fica nela (antes um quadro vazio trocava para a tela
+                    // nativa e de volta: a tela de carregamento piscava)
+                    if loadscreen_html.is_some() && (loadscreen_html_base || layer.nui_content()) {
                         // loadscreen HTML do servidor (a página desenha o fundo inteiro; o overlay.rs a põe por cima)
                         layer.set_nui_on(true);
                         if !loadscreen_html_base || layer.needs_base(w, h) {

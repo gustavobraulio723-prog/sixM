@@ -174,6 +174,10 @@ mod imp {
         dirty: Option<Rect>,
         shown: bool,
         presents: u64,
+        // v118c: tudo o que foi entregue desde o último present do jogo (o VODKA pode só subir o retângulo da
+        // última entrega; entregas seguidas antes de um present perdiam o retângulo anterior)
+        pend: Option<Rect>,
+        pend_presents: u64,
         last_publish: Instant,
         // estatísticas (10 s)
         frames: u64,
@@ -205,6 +209,8 @@ mod imp {
                     dirty: None,
                     shown: false,
                     presents: 0,
+                    pend: None,
+                    pend_presents: 0,
                     last_publish: Instant::now(),
                     frames: 0,
                     publishes: 0,
@@ -492,7 +498,14 @@ mod imp {
             let cursor = self.html.as_ref().filter(|_| self.focus == Some(true)).and_then(|h| h.cursor).map(|(x, y)| (x, y, (h as f32 / 1080.0).max(0.75)));
             let fundo = (self.fundo && self.nui_on).then_some(FUNDO_SELECAO);
             comp.render_com(fundo, nui, cursor, r);
-            self.layer.publish(Some(&comp.out), self.input, Some(r));
+            // comp.out está inteiro e atual: entregar a união do que mudou desde o último present
+            if presents != self.pend_presents || !self.shown {
+                self.pend = None;
+                self.pend_presents = presents;
+            }
+            let r_pub = clip(union(self.pend, Some(r)).unwrap_or(r), w, h);
+            self.pend = Some(r_pub);
+            self.layer.publish(Some(&comp.out), self.input, Some(r_pub));
             if self.html.is_some() {
                 self.compose.add(t.elapsed().as_secs_f64() * 1000.0);
                 self.publishes += 1;
@@ -548,5 +561,87 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// v118c: quadros da página chegando fora de ritmo (às vezes vazios por um instante, às vezes no meio da
+    /// escrita, às vezes nenhum por muito tempo) misturados com a base do laço principal mudando: TODA imagem
+    /// entregue tem que ter a página.
+    #[test]
+    fn toda_entrega_tem_a_pagina() {
+        use crate::nui_html::{Reader, HEADER, MAGIC};
+        use std::time::{Duration, Instant};
+        let (w, h) = (8u32, 4u32);
+        let n = (w * h * 4) as usize;
+        let mem = |seq: u32, rows: u32, px: &[u8]| {
+            let mut m = vec![0u8; HEADER + n];
+            for (i, v) in [MAGIC, seq, w, h, 0, 0, 0, 0, rows, 0, 2].iter().enumerate() {
+                m[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
+            }
+            m[HEADER..].copy_from_slice(px);
+            m
+        };
+        // página: pixel (3,1) opaco vermelho
+        let mut page = vec![0u8; n];
+        let at = ((w + 3) * 4) as usize;
+        page[at..at + 4].copy_from_slice(&[200, 0, 0, 255]);
+        let empty = vec![0u8; n];
+        let mut half = page.clone();
+        half[at..at + 4].copy_from_slice(&[0, 0, 0, 0]); // quadro pela metade (sem o pixel)
+        let mut reader = Reader::default();
+        let mut comp = Compose::new(w, h);
+        let mut base = Canvas::new(w, h);
+        let t0 = Instant::now();
+        let mut seq = 0u32;
+        let mut shown_page = false;
+        let mut entregas = 0;
+        // passo a passo (~1 ms cada), 3 s
+        for step in 0u32..3000 {
+            let now = t0 + Duration::from_millis(step as u64);
+            // escritor irregular
+            let m = match step % 97 {
+                5 => Some(mem(seq + 1, 0, &half)),          // seq ímpar: escrevendo (não pode ser lido)
+                17 if step % 3 == 0 => Some(mem(seq + 2, 0, &empty)), // vazio de um instante (placa)
+                40 if step < 2000 && step % 5 == 0 => Some(mem(seq + 2, 1, &page)),
+                60 => Some(mem(seq + 2, 1, &page)),
+                _ => None,
+            };
+            let mut sujo = None;
+            if let Some(m) = m {
+                let s = u32::from_le_bytes([m[4], m[5], m[6], m[7]]);
+                if s % 2 == 0 {
+                    seq = s;
+                }
+                if let Some(r) = reader.poll_at(&m, now) {
+                    sujo = Some(r);
+                }
+                // depois disto volta o quadro bom (o vazio dura < BLANK_HOLD)
+                if step % 97 == 17 && step % 3 == 0 {
+                    let m2 = mem(seq + 2, 1, &page);
+                    seq += 2;
+                    if let Some(r) = reader.poll_at(&m2, now + Duration::from_millis(30)) {
+                        sujo = union(sujo, Some(r));
+                    }
+                }
+            }
+            // a base (chat) muda a cada 7 ms, inteira ou só um pedaço
+            if step % 7 == 0 {
+                let v = (step % 200) as u8;
+                base.px.iter_mut().for_each(|p| *p = v);
+                let r = if step % 14 == 0 { (0, 0, w, h) } else { (0, 2, w, 2) };
+                comp.set_base(&base, r);
+                sujo = union(sujo, Some(r));
+            }
+            let Some(r) = sujo else { continue };
+            let nui = reader.content.then_some((&reader.px[..], reader.w, reader.h));
+            comp.render(nui, None, r);
+            if reader.content {
+                shown_page = true;
+            }
+            if shown_page {
+                entregas += 1;
+                assert_eq!(&comp.out.px[at..at + 4], &[200, 0, 0, 255], "passo {step}: entrega sem a pagina");
+            }
+        }
+        assert!(shown_page && entregas > 300);
     }
 }
