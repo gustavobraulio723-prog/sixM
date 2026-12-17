@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>multiSIX — o multiplayer do GTA VI</title>
+<meta name="description" content="Launcher, servidor dedicado e scripts em Lua para servidores de roleplay no GTA VI.">
+<meta name="theme-color" content="#0c0a08">
+<link rel="icon" href="../design/ouro/logo/multisix-monograma.svg">
+<link rel="stylesheet" href="../design/ouro/ouro.css">
+<style>
+  html { background: var(--ou-bg); scroll-behavior: smooth; }
+  body { margin: 0; overflow-x: hidden; }
+  a { color: inherit; }
+  .wrap { width: min(1320px, 100% - 64px); margin-inline: auto; }
+
+  /* ---- topo */
+  .top { position: fixed; inset: 0 0 auto; z-index: 10; transition: background var(--ou-t-slow) var(--ou-ease-out), border-color var(--ou-t-slow); border-bottom: 1px solid transparent; }
+  .top.is-solid { background: rgba(12, 10, 8, .86); backdrop-filter: blur(12px); border-color: var(--ou-line-neutral); }
+  .top .wrap { display: flex; align-items: center; height: 76px; gap: var(--ou-s7); }
+  .top img { height: 44px; display: block; }
+  .top nav { display: flex; gap: var(--ou-s6); margin-left: auto; }
+  .top nav a { text-decoration: none; position: relative; padding: 6px 0; color: var(--ou-text-2); transition: color var(--ou-t-base); }
+  .top nav a::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: var(--ou-accent); transform: scaleX(0); transform-origin: right; transition: transform var(--ou-t-slow) var(--ou-ease-out); }
+  .top nav a:hover { color: var(--ou-text); }
+  .top nav a:hover::after { transform: scaleX(1); transform-origin: left; }
+
+  /* ---- abertura */
+  .hero { min-height: min(100svh, 980px); overflow: hidden; display: grid; grid-template-rows: 1fr auto; padding-top: 76px; position: relative; isolation: isolate; }
+  .hero::before { /* luz de fim de tarde vindo de baixo: uma só, larga e baixa */
+    content: ""; position: absolute; inset: auto -10% 0 -10%; height: 80%; z-index: -1;
+    background: radial-gradient(60% 60% at 70% 100%, rgba(195, 148, 67, .20), transparent 70%); }
+  .hero-grid { display: grid; grid-template-columns: 1fr 340px; gap: var(--ou-s8); align-items: end; padding-block: var(--ou-s9) var(--ou-s8); }
+  .hero h1 { font-size: var(--ou-size-hero); }
+  .hero h1 em { font-style: italic; }
+  .hero-side { display: grid; gap: var(--ou-s5); padding-bottom: 1.2rem; }
+  .hero-side p { margin: 0; color: var(--ou-text-2); font-size: 1.0625rem; max-width: 32ch; }
+  .hero-cta { display: flex; gap: var(--ou-s3); flex-wrap: wrap; }
+  .hero-foot { border-top: 1px solid var(--ou-line); }
+  .hero-foot .wrap { display: grid; grid-template-columns: repeat(4, 1fr); }
+  .hero-foot div { padding: var(--ou-s5) 0; display: grid; gap: 4px; border-left: 1px solid var(--ou-line-neutral); padding-left: var(--ou-s5); }
+  .hero-foot div:first-child { border-left: 0; padding-left: 0; }
+  .hero-foot b { font-family: var(--ou-font-display); font-weight: 400; font-size: 2.25rem; line-height: 1; }
+
+  /* ---- capítulos */
+  .chap { padding-block: var(--ou-s10); border-top: 1px solid var(--ou-line-neutral); }
+  .chap-grid { display: grid; grid-template-columns: 5fr 7fr; gap: var(--ou-s8); align-items: start; }
+  .chap-n { font-family: var(--ou-font-display); font-style: italic; color: var(--ou-accent); font-size: 1.5rem; }
+  .chap h2 { font-size: clamp(2.75rem, 5.5vw, 5rem); margin-top: var(--ou-s4); }
+  .chap p.lead { color: var(--ou-text-2); font-size: 1.125rem; max-width: 40ch; margin: var(--ou-s5) 0 0; }
+  .chap ul { list-style: none; padding: 0; margin: var(--ou-s6) 0 0; display: grid; gap: 0; max-width: 440px; }
+  .chap li { display: flex; justify-content: space-between; padding: 14px 0; border-top: 1px solid var(--ou-line-neutral); color: var(--ou-text-2); }
+  .chap li span:last-child { color: var(--ou-text); }
+
+  /* ---- a "janela" do launcher, desenhada em HTML */
+  .win { background: var(--ou-ink-1000); border: 1px solid var(--ou-line-neutral); border-radius: var(--ou-r-lg); overflow: hidden; box-shadow: 0 60px 120px -40px rgba(0,0,0,.9); }
+  .win-bar { display: flex; align-items: center; gap: var(--ou-s5); height: 52px; padding: 0 var(--ou-s5); border-bottom: 1px solid var(--ou-line-neutral); }
+  .win-bar img { height: 20px; }
+  .win-bar .tabs { display: flex; gap: var(--ou-s5); margin-left: var(--ou-s4); }
+  .win-bar .tabs span.on { color: var(--ou-accent-hi); }
+  .row { display: grid; grid-template-columns: 1fr 110px 70px 130px; align-items: center; gap: var(--ou-s4); padding: 18px var(--ou-s5); border-bottom: 1px solid var(--ou-line-neutral); transition: background var(--ou-t-base); }
+  .row:hover { background: var(--ou-ink-900); }
+  .row .nm { display: grid; gap: 2px; }
+  .row .nm b { font-weight: 600; }
+  .row .bar { height: 2px; background: var(--ou-line-neutral); position: relative; }
+  .row .bar i { position: absolute; inset: 0 auto 0 0; background: var(--ou-accent); }
+  .row .ou-btn { height: 34px; font-size: .75rem; padding: 0 14px; }
+  .row.head { padding-block: 12px; }
+
+  .code { font: 13px/1.75 ui-monospace, "Cascadia Mono", Consolas, monospace; background: var(--ou-ink-1000); border: 1px solid var(--ou-line-neutral); border-radius: var(--ou-r-lg); padding: var(--ou-s6); color: var(--ou-text-2); white-space: pre; overflow: auto; }
+  .code .k { color: var(--ou-accent-hi); } .code .s { color: #d8c9a6; } .code .c { color: var(--ou-text-3); }
+
+  .pillars { display: grid; grid-template-columns: repeat(3, 1fr); border-top: 1px solid var(--ou-line); }
+  .pillars div { padding: var(--ou-s6) var(--ou-s5) 0 0; display: grid; gap: var(--ou-s3); }
+  .pillars h3 { font-family: var(--ou-font-display); font-weight: 400; font-size: 2rem; margin: 0; }
+  .pillars p { margin: 0; color: var(--ou-text-2); }
+
+  /* ---- perguntas */
+  details { border-top: 1px solid var(--ou-line-neutral); }
+  details:last-child { border-bottom: 1px solid var(--ou-line-neutral); }
+  summary { list-style: none; cursor: pointer; display: flex; justify-content: space-between; align-items: center; padding: 26px 0; font-size: 1.25rem; }
+  summary::-webkit-details-marker { display: none; }
+  summary::after { content: ""; width: 14px; height: 14px; background: linear-gradient(var(--ou-accent), var(--ou-accent)) center/100% 1px no-repeat, linear-gradient(var(--ou-accent), var(--ou-accent)) center/1px 100% no-repeat; transition: transform var(--ou-t-slow) var(--ou-ease-out); }
+  details[open] summary::after { transform: rotate(45deg); }
+  details p { margin: 0 0 28px; color: var(--ou-text-2); max-width: 62ch; }
+
+  /* ---- fim */
+  .end { padding-block: var(--ou-s10) var(--ou-s8); text-align: center; border-top: 1px solid var(--ou-line); }
+  .end img { width: min(560px, 80vw); }
+  .end p { color: var(--ou-text-2); margin: var(--ou-s6) auto var(--ou-s6); max-width: 46ch; }
+  footer { border-top: 1px solid var(--ou-line-neutral); }
+  footer .wrap { display: flex; justify-content: space-between; padding-block: var(--ou-s5); }
+
+  /* rolagem revela (o JS só adiciona .in) */
+  [data-in] { opacity: 0; transform: translateY(24px); transition: opacity var(--ou-t-reveal) var(--ou-ease-out), transform var(--ou-t-reveal) var(--ou-ease-out); transition-delay: calc(var(--i, 0) * var(--ou-stagger)); }
+  [data-in].in { opacity: 1; transform: none; }
+  @media (prefers-reduced-motion: reduce) { [data-in] { opacity: 1; transform: none; transition: none; } }
+
+  @media (max-width: 900px) {
+    .hero-grid, .chap-grid { grid-template-columns: 1fr; }
+    .hero-foot .wrap, .pillars { grid-template-columns: 1fr 1fr; }
+    .top nav { display: none; }
+    .row { grid-template-columns: 1fr 90px; } .row > :nth-child(2), .row > :nth-child(3) { display: none; }
+  }
+</style>
+</head>
+<body class="ou">
+
+<header class="top" id="top">
+  <div class="wrap">
+    <a href="#"><img src="../design/ouro/logo/multisix-logo.svg" alt="multiSIX"></a>
+    <nav class="ou-label">
+      <a href="#jogar">Jogar</a><a href="#hospedar">Hospedar</a><a href="#criar">Criar</a><a href="#seguranca">Segurança</a><a href="#perguntas">Perguntas</a>
+    </nav>
+    <a class="ou-btn ou-btn--sm" href="../hosting/6M-Setup.exe">Baixar</a>
+  </div>
+</header>
+
+<section class="hero">
+  <div class="wrap hero-grid">
+    <h1 class="ou-display">
+      <span class="ou-reveal-line"><span style="--i:1">Leonida</span></span>
+      <span class="ou-reveal-line"><span style="--i:2">tem <em>dono</em>.</span></span>
+      <span class="ou-reveal-line"><span style="--i:3">O servidor é seu.</span></span>
+    </h1>
+    <div class="hero-side">
+      <span class="ou-label ou-eyebrow ou-reveal" style="--i:5">Multiplayer para GTA VI</span>
+      <p class="ou-reveal" style="--i:6">Launcher, servidor dedicado e scripts em Lua — tudo numa plataforma, feita para servidores de roleplay.</p>
+      <div class="hero-cta ou-reveal" style="--i:7">
+        <a class="ou-btn ou-btn--primary" href="../hosting/6M-Setup.exe">Baixar o 6M <span class="ou-arrow">→</span></a>
+        <a class="ou-btn" href="#jogar">Ver como funciona</a>
+      </div>
+      <span class="ou-label ou-faint ou-reveal" style="--i:8">Windows 10 e 11 · grátis</span>
+    </div>
+  </div>
+  <div class="hero-foot">
+    <div class="wrap">
+      <div class="ou-reveal" style="--i:9"><b>64</b><span class="ou-label">jogadores por servidor</span></div>
+      <div class="ou-reveal" style="--i:10"><b>Lua 5.4</b><span class="ou-label">scripts do servidor</span></div>
+      <div class="ou-reveal" style="--i:11"><b>1 clique</b><span class="ou-label">do launcher ao jogo</span></div>
+      <div class="ou-reveal" style="--i:12"><b>Sem GPU</b><span class="ou-label">no servidor dedicado</span></div>
+    </div>
+  </div>
+</section>
+
+<section class="chap" id="jogar">
+  <div class="wrap chap-grid">
+    <div>
+      <span class="chap-n" data-in>01 — Jogar</span>
+      <h2 class="ou-display" data-in style="--i:1">Entre com <em>os seus</em>.</h2>
+      <p class="lead" data-in style="--i:2">Escolha um servidor ou cole o endereço. O 6M prepara o jogo e baixa só o que aquele servidor precisa.</p>
+    </div>
+    <div class="win" data-in style="--i:2">
+      <div class="win-bar">
+        <img src="../design/ouro/logo/multisix-logo-flat.svg" alt="">
+        <div class="tabs ou-label"><span class="on">Servidores</span><span>Favoritos</span><span>Configurações</span></div>
+      </div>
+      <div class="row head ou-label ou-faint"><span>Servidor</span><span>Jogadores</span><span>Ping</span><span></span></div>
+      <div class="row"><div class="nm"><b>Vice Bay RP</b><span class="ou-faint" style="font-size:13px">Roleplay sério · whitelist</span></div><div><div class="bar"><i style="width:82%"></i></div><span class="ou-num ou-faint" style="font-size:12px">52 / 64</span></div><span class="ou-num">23</span><a class="ou-btn ou-btn--primary" href="#">Conectar</a></div>
+      <div class="row"><div class="nm"><b>Leonida Life</b><span class="ou-faint" style="font-size:13px">Economia · empregos</span></div><div><div class="bar"><i style="width:47%"></i></div><span class="ou-num ou-faint" style="font-size:12px">30 / 64</span></div><span class="ou-num">41</span><a class="ou-btn" href="#">Conectar</a></div>
+      <div class="row"><div class="nm"><b>Port Gellhorn</b><span class="ou-faint" style="font-size:13px">Facções · corridas</span></div><div><div class="bar"><i style="width:19%"></i></div><span class="ou-num ou-faint" style="font-size:12px">12 / 64</span></div><span class="ou-num">58</span><a class="ou-btn" href="#">Conectar</a></div>
+    </div>
+  </div>
+</section>
+
+<section class="chap" id="hospedar">
+  <div class="wrap chap-grid">
+    <div>
+      <span class="chap-n" data-in>02 — Hospedar</span>
+      <h2 class="ou-display" data-in style="--i:1">Em casa <em>ou</em> numa VPS.</h2>
+      <p class="lead" data-in style="--i:2">O servidor dedicado roda sem o jogo e sem placa de vídeo. Abra, mande o IP para os amigos, pronto.</p>
+    </div>
+    <ul data-in style="--i:2">
+      <li><span>Base RP pronta</span><span>identidade, dinheiro, inventário</span></li>
+      <li><span>Recursos</span><span>no formato do FiveM</span></li>
+      <li><span>Loading screen</span><span>HTML do seu servidor</span></li>
+      <li><span>Console</span><span>comandos e logs ao vivo</span></li>
+    </ul>
+  </div>
+</section>
+
+<section class="chap" id="criar">
+  <div class="wrap chap-grid">
+    <div>
+      <span class="chap-n" data-in>03 — Criar</span>
+      <h2 class="ou-display" data-in style="--i:1">Escreva em <em>Lua</em>.</h2>
+      <p class="lead" data-in style="--i:2">Se você já fez script para o FiveM, já sabe fazer aqui: eventos, comandos, callbacks e NUI em HTML.</p>
+    </div>
+<div class="code" data-in style="--i:2"><span class="c">-- server/boas-vindas.lua</span>
+<span class="k">AddEventHandler</span>(<span class="s">'playerJoining'</span>, <span class="k">function</span>()
+  <span class="k">local</span> nome = <span class="k">GetPlayerName</span>(source)
+  <span class="k">TriggerClientEvent</span>(<span class="s">'ouro:aviso'</span>, -1, nome .. <span class="s">' chegou em Leonida.'</span>)
+<span class="k">end</span>)
+
+<span class="k">RegisterCommand</span>(<span class="s">'carro'</span>, <span class="k">function</span>(src, args)
+  <span class="k">TriggerClientEvent</span>(<span class="s">'base:spawnCarro'</span>, src, args[1] <span class="k">or</span> <span class="s">'infernus'</span>)
+<span class="k">end</span>)</div>
+  </div>
+</section>
+
+<section class="chap" id="seguranca">
+  <div class="wrap">
+    <span class="chap-n" data-in>04 — Segurança</span>
+    <h2 class="ou-display" data-in style="--i:1">Seguro <em>por desenho</em>.</h2>
+    <div class="pillars" style="margin-top:var(--ou-s8)">
+      <div data-in style="--i:2"><span class="ou-label ou-gold">i</span><h3>Assinado</h3><p>Cada atualização do launcher é assinada. Arquivo adulterado não instala.</p></div>
+      <div data-in style="--i:3"><span class="ou-label ou-gold">ii</span><h3>Isolado</h3><p>Scripts do servidor rodam numa caixa: sem acesso ao seu disco.</p></div>
+      <div data-in style="--i:4"><span class="ou-label ou-gold">iii</span><h3>Identificado</h3><p>Cada jogador tem uma chave própria. Ban vale pela pessoa, não pelo nome.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="chap" id="perguntas">
+  <div class="wrap chap-grid">
+    <div><span class="chap-n" data-in>05 — Perguntas</span><h2 class="ou-display" data-in style="--i:1">Antes de <em>entrar</em>.</h2></div>
+    <div data-in style="--i:2">
+      <details open><summary>Preciso ter o GTA VI?</summary><p>Sim. O multiSIX não vem com o jogo: ele usa a sua cópia e não altera os arquivos dela.</p></details>
+      <details><summary>Quanto custa?</summary><p>Jogar e hospedar é grátis.</p></details>
+      <details><summary>Dá para usar meus scripts do FiveM?</summary><p>A estrutura é a mesma (fxmanifest, eventos, NUI). As funções do jogo mudam, então os scripts precisam de ajuste.</p></details>
+      <details><summary>Como atualiza?</summary><p>Sozinho. O 6M-Setup confere tudo ao abrir e baixa só o que mudou.</p></details>
+    </div>
+  </div>
+</section>
+
+<section class="end">
+  <div class="wrap">
+    <img src="../design/ouro/logo/multisix-logo.svg" alt="multiSIX" data-in>
+    <p data-in style="--i:1">Baixe o 6M, escolha um servidor e entre. Leva menos de um minuto.</p>
+    <a class="ou-btn ou-btn--primary" href="../hosting/6M-Setup.exe" data-in style="--i:2">Baixar o 6M <span class="ou-arrow">→</span></a>
+  </div>
+</section>
+
+<footer><div class="wrap ou-label ou-faint"><span>multiSIX</span><span>Projeto independente, sem ligação com a Rockstar Games.</span></div></footer>
+
+<script>
+  const bar = document.getElementById('top');
+  addEventListener('scroll', () => bar.classList.toggle('is-solid', scrollY > 40), { passive: true });
+  const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } }), { rootMargin: '0px 0px -10% 0px' });
+  document.querySelectorAll('[data-in]').forEach(el => io.observe(el));
+</script>
+</body>
+</html>
