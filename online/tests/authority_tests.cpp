@@ -67,6 +67,7 @@ struct RawBot {
     std::vector<std::pair<uint16_t, std::vector<uint8_t>>> relOut; // eventos C->S até o RelAck
     uint16_t nextRid = 1;
     int64_t lastRel = 0;
+    bool inCar = true, seated = false;
     bool drivesCar = false; // manda o SyncState do carro (é o dono)
     uint16_t carSeq = 0;
 
@@ -154,6 +155,7 @@ struct RawBot {
                     relAck(rid);
                     json a = json::parse(args, nullptr, false);
                     if (name == "__v2:welcome") welcomed = true;
+                    if (name == "__v2:seat" && a.is_array() && a.size() >= 3 && a[0] == id) seated = a[2].get<int>() >= 0;
                     if (name == "__lv:teleport" && a.is_array() && a.size() >= 3)
                         for (int i = 0; i < 3; i++) pos[i] = a[i].get<float>();
                     events.push_back({name, a});
@@ -206,7 +208,10 @@ struct RawBot {
         switch (kind) {
         case Honest:
         case Driver: {
-            ang += speed * dt / 30.f; // círculo de 30 m
+            if (kind == Driver && !inCar) break; // desceu: parado, a pé
+            // sem assento dado pelo servidor o motorista só pode andar a pé; com assento, 25 m/s
+            float sp = kind == Driver && !seated ? 6.f : speed;
+            ang += sp * dt / 30.f; // círculo de 30 m
             pos[0] = center[0] + 30.f * std::cos(ang);
             pos[1] = center[1] + 30.f * std::sin(ang);
             if (kind == Driver) flags = 1;
@@ -301,10 +306,9 @@ int main() {
         CHECK(a.propose(1, at(1.f, 0, 10), 5, 800) == A::Move::Ok);        // reconciliou
         CHECK(!a.get(1)->needCorrect);
     });
-    test("queda livre ok, subir voando a pé não, veículo só sentado (trustClientVehicleFlag=false)", [] {
+    test("queda livre ok, subir voando a pé não, velocidade de veículo só com assento do servidor", [] {
         A::Config c;
         c.version = 2;
-        c.trustClientVehicleFlag = false;
         A::Authority a(c);
         a.join(1, 0);
         CHECK(a.propose(1, at(0, 0, 100), 1, 0) == A::Move::Ok);
@@ -432,7 +436,7 @@ int main() {
         std::map<int, std::vector<std::pair<int64_t, float>>> seenSpeed; // como os outros veem o speedhack (x)
         uint64_t rx0 = 0, tx0 = 0, rx1 = 0, tx1 = 0;
         int64_t start = nowMs(), lastErr = 0;
-        bool bandStarted = false, bandDone = false, healthStep1 = false, healthStep2 = false, seatAsked = false, bagSet = false, bucketSet = false, cfgSet = false;
+        bool bandStarted = false, bandDone = false, healthStep1 = false, healthStep2 = false, seatAsked = false, bagSet = false, bucketSet = false, cfgSet = false, exited = false;
         while (nowMs() - start < 14000) {
             int64_t now = nowMs();
             for (auto& b : bots) b->receive();
@@ -470,6 +474,11 @@ int main() {
             if (!bucketSet && el > 12500) { // bot 5 vai para a dimensão 7
                 bucketSet = true;
                 h.server->setPlayerBucket(bots[5]->id, 7);
+            }
+            if (!exited && el > 9000) { // o motorista desce: State sem bit0 tem de liberar o assento
+                exited = true;
+                d.inCar = false;
+                d.drivesCar = false;
             }
             if (!cfgSet && el > 13000) {
                 cfgSet = true;
@@ -517,7 +526,10 @@ int main() {
         for (auto& [i, v] : seenSpeed)
             for (size_t k = 1; k < v.size(); k++)
                 maxSeen = std::max(maxSeen, std::fabs(v[k].second - v[k - 1].second) / ((v[k].first - v[k - 1].first) / 1000.0));
-        int bagGot = 0, seatGot = 0, cfgWelcome = 0, cfgPushed = 0;
+        int bagGot = 0, seatGot = 0, cfgWelcome = 0, cfgPushed = 0, seatFreed = 0;
+        for (int i = 0; i < 60; i++)
+            for (auto& [n, a] : bots[i]->events) seatFreed += n == "__v2:seat" && a.size() >= 3 && a[0] == bots[63]->id && a[2] == -1;
+        printf("     motorista desceu: assento liberado anunciado a %d/60 (corr. %d, expulso %d)\n", seatFreed, bots[63]->corrections, (int)bots[63]->kicked);
         for (int i = 0; i < 60; i++)
             for (auto& [n, a] : bots[i]->events) {
                 cfgWelcome += n == "__v2:welcome" && a.size() >= 4 && a[3]["tickRate"] == 30;
@@ -555,6 +567,7 @@ int main() {
         CHECK(seatGot >= 55); // os que estão no mesmo bucket (o bot 5 muda só no fim)
         CHECK(fiveSeesNobody && nobodySeesFive);
         CHECK(st["seatsOk"].get<int>() == 1);
+        CHECK(seatFreed >= 55);
     });
 
     printf("\n%d ok, %d falharam\n", passed, failed);

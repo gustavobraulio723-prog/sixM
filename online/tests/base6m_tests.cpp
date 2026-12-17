@@ -244,6 +244,8 @@ int main(int argc, char** argv) {
         });
         test("chat RP: /me e /do só para quem está perto, /ooc para todos", &h, [&] {
             // os dois juntos
+            // com "sync": 2 só o SERVIDOR teleporta (o flag do cliente é ignorado): teleporte pelo servidor
+            h.server->teleportPlayer(ze.c.myId(), 10, 20, 30, 0);
             ze.g.me.x = 10, ze.g.me.y = 20, ze.g.me.z = 30, ze.g.me.flags = kTeleportFlag;
             chefe.g.me.x = 10, chefe.g.me.y = 20, chefe.g.me.z = 30, chefe.g.me.flags = kTeleportFlag;
             until({&ze, &chefe}, [] { return false; }, 400);
@@ -252,7 +254,8 @@ int main(int argc, char** argv) {
             chefe.c.sendChat("/do O carro está amassado");
             CHECK(until({&ze, &chefe}, [&] { return ze.g.got("** Ana Silva\",\"O carro está amassado"); }));
             // longe: não chega
-            ze.g.me.x = 400; // salto avisado como teleporte, senão o servidor recusa pela velocidade
+            h.server->teleportPlayer(ze.c.myId(), 400, 20, 30, 0); // salto pelo servidor
+            ze.g.me.x = 400;
             until({&ze, &chefe}, [] { return false; }, 400);
             chefe.c.sendChat("/me cochicha");
             chefe.c.sendChat("/ooc alguem ai");

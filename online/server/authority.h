@@ -11,7 +11,8 @@
 //   uma janela, e nela só vale chegar no destino.
 // - Veículos: o assento é pedido ao servidor (distância, assento livre, mesma dimensão). O motorista vira o
 //   dono (quem simula) da entidade OneSync; ao descer/sair, o OneSync reatribui. Velocidade de veículo só
-//   vale para quem está sentado (ou, se trustClientVehicleFlag, para quem diz estar num veículo).
+//   vale para quem tem assento dado pelo servidor num veículo que existe. O State de um cliente v2 com o
+//   bit0 ("em veículo") apagado libera o assento e o "sendo dirigido" na hora.
 // - Dimensões (routing buckets) e state bags (chave/valor replicados por jogador, entidade e global).
 // Vida, colete, tiro, morte e respawn já são do servidor (combat.h) e seguem iguais.
 //
@@ -46,7 +47,6 @@ struct Config {
     float seatRadius = 6.f;           // m entre o jogador e o veículo para sentar
     float seatLeash = 15.f;           // m: sentado, a posição proposta tem de ficar perto do veículo
     int maxSeats = 16;
-    bool trustClientVehicleFlag = true; // flags bit0 ("em veículo") libera vehicleSpeed sem assento no servidor
     bool clientBags = false;          // cliente pode escrever no próprio bag ("__v2:bag")
     size_t maxBagValue = 4096;        // bytes de JSON por chave
     size_t maxBagKeys = 64;           // chaves por bag
@@ -199,7 +199,7 @@ public:
             } else {
                 float dt = std::max(0.f, (now - p->checkedAt) / 1000.f);
                 bool seated = p->c.vehicle != lvnet::sync2::kNoVehicle;
-                bool inVeh = seated || (cfg.trustClientVehicleFlag && (s.flags & 1));
+                bool inVeh = seated && vehPos; // só assento concedido pelo servidor num veículo que existe
                 if (seated && vehPos) {
                     float ex = in[0] - vehPos[0], ey = in[1] - vehPos[1], ez = in[2] - vehPos[2];
                     if (std::sqrt(ex * ex + ey * ey + ez * ez) > cfg.seatLeash) return reject(*p, Move::Leash, clientTime, now, true);
@@ -207,7 +207,7 @@ public:
                 // Quanto passou do permitido neste passo (negativo = andou devagar e "paga" o excesso de antes).
                 // O excesso acumula: muitos passos pequenos acima da velocidade não cabem na folga de cada pacote.
                 float over;
-                if (inVeh) {
+                if (inVeh) { // velocidade de veículo só com assento dado pelo servidor
                     over = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) - cfg.vehicleSpeed * dt;
                 } else {
                     float h = std::sqrt(d[0] * d[0] + d[1] * d[1]);

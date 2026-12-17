@@ -583,6 +583,8 @@ pub struct Session {
     v2: bool,
     /// Vehicle seat we told the server about (v2).
     v2_seat: Option<u16>,
+    /// The local player is in a car (from `estado::Ext`).
+    in_car: bool,
     /// Bytes received / sent by this session (datagrams, without UDP/IP headers).
     pub rx_bytes: u64,
     pub tx_bytes: u64,
@@ -636,6 +638,7 @@ impl Session {
                             sync: { let c = crate::onesync::config(); c.ligado.then(|| crate::onesync::Sync::new(c)) },
                             v2: { crate::sync2::reset(); false },
                             v2_seat: None,
+                            in_car: false,
                             rx_bytes: 0,
                             tx_bytes: 0,
                             start: Instant::now(),
@@ -683,7 +686,10 @@ impl Link for Session {
             }
         }
         self.last_sent = Some((pos, now));
-        let flags = if self.teleport_packets > 0 { FLAG_TELEPORT } else { 0 };
+        let mut flags = if self.teleport_packets > 0 { FLAG_TELEPORT } else { 0 };
+        if self.v2 && self.in_car {
+            flags |= 1; // v2: bit0 = em veículo; apagado, o servidor libera o assento
+        }
         self.teleport_packets = self.teleport_packets.saturating_sub(1);
         let mut packet = encode_state_ext(self.token, self.client_time(), self.snaps.last_tick, 0, pos, heading_deg.unwrap_or(0.0), vel, flags, Some(&self.ext));
         if !self.v2 {
@@ -714,6 +720,7 @@ impl Link for Session {
 
     fn set_ext(&mut self, ext: &crate::estado::Ext) {
         self.ext = ext.encode();
+        self.in_car = ext.carro.is_some();
         if let Some(sync) = self.sync.as_mut() {
             sync.set_local(Some(ext));
         }
@@ -831,7 +838,8 @@ impl Link for Session {
         }
         self.rel_out.retain(|(.., tries)| *tries < REL_TRIES);
         if self.v2 {
-            let driving = self.sync.as_ref().and_then(|s| s.driving()).filter(|id| *id >= 0x8000);
+            // only while really in a car: OneSync keeps owning a parked car, that is not a seat
+            let driving = self.sync.as_ref().and_then(|s| s.driving()).filter(|id| *id >= 0x8000 && self.in_car);
             if driving != self.v2_seat {
                 if let Some(old) = self.v2_seat {
                     self.send_event("__v2:seat", &format!("[{old},-1]"));

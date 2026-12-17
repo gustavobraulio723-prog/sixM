@@ -357,7 +357,6 @@ Config Config::fromText(const std::string& text, const std::string& path, std::s
         snum("kickViolations", sc.kickViolations, 0, 100000);
         snum("seatRadius", sc.seatRadius, 1, 100);
         snum("seatLeash", sc.seatLeash, 1, 1000);
-        if (sj.contains("trustClientVehicleFlag") && sj["trustClientVehicleFlag"].is_boolean()) sc.trustClientVehicleFlag = sj["trustClientVehicleFlag"].get<bool>();
         if (sj.contains("clientBags") && sj["clientBags"].is_boolean()) sc.clientBags = sj["clientBags"].get<bool>();
         if (sj.contains("tickRate") && sj["tickRate"].is_number()) c.tickRate = std::clamp(sj["tickRate"].get<int>(), 5, 120);
     }
@@ -580,6 +579,11 @@ void Server::handlePacket(const Address& from, const uint8_t* data, int n) {
             if (cfg_.sync.enabled()) { // v2: o State é uma proposta; o servidor confere e só então aceita
                 float vp[3];
                 auto* pa = auth_.get(c->id);
+                // cliente v2 diz "a pé" (bit0 apagado): libera o assento e o "sendo dirigido" já (não espera o OneSync)
+                if (c->v2 && pa && pa->c.vehicle != lvnet::sync2::kNoVehicle && !(p.flags & 1)) {
+                    uint16_t veh = auth_.unseat(c->id);
+                    v2Unseated(c->id, veh);
+                }
                 bool hasVp = pa && pa->c.vehicle != lvnet::sync2::kNoVehicle && vehiclePos(pa->c.vehicle, vp);
                 auto mv = auth_.propose(c->id, p, ct, now, hasVp ? vp : nullptr);
                 if (auth_.shouldKick(c->id)) {
@@ -1182,6 +1186,7 @@ void Server::sendChatTo(uint16_t player, const std::string& text) {
 }
 
 void Server::teleportPlayer(uint16_t id, float x, float y, float z, float heading) {
+    std::lock_guard lk(m_);
     auto it = clients_.find(id);
     if (it == clients_.end()) return;
     Client& c = it->second;
@@ -2017,7 +2022,6 @@ std::string Server::v2Set(const std::string& key, const std::string& val) {
     else if (key == "seatRadius") a.seatRadius = (float)std::clamp(v, 1.0, 100.0);
     else if (key == "kickViolations") a.kickViolations = (int)std::clamp(v, 0.0, 100000.0);
     else if (key == "clientBags") a.clientBags = val == "1" || val == "true";
-    else if (key == "trustClientVehicleFlag") a.trustClientVehicleFlag = val == "1" || val == "true";
     else if (key == "tickRate") cfg_.tickRate = (int)std::clamp(v, 5.0, 60.0);
     else return "chave desconhecida: " + key;
     std::string args = json::array({v2ConfigJson()}).dump();

@@ -1,4 +1,5 @@
 {
+  "sync": 2,
   "name": "Base 6M (exemplo estilo vRP)",
   "description": "Servidor de exemplo: identidade, dinheiro, empregos, inventário, garagem, chat RP.",
   "motd": "Bem-vindo! Crie seu personagem com /registrar Nome Sobrenome Idade.",
