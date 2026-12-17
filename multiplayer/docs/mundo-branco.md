@@ -57,3 +57,15 @@ handler de script, célula 0 BOOL, gravam bytes +0x460/+0x486 do gerente do mini
 primeiros 90 s. `icones_canais = 0`: tira os blips da história de todas as vistas (mapa/radar/legenda). `_SET_OBJECTIVE_BLIP_ACTIVE`
 precisa de handler (crash) e NÃO é usado. Abas BRIEF/PROGRESSO e o dinheiro do mapa: sem nativa e sem despejo do layout do app `map`; NÃO feito.
 Efeito visual de tudo acima: NÃO medido no jogo.
+
+## v100 (branch tel-blank-phone): celular e caixas de ajuda
+- `cru_celular_jogador = 1` (base-6m): o celular da história é fechado (`_DESTROY_MOBILE_PHONE_FOR_PED`) no MESMO tick em que
+  `_IS_PED_MOBILE_PHONE_ACTIVE` dá 1, sem a espera de 3 s e sem desistir. Exceção: o jogador apertou `INPUT_PHONE` (0x25418315,
+  tabela do exe) num pad 0..2 nos últimos 2 s (`IS_CONTROL_JUST_PRESSED`) — o celular que ELE abriu fica até fechar. Ligações,
+  diálogos e legendas continuam com `hud_conversas = 1`.
+- `hud_mensagens = 3` (base-6m): a lista de mensagens do HUD (caixas de ajuda/tutorial, tipo 4 no log v99c) é lida no thread de
+  script a cada tick (ReadProcessMemory, sem nativa) e `_STOP_ALL_HUD_MESSAGES_OF_TYPE` sai no mesmo tick (máx. 1 por tipo a
+  cada 50 ms). Antes (2) a leitura era a cada 200 ms e a caixa piscava.
+- Desconhecido: se o celular chega a desenhar 1 quadro antes de fechar; se `IS_CONTROL_JUST_PRESSED` vê a tecla que o VODKA manda;
+  impedir o celular de abrir ANTES (sem nativa medida: `_SET_PLAYER_MOBILE_PHONE_MODE`/`_SET_MOBILE_PHONE_STATE_FOR_PED` sem
+  significado medido, ficam desligadas); `CLEAR_FLOATING_HELP` (id sem significado medido, desligada); tipos de mensagem além do 4.

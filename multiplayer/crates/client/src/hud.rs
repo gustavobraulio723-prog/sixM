@@ -128,7 +128,10 @@ pub struct Config {
     pub missao: bool,
     /// `hud_feed = 0|1`: desliga o feed de "identidade descoberta".
     pub feed: bool,
-    /// `hud_mensagens = 0|1|2`: 1 loga os tipos de mensagem na tela; 2 também para os de `hud_parar`.
+    /// `hud_mensagens = 0|1|2|3`: 1 loga os tipos de mensagem na tela; 2 também para os de `hud_parar`;
+    /// 3 (v100) = como 2, mas a lista é lida NO thread de script a cada tick (ReadProcessMemory, sem nativa) e a
+    /// mensagem (caixa de ajuda/tutorial da história) é parada no mesmo tick em que aparece. No 2 ela era lida a
+    /// cada 200 ms no laço principal: a caixa piscava na tela (log v99c: tipo 4 volta a cada ~0,8 s).
     pub mensagens: u8,
     /// `hud_parar = 3, 7, ...` ou `todos`.
     pub parar: Parar,
@@ -185,7 +188,7 @@ impl Config {
             "hud_missao" => self.missao = b,
             "hud_feed" => self.feed = b,
             "hud_mensagens" => match v.trim().parse::<u8>() {
-                Ok(n @ 0..=2) => self.mensagens = n,
+                Ok(n @ 0..=3) => self.mensagens = n,
                 _ => return false,
             },
             "hud_parar" => match parse_parar(v) {
@@ -259,11 +262,13 @@ pub struct Plano {
     conversa_mgr: bool,
     ultimo_conversa: Option<u64>,
     conversas_paradas: u64,
+    /// v100: último STOP por tipo (tipo, ms).
+    parado_em: Vec<(u32, u64)>,
 }
 
 impl Plano {
     pub fn novo(cfg: Config) -> Plano {
-        Plano { cfg, tipos: Vec::new(), ultimo_rapido: None, ultimo_lento: None, pausa: None, paradas: 0, conversa_mgr: false, ultimo_conversa: None, conversas_paradas: 0 }
+        Plano { cfg, tipos: Vec::new(), ultimo_rapido: None, ultimo_lento: None, pausa: None, paradas: 0, conversa_mgr: false, ultimo_conversa: None, conversas_paradas: 0, parado_em: Vec::new() }
     }
 
     /// Tipos vistos agora (lidos da memória no laço principal). Devolve linha de log quando muda.
@@ -319,7 +324,9 @@ impl Plano {
         }
         if rapido {
             self.ultimo_rapido = Some(agora);
-            if self.cfg.mensagens >= 2 {
+        }
+        if (rapido || self.cfg.mensagens >= 3) && self.cfg.mensagens >= 2 {
+            {
                 let alvo: Vec<u32> = match &self.cfg.parar {
                     Parar::Nenhum => Vec::new(),
                     Parar::Lista(l) => l.clone(),
@@ -327,7 +334,11 @@ impl Plano {
                 };
                 for t in alvo {
                     // Só quando esse tipo está na tela (ou a leitura ainda não viu nada e o tipo veio da lista).
-                    if self.tipos.contains(&t) {
+                    // v100 (`hud_mensagens = 3`): o STOP só entra numa fila; o mesmo tipo não é pedido de novo antes de RAPIDO_MS.
+                    let recente = self.parado_em.iter().any(|(x, q)| *x == t && agora < q + RAPIDO_MS);
+                    if self.tipos.contains(&t) && !recente {
+                        self.parado_em.retain(|(x, _)| *x != t);
+                        self.parado_em.push((t, agora));
                         j.chamar(PARAR_MSG, &[t as u64]);
                         self.paradas += 1;
                         if self.paradas <= 5 || self.paradas % 500 == 0 {
@@ -336,6 +347,8 @@ impl Plano {
                     }
                 }
             }
+        }
+        if rapido {
             if self.cfg.missao {
                 j.chamar(OBJETIVO, &[0]);
                 j.chamar(LISTA, &[0]);
@@ -500,6 +513,14 @@ pub mod vivo {
         let Ok(mut g) = ESTADO.try_lock() else { return };
         let Some(v) = g.as_mut() else { return };
         let agora = v.inicio.elapsed().as_millis() as u64;
+        if v.plano.cfg.mensagens >= 3 {
+            // Leitura só de memória (ReadProcessMemory: ponteiro ruim = falha, não crash), mesmos offsets do laço.
+            if let Some(t) = ler_tipos(&crate::win::SelfMem, base) {
+                if let Some(l) = v.plano.set_tipos(t) {
+                    v.log.push(l);
+                }
+            }
+        }
         let linhas = v.plano.tick(agora, &mut Real { base });
         if v.log.len() < 256 {
             v.log.extend(linhas);
@@ -547,13 +568,30 @@ mod tests {
         assert_eq!((c.ligado, c.radar, c.mensagens), (true, 0, 2));
         assert_eq!(c.parar, Parar::Lista(vec![3, 7]));
         assert!(!Config::default().set("hud_radar", "2"));
-        assert!(!Config::default().set("hud_mensagens", "3"));
+        assert!(Config::default().set("hud_mensagens", "3"));
+        assert!(!Config::default().set("hud_mensagens", "4"));
         assert_eq!(parse_parar("todos"), Some(Parar::Todos));
         assert_eq!(parse_parar("x"), None);
         assert_eq!(parse_cmd("radar", &["off"]), Some(Pedido::Radar(-1)));
         assert_eq!(parse_cmd("hudmsg", &["4"]), Some(Pedido::Parar(Parar::Lista(vec![4]))));
         assert_eq!(parse_cmd("hud", &[]), Some(Pedido::Estado));
         assert_eq!(parse_cmd("radar", &["2"]), None);
+    }
+
+    #[test]
+    fn mensagens_3_para_no_mesmo_tick_sem_repetir_a_fila() {
+        let mut p = Plano::novo(cfg(&[("hud", "1"), ("hud_mensagens", "3"), ("hud_parar", "todos")]));
+        let mut j = Falso::default();
+        p.tick(0, &mut j);
+        p.set_tipos(vec![4]);
+        j.feitas.clear();
+        p.tick(10, &mut j); // antes de 50 ms desde o ultimo tick rapido: mesmo assim para
+        assert_eq!(j.feitas, vec![("_STOP_ALL_HUD_MESSAGES_OF_TYPE", vec![4])]);
+        j.feitas.clear();
+        p.tick(20, &mut j); // ainda na lista (fila nao andou): nao pede de novo
+        assert!(j.feitas.is_empty());
+        p.tick(70, &mut j);
+        assert_eq!(j.feitas, vec![("_STOP_ALL_HUD_MESSAGES_OF_TYPE", vec![4])]);
     }
 
     #[test]
