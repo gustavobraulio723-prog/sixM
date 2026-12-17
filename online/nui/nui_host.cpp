@@ -38,6 +38,10 @@ using json = nlohmann::json;
 static constexpr UINT WM_CMD = WM_APP + 1;
 static constexpr uint32_t kMagic = 0x3149554E; // "NUI1"
 static constexpr size_t kHeader = 64;
+// v114c: versão do protocolo da memória compartilhada (cabeçalho[11]) e do {"ev":"ready","proto":n}. O cliente
+// (multiplayer/crates/client/src/nui_html.rs, PROTO) compara: diferente = arquivos de versões diferentes.
+// 2 = cabeçalho do v113c (seq, w, h, dirty x/y/w/h, rows, input, mode). Mudou o cabeçalho? Suba aqui e lá.
+static constexpr uint32_t kProto = 2;
 
 static std::mutex g_out;
 static void emit(const json& j) {
@@ -425,6 +429,7 @@ int wmain(int argc, wchar_t** argv) {
         emit({{"ev", "log"}, {"text", "nui: não abri a memória compartilhada do cliente"}});
         return 3;
     }
+    if (host.pub.shmSize >= kHeader) ((volatile uint32_t*)host.pub.shm)[11] = kProto;
     WNDCLASSW wc{};
     wc.lpfnWndProc = wndProc;
     wc.hInstance = GetModuleHandleW(nullptr);
@@ -447,7 +452,7 @@ int wmain(int argc, wchar_t** argv) {
     host.gpu = getenv("SIXM_NUI_CPU") == nullptr && host.nui.gpuStart();
     emit({{"ev", "log"}, {"text", host.gpu ? std::string("nui-host: captura pela placa de video (Windows.Graphics.Capture)")
                                            : "nui-host: captura pelo CapturePreview (" + (host.nui.gpuError().empty() ? std::string("desligada") : host.nui.gpuError()) + ")"}});
-    emit({{"ev", "ready"}});
+    emit({{"ev", "ready"}, {"proto", kProto}});
     DWORD mainThread = GetCurrentThreadId();
     HWND target = host.hwnd;
     std::thread([target, mainThread] {

@@ -10,6 +10,24 @@ use std::sync::mpsc::Receiver;
 
 pub const MAGIC: u32 = 0x3149_554E; // "NUI1"
 pub const HEADER: usize = 64;
+/// v114c: versão do protocolo com o `multisix-nui.exe` (`kProto` em `online/nui/nui_host.cpp`): vem no cabeçalho[11] e
+/// no `{"ev":"ready","proto":n}`. Diferente (ou ausente: exe de antes do v114c) = core e exe de versões diferentes.
+pub const PROTO: u32 = 2;
+
+/// O protocolo que o `multisix-nui.exe` anunciou (evento `ready` ou cabeçalho[11]). None = exe antigo, sem anúncio.
+pub fn proto_anunciado(ready: &Value, mem: Option<&[u8]>) -> Option<u32> {
+    if let Some(p) = ready.get("proto").and_then(Value::as_u64) {
+        return Some(p as u32);
+    }
+    let m = mem.filter(|m| m.len() >= HEADER)?;
+    let p = u32::from_le_bytes([m[44], m[45], m[46], m[47]]);
+    (p != 0).then_some(p)
+}
+
+/// O handshake bateu?
+pub fn proto_ok(ready: &Value, mem: Option<&[u8]>) -> bool {
+    proto_anunciado(ready, mem) == Some(PROTO)
+}
 pub const MAX_W: u32 = 3840;
 pub const MAX_H: u32 = 2160;
 pub const SIZE: usize = HEADER + (MAX_W * MAX_H * 4) as usize;
@@ -293,6 +311,17 @@ impl Drop for Host {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn handshake_de_protocolo() {
+        assert!(proto_ok(&serde_json::json!({"ev": "ready", "proto": PROTO}), None));
+        assert!(!proto_ok(&serde_json::json!({"ev": "ready"}), None), "exe antigo, sem proto");
+        assert!(!proto_ok(&serde_json::json!({"ev": "ready", "proto": PROTO + 1}), None));
+        let mut mem = vec![0u8; HEADER];
+        assert_eq!(proto_anunciado(&serde_json::json!({"ev": "ready"}), Some(&mem)), None);
+        mem[44..48].copy_from_slice(&PROTO.to_le_bytes());
+        assert!(proto_ok(&serde_json::json!({"ev": "ready"}), Some(&mem)));
+    }
 
     #[test]
     fn mistura_e_cabecalho() {

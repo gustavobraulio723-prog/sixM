@@ -112,12 +112,18 @@ fn portao_versao(cfg: &sixm_update::Config, dir: &std::path::Path, log: &mut Log
     let marca = dir.join("sixm-gate.txt");
     let pid = std::process::id();
     match sixm_update::garantir_versao(&sixm_update::winhttp::WinHttp, dir, rodando.as_deref(), 8, &espera) {
-        sixm_update::Gate::Liberado { build } => {
+        sixm_update::Gate::Liberado { build, extras } => {
             let _ = std::fs::remove_file(&marca);
             log.line(&format!("versao: este cliente e o oficial (build {build})"));
+            if !extras.is_empty() {
+                log.line(&format!("versao: arquivos que andam com o core atualizados: {}", extras.join(", ")));
+            }
             None
         }
-        sixm_update::Gate::Atualizado { build, baixou } => {
+        sixm_update::Gate::Atualizado { build, baixou, extras } => {
+            if !extras.is_empty() {
+                log.line(&format!("versao: arquivos que andam com o core atualizados: {}", extras.join(", ")));
+            }
             // Trava contra laço: se depois de 3 recargas ainda roda outro arquivo, o loader não está carregando o novo.
             let n = std::fs::read_to_string(&marca)
                 .ok()
@@ -730,6 +736,10 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     // NUI em HTML (nui_html.rs): multisix-nui.exe, aberto só quando algum recurso tem ui_page ou loadscreen .html
     let mut html: Option<crate::nui_html::Host> = None;
     let mut html_tentou = false;
+    // v114c: multisix-nui.exe de outra versão (protocolo diferente): baixa os arquivos oficiais e reabre UMA vez.
+    let mut html_reparo: Option<std::sync::mpsc::Receiver<Result<Vec<String>, String>>> = None;
+    let mut html_reparos = 0u32;
+    let mut html_proto_ruim = false;
     let mut html_size = (0u32, 0u32);
     let mut loadscreen_html_base = false; // base vazia já entregue para a loadscreen HTML
     let mut loadscreen_html: Option<String> = None; // recurso do loadscreen HTML aberto no multisix-nui.exe
@@ -880,6 +890,22 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                     }
                 }
             }
+            if let Some(rx) = &html_reparo {
+                if let Ok(r) = rx.try_recv() {
+                    html_reparo = None;
+                    match r {
+                        Ok(trocados) => {
+                            log.line(&format!(
+                                "nui: arquivos oficiais conferidos ({}); reabrindo o multisix-nui.exe",
+                                if trocados.is_empty() { "nada para trocar".to_string() } else { format!("troquei {}", trocados.join(", ")) }
+                            ));
+                            html_tentou = false;
+                            scripts.html_recriar();
+                        }
+                        Err(e) => log.line(&format!("nui: ERRO: nao consegui baixar o multisix-nui.exe oficial ({e}); paginas HTML desligadas ate abrir o jogo de novo")),
+                    }
+                }
+            }
             if html.is_none() && !html_tentou && (!scripts.html_out.is_empty() || !scripts.pages.is_empty()) {
                 html_tentou = true;
                 match crate::nui_html::Host::start(dir, w, h) {
@@ -915,7 +941,15 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                                 ev["id"].as_i64().unwrap_or(0),
                             ),
                             Some("log") => log.line(&format!("nui: {}", ev["text"].as_str().unwrap_or(""))),
-                            Some("ready") => log.line("nui: WebView2 pronto"),
+                            Some("ready") if crate::nui_html::proto_ok(&ev, None) => log.line("nui: WebView2 pronto"),
+                            Some("ready") => {
+                                let veio = crate::nui_html::proto_anunciado(&ev, None).map_or("nenhum (exe antigo)".to_string(), |p| p.to_string());
+                                log.line(&format!(
+                                    "nui: ERRO DE VERSAO: o multisix-nui.exe fala o protocolo {veio}, este cliente fala {}. O multisix-nui.exe e o sixm-core.bin sao de versoes diferentes: as paginas NUI nao apareceriam.",
+                                    crate::nui_html::PROTO
+                                ));
+                                html_proto_ruim = true;
+                            }
                             _ => {}
                         }
                     }
@@ -932,7 +966,24 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                         hst.send(&serde_json::json!({"op": "send", "res": res, "json": m.to_string()}));
                     }
                 }
-                if !hst.alive() {
+                if html_proto_ruim {
+                    html_proto_ruim = false;
+                    layer.detach_html();
+                    html = None; // Drop fecha o processo, liberando o arquivo para a troca
+                    if html_reparos == 0 {
+                        html_reparos += 1;
+                        log.line("nui: fechei o multisix-nui.exe; baixando os arquivos oficiais da lista assinada e reabrindo");
+                        let (tx, rx) = std::sync::mpsc::channel();
+                        let d = dir.to_path_buf();
+                        std::thread::spawn(move || {
+                            std::thread::sleep(Duration::from_millis(500)); // o processo antigo terminar de sair
+                            let _ = tx.send(sixm_update::atualizar_extras(&sixm_update::winhttp::WinHttp, &d));
+                        });
+                        html_reparo = Some(rx);
+                    } else {
+                        log.line("nui: ERRO: o multisix-nui.exe continua de outra versao depois de atualizar; paginas HTML desligadas (reinstale pelo 6M-Setup)");
+                    }
+                } else if !hst.alive() {
                     log.line("nui: multisix-nui.exe fechou; paginas HTML desligadas");
                     layer.detach_html();
                     html = None;
