@@ -643,6 +643,49 @@ pub fn achar_widgets(mem: &dyn Mem, base: u64, regioes: &[(u64, usize)]) -> Vec<
     v
 }
 
+pub const VT_ABA_A: u32 = 0x0631_AD00;
+pub const VT_ABA_B: u32 = 0x0630_F060;
+/// Widget de texto das abas (vtable 0x061A7660; formato do texto NÃO medido: o despejo mostra os bytes e os textos achados).
+pub const VT_TEXTO_ABA: u32 = 0x061A_7660;
+
+/// Bytes crus em hex (linhas de 0x20) + textos ASCII/UTF-16 achados neles ou em ponteiros dentro deles (64 bytes cada).
+pub fn cru_com_textos(mem: &dyn Mem, a: u64, n: usize) -> String {
+    let Some(b) = mem.bytes(a, n) else { return "    ?\n".into() };
+    let mut t = String::new();
+    for (i, c) in b.chunks(0x20).enumerate() {
+        let hex: Vec<String> = c.chunks(8).map(|q| format!("{:016x}", u64::from_le_bytes(q.try_into().unwrap_or([0; 8])))).collect();
+        t.push_str(&format!("    +{:03x}: {}\n", i * 0x20, hex.join(" ")));
+    }
+    let mut achados = Vec::new();
+    for (i, q) in b.chunks_exact(8).enumerate() {
+        let p = u64::from_le_bytes(q.try_into().unwrap());
+        if !plausivel(p) {
+            continue;
+        }
+        if let Some(s) = mem.bytes(p, 64).and_then(|x| texto_de(&x)) {
+            achados.push(format!("+{:03x}->{s:?}", i * 8));
+        }
+    }
+    if let Some(s) = texto_de(&b) {
+        achados.push(format!("dentro {s:?}"));
+    }
+    if !achados.is_empty() {
+        t.push_str(&format!("    textos: {}\n", achados.join(" | ")));
+    }
+    t
+}
+
+/// Texto legível no começo do buffer: ASCII (>= 3 letras) ou UTF-16LE (>= 3 letras).
+pub fn texto_de(b: &[u8]) -> Option<String> {
+    let ok = |c: u8| (0x20..0x7f).contains(&c);
+    let a: String = b.iter().take_while(|c| ok(**c)).map(|c| *c as char).collect();
+    if a.len() >= 3 {
+        return Some(a);
+    }
+    let u: String = b.chunks_exact(2).take_while(|c| ok(c[0]) && c[1] == 0).map(|c| c[0] as char).collect();
+    (u.len() >= 3).then_some(u)
+}
+
 /// Resultado da medição ao vivo.
 pub struct Medida {
     pub linhas: usize,
@@ -721,6 +764,77 @@ pub fn medir_widgets(mem: &dyn Mem, base: u64, regioes: &[(u64, usize)], agora: 
                     n.filhos.len(),
                     n.rotulo.map_or(String::new(), |r| format!("rotulo {r:#010x}"))
                 ));
+            }
+        }
+    }
+    // v103c: listas de 3 abas (forma vista no v101c com o mapa aberto: 3 linhas iguais de 12 nós com 0x631AD00 e 0x630F060).
+    for (ini, vs) in listas.iter().filter(|(_, vs)| vs.len() == 3) {
+        let arvs: Vec<_> = vs.iter().map(|w| arvore_widget(mem, base, *w, 8, 64)).collect();
+        let forma = arvs.iter().all(|a| a.len() == 12 && a.iter().any(|(_, n)| n.vt == Some(VT_ABA_A)) && a.iter().any(|(_, n)| n.vt == Some(VT_ABA_B)));
+        if !forma || regioes.is_empty() {
+            continue;
+        }
+        t.push_str(&format!("\n## ABAS? lista em {ini:#x}\n"));
+        for (i, a) in arvs.iter().enumerate() {
+            for (_, n) in a.iter().filter(|(_, n)| n.vt == Some(VT_TEXTO_ABA)) {
+                t.push_str(&format!("  linha {i} texto {:#x}:\n{}", n.addr, cru_com_textos(mem, n.addr, 0x200)));
+            }
+        }
+        // dono: quem aponta para o vetor (vetor de filhos fica em +0x170 do widget)
+        let mut donos = Vec::new();
+        varrer(mem, regioes, |a, v| {
+            if v == *ini {
+                donos.push(a);
+            }
+            donos.len() < 16
+        });
+        t.push_str(&format!("  ponteiros para o vetor: {:x?}\n", donos));
+        for p in donos {
+            let dono = p.wrapping_sub(OFF_W_VET);
+            let Some(w) = ler_widget(mem, base, dono) else { continue };
+            t.push_str(&format!(
+                "  DONO {dono:#x} vt {} contagem +0x16c = {:?}\n",
+                w.vt.map_or("?".into(), |v| format!("{v:#x}")),
+                mem.u32(dono + OFF_W_N)
+            ));
+            t.push_str(&format!("  cru do dono:\n{}", cru_com_textos(mem, dono, 0x200)));
+            // sobe 2 níveis: quem aponta para o dono (pais), para achar a tela inteira e o $0
+            let mut raiz = dono;
+            for _ in 0..3 {
+                let mut pais = Vec::new();
+                varrer(mem, regioes, |a, v| {
+                    if v == raiz {
+                        pais.push(a);
+                    }
+                    pais.len() < 8
+                });
+                t.push_str(&format!("  quem aponta para {raiz:#x}: {:x?}\n", pais));
+                // pai = widget container cujo vetor de filhos contém `raiz`
+                let pai = pais.iter().find_map(|&a| {
+                    (0..64u64).find_map(|k| {
+                        let cand = a.wrapping_sub(8 * k).wrapping_sub(OFF_W_VET);
+                        let w = ler_widget(mem, base, cand)?;
+                        w.filhos.contains(&raiz).then_some(cand)
+                    })
+                });
+                match pai {
+                    Some(p) => raiz = p,
+                    None => break,
+                }
+            }
+            t.push_str(&format!("  ARVORE a partir de {raiz:#x}:\n"));
+            for (prof, n) in arvore_widget(mem, base, raiz, 14, 600) {
+                t.push_str(&format!(
+                    "    {}{:#x} vt {} filhos {} {}\n",
+                    "  ".repeat(prof),
+                    n.addr,
+                    n.vt.map_or("?".into(), |v| format!("{v:#x}")),
+                    n.filhos.len(),
+                    n.rotulo.map_or(String::new(), |r| format!("rotulo {r:#010x}"))
+                ));
+                if n.vt == Some(VT_TEXTO_ABA) || n.vt.is_some_and(|v| VT_TEXTOS.contains(&v)) {
+                    t.push_str(&cru_com_textos(mem, n.addr, 0x100));
+                }
             }
         }
     }
@@ -1371,6 +1485,13 @@ mod tests {
         v[3].push(Valor::Texto("MAP".into()));
         assert!(escolher(&v, &Config::default()).unwrap_err().contains("exatamente 1"));
         f.no = 0;
+    }
+
+    #[test]
+    fn textos_ascii_e_utf16() {
+        assert_eq!(texto_de(b"BRIEF\0xx"), Some("BRIEF".into()));
+        assert_eq!(texto_de(&[b'M', 0, b'A', 0, b'P', 0, 0, 0]), Some("MAP".into()));
+        assert_eq!(texto_de(&[1, 2, 3]), None);
     }
 
     #[test]
