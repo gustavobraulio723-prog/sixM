@@ -14,6 +14,13 @@
 #include <shlobj.h>
 #include <shobjidl.h>
 #include <shellapi.h>
+#include <shlwapi.h>
+#include <windowsx.h>
+#include <algorithm>
+#include <cmath>
+#include <map>
+namespace Gdiplus { using std::min; using std::max; }
+#include <gdiplus.h>
 
 #include "core/launcher.h"
 #include "core/net.h"
@@ -29,8 +36,8 @@ static const char* kReleasePubKey =
     "4ed9943b751b37da567e67246a3995e22a627ac47d81899e6f9aab6647a39f66"
     "1ea791b56576ec3113e81380f04aad1ca3a30b807b49a6ef8afd6adae7b8df45";
 
-enum { WM_STATUS = WM_APP + 1, WM_DONE };
-static HWND gWnd, gText, gBar, gBtn;
+enum { WM_STATUS = WM_APP + 1, WM_DONE, WM_RETRY };
+static HWND gWnd;
 static std::atomic<bool> gCancel{false};
 static bool gFinished = false, gOk = false;
 static fs::path gLauncherExe;
@@ -43,6 +50,10 @@ struct Opts {
 static Opts gOpt;
 static void status(const std::string& s, int pct = -1) {
     PostMessageW(gWnd, WM_STATUS, (WPARAM)pct, (LPARAM) new std::wstring(widen(s)));
+}
+// espera antes de tentar de novo: segundos que faltam e a tentativa (1..12), com o motivo
+static void statusRetry(const std::string& why, int secs, int attempt) {
+    PostMessageW(gWnd, WM_RETRY, MAKEWPARAM(secs, attempt), (LPARAM) new std::wstring(widen(why)));
 }
 
 static fs::path knownDir(REFKNOWNFOLDERID id) {
@@ -358,7 +369,7 @@ static void work() {
                 // v106c: cache velho do GitHub: relê a lista (novo ?t=) e tenta de novo, 12 x 10 s.
                 if (tentativa >= 11 || gCancel) throw;
                 for (int s = 10; s > 0 && !gCancel; s--) {
-                    status(std::string(e.what()) + "\nO GitHub ainda entrega a versão velha; tentando de novo em " + std::to_string(s) + " s (" + std::to_string(tentativa + 1) + "/12)...");
+                    statusRetry(e.what(), s, tentativa + 1);
                     Sleep(1000);
                 }
             }
@@ -393,32 +404,347 @@ static void work() {
     CoUninitialize();
 }
 
+// ================================================================== janela (sistema Ouro, docs/design/SISTEMA.md)
+// Janela própria sem moldura, pintada com GDI+ (texto suave, transparência), fontes e logotipo embutidos.
+// Telas: trabalhando (procurando / conferindo / baixando), esperando para tentar de novo, erro e pronto.
+// Animação: entrada em cascata, barra que anda com suavização, troca de tela com fade. Respeita
+// "mostrar animações no Windows" desligado (aí tudo aparece pronto).
+namespace ui {
+using namespace Gdiplus;
+
+enum class Phase { Work, Retry, Error, Done };
+static Phase phase = Phase::Work;
+static std::wstring detail = L"Começando...";
+static double target = 0, shown = 0; // progresso 0..1
+static bool busy = true;             // sem porcentagem: linha que corre
+static int retrySecs = 0, retryTry = 0;
+static ULONGLONG t0 = 0, phaseT = 0;
+static bool motion = true;
+static bool hovBtn = false, hovClose = false, hovMin = false, cancelling = false;
+static PrivateFontCollection* fonts = nullptr;
+static Image* logo = nullptr;
+static float dpi = 1.f;
+static const int W = 720, H = 420;
+
+static Color C(BYTE r, BYTE g, BYTE b, BYTE a = 255) { return Color(a, r, g, b); }
+static const Color kBg = C(12, 10, 8), kSurface = C(19, 17, 13), kLine = C(243, 236, 224, 20), kGoldLine = C(233, 201, 127, 46);
+static const Color kGold = C(195, 148, 67), kGoldHi = C(233, 201, 127), kBone = C(243, 236, 224), kSand = C(185, 174, 155),
+                   kDust = C(124, 115, 101), kBad = C(224, 100, 74), kOnGold = C(23, 17, 10);
+
+static float ease(float t) { t = std::clamp(t, 0.f, 1.f); return 1 - std::pow(1 - t, 4.f); } // saída suave (quártica)
+static float since(ULONGLONG t) { return motion ? (GetTickCount64() - t) / 1000.f : 99.f; }
+
+static void* res(int id, DWORD* size) {
+    HRSRC r = FindResourceW(nullptr, MAKEINTRESOURCEW(id), (LPCWSTR)RT_RCDATA);
+    HGLOBAL g = r ? LoadResource(nullptr, r) : nullptr;
+    *size = r ? SizeofResource(nullptr, r) : 0;
+    return g ? LockResource(g) : nullptr;
+}
+
+static void load() {
+    fonts = new PrivateFontCollection();
+    for (int id : {201, 202, 203, 204, 205}) { // setup.rc: serif, serif itálico, barlow cond. semi/bold, inter
+        DWORD n = 0;
+        if (void* d = res(id, &n)) fonts->AddMemoryFont(d, (INT)n);
+    }
+    DWORD n = 0;
+    if (void* d = res(210, &n)) {
+        IStream* st = SHCreateMemStream((const BYTE*)d, n);
+        if (st) { logo = Image::FromStream(st); st->Release(); }
+    }
+    BOOL anim = TRUE;
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &anim, 0);
+    motion = anim != FALSE;
+}
+
+static FontFamily* family(const wchar_t* name) {
+    static std::map<std::wstring, FontFamily*> cache;
+    auto& f = cache[name];
+    if (!f) {
+        f = new FontFamily(name, fonts);
+        if (f->GetLastStatus() != Ok) { delete f; f = new FontFamily(L"Segoe UI"); }
+    }
+    return f;
+}
+static Font font(const wchar_t* fam, float px, int style = FontStyleRegular) { return Font(family(fam), px * dpi, style, UnitPixel); }
+
+// texto com espaçamento entre letras (rótulos em caixa alta)
+static float spaced(Graphics& g, const std::wstring& t, const Font& f, float x, float y, const Color& c, float track) {
+    SolidBrush b(c);
+    StringFormat sf(StringFormat::GenericTypographic());
+    for (wchar_t ch : t) {
+        wchar_t s[2] = {ch, 0};
+        RectF r;
+        g.MeasureString(s, 1, &f, PointF(0, 0), &sf, &r);
+        g.DrawString(s, 1, &f, PointF(x, y), &sf, &b);
+        x += (ch == L' ' ? f.GetSize() * 0.28f : r.Width) + track * dpi;
+    }
+    return x;
+}
+static float width(Graphics& g, const std::wstring& t, const Font& f) {
+    RectF r;
+    StringFormat sf(StringFormat::GenericTypographic());
+    sf.SetFormatFlags(sf.GetFormatFlags() | StringFormatFlagsMeasureTrailingSpaces);
+    g.MeasureString(t.c_str(), (INT)t.size(), &f, PointF(0, 0), &sf, &r);
+    return r.Width;
+}
+static Color fade(Color c, float a) { return Color((BYTE)(c.GetA() * std::clamp(a, 0.f, 1.f)), c.GetR(), c.GetG(), c.GetB()); }
+
+// um elemento que entra: aparece e sobe `rise` px; i = posição na cascata
+struct In { float a, dy; };
+static In enter(int i, float rise = 14) {
+    float t = ease((since(phaseT) - i * 0.07f) / 0.9f);
+    return {t, (1 - t) * rise * dpi};
+}
+
+static RectF btnRect() { return RectF((W - 32 - 176) * dpi, (H - 32 - 48) * dpi, 176 * dpi, 48 * dpi); }
+static RectF closeRect() { return RectF((W - 52) * dpi, 0, 52 * dpi, 44 * dpi); }
+static RectF minRect() { return RectF((W - 104) * dpi, 0, 52 * dpi, 44 * dpi); }
+
+static void title(Graphics& g, const std::wstring& a, const std::wstring& em, const std::wstring& end, float x, float y, float alpha) {
+    Font f = font(L"Instrument Serif", 54), fi = font(L"Instrument Serif", 54, FontStyleItalic);
+    SolidBrush b(fade(kBone, alpha)), bg(fade(kGoldHi, alpha));
+    StringFormat sf(StringFormat::GenericTypographic());
+    sf.SetFormatFlags(sf.GetFormatFlags() | StringFormatFlagsMeasureTrailingSpaces);
+    g.DrawString(a.c_str(), (INT)a.size(), &f, PointF(x, y), &sf, &b);
+    x += width(g, a, f);
+    g.DrawString(em.c_str(), (INT)em.size(), &fi, PointF(x, y), &sf, &bg);
+    x += width(g, em, fi);
+    g.DrawString(end.c_str(), (INT)end.size(), &f, PointF(x, y), &sf, &b);
+}
+
+static void paint(HDC hdc) {
+    Bitmap buf((INT)(W * dpi), (INT)(H * dpi), PixelFormat32bppPARGB);
+    Graphics g(&buf);
+    g.SetSmoothingMode(SmoothingModeAntiAlias);
+    g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
+    g.SetInterpolationMode(InterpolationModeHighQualityBicubic);
+    g.Clear(kBg);
+    const float s = dpi, pad = 40 * s;
+
+    // luz baixa de fim de tarde, à direita
+    {
+        GraphicsPath p;
+        p.AddEllipse(RectF(W * 0.45f * s, H * 0.55f * s, W * 0.9f * s, H * 0.9f * s));
+        PathGradientBrush pg(&p);
+        Color center = C(195, 148, 67, 30), edge = C(195, 148, 67, 0);
+        INT n = 1;
+        pg.SetCenterColor(center);
+        pg.SetSurroundColors(&edge, &n);
+        g.FillPath(&pg, &p);
+    }
+
+    // barra do topo: logo, rótulo e botões da janela
+    float la = ease(since(t0) / 0.7f);
+    if (logo) {
+        float h = 30 * s, w = h * logo->GetWidth() / (float)logo->GetHeight();
+        ImageAttributes ia;
+        ColorMatrix cm = {{{1, 0, 0, 0, 0}, {0, 1, 0, 0, 0}, {0, 0, 1, 0, 0}, {0, 0, 0, la, 0}, {0, 0, 0, 0, 1}}};
+        ia.SetColorMatrix(&cm);
+        g.DrawImage(logo, RectF(pad, 16 * s, w, h), 0, 0, (REAL)logo->GetWidth(), (REAL)logo->GetHeight(), UnitPixel, &ia);
+    }
+    Font label = font(L"Barlow Condensed SemiBold", 12);
+    std::wstring chan = L"INSTALADOR  ·  " + widen([] { std::string c = gOpt.channel.empty() ? "stable" : gOpt.channel; for (auto& ch : c) ch = (char)toupper((unsigned char)ch); return c; }());
+    spaced(g, chan, label, (W - 104 - 16) * s - width(g, chan, label) - 26 * s, 21 * s, fade(kDust, la), 1.6f);
+    for (int i = 0; i < 2; i++) {
+        RectF r = i ? closeRect() : minRect();
+        bool hv = i ? hovClose : hovMin;
+        if (hv) { SolidBrush hb(i ? C(224, 100, 74, 200) : C(243, 236, 224, 14)); g.FillRectangle(&hb, r); }
+        Pen pn(fade(hv && i ? kBone : kSand, la), 1.2f * s);
+        float cx = r.X + r.Width / 2, cy = r.Y + r.Height / 2, k = 5 * s;
+        if (i) { g.DrawLine(&pn, cx - k, cy - k, cx + k, cy + k); g.DrawLine(&pn, cx - k, cy + k, cx + k, cy - k); }
+        else g.DrawLine(&pn, cx - k, cy, cx + k, cy);
+    }
+    { Pen ln(kLine, 1); g.DrawLine(&ln, 0.f, 62 * s, W * s, 62 * s); }
+
+    // títulos por tela
+    std::wstring a, em, end, eyebrow;
+    switch (phase) {
+    case Phase::Work:
+        if (cancelling) a = L"Cancelando", em = L"", end = L"…", eyebrow = L"UM MOMENTO";
+        else if (detail.find(L"Baixando") != std::wstring::npos) a = L"Baixando o ", em = L"multiSIX", end = L".", eyebrow = L"DOWNLOAD";
+        else if (detail.find(L"Conferindo") != std::wstring::npos) a = L"Conferindo ", em = L"tudo", end = L".", eyebrow = L"VERIFICAÇÃO";
+        else if (detail.find(L"Pasta do GTA") != std::wstring::npos) a = L"Onde está o ", em = L"GTA VI", end = L"?", eyebrow = L"ÚLTIMO PASSO";
+        else if (detail.find(L"Abrindo") != std::wstring::npos) a = L"Tudo ", em = L"pronto", end = L".", eyebrow = L"ABRINDO O 6M";
+        else a = L"Preparando o ", em = L"multiSIX", end = L".", eyebrow = L"BEM-VINDO";
+        break;
+    case Phase::Retry: a = L"Só mais um ", em = L"instante", end = L".", eyebrow = L"TENTATIVA " + std::to_wstring(retryTry) + L" DE 12"; break;
+    case Phase::Error: a = L"Algo deu ", em = L"errado", end = L".", eyebrow = L"NÃO FOI DESTA VEZ"; break;
+    case Phase::Done: a = L"Tudo ", em = L"pronto", end = L".", eyebrow = L"INSTALADO"; break;
+    }
+    float y = 108 * s;
+    In e0 = enter(0), e1 = enter(1, 18), e2 = enter(2);
+    {
+        Color eb = phase == Phase::Error ? kBad : kGold;
+        Pen pn(fade(eb, e0.a), 1);
+        g.DrawLine(&pn, pad, y + 8 * s + e0.dy, pad + 28 * s, y + 8 * s + e0.dy);
+        spaced(g, eyebrow, label, pad + 40 * s, y + e0.dy, fade(kSand, e0.a), 1.9f);
+    }
+    title(g, a, em, end, pad - 3 * s, y + 26 * s + e1.dy, e1.a);
+
+    // detalhe (texto da etapa / do erro), em até 3 linhas
+    {
+        std::wstring d = detail;
+        if (phase == Phase::Retry) d = L"A lista nova ainda não chegou no GitHub. Tentamos de novo sozinhos — não precisa fazer nada.";
+        Font body = font(L"Inter", 14);
+        SolidBrush b(fade(phase == Phase::Error ? kBone : kSand, e2.a));
+        StringFormat sf;
+        sf.SetTrimming(StringTrimmingEllipsisWord);
+        RectF r(pad, y + 104 * s + e2.dy, (W * 0.66f) * s, 64 * s);
+        g.DrawString(d.c_str(), (INT)d.size(), &body, r, &sf, &b);
+    }
+
+    // número grande à direita: porcentagem ou segundos que faltam
+    In e3 = enter(3);
+    if (phase == Phase::Work || phase == Phase::Retry) {
+        std::wstring big = phase == Phase::Retry ? std::to_wstring(retrySecs) : (busy ? L"" : std::to_wstring((int)std::lround(shown * 100)));
+        std::wstring unit = phase == Phase::Retry ? L"s" : L"%";
+        if (!big.empty()) {
+            Font nf = font(L"Barlow Condensed SemiBold", 88), uf = font(L"Barlow Condensed SemiBold", 24);
+            StringFormat sf(StringFormat::GenericTypographic());
+            float nw = width(g, big, nf), uw = width(g, unit, uf);
+            float x = W * s - pad - nw - uw - 4 * s, by = (H - 150) * s + e3.dy;
+            SolidBrush nb(fade(kGoldHi, e3.a)), ub(fade(kDust, e3.a));
+            g.DrawString(big.c_str(), (INT)big.size(), &nf, PointF(x, by), &sf, &nb);
+            g.DrawString(unit.c_str(), (INT)unit.size(), &uf, PointF(x + nw + 4 * s, by + 58 * s), &sf, &ub);
+        }
+    }
+
+    // barra de progresso: linha de ouro de 2 px na base, de ponta a ponta
+    float barY = (H - 2) * s;
+    { SolidBrush tr(kLine); g.FillRectangle(&tr, 0.f, barY, W * s, 2 * s); }
+    if (phase == Phase::Work && busy && !cancelling) { // sem porcentagem: um trecho de ouro que corre
+        float t = std::fmod(since(t0) / 1.6f, 1.f), x = (-0.3f + t * 1.6f) * W * s;
+        LinearGradientBrush gb(PointF(x, 0), PointF(x + W * 0.3f * s, 0), C(195, 148, 67, 0), kGoldHi);
+        g.FillRectangle(&gb, x, barY, W * 0.3f * s, 2 * s);
+    } else {
+        float p = phase == Phase::Retry ? retrySecs / 10.f : (phase == Phase::Error ? 0.f : (float)shown);
+        if (p > 0) {
+            LinearGradientBrush gb(PointF(0, 0), PointF(W * s, 0), C(156, 116, 49), kGoldHi);
+            g.FillRectangle(&gb, 0.f, barY, W * p * s, 2 * s);
+        }
+    }
+
+    // botão: Cancelar (contorno) / Abrir o 6M (ouro) / Fechar
+    In e4 = enter(4, 8);
+    if (!cancelling) {
+        RectF r = btnRect();
+        r.Y += e4.dy;
+        bool primary = phase == Phase::Done;
+        std::wstring t = phase == Phase::Done ? L"ABRIR O 6M" : (phase == Phase::Error ? L"FECHAR" : L"CANCELAR");
+        if (primary) { SolidBrush fb(fade(hovBtn ? C(243, 223, 174) : kGold, e4.a)); g.FillRectangle(&fb, r); }
+        else {
+            if (hovBtn) { SolidBrush fb(fade(C(243, 236, 224, 16), e4.a)); g.FillRectangle(&fb, r); }
+            Pen pn(fade(hovBtn ? kGold : kGoldLine, e4.a), 1);
+            g.DrawRectangle(&pn, r.X, r.Y, r.Width - 1, r.Height - 1);
+        }
+        Font bf = font(L"Barlow Condensed", 14, FontStyleBold);
+        float tw = width(g, t, bf) + t.size() * 1.6f * s;
+        spaced(g, t, bf, r.X + (r.Width - tw) / 2, r.Y + (r.Height - bf.GetHeight(&g)) / 2, fade(primary ? kOnGold : kBone, e4.a), 1.6f);
+    }
+    // rodapé à esquerda
+    spaced(g, L"MULTISIX  ·  MULTIPLAYER DO GTA VI", label, pad, (H - 32 - 30) * s + e4.dy, fade(kDust, e4.a), 1.6f);
+
+    Graphics out(hdc);
+    out.DrawImage(&buf, 0, 0);
+}
+
+static bool animating() {
+    return motion && (since(phaseT) < 1.5f || since(t0) < 1.f || std::abs(target - shown) > 0.0005 || (busy && phase == Phase::Work));
+}
+static void setPhase(Phase p) {
+    if (p != phase) phase = p, phaseT = GetTickCount64();
+}
+
 static LRESULT CALLBACK wndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_STATUS: {
         std::unique_ptr<std::wstring> s((std::wstring*)lp);
-        SetWindowTextW(gText, s->c_str());
-        if ((int)wp >= 0) SendMessageW(gBar, PBM_SETPOS, wp, 0);
+        detail = *s;
+        if ((int)wp >= 0) target = (int)wp / 100.0, busy = false;
+        else if (phase != Phase::Work) busy = true;
+        if (phase == Phase::Retry) busy = true;
+        setPhase(Phase::Work);
+        SetTimer(h, 1, 16, nullptr);
+        InvalidateRect(h, nullptr, FALSE);
+        return 0;
+    }
+    case WM_RETRY: {
+        std::unique_ptr<std::wstring> s((std::wstring*)lp);
+        retrySecs = LOWORD(wp), retryTry = HIWORD(wp);
+        setPhase(Phase::Retry);
+        SetTimer(h, 1, 16, nullptr);
+        InvalidateRect(h, nullptr, FALSE);
         return 0;
     }
     case WM_DONE:
         gFinished = true;
-        SetWindowTextW(gBtn, gOk ? L"Abrir o 6M" : L"Fechar");
+        setPhase(gOk ? Phase::Done : Phase::Error);
+        if (gOk) target = 1, busy = false;
+        SetTimer(h, 1, 16, nullptr);
+        InvalidateRect(h, nullptr, FALSE);
         return 0;
-    case WM_COMMAND:
-        if (LOWORD(wp) == 1) {
+    case WM_TIMER:
+        if (motion) shown += (target - shown) * 0.12; else shown = target;
+        if (std::abs(target - shown) < 0.0005) shown = target;
+        InvalidateRect(h, nullptr, FALSE);
+        if (!animating()) KillTimer(h, 1);
+        return 0;
+    case WM_ERASEBKGND: return 1;
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(h, &ps);
+        paint(dc);
+        EndPaint(h, &ps);
+        return 0;
+    }
+    case WM_NCHITTEST: { // arrasta pela faixa do topo
+        POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        ScreenToClient(h, &p);
+        if (p.y < 62 * dpi && !closeRect().Contains((REAL)p.x, (REAL)p.y) && !minRect().Contains((REAL)p.x, (REAL)p.y)) return HTCAPTION;
+        return HTCLIENT;
+    }
+    case WM_MOUSEMOVE: {
+        float x = (float)GET_X_LPARAM(lp), y = (float)GET_Y_LPARAM(lp);
+        bool b = btnRect().Contains(x, y), c = closeRect().Contains(x, y), m = minRect().Contains(x, y);
+        if (b != hovBtn || c != hovClose || m != hovMin) {
+            hovBtn = b, hovClose = c, hovMin = m;
+            InvalidateRect(h, nullptr, FALSE);
+            TRACKMOUSEEVENT tme{sizeof tme, TME_LEAVE, h, 0};
+            TrackMouseEvent(&tme);
+        }
+        SetCursor(LoadCursorW(nullptr, b || c || m ? (LPCWSTR)IDC_HAND : (LPCWSTR)IDC_ARROW));
+        return 0;
+    }
+    case WM_MOUSELEAVE:
+        hovBtn = hovClose = hovMin = false;
+        InvalidateRect(h, nullptr, FALSE);
+        return 0;
+    case WM_SETCURSOR:
+        if (LOWORD(lp) == HTCLIENT) return TRUE; // o WM_MOUSEMOVE escolhe
+        break;
+    case WM_LBUTTONUP: {
+        float x = (float)GET_X_LPARAM(lp), y = (float)GET_Y_LPARAM(lp);
+        if (minRect().Contains(x, y)) { ShowWindow(h, SW_MINIMIZE); return 0; }
+        if (closeRect().Contains(x, y)) { PostMessageW(h, WM_CLOSE, 0, 0); return 0; }
+        if (btnRect().Contains(x, y) && !cancelling) {
             if (!gFinished) {
                 gCancel = true;
-                SetWindowTextW(gText, L"Cancelando...");
+                cancelling = true;
+                detail = L"Parando o download com segurança.";
+                setPhase(Phase::Work);
+                SetTimer(h, 1, 16, nullptr);
             } else {
                 if (gOk) openLauncher(gOpt.update);
                 DestroyWindow(h);
             }
         }
         return 0;
+    }
     case WM_CLOSE:
         if (!gFinished && wp != 1) {
-            if (MessageBoxW(h, L"Cancelar a instalação?", L"6M", MB_YESNO | MB_ICONQUESTION) == IDYES) gCancel = true;
+            if (MessageBoxW(h, L"Cancelar a instalação?", L"multiSIX", MB_YESNO | MB_ICONQUESTION) == IDYES) gCancel = true, cancelling = true;
+            InvalidateRect(h, nullptr, FALSE);
             return 0;
         }
         DestroyWindow(h);
@@ -428,10 +754,43 @@ static LRESULT CALLBACK wndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(h, msg, wp, lp);
 }
 
+} // namespace ui
+
+static int runWindow(HINSTANCE inst, int show) {
+    Gdiplus::GdiplusStartupInput gsi;
+    ULONG_PTR gtok = 0;
+    Gdiplus::GdiplusStartup(&gtok, &gsi, nullptr);
+    ui::load();
+    WNDCLASSW wc{};
+    wc.style = CS_DROPSHADOW;
+    wc.lpfnWndProc = ui::wndProc;
+    wc.hInstance = inst;
+    wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));
+    wc.hCursor = LoadCursorW(nullptr, (LPCWSTR)IDC_ARROW);
+    wc.lpszClassName = L"SixMSetup";
+    RegisterClassW(&wc);
+    ui::dpi = GetDpiForSystem() / 96.f;
+    int w = (int)(ui::W * ui::dpi), h = (int)(ui::H * ui::dpi);
+    RECT wa{};
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
+    gWnd = CreateWindowExW(WS_EX_APPWINDOW, L"SixMSetup", L"multiSIX", WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU,
+                           wa.left + (wa.right - wa.left - w) / 2, wa.top + (wa.bottom - wa.top - h) / 2, w, h, nullptr, nullptr, inst, nullptr);
+    ui::t0 = ui::phaseT = GetTickCount64();
+    if (ui::motion) AnimateWindow(gWnd, 220, AW_BLEND); // aparece suave
+    ShowWindow(gWnd, show);
+    SetTimer(gWnd, 1, 16, nullptr);
+    std::thread(work).detach();
+    MSG m;
+    while (GetMessageW(&m, nullptr, 0, 0) > 0) {
+        TranslateMessage(&m);
+        DispatchMessageW(&m);
+    }
+    Gdiplus::GdiplusShutdown(gtok);
+    return 0;
+}
+
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    INITCOMMONCONTROLSEX icc{sizeof icc, ICC_PROGRESS_CLASS};
-    InitCommonControlsEx(&icc);
     gOpt.dest = localAppDataDir() / L"VODKA";
     for (int i = 1; i < __argc; i++) {
         std::wstring a = __wargv[i];
@@ -455,35 +814,5 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
         old += L".old";
         DeleteFileW(old.c_str());
     }
-    WNDCLASSW wc{};
-    wc.lpfnWndProc = wndProc;
-    wc.hInstance = inst;
-    wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));
-    wc.hCursor = LoadCursorW(nullptr, (LPCWSTR)IDC_ARROW);
-    wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
-    wc.lpszClassName = L"SixMSetup";
-    RegisterClassW(&wc);
-    UINT dpi = GetDpiForSystem();
-    auto S = [&](int v) { return MulDiv(v, (int)dpi, 96); };
-    RECT r{0, 0, S(520), S(200)};
-    AdjustWindowRect(&r, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, FALSE);
-    gWnd = CreateWindowW(L"SixMSetup", L"multiSIX", WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, CW_USEDEFAULT,
-                         CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, nullptr, nullptr, inst, nullptr);
-    NONCLIENTMETRICSW ncm{sizeof ncm};
-    SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof ncm, &ncm, 0);
-    ncm.lfMessageFont.lfHeight = -S(14);
-    HFONT font = CreateFontIndirectW(&ncm.lfMessageFont);
-    gText = CreateWindowW(L"STATIC", L"Começando...", WS_CHILD | WS_VISIBLE, S(20), S(16), S(480), S(100), gWnd, nullptr, inst, nullptr);
-    gBar = CreateWindowW(PROGRESS_CLASSW, nullptr, WS_CHILD | WS_VISIBLE, S(20), S(122), S(480), S(18), gWnd, nullptr, inst, nullptr);
-    gBtn = CreateWindowW(L"BUTTON", L"Cancelar", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, S(370), S(152), S(130), S(32), gWnd, (HMENU)1, inst, nullptr);
-    for (HWND c : {gText, gBtn}) SendMessageW(c, WM_SETFONT, (WPARAM)font, TRUE);
-    SendMessageW(gBar, PBM_SETRANGE, 0, MAKELPARAM(0, 100));
-    ShowWindow(gWnd, show);
-    std::thread(work).detach();
-    MSG m;
-    while (GetMessageW(&m, nullptr, 0, 0) > 0) {
-        TranslateMessage(&m);
-        DispatchMessageW(&m);
-    }
-    return 0;
+    return runWindow(inst, show);
 }

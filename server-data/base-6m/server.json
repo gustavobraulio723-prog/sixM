@@ -19,7 +19,6 @@
   "timeoutSeconds": 15,
   "resourcesDir": "resources",
   "resources": [
-    "ouro-ui",
     "base-6m"
   ],
   "admins": [],

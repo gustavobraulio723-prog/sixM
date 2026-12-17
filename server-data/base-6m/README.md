@@ -121,3 +121,8 @@ Sem licença, usa o nome como antes (`nome:<nome>`).
 ## Teste automático
 
 Da pasta do projeto: `./build-linux/base6m_tests`. Ele liga o servidor com esta pasta (numa cópia), entra com jogadores de teste e confere tudo, inclusive desligar e ligar de novo para ver se salvou.
+
+## Telas padrão no visual Ouro (ouro-ui)
+`resources/[base]/ouro-ui` traz a tela de carregamento e os avisos no sistema Ouro (docs/design/SISTEMA.md).
+Para usar, ponha `"ouro-ui"` no começo da lista `resources` do `server.json`.
+Aviso de qualquer recurso: `TriggerClientEvent('ouro:aviso', src, { titulo = 'Banco', texto = 'Depósito feito', tipo = 'ok' })`.

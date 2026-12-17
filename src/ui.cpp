@@ -743,12 +743,12 @@ void connectDirect() {
 // ================================================================== widgets
 
 // ---- visual 6M: foto de fundo, painéis escuros translúcidos, títulos em Barlow Condensed, uma cor de destaque
-constexpr ImU32 kAccent = IM_COL32(255, 95, 162, 255);   // rosa neon da foto
-constexpr ImU32 kInk = IM_COL32(23, 11, 31, 255);        // texto sobre o destaque
-constexpr ImU32 kPanel = IM_COL32(16, 12, 30, 172);      // painel translúcido
-constexpr ImU32 kPanelHov = IM_COL32(32, 24, 56, 196);
-constexpr ImU32 kSoft = IM_COL32(228, 221, 245, 255);    // texto secundário
-constexpr ImU32 kSofter = IM_COL32(189, 179, 214, 255);
+constexpr ImU32 kAccent = IM_COL32(217, 174, 90, 255);   // ouro (sistema Ouro)
+constexpr ImU32 kInk = IM_COL32(23, 17, 10, 255);        // texto sobre o destaque
+constexpr ImU32 kPanel = IM_COL32(12, 10, 8, 196);      // painel translúcido
+constexpr ImU32 kPanelHov = IM_COL32(30, 26, 20, 214);
+constexpr ImU32 kSoft = IM_COL32(222, 212, 194, 255);    // texto secundário
+constexpr ImU32 kSofter = IM_COL32(185, 174, 155, 255);
 
 void panel(ImDrawList* dl, ImVec2 a, ImVec2 b, float hover = 0.f) { dl->AddRectFilled(a, b, mix(kPanel, kPanelHov, hover), s(6)); }
 
@@ -796,7 +796,7 @@ bool button(ImDrawList* dl, const char* id, const char* label, ImVec2 a, ImVec2 
         if (held) bg = mix(bg, IM_COL32_BLACK, 0.12f);
         dl->AddRectFilled(a, b, bg, r);
         if (progress >= 0) {
-            dl->AddRectFilled(a, b, IM_COL32(10, 6, 20, 150), r);
+            dl->AddRectFilled(a, b, IM_COL32(12, 10, 8, 150), r);
             float px = a.x + (b.x - a.x) * std::clamp(progress, 0.f, 1.f);
             if (px > a.x + 2) dl->AddRectFilled(a, ImVec2(px, b.y), kAccent, r,
                                                 px >= b.x - r ? ImDrawFlags_RoundCornersAll : ImDrawFlags_RoundCornersLeft);
@@ -865,9 +865,9 @@ bool toggle(ImDrawList* dl, const char* id, const char* label, bool* v, ImVec2 a
 
 void inputStyle(bool push) {
     if (push) {
-        ImGui::PushStyleColor(ImGuiCol_FrameBg, ImGui::ColorConvertU32ToFloat4(IM_COL32(8, 5, 18, 150)));
-        ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImGui::ColorConvertU32ToFloat4(IM_COL32(20, 14, 38, 170)));
-        ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImGui::ColorConvertU32ToFloat4(IM_COL32(20, 14, 38, 190)));
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, ImGui::ColorConvertU32ToFloat4(IM_COL32(7, 6, 5, 150)));
+        ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImGui::ColorConvertU32ToFloat4(IM_COL32(26, 22, 17, 170)));
+        ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImGui::ColorConvertU32ToFloat4(IM_COL32(26, 22, 17, 190)));
         ImGui::PushStyleColor(ImGuiCol_Border, ImGui::ColorConvertU32ToFloat4(IM_COL32(255, 255, 255, 56)));
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(s(12), s(10)));
         ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, s(4));
@@ -937,16 +937,19 @@ bool flatButton(ImDrawList* dl, const char* id, const char* label, ImVec2 a, ImV
     return pressed;
 }
 
-float logoWidth() { return textSize(F.condLg, "6M").x; }
+float logoH() { return F.condLg->FontSize * 1.45f; }
+float logoWidth() { float w = art::logoImageWidth(logoH()); return w > 0 ? w : textSize(F.condLg, "6M").x; }
 
 void drawLogo(ImDrawList* dl, ImVec2 p) {
+    // o logotipo é mais alto que o texto: centraliza na mesma linha
+    if (art::drawLogoImage(dl, ImVec2(p.x, p.y + (F.condLg->FontSize - logoH()) * 0.5f), logoH())) return;
     text(dl, F.condLg, p, IM_COL32_WHITE, "6");
     text(dl, F.condLg, ImVec2(p.x + textSize(F.condLg, "6").x, p.y), kAccent, "M");
 }
 
 void header(ImDrawList* dl, ImVec2 W) {
     float H = s(kHeader);
-    dl->AddRectFilled(ImVec2(0, 0), ImVec2(W.x, H), IM_COL32(12, 8, 24, 190));
+    dl->AddRectFilled(ImVec2(0, 0), ImVec2(W.x, H), IM_COL32(12, 10, 8, 190));
     float lx = s(28);
     drawLogo(dl, ImVec2(lx, (H - F.condLg->FontSize) * 0.5f));
 
@@ -1038,7 +1041,7 @@ void header(ImDrawList* dl, ImVec2 W) {
 
 void statusBar(ImDrawList* dl, ImVec2 W) {
     float H = s(kStatus), y0 = W.y - H;
-    dl->AddRectFilled(ImVec2(0, y0), W, IM_COL32(12, 8, 24, 190));
+    dl->AddRectFilled(ImVec2(0, y0), W, IM_COL32(12, 10, 8, 190));
     float cy = y0 + H * 0.5f;
     std::string right = std::string("Cliente ") + (A->manifest ? "v" + A->manifest->version : "—") + "   ·   Launcher " + kVersion;
     float rw = textSize(F.sm, right.c_str()).x;
@@ -1082,7 +1085,7 @@ float errorBanner(ImDrawList* dl, ImVec2 a, float right) {
     ImVec2 ts = textSize(F.body, A->error.c_str(), tw);
     float h = std::max(s(46), ts.y + s(26));
     ImVec2 b(right, a.y + h);
-    dl->AddRectFilled(a, b, IM_COL32(60, 14, 36, 225), s(6));
+    dl->AddRectFilled(a, b, IM_COL32(64, 24, 16, 225), s(6));
     iconWarn(dl, ImVec2(a.x + s(24), a.y + h * 0.5f), s(18), col::bad);
     text(dl, F.body, ImVec2(a.x + s(44), a.y + (h - ts.y) * 0.5f), col::text, A->error.c_str(), tw);
     ImVec2 ca(right - s(38), a.y + h * 0.5f - s(13)), cb(right - s(12), a.y + h * 0.5f + s(13));
@@ -1532,8 +1535,8 @@ void pageLoading(ImDrawList* dl, ImVec2 W) {
     if (A->loadTex) drawImageCover(dl, A->loadTex, A->loadTexW, A->loadTexH, ImVec2(0, 0), W, 0.35f);
     else drawBackground(dl, ImVec2(0, 0), W, 0.35f);
     float gh = std::min(W.y, s(460));
-    dl->AddRectFilledMultiColor(ImVec2(0, W.y - gh), W, IM_COL32(12, 6, 24, 0), IM_COL32(12, 6, 24, 0), IM_COL32(12, 6, 24, 243),
-                                IM_COL32(12, 6, 24, 243));
+    dl->AddRectFilledMultiColor(ImVec2(0, W.y - gh), W, IM_COL32(12, 10, 8, 0), IM_COL32(12, 10, 8, 0), IM_COL32(12, 10, 8, 243),
+                                IM_COL32(12, 10, 8, 243));
     drawLogo(dl, ImVec2(s(48), s(30)));
     {
         const char* t = "CANCELAR";
@@ -1636,13 +1639,13 @@ void detailsPanel(ImDrawList* dl, ImVec2 a, ImVec2 b, const Row* r) {
     float w = b.x - a.x, bannerH = s(150);
     ImVec2 ba = a, bb(b.x, a.y + bannerH);
     drawBackground(dl, ba, bb, 0.4f, s(6), ImDrawFlags_RoundCornersTop);
-    dl->AddRectFilledMultiColor(ImVec2(a.x, bb.y - s(70)), bb, IM_COL32(16, 12, 30, 0), IM_COL32(16, 12, 30, 0), IM_COL32(16, 12, 30, 230),
-                                IM_COL32(16, 12, 30, 230));
+    dl->AddRectFilledMultiColor(ImVec2(a.x, bb.y - s(70)), bb, IM_COL32(16, 14, 11, 0), IM_COL32(16, 14, 11, 0), IM_COL32(16, 14, 11, 230),
+                                IM_COL32(16, 14, 11, 230));
     ImVec2 ta(a.x + s(22), bb.y - s(44)), tb(ta.x + s(68), ta.y + s(68));
     serverTile(dl, ta, tb, i.display(), s(4), F.h1);
     if (r->online == 1) {
         ImVec2 la(b.x - s(84), a.y + s(14));
-        dl->AddRectFilled(la, ImVec2(b.x - s(14), la.y + s(24)), IM_COL32(8, 4, 20, 210), s(3));
+        dl->AddRectFilled(la, ImVec2(b.x - s(14), la.y + s(24)), IM_COL32(7, 6, 5, 210), s(3));
         dl->AddCircleFilled(ImVec2(la.x + s(13), la.y + s(12)), s(4), col::cyan);
         text(dl, F.tiny, ImVec2(la.x + s(23), la.y + s(6)), col::text, "ONLINE");
     }
@@ -2501,7 +2504,7 @@ void pageHost(ImVec2 a, ImVec2 b) {
 
 void pathBox(ImDrawList* dl, ImVec2 a, float w, const std::string& p, const char* empty) {
     ImVec2 b(a.x + w, a.y + s(40));
-    dl->AddRectFilled(a, b, IM_COL32(8, 5, 18, 150), s(4));
+    dl->AddRectFilled(a, b, IM_COL32(7, 6, 5, 150), s(4));
     iconFolder(dl, ImVec2(a.x + s(20), a.y + s(20)), s(15), kSofter);
     std::string t = p.empty() ? empty : ellipsize(F.sm, p, w - s(48));
     text(dl, F.sm, ImVec2(a.x + s(38), a.y + (s(40) - textSize(F.sm, "A").y) * 0.5f), p.empty() ? col::dim : col::text, t.c_str());
@@ -2844,10 +2847,10 @@ void firstRunModal() {
     if (!open) return;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 a = ImGui::GetWindowPos(), b(a.x + sz.x, a.y + sz.y);
-    dl->AddRectFilled(a, b, IM_COL32(16, 12, 30, 245), s(6));
+    dl->AddRectFilled(a, b, IM_COL32(16, 14, 11, 245), s(6));
     drawBackground(dl, a, ImVec2(b.x, a.y + s(120)), 0.45f, s(6), ImDrawFlags_RoundCornersTop);
-    dl->AddRectFilledMultiColor(ImVec2(a.x, a.y + s(60)), ImVec2(b.x, a.y + s(120)), IM_COL32(16, 12, 30, 0), IM_COL32(16, 12, 30, 0),
-                                IM_COL32(16, 12, 30, 245), IM_COL32(16, 12, 30, 245));
+    dl->AddRectFilledMultiColor(ImVec2(a.x, a.y + s(60)), ImVec2(b.x, a.y + s(120)), IM_COL32(16, 14, 11, 0), IM_COL32(16, 14, 11, 0),
+                                IM_COL32(16, 14, 11, 245), IM_COL32(16, 14, 11, 245));
     float x = a.x + s(32), y = a.y + s(140);
     textSpaced(dl, F.condLg, ImVec2(x, y), col::text, "ONDE ESTÁ O GTA VI?", s(1));
     y += s(40);
@@ -2883,7 +2886,7 @@ void passwordModal() {
     if (!open) return;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 a = ImGui::GetWindowPos(), b(a.x + sz.x, a.y + sz.y);
-    dl->AddRectFilled(a, b, IM_COL32(16, 12, 30, 245), s(6));
+    dl->AddRectFilled(a, b, IM_COL32(16, 14, 11, 245), s(6));
     dl->AddRect(a, b, alpha(col::pink, 0.5f), s(6));
     float x = a.x + s(28), y = a.y + s(26), w = sz.x - s(56);
     textSpaced(dl, F.condLg, ImVec2(x, y), col::text, "SENHA DO SERVIDOR", s(1));
@@ -2952,7 +2955,7 @@ void toastDraw(ImDrawList* dl, ImVec2 W) {
     ImVec2 ts = textSize(F.semiSmall, A->toast.c_str());
     float w = ts.x + s(52), h = s(42);
     ImVec2 a((W.x - w) * 0.5f, W.y - s(kStatus) - s(24) - h + (1 - t) * s(10)), b(a.x + w, a.y + h);
-    dl->AddRectFilled(a, b, alpha(IM_COL32(16, 12, 30, 240), t), s(4));
+    dl->AddRectFilled(a, b, alpha(IM_COL32(16, 14, 11, 240), t), s(4));
     dl->AddRectFilled(a, ImVec2(a.x + s(3), b.y), alpha(kAccent, t), s(2), ImDrawFlags_RoundCornersLeft);
     iconCheck(dl, ImVec2(a.x + s(22), a.y + h * 0.5f), s(14), alpha(kAccent, t));
     text(dl, F.semiSmall, ImVec2(a.x + s(36), a.y + (h - ts.y) * 0.5f), alpha(col::text, t), A->toast.c_str());
@@ -3033,7 +3036,7 @@ void setupStyle() {
     k[ImGuiCol_ScrollbarGrab] = c(col::border);
     k[ImGuiCol_ScrollbarGrabHovered] = c(alpha(col::pink, 0.6f));
     k[ImGuiCol_ScrollbarGrabActive] = c(col::pink);
-    k[ImGuiCol_ModalWindowDimBg] = ImVec4(0.02f, 0.01f, 0.05f, 0.72f);
+    k[ImGuiCol_ModalWindowDimBg] = ImVec4(0.03f, 0.025f, 0.02f, 0.78f);
     k[ImGuiCol_NavHighlight] = c(alpha(col::cyan, 0.6f));
     st.ScaleAllSizes(art::S);
     st.ItemSpacing = ImVec2(0, 0);
@@ -3101,7 +3104,7 @@ void frame() {
     }
     drawBackground(dl, ImVec2(0, 0), W, 0.5f);
     // as outras páginas têm listas e textos longos: fundo mais escuro para ler bem
-    dl->AddRectFilled(ImVec2(0, 0), W, A->page == Page::Home ? IM_COL32(10, 6, 22, 97) : IM_COL32(10, 6, 22, 150));
+    dl->AddRectFilled(ImVec2(0, 0), W, A->page == Page::Home ? IM_COL32(12, 10, 8, 97) : IM_COL32(12, 10, 8, 150));
 
     header(dl, W);
     ImVec2 ca(s(kPad), s(kHeader) + s(20)), cb(W.x - s(kPad), W.y - s(kStatus) - s(20));

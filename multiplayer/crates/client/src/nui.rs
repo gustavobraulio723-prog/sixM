@@ -744,9 +744,9 @@ fn lighten(c: Rgba) -> Rgba {
 const ACCENT: Rgba = crate::tela::ACCENT;
 const TEXT: Rgba = Rgba(255, 255, 255, 1.0);
 const DIM: Rgba = Rgba(189, 179, 214, 0.85);
-const BUTTON: Rgba = Rgba(255, 95, 162, 0.92);
-const FIELD: Rgba = Rgba(16, 12, 30, 0.85);
-const ROW_SEL: Rgba = Rgba(255, 95, 162, 0.30);
+const BUTTON: Rgba = Rgba(195, 148, 67, 0.95);
+const FIELD: Rgba = Rgba(7, 6, 5, 0.88);
+const ROW_SEL: Rgba = Rgba(195, 148, 67, 0.26);
 const ROW_SEL_DIM: Rgba = Rgba(255, 255, 255, 0.12);
 
 // ---------------------------------------------------------------- todas as telas

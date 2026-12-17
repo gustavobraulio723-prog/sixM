@@ -440,8 +440,8 @@ impl Loading {
                     gg *= dim;
                     b *= dim;
                     r = r * (1.0 - g) + 12.0 * g;
-                    gg = gg * (1.0 - g) + 6.0 * g;
-                    b = b * (1.0 - g) + 24.0 * g;
+                    gg = gg * (1.0 - g) + 10.0 * g;
+                    b = b * (1.0 - g) + 8.0 * g;
                     let i = (y as usize * w as usize + x as usize) * 4;
                     px[i] = r.round().clamp(0.0, 255.0) as u8;
                     px[i + 1] = gg.round().clamp(0.0, 255.0) as u8;
@@ -461,17 +461,17 @@ impl Loading {
         let s = h as f32 / 1080.0;
         let px = |v: f32| (v * s).round().max(8.0) as u16;
         let acc = self.accent();
-        let white = Rgba(255, 255, 255, 1.0);
-        let soft = Rgba(207, 198, 230, 1.0);
-        let softer = Rgba(189, 179, 214, 0.8);
-        let panel = Rgba(16, 12, 30, 0.62);
+        let white = Rgba(243, 236, 224, 1.0); // cores do sistema Ouro (docs/design/SISTEMA.md)
+        let soft = Rgba(185, 174, 155, 1.0);
+        let softer = Rgba(124, 115, 101, 0.9);
+        let panel = Rgba(12, 10, 8, 0.72);
         let info = self.info.clone().unwrap_or_default();
 
         // logo 6M no canto
         let lx = (48.0 * s).round();
         let ly = (36.0 * s).round();
-        let after = fonts.draw(cv, Face::Cond, px(40.0), lx, ly, "6", white, false);
-        fonts.draw(cv, Face::Cond, px(40.0), after, ly, "M", acc, false);
+        let after = fonts.draw(cv, Face::Cond, px(40.0), lx, ly, "multi", white, false);
+        fonts.draw(cv, Face::Cond, px(40.0), after + 4.0 * s, ly, "SIX", acc, false);
 
         let right = (320.0 * s).round();
         let x = (48.0 * s).round();

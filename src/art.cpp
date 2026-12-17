@@ -34,7 +34,7 @@ ImU32 mix(ImU32 a, ImU32 b, float t) {
 }
 
 ImU32 accentFor(const std::string& seed) {
-    static const ImU32 pal[] = {col::pink, col::cyan, col::orange, col::purple, col::yellow, IM_COL32(255, 92, 200, 255)};
+    static const ImU32 pal[] = {col::pink, col::cyan, col::orange, col::purple, col::yellow, IM_COL32(200, 160, 110, 255)};
     unsigned h = 2166136261u;
     for (unsigned char c : seed) h = (h ^ c) * 16777619u;
     h ^= h >> 15;
@@ -97,8 +97,30 @@ void freeTexture(void* t) {
     if (t) ((ID3D11ShaderResourceView*)t)->Release();
 }
 
+static ID3D11ShaderResourceView* g_logo = nullptr;
+static int g_logoW = 0, g_logoH = 0;
+
+static void loadLogo() { // recurso 111: logotipo multiSIX (PNG com transparência, design/ouro/logo)
+    HRSRC r = FindResourceW(nullptr, MAKEINTRESOURCEW(111), (LPCWSTR)RT_RCDATA);
+    if (!g_dev || !r || g_logo) return;
+    HGLOBAL g = LoadResource(nullptr, r);
+    DWORD size = SizeofResource(nullptr, r);
+    void* data = g ? LockResource(g) : nullptr;
+    if (data && size) g_logo = (ID3D11ShaderResourceView*)loadTexture(data, size, &g_logoW, &g_logoH, 2048);
+}
+
+float logoImageWidth(float h) { return g_logo ? h * g_logoW / std::max(g_logoH, 1) : 0.f; }
+
+bool drawLogoImage(ImDrawList* dl, ImVec2 p, float h, float a) {
+    if (!g_logo) return false;
+    dl->AddImage((ImTextureID)(intptr_t)g_logo, p, ImVec2(p.x + logoImageWidth(h), p.y + h), ImVec2(0, 0), ImVec2(1, 1),
+                 IM_COL32(255, 255, 255, (int)(255 * a)));
+    return true;
+}
+
 void loadBackground(void* devPtr) {
     g_dev = (ID3D11Device*)devPtr;
+    loadLogo();
     HRSRC r = FindResourceW(nullptr, MAKEINTRESOURCEW(110), (LPCWSTR)RT_RCDATA);
     if (!g_dev || !r) return;
     HGLOBAL g = LoadResource(nullptr, r);
@@ -351,8 +373,8 @@ void viceScene(ImDrawList* dl, ImVec2 a, ImVec2 b, unsigned seed, bool palms, bo
     float horizon = IM_ROUND(a.y + h * 0.72f);
 
     // céu
-    const ImU32 c0 = IM_COL32(14, 5, 38, 255), c1 = IM_COL32(52, 13, 96, 255), c2 = IM_COL32(158, 30, 128, 255),
-                c3 = IM_COL32(255, 104, 104, 255);
+    const ImU32 c0 = IM_COL32(10, 8, 6, 255), c1 = IM_COL32(40, 28, 16, 255), c2 = IM_COL32(124, 86, 38, 255),
+                c3 = IM_COL32(233, 190, 110, 255);
     float y1 = a.y + h * 0.34f, y2 = horizon - h * 0.12f;
     dl->AddRectFilledMultiColor(a, ImVec2(b.x, y1), c0, c0, c1, c1);
     dl->AddRectFilledMultiColor(ImVec2(a.x, y1), ImVec2(b.x, y2), c1, c1, c2, c2);
@@ -361,7 +383,7 @@ void viceScene(ImDrawList* dl, ImVec2 a, ImVec2 b, unsigned seed, bool palms, bo
     // estrelas
     for (int i = 0; i < 70; i++) {
         ImVec2 p(a.x + rng.next() * w, a.y + rng.next() * h * 0.45f);
-        dl->AddCircleFilled(p, s(0.5f + rng.next() * 0.9f), IM_COL32(255, 240, 255, (int)(60 + rng.next() * 170)), 6);
+        dl->AddCircleFilled(p, s(0.5f + rng.next() * 0.9f), IM_COL32(250, 240, 220, (int)(60 + rng.next() * 170)), 6);
     }
 
     // sol listrado
@@ -391,21 +413,21 @@ void viceScene(ImDrawList* dl, ImVec2 a, ImVec2 b, unsigned seed, bool palms, bo
         float tall = rng.next();
         float bh = h * (0.04f + tall * tall * 0.26f);
         if (fabsf(x - cx) < R * 0.9f) bh *= 0.6f;
-        ImU32 bc = IM_COL32(24, 7, 44, 255);
+        ImU32 bc = IM_COL32(20, 16, 12, 255);
         dl->AddRectFilled(ImVec2(x, horizon - bh), ImVec2(x + bw, horizon + 1), bc);
         if (tall > 0.75f) dl->AddRectFilled(ImVec2(x + bw * 0.4f, horizon - bh - s(10)), ImVec2(x + bw * 0.5f, horizon - bh), bc);
         for (float wy = horizon - bh + s(5); wy < horizon - s(4); wy += s(6))
             for (float wx = x + s(3); wx < x + bw - s(3); wx += s(5))
                 if (rng.next() < 0.16f) {
-                    ImU32 wc = rng.next() < 0.7f ? IM_COL32(255, 210, 130, 150) : IM_COL32(0, 229, 255, 140);
+                    ImU32 wc = rng.next() < 0.7f ? IM_COL32(255, 210, 130, 150) : IM_COL32(243, 223, 174, 120);
                     dl->AddRectFilled(ImVec2(wx, wy), ImVec2(wx + s(1.6f), wy + s(2.2f)), wc);
                 }
         x += bw + s(1 + rng.next() * 4);
     }
 
     // chão + grade neon
-    dl->AddRectFilledMultiColor(ImVec2(a.x, horizon), b, IM_COL32(26, 6, 48, 255), IM_COL32(26, 6, 48, 255),
-                                IM_COL32(8, 3, 22, 255), IM_COL32(8, 3, 22, 255));
+    dl->AddRectFilledMultiColor(ImVec2(a.x, horizon), b, IM_COL32(24, 19, 13, 255), IM_COL32(24, 19, 13, 255),
+                                IM_COL32(8, 6, 5, 255), IM_COL32(8, 6, 5, 255));
     if (grid) {
         for (int i = -40; i <= 40; i++) {
             float xb = cx + i * w * 0.07f;
@@ -422,7 +444,7 @@ void viceScene(ImDrawList* dl, ImVec2 a, ImVec2 b, unsigned seed, bool palms, bo
                                 alpha(col::pink, 0.f), alpha(col::pink, 0.25f), alpha(col::pink, 0.25f));
 
     if (palms) {
-        ImU32 pc = IM_COL32(6, 2, 16, 255);
+        ImU32 pc = IM_COL32(6, 5, 4, 255);
         palm(dl, ImVec2(a.x + w * 0.05f, b.y + h * 0.05f), h * 0.95f, 0.20f, pc);
         palm(dl, ImVec2(a.x + w * 0.15f, b.y + h * 0.03f), h * 0.66f, -0.12f, pc);
         palm(dl, ImVec2(b.x - w * 0.04f, b.y + h * 0.05f), h * 0.85f, -0.22f, pc);

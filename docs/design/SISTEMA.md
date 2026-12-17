@@ -47,14 +47,17 @@ Sombra só para profundidade. Proibido: brilho/neon, cantoneiras, glitch, ícone
 - Barra de progresso: linha de 2 px que anda com suavização, nunca pula.
 - `prefers-reduced-motion`: tudo vira instantâneo (já está no ouro.css). Nas telas nativas a animação é curta e sem loop.
 
-## Logotipo
-"multi" em cursiva minúscula + "SIX" em maiúsculas condensadas, encaixado à direita e descendo abaixo da linha
-de base da cursiva. Tudo em ouro (degradê gold-600 → gold-300 → gold-500, ou ouro chapado `#d9ae5a` em tamanho pequeno).
+## Logotipo (v2, opção A escolhida pelo Ian)
+"multi" em cursiva de pincel branca + "SIX" em itálico pesado de **ouro metálico**, encaixado sobre o fim da cursiva
+e descendo. Variante com a frase "MULTIPLAYER PERSONALIZADO PARA GTA VI" embaixo.
 
-- Escolhido: **Great Vibes** (cursiva, OFL, Rich Rubin / TypeSETit) + **Barlow Condensed Bold** (OFL, Jeremy Tribby).
-- Opções guardadas (prévia em `docs/design/previews/logo-opcoes.png`): A Pinyon Script + Bodoni Moda; C Allura + Instrument Serif.
-- Arquivos (texto já em curvas, não precisam da fonte): `design/ouro/logo/multisix-logo.svg` (completo, degradê),
-  `multisix-logo-flat.svg` (uma cor), `multisix-logo-compact.svg` (SIX maior, para tamanhos pequenos),
-  `multisix-monograma.svg` (o "m" num quadrado escuro — ícone). `res/app.ico` (16–256 px) sai do monograma.
-- Gerador: `python3 -I tools/logo/gen_logo.py <pasta com as fontes> design/ouro/logo b-greatvibes-barlow`.
-- Respiro mínimo em volta: a altura do "SIX". Nunca sobre fundo claro sem trocar para `--ou-ink-950`.
+- Fontes (todas SIL OFL, Google Fonts): **Mr Dafoe** (cursiva), **Barlow Condensed ExtraBold Italic** (SIX),
+  Barlow Condensed SemiBold (frase). Texto já convertido em curvas: o SVG não precisa das fontes.
+- Ouro metálico: degradê de 7 paradas (#a8792a → #e8c47a → #fbeac0 brilho → #d6a54a → #9a6a22 → #c89740 → #e2b866)
+  com um reflexo claro em cima. Nada de brilho neon. Sombra curta e escura só para separar da foto.
+- Brilho animado: uma faixa de luz passa pelo ouro a cada 6,5 s (CSS dentro do SVG); some com `prefers-reduced-motion`.
+- Arquivos: `design/ouro/logo/multisix-logo.svg` (A, com brilho), `multisix-logo-flat.svg` (A, parado),
+  `design/ouro/logo/v2/` (A, B tudo ouro, C cursiva fina; com/sem frase; com/sem brilho) e `v2/previa-animada.html`.
+  `res/logo.png` (launcher e instalador) sai do A parado. Ícone: `multisix-monograma.svg` → `res/app.ico`.
+- Gerador: `python3 -I tools/logo/gen_logo2.py <pasta das fontes> <saída>` (v1, que não foi escolhida: `gen_logo.py`).
+- Prévias: `docs/design/previews/logo-v2-opcoes.png`, v1 em `logo-opcoes.png`.

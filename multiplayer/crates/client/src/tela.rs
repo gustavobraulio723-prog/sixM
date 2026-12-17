@@ -188,12 +188,12 @@ impl Fonts {
 
 // ---------------------------------------------------------------- chat
 
-pub const ACCENT: Rgba = Rgba(255, 95, 162, 1.0);
-const PANEL: Rgba = Rgba(16, 12, 30, 0.62);
-const PANEL_INPUT: Rgba = Rgba(16, 12, 30, 0.80);
-const TEXT: Rgba = Rgba(255, 255, 255, 1.0);
-const SOFT: Rgba = Rgba(207, 198, 230, 1.0);
-const DIM: Rgba = Rgba(189, 179, 214, 0.85);
+pub const ACCENT: Rgba = Rgba(217, 174, 90, 1.0); // ouro (docs/design/SISTEMA.md)
+const PANEL: Rgba = Rgba(12, 10, 8, 0.72);
+const PANEL_INPUT: Rgba = Rgba(12, 10, 8, 0.88);
+const TEXT: Rgba = Rgba(243, 236, 224, 1.0);
+const SOFT: Rgba = Rgba(185, 174, 155, 1.0);
+const DIM: Rgba = Rgba(124, 115, 101, 0.9);
 
 /// Quanto tempo uma mensagem nova fica na tela com o chat fechado.
 pub const SHOW_FOR: Duration = Duration::from_secs(10);

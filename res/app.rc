@@ -7,6 +7,7 @@
 104 RCDATA "BarlowCondensed-Bold.ttf"
 105 RCDATA "BarlowCondensed-SemiBold.ttf"
 110 RCDATA "fundo.jpg"
+111 RCDATA "logo.png"
 
 VS_VERSION_INFO VERSIONINFO
 FILEVERSION 1,0,0,0

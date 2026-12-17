@@ -1,3 +1,10 @@
 #include <winres.h>
 1 ICON "app.ico"
 1 24 "app.manifest"
+// sistema Ouro (docs/design/SISTEMA.md): fontes e logotipo da janela do instalador
+201 RCDATA "../design/ouro/fonts/InstrumentSerif-Regular.ttf"
+202 RCDATA "../design/ouro/fonts/InstrumentSerif-Italic.ttf"
+203 RCDATA "BarlowCondensed-SemiBold.ttf"
+204 RCDATA "BarlowCondensed-Bold.ttf"
+205 RCDATA "Inter-Regular.ttf"
+210 RCDATA "logo.png"

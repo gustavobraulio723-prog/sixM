@@ -27,7 +27,7 @@ fi
 
 build_setup() { # instalador pequeno que baixa tudo (hosting/setup-manifest.json)
   (cd res && $WINDRES setup.rc -O coff -o "../$OUT/obj/setup.res.o")
-  $CXX $CXXFLAGS src/setup/setup.cpp $CORE "$OUT/obj/setup.res.o" -o "$OUT/6M-Setup.exe" $LDFLAGS -mwindows -municode $LIBS -lcomctl32 -luser32
+  $CXX $CXXFLAGS src/setup/setup.cpp $CORE "$OUT/obj/setup.res.o" -o "$OUT/6M-Setup.exe" $LDFLAGS -mwindows -municode $LIBS -lcomctl32 -luser32 -lgdiplus -lshlwapi
 }
 if [[ "${1:-release}" == setup ]]; then build_setup; ls -la "$OUT/6M-Setup.exe"; exit 0; fi
 
