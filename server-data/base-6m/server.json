@@ -44,7 +44,8 @@
     "hud_gps_off": "1",
     "icones": "1",
     "icones_modo": "longe",
-    "icones_canais": "0"
+    "icones_canais": "0",
+    "mundo_branco_atividades": "1"
   },
   "requiredClient": "4f6b5b2e5ab7"
 }

@@ -31,11 +31,13 @@ pub struct Config {
     /// `mundo_branco_transito = 0|1|2` (default 1): level of `cru_transito` the preset uses (0 = keep the
     /// game's traffic and peds).
     pub transito: u8,
+    /// `mundo_branco_atividades = 0|1` (default 0): lojas/casas/interacoes/eventos do mundo (atividades.rs).
+    pub atividades: u8,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { ligado: false, cedo: 1, transito: 1 }
+        Config { ligado: false, cedo: 1, transito: 1, atividades: 0 }
     }
 }
 
@@ -47,6 +49,7 @@ impl Config {
             "mundo_branco" if n <= 1 => self.ligado = n == 1,
             "mundo_branco_cedo" if n <= 2 => self.cedo = n,
             "mundo_branco_transito" if n <= 2 => self.transito = n,
+            "mundo_branco_atividades" if n <= 1 => self.atividades = n,
             _ => return false,
         }
         true
@@ -116,7 +119,7 @@ mod testes {
 
     #[test]
     fn preset_e_chave_explicita_ganha() {
-        let b = Config { ligado: true, cedo: 1, transito: 0 };
+        let b = Config { ligado: true, cedo: 1, transito: 0, atividades: 0 };
         let mut cru = crate::cru::Config::default();
         assert!(cru.set("cru_hud", "2") && cru.set("cru_matar_jeito", "1"));
         let (mut z, mut a) = (crate::zerado::Config::default(), crate::autosave::Config::default());
