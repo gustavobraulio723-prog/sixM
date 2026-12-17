@@ -604,6 +604,45 @@ pub fn varrer(mem: &dyn Mem, regioes: &[(u64, usize)], mut f: impl FnMut(u64, u6
     lidos
 }
 
+/// v102c: blocos de 1 MiB (com 1 de margem de cada lado) onde há widgets de linha, recortados nas regiões legíveis.
+/// A leitura rápida do mapa varre só isto (a completa varre ~17 GB e leva 90 s).
+pub fn blocos_de_widgets(enderecos: &[u64], regioes: &[(u64, usize)]) -> Vec<(u64, usize)> {
+    const B: u64 = 1 << 20;
+    let mut blocos: Vec<u64> = enderecos.iter().flat_map(|a| {
+        let b = a & !(B - 1);
+        [b.saturating_sub(B), b, b + B]
+    }).collect();
+    blocos.sort_unstable();
+    blocos.dedup();
+    let mut out: Vec<(u64, usize)> = Vec::new();
+    for b in blocos {
+        for &(ini, tam) in regioes {
+            let fim = ini + tam as u64;
+            let (lo, hi) = (b.max(ini), (b + B).min(fim));
+            if lo < hi {
+                match out.last_mut() {
+                    Some((i, t)) if *i + *t as u64 == lo => *t += (hi - lo) as usize,
+                    _ => out.push((lo, (hi - lo) as usize)),
+                }
+            }
+        }
+    }
+    out
+}
+
+/// v102c: varredura completa UMA vez (em segundo plano): endereços dos widgets de linha (vtable VT_LINHA).
+pub fn achar_widgets(mem: &dyn Mem, base: u64, regioes: &[(u64, usize)]) -> Vec<u64> {
+    let vt = base + VT_LINHA as u64;
+    let mut v = Vec::new();
+    varrer(mem, regioes, |a, q| {
+        if q == vt {
+            v.push(a);
+        }
+        v.len() < 200_000
+    });
+    v
+}
+
 /// Resultado da medição ao vivo.
 pub struct Medida {
     pub linhas: usize,
@@ -1332,6 +1371,15 @@ mod tests {
         v[3].push(Valor::Texto("MAP".into()));
         assert!(escolher(&v, &Config::default()).unwrap_err().contains("exatamente 1"));
         f.no = 0;
+    }
+
+    #[test]
+    fn blocos_recortados_e_juntos() {
+        const M: u64 = 1 << 20;
+        let r = vec![(10 * M, (4 * M) as usize), (20 * M, M as usize)];
+        let b = blocos_de_widgets(&[11 * M + 5, 12 * M + 8, 20 * M + 1], &r);
+        assert_eq!(b, vec![(10 * M, (4 * M) as usize), (20 * M, M as usize)]);
+        assert!(blocos_de_widgets(&[], &r).is_empty());
     }
 
     #[test]

@@ -663,6 +663,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     }
     let mut mapa_vivo_t0: Option<Instant> = None;
     let mut mapa_vivo_feitos = 0usize;
+    let mut mapa_vivo_listas = 0u64;
     let mut dev_next_keyhook = Instant::now();
     let mut chat = crate::chat::History::default();
     // Telas dentro do jogo (tela.rs): o chat desenhado pelo VODKA do 6M por cima do quadro.
@@ -1399,29 +1400,75 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             }
         }
 
-        // v101c medição do mapa (só leitura, `menu_esc_medir = 1`): o mapa (abas BRIEF/PROGRESSO, $0) não passa pelo parser
-        // que o gancho vê (v99c: 40 listas, todas do ESC). Depois que o ESC aparece, lê os widgets VIVOS na tela (o mesmo
-        // `N esc`) aos 12 s, 25 s e 40 s, numa linha de execução separada (a varredura pode levar até 90 s).
-        if esc_pronto && esc_cfg.medir && mapa_vivo_feitos < MAPA_VIVO_S.len() {
-            if crate::esc::vivo::listas_vistas() > 0 && mapa_vivo_t0.is_none() {
-                mapa_vivo_t0 = Some(Instant::now());
-                log.line("esc: ESC visto; abra o Mapa e clique BRIEF e PROGRESSO: leitura dos widgets aos 12, 25 e 40 s");
+        // v102c medição do mapa (só leitura, `menu_esc_medir = 1`). v101c: a leitura completa levava 90 s (17 GB) e o jogador já
+        // tinha saído do mapa. Agora: 1 varredura completa em segundo plano logo que o jogador existe, que guarda só os blocos de
+        // 1 MiB onde há widgets; depois do ESC, a cada 5 s por 60 s, leitura RÁPIDA só nesses blocos (tempo no log e no arquivo).
+        if esc_pronto && esc_cfg.medir {
+            if pos.is_some() && !MAPA_APRENDER.swap(true, Ordering::AcqRel) {
+                log.line("esc: aprendendo onde ficam os widgets da tela (1 varredura em segundo plano, ate ~90 s)");
+                std::thread::spawn(move || {
+                    let t = Instant::now();
+                    let r = std::panic::catch_unwind(|| {
+                        let reg = regioes_legiveis();
+                        let w = crate::esc::achar_widgets(&SelfMem, base, &reg);
+                        (w.len(), crate::esc::blocos_de_widgets(&w, &reg))
+                    });
+                    let linha = match r {
+                        Ok((n, b)) => {
+                            let mb: usize = b.iter().map(|x| x.1).sum::<usize>() >> 20;
+                            let l = format!("esc: {n} widgets achados em {} ms; leitura rapida vai varrer {} bloco(s), {mb} MiB", t.elapsed().as_millis(), b.len());
+                            if let Ok(mut g) = MAPA_BLOCOS.lock() {
+                                *g = Some(b);
+                            }
+                            l
+                        }
+                        Err(_) => "esc: aprender falhou (panic contido)".into(),
+                    };
+                    if let Ok(mut g) = MAPA_LOG.lock() {
+                        g.push(linha);
+                    }
+                });
             }
-            if let Some(t0) = mapa_vivo_t0 {
-                if t0.elapsed().as_secs() >= MAPA_VIVO_S[mapa_vivo_feitos] && !MAPA_VIVO_RODANDO.swap(true, Ordering::AcqRel) {
+            if let Ok(mut g) = MAPA_LOG.try_lock() {
+                for l in g.drain(..) {
+                    log.line(&l);
+                }
+            }
+            if crate::esc::vivo::listas_vistas() > mapa_vivo_listas {
+                mapa_vivo_listas = crate::esc::vivo::listas_vistas();
+                if mapa_vivo_t0.is_none() || mapa_vivo_feitos >= MAPA_VIVO_N {
+                    mapa_vivo_t0 = Some(Instant::now());
+                    mapa_vivo_feitos = 0;
+                    log.line("esc: ESC visto; abra o Mapa, fique 10 s em MAP, 10 s em BRIEF, 10 s em PROGRESS: leitura a cada 5 s por 60 s");
+                }
+            }
+            let blocos = MAPA_BLOCOS.try_lock().ok().and_then(|g| g.clone());
+            if let (Some(t0), Some(blocos)) = (mapa_vivo_t0, blocos) {
+                if mapa_vivo_feitos < MAPA_VIVO_N && t0.elapsed().as_secs() >= 5 * (mapa_vivo_feitos as u64 + 1) && !MAPA_VIVO_RODANDO.swap(true, Ordering::AcqRel) {
                     mapa_vivo_feitos += 1;
-                    let (k, d) = (mapa_vivo_feitos, dir.to_path_buf());
-                    log.line(&format!("esc: leitura {k} dos widgets na tela comecou -> sixm-out-mapa-vivo-{k}.txt"));
+                    MAPA_VIVO_SEQ.fetch_add(1, Ordering::AcqRel);
+                    let k = MAPA_VIVO_SEQ.load(Ordering::Acquire);
+                    let d = dir.to_path_buf();
+                    let seg = t0.elapsed().as_secs();
                     std::thread::spawn(move || {
+                        let t = Instant::now();
                         let r = std::panic::catch_unwind(|| {
-                            let mem = SelfMem;
-                            let t = Instant::now();
-                            let agora = move || t.elapsed().as_millis() as u64;
-                            let m = crate::esc::medir_widgets(&mem, base, &regioes_legiveis(), &agora, 90_000);
-                            format!("# leitura {k}: {} linha(s) de widget, {} lista(s) em {} ms\n{}", m.linhas, m.listas, t.elapsed().as_millis(), m.texto)
+                            let tt = Instant::now();
+                            let agora = move || tt.elapsed().as_millis() as u64;
+                            crate::esc::medir_widgets(&SelfMem, base, &blocos, &agora, 3_000)
                         });
-                        let texto = r.unwrap_or_else(|_| "leitura falhou (panic contido)\n".into());
+                        let ms = t.elapsed().as_millis();
+                        let (texto, linha) = match r {
+                            Ok(m) => (
+                                format!("# leitura {k}: {seg} s depois do ESC; {} linha(s) de widget, {} lista(s) em {ms} ms\n{}", m.linhas, m.listas, m.texto),
+                                format!("esc: leitura {k} ({seg} s depois do ESC): {} listas em {ms} ms -> sixm-out-mapa-vivo-{k}.txt", m.listas),
+                            ),
+                            Err(_) => ("leitura falhou (panic contido)\n".into(), format!("esc: leitura {k} falhou")),
+                        };
                         let _ = write_output(&d, &format!("sixm-out-mapa-vivo-{k}.txt"), texto.as_bytes());
+                        if let Ok(mut g) = MAPA_LOG.lock() {
+                            g.push(linha);
+                        }
                         MAPA_VIVO_RODANDO.store(false, Ordering::Release);
                     });
                 }
@@ -2072,7 +2119,11 @@ fn press_shift() -> bool {
 static DESPEJANDO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Regiões que dá para ler: COMMIT, sem GUARD/NOACCESS/só-execução, fora das imagens (exe/dll).
-const MAPA_VIVO_S: [u64; 3] = [12, 25, 40];
+const MAPA_VIVO_N: usize = 12;
+static MAPA_APRENDER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static MAPA_VIVO_SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static MAPA_BLOCOS: std::sync::Mutex<Option<Vec<(u64, usize)>>> = std::sync::Mutex::new(None);
+static MAPA_LOG: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 static MAPA_VIVO_RODANDO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn regioes_legiveis() -> Vec<(u64, usize)> {
