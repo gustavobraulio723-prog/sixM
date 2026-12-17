@@ -1,4 +1,4 @@
-name: Cliente 6M (publica o sixm-core.bin para o auto-update)
+name: Cliente 6M (compila e testa; a versao publicada e a do scripts/release.sh)
 
 # A cada push em multiplayer/ compila o cliente do jogo (Windows x64, igual ao multiplayer/build-windows.sh) e publica
 # no release "core-latest": sixm-core.bin + core-update.json. O cliente no PC do jogador (auto_update no sixm.ini)
@@ -56,12 +56,12 @@ jobs:
           python3 scripts/core-manifest.py out/sixm-core.bin "$BUILD" > out/core-update.json
           cat out/core-update.json
 
-      - name: Publicar no release core-latest
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release view core-latest >/dev/null 2>&1 || gh release create core-latest --target "$GITHUB_SHA" --title "Cliente 6M (ultimo build)" --notes "criado pelo workflow core.yml"
-          # primeiro o arquivo, depois o manifesto: o cliente so olha o arquivo depois de ler o manifesto novo
-          gh release upload core-latest out/sixm-core.bin --clobber
-          gh release upload core-latest out/core-update.json --clobber
-          gh release edit core-latest --notes "Build $BUILD (commit $GITHUB_SHA). Arquivos usados pelo auto_update do cliente; nao baixe a mao."
+      - name: Guardar o build (so artefato; NAO publica)
+        uses: actions/upload-artifact@v4
+        with:
+          name: sixm-core-${{ env.BUILD }}
+          path: out/
+
+# A versao que os jogadores usam NAO vem daqui: vem da lista ASSINADA do 6M-Setup (hosting/setup-manifest.json),
+# gerada por scripts/release.sh no PC que tem a chave. O CI so compila e testa, para nunca mudar a versao dos
+# jogadores sozinho (servidor e jogo ficam presos a lista ate o proximo release.sh).

@@ -2,8 +2,9 @@
 # Um comando = uma versão do multiSIX publicada (como o FiveM publica no canal).
 #   scripts/release.sh [stable|beta] [--vodka PASTA] [--local-core] [--no-build]
 # 1. compila: launcher 6M.exe, 6M-Setup.exe e sixm_voice.dll (build-mingw.sh); loader sixm_client.dll e sixm-play.exe (cargo zigbuild)
-# 2. cliente do jogo sixm-core.bin: o do release core-latest (o MESMO que a versão obrigatória dentro do jogo baixa;
-#    assim setup, jogo e servidor concordam). --local-core usa o compilado aqui.
+# 2. cliente do jogo sixm-core.bin: o compilado aqui (SIXM_BUILD_TAG). A lista assinada é a ÚNICA fonte da versão:
+#    o 6M-Setup, a versão obrigatória dentro do jogo e o sixm-play seguem ela; o servidor exige o requiredClient dela.
+#    --ci-core usa o do release core-latest antigo (não recomendado).
 # 3. vodka.exe / vodka-launcher.exe: de --vodka PASTA (artifact 6M-windows) ou os que já estão em hosting/setup.
 # 4. gera hosting/setup[-beta]/, hosting/setup-manifest[-beta].json + .sig (ECDSA P-256), hosting/manifest.json
 #    e imprime o "requiredClient" para o server.json do dono do servidor.
@@ -11,12 +12,13 @@
 # Depois: git add hosting && git commit && git push (raw.githubusercontent.com serve os arquivos).
 set -euo pipefail
 cd "$(dirname "$0")/.."
-CHANNEL=stable; VODKA=""; LOCAL_CORE=0; BUILD=1
+CHANNEL=stable; VODKA=""; LOCAL_CORE=1; BUILD=1
 while [[ $# -gt 0 ]]; do
   case $1 in
     stable|beta) CHANNEL=$1 ;;
     --vodka) VODKA=$2; shift ;;
     --local-core) LOCAL_CORE=1 ;;
+    --ci-core) LOCAL_CORE=0 ;;
     --no-build) BUILD=0 ;;
     *) echo "argumento desconhecido: $1"; exit 2 ;;
   esac

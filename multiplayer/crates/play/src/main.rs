@@ -165,7 +165,7 @@ fn chat_args(vodka: &Path, gamepath: Option<&Path>) -> Vec<std::ffi::OsString> {
     a
 }
 
-/// Versao obrigatoria: antes de abrir o jogo, o `sixm-core.bin` da pasta mods precisa ser o oficial (release `core-latest`
+/// Versao obrigatoria: antes de abrir o jogo, o `sixm-core.bin` da pasta mods precisa ser o oficial (lista assinada do 6M-Setup, hosting/setup-manifest.json
 /// no GitHub). Se for outro, baixa. Se nao der (sem internet, download corrompido), NAO abre o jogo.
 /// `versao_obrigatoria = 0` no sixm.ini desliga (desenvolvimento).
 fn garantir_versao_oficial(mods: &Path) -> Result<(), String> {

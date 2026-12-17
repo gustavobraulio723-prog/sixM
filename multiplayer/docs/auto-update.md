@@ -78,3 +78,10 @@ Limites honestos:
 - Servidor: `"requiredClient": "<12 hex>"` no server.json (o release.sh imprime). Versão diferente = recusa "atualize o multiSIX";
   o launcher lê `clientVersion` no info.json antes de abrir o jogo, roda o setup `--update --connect host:porta` e reconecta.
 - Sem save da história: o launcher explica e oferece abrir o modo história; o sixm-play recusa -connect. Save nunca é copiado.
+
+## Fonte única: a lista assinada (17/12, v83l)
+- A versão obrigatória dentro do jogo e o `sixm-play` leem `hosting/setup-manifest[-beta].json` + `.sig` (canal em
+  `%LOCALAPPDATA%\VODKA\channel.txt`), conferem a assinatura (mesma chave do 6M-Setup, crate `ring`) e usam a entrada
+  `mods/sixm-core.bin`. O release `core-latest` do CI NÃO é mais seguido; o CI (`core.yml`) só compila, testa e guarda artefato.
+- `scripts/release.sh stable` compila o cliente aqui, assina a lista e grava o `requiredClient` no `server-data/base-6m/server.json`.
+  Servidor sem `requiredClient` aceita todos. Como CI não publica nada, nunca recusa jogador por o CI andar na frente.

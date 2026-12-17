@@ -33,7 +33,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+/// Antigo (release `core-latest` do CI). Não é mais a fonte: quem manda é a lista ASSINADA do 6M-Setup.
 pub const MANIFESTO_URL: &str = "https://github.com/gustavobraulio723-prog/sixM/releases/download/core-latest/core-update.json";
+/// Fonte única da versão oficial: a lista assinada do 6M-Setup (scripts/release.sh). Canal beta: `setup-manifest-beta.json`
+/// (o canal vem de `<VODKA>\channel.txt`, gravado pelo 6M-Setup).
+pub const HOSTING_URL: &str = "https://raw.githubusercontent.com/gustavobraulio723-prog/sixM/main/hosting/";
+/// Chave pública da assinatura (0x04 || X || Y, P-256), a mesma do 6M-Setup (src/setup/setup.cpp).
+const CHAVE_RELEASE: &str = "044ed9943b751b37da567e67246a3995e22a627ac47d81899e6f9aab6647a39f661ea791b56576ec3113e81380f04aad1ca3a30b807b49a6ef8afd6adae7b8df45";
+const CAMINHO_CORE: &str = "mods/sixm-core.bin";
 pub const NOME_CORE: &str = "sixm-core.bin";
 const NOME_NOVO: &str = "sixm-core.novo";
 const NOME_ANTERIOR: &str = "sixm-core.anterior.bin";
@@ -87,6 +94,68 @@ pub struct Manifesto {
     pub size: u64,
     pub sha256: String,
     pub arquivo: String,
+    /// URL do download (lista assinada: baseUrl + caminho + ?v=sha). None = ao lado do manifesto antigo.
+    pub url: Option<String>,
+}
+
+/// URL da lista assinada do canal deste PC (`<pasta do VODKA>\channel.txt`; sem arquivo = stable).
+pub fn url_da_lista(mods: &Path) -> String {
+    let canal = mods.parent().and_then(|v| std::fs::read_to_string(v.join("channel.txt")).ok()).map(|t| t.trim().to_ascii_lowercase());
+    match canal.as_deref() {
+        Some("beta") => format!("{HOSTING_URL}setup-manifest-beta.json"),
+        _ => format!("{HOSTING_URL}setup-manifest.json"),
+    }
+}
+
+fn de_hex(h: &str) -> Option<Vec<u8>> {
+    let h = h.trim();
+    if h.len() % 2 != 0 {
+        return None;
+    }
+    (0..h.len()).step_by(2).map(|i| u8::from_str_radix(h.get(i..i + 2)?, 16).ok()).collect()
+}
+
+fn chave_publica() -> Vec<u8> {
+    #[cfg(test)]
+    if let Some(k) = tests::CHAVE_TESTE.with(|c| c.borrow().clone()) {
+        return k;
+    }
+    de_hex(CHAVE_RELEASE).unwrap_or_default()
+}
+
+/// Confere a assinatura ECDSA P-256/SHA-256 (r||s em hex, 64 bytes) sobre os bytes exatos da lista.
+pub fn assinatura_ok(texto: &str, sig_hex: &str) -> bool {
+    let Some(sig) = de_hex(sig_hex) else { return false };
+    let chave = chave_publica();
+    ring::signature::UnparsedPublicKey::new(&ring::signature::ECDSA_P256_SHA256_FIXED, &chave).verify(texto.as_bytes(), &sig).is_ok()
+}
+
+/// Lê a lista assinada (como o 6M-Setup) e tira dela o `sixm-core.bin` oficial.
+pub fn ler_oficial(http: &dyn Http, lista_url: &str) -> Result<Manifesto, String> {
+    let agora = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let texto = http.texto(&format!("{lista_url}?t={agora}"))?;
+    let sig = http.texto(&format!("{lista_url}.sig?t={agora}"))?;
+    if !assinatura_ok(&texto, &sig) {
+        return Err("a lista de arquivos nao tem a assinatura do multiSIX".into());
+    }
+    parse_lista(&texto)
+}
+
+/// A entrada `mods/sixm-core.bin` da lista do 6M-Setup (já conferida).
+pub fn parse_lista(texto: &str) -> Result<Manifesto, String> {
+    let v: serde_json::Value = serde_json::from_str(texto).map_err(|e| format!("lista nao e JSON: {e}"))?;
+    let base = v.get("baseUrl").and_then(|x| x.as_str()).unwrap_or("");
+    if !base.starts_with("https://") || !base.ends_with('/') {
+        return Err("baseUrl invalida na lista".into());
+    }
+    let e = v.get("files").and_then(|f| f.as_array()).and_then(|f| f.iter().find(|e| e.get("path").and_then(|p| p.as_str()) == Some(CAMINHO_CORE)))
+        .ok_or("a lista nao tem mods/sixm-core.bin")?;
+    let sha256 = e.get("sha256").and_then(|x| x.as_str()).unwrap_or("").to_ascii_lowercase();
+    let size = e.get("size").and_then(|x| x.as_u64()).unwrap_or(0);
+    let build = v.get("version").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let mut m = parse_manifesto(&serde_json::json!({"build": build, "size": size, "sha256": sha256, "arquivo": NOME_CORE}).to_string())?;
+    m.url = Some(format!("{base}{CAMINHO_CORE}?v={}", &m.sha256[..16]));
+    Ok(m)
 }
 
 pub fn parse_manifesto(texto: &str) -> Result<Manifesto, String> {
@@ -108,7 +177,7 @@ pub fn parse_manifesto(texto: &str) -> Result<Manifesto, String> {
     if build.is_empty() || build.len() > 64 || !build.bytes().all(|b| b.is_ascii_graphic()) {
         return Err("build do manifesto invalido".into());
     }
-    Ok(Manifesto { build, size, sha256, arquivo })
+    Ok(Manifesto { build, size, sha256, arquivo, url: None })
 }
 
 /// URL do arquivo: o mesmo "diretório" do manifesto, com o nome do arquivo.
@@ -327,8 +396,7 @@ pub trait Http {
 /// Uma verificação completa. `Ok(Some(texto))` = o arquivo foi trocado.
 /// `forcado` (versão obrigatória): um build marcado como ruim também é baixado; quem manda é o release.
 pub fn verificar(http: &dyn Http, dir: &Path, est: &mut Estado, forcado: bool) -> Result<Option<String>, String> {
-    let texto = http.texto(MANIFESTO_URL)?;
-    let m = parse_manifesto(&texto)?;
+    let m = ler_oficial(http, &url_da_lista(dir))?;
     let local = sha256_arquivo(&dir.join(NOME_CORE));
     let mut decisao = decidir(local.as_deref(), &m, est);
     if forcado && decisao == Decisao::Ruim {
@@ -349,7 +417,7 @@ pub fn verificar(http: &dyn Http, dir: &Path, est: &mut Estado, forcado: bool) -
 
 /// Baixa o arquivo do manifesto para `sixm-core.novo`, confere tamanho + SHA-256 + PE e troca o `sixm-core.bin`.
 pub fn baixar_e_aplicar(http: &dyn Http, dir: &Path, m: &Manifesto) -> Result<(), String> {
-    let url = url_do_arquivo(MANIFESTO_URL, &m.arquivo);
+    let url = m.url.clone().unwrap_or_else(|| url_do_arquivo(MANIFESTO_URL, &m.arquivo));
     let tmp = dir.join(NOME_NOVO);
     let mut g = Gravador::novo(&tmp, m)?;
     let baixou = http.arquivo(&url, &mut |p| g.escrever(p));
@@ -650,7 +718,7 @@ fn com_tentativas<T>(n: u32, esperar: &dyn Fn(u32), mut f: impl FnMut() -> Resul
 /// abriu o jogo, passa `None` e vale o arquivo da pasta). Qualquer falha em saber qual é a versão oficial é `Bloqueado`:
 /// sem manifesto não há como provar que a versão está certa.
 pub fn garantir_versao(http: &dyn Http, dir: &Path, rodando: Option<&str>, tentativas: u32, esperar: &dyn Fn(u32)) -> Gate {
-    let m = match com_tentativas(tentativas, esperar, || parse_manifesto(&http.texto(MANIFESTO_URL)?)) {
+    let m = match com_tentativas(tentativas, esperar, || ler_oficial(http, &url_da_lista(dir))) {
         Ok(m) => m,
         Err(e) => return Gate::Bloqueado(format!("nao consegui confirmar a versao oficial no GitHub ({e})")),
     };
@@ -693,7 +761,7 @@ mod tests {
     }
 
     fn manifesto_de(bytes: &[u8]) -> Manifesto {
-        Manifesto { build: "t1".into(), size: bytes.len() as u64, sha256: hex(&Sha256::digest(bytes)), arquivo: "sixm-core.bin".into() }
+        Manifesto { build: "t1".into(), size: bytes.len() as u64, sha256: hex(&Sha256::digest(bytes)), arquivo: "sixm-core.bin".into(), url: None }
     }
 
     fn tmp(nome: &str) -> PathBuf {
@@ -708,9 +776,27 @@ mod tests {
         corpo: Vec<u8>,
         pedidos: std::cell::RefCell<Vec<String>>,
     }
+    thread_local! {
+        pub static CHAVE_TESTE: std::cell::RefCell<Option<Vec<u8>>> = const { std::cell::RefCell::new(None) };
+        static PAR: ring::signature::EcdsaKeyPair = {
+            let rng = ring::rand::SystemRandom::new();
+            let pk = ring::signature::EcdsaKeyPair::generate_pkcs8(&ring::signature::ECDSA_P256_SHA256_FIXED_SIGNING, &rng).unwrap();
+            ring::signature::EcdsaKeyPair::from_pkcs8(&ring::signature::ECDSA_P256_SHA256_FIXED_SIGNING, pk.as_ref(), &rng).unwrap()
+        };
+    }
+    fn assinar(t: &str) -> String {
+        use ring::signature::KeyPair;
+        PAR.with(|p| {
+            CHAVE_TESTE.with(|c| *c.borrow_mut() = Some(p.public_key().as_ref().to_vec()));
+            hex(p.sign(&ring::rand::SystemRandom::new(), t.as_bytes()).unwrap().as_ref())
+        })
+    }
     impl Http for Falso {
         fn texto(&self, url: &str) -> Result<String, String> {
             self.pedidos.borrow_mut().push(url.to_string());
+            if url.split('?').next().unwrap_or("").ends_with(".sig") {
+                return Ok(assinar(&self.manifesto));
+            }
             Ok(self.manifesto.clone())
         }
         fn arquivo(&self, url: &str, pedaco: &mut dyn FnMut(&[u8]) -> Result<(), String>) -> Result<(), String> {
@@ -722,8 +808,30 @@ mod tests {
         }
     }
 
+    // Lista do 6M-Setup (assinada pelo Falso com a chave de teste).
     fn json_de(m: &Manifesto) -> String {
-        serde_json::json!({"build": m.build, "size": m.size, "sha256": m.sha256, "arquivo": m.arquivo}).to_string()
+        serde_json::json!({"manifestVersion": 2, "channel": "stable", "version": m.build, "baseUrl": "https://x.test/setup/",
+            "files": [{"path": "mods/sixm-core.bin", "size": m.size, "sha256": m.sha256}]}).to_string()
+    }
+
+    #[test]
+    fn lista_assinada() {
+        let m = manifesto_de(&pe_falso(&[5; 2_000_000]));
+        let t = json_de(&m);
+        let sig = assinar(&t);
+        assert!(assinatura_ok(&t, &sig));
+        assert!(!assinatura_ok(&format!("{t} "), &sig), "lista mexida e recusada");
+        assert!(!assinatura_ok(&t, "00"));
+        let l = parse_lista(&t).unwrap();
+        assert_eq!(l.sha256, m.sha256);
+        assert_eq!(l.url.as_deref(), Some(format!("https://x.test/setup/mods/sixm-core.bin?v={}", &m.sha256[..16]).as_str()));
+        // a chave real do multiSIX confere a lista publicada de verdade
+        CHAVE_TESTE.with(|c| *c.borrow_mut() = None);
+        let raiz = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../hosting");
+        if let (Ok(t), Ok(s)) = (std::fs::read_to_string(raiz.join("setup-manifest.json")), std::fs::read_to_string(raiz.join("setup-manifest.json.sig"))) {
+            assert!(assinatura_ok(&t, &s), "hosting/setup-manifest.json com a chave real");
+        }
+        let _ = assinar("x");
     }
 
     #[test]
@@ -843,11 +951,12 @@ mod tests {
         assert_eq!(est.aplicado.as_deref(), Some(m.sha256.as_str()));
         assert!(!est.confirmado);
         assert_eq!(carregar_estado(&d), est);
-        assert_eq!(http.pedidos.borrow()[1], "https://github.com/gustavobraulio723-prog/sixM/releases/download/core-latest/sixm-core.bin");
+        assert!(http.pedidos.borrow()[0].starts_with("https://raw.githubusercontent.com/gustavobraulio723-prog/sixM/main/hosting/setup-manifest.json?t="));
+        assert!(http.pedidos.borrow()[2].starts_with("https://x.test/setup/mods/sixm-core.bin?v="));
         // segunda verificação: já em dia, não baixa de novo
         let antes = http.pedidos.borrow().len();
         assert_eq!(verificar(&http, &d, &mut est, false).unwrap(), None);
-        assert_eq!(http.pedidos.borrow().len(), antes + 1);
+        assert_eq!(http.pedidos.borrow().len(), antes + 2, "lista + assinatura");
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -914,7 +1023,7 @@ mod tests {
         assert_eq!(garantir_versao(&http, &d, Some(&m.sha256), 3, &sem_espera), Gate::Liberado { build: "t1".into() });
         // sem saber o arquivo em execucao (sixm-play) vale o da pasta
         assert_eq!(garantir_versao(&http, &d, None, 3, &sem_espera), Gate::Liberado { build: "t1".into() });
-        assert_eq!(http.pedidos.borrow().len(), 2, "so leu o manifesto, nao baixou nada");
+        assert_eq!(http.pedidos.borrow().len(), 4, "so leu lista + assinatura (2x), nao baixou nada");
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -941,7 +1050,7 @@ mod tests {
         std::fs::write(d.join(NOME_CORE), &oficial).unwrap();
         let http = Falso { manifesto: json_de(&m), corpo: Vec::new(), pedidos: Default::default() };
         assert_eq!(garantir_versao(&http, &d, Some("aa"), 3, &sem_espera), Gate::Atualizado { build: "t1".into(), baixou: false });
-        assert_eq!(http.pedidos.borrow().len(), 1, "nao baixou de novo");
+        assert_eq!(http.pedidos.borrow().len(), 2, "nao baixou de novo");
         let _ = std::fs::remove_dir_all(&d);
     }
 
