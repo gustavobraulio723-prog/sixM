@@ -2,34 +2,63 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<link rel="stylesheet" href="ouro/ouro.css">
+<title>avisos</title>
+<link rel="stylesheet" href="plus-a/plus-a.css">
 <style>
-  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
-  #pilha { position: fixed; top: 28vh; left: 32px; display: grid; gap: 10px; }
-  .ou-toast { position: relative; overflow: hidden; }
-  .ou-toast b { display: block; font-family: var(--ou-font-label); font-weight: 700; font-size: 12px; letter-spacing: var(--ou-track-label); text-transform: uppercase; color: var(--_c, var(--ou-accent-hi)); margin-bottom: 2px; }
-  .ou-toast p { margin: 0; font-size: 15px; line-height: 1.4; }
-  .ou-toast .tempo { position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: var(--_c, var(--ou-accent)); opacity: .5; transform-origin: left; animation: tempo linear forwards; }
-  @keyframes tempo { to { transform: scaleX(0); } }
-  body.demo { background: linear-gradient(160deg, #3b4a52, #7a6a55 60%, #2c2a26); }
+  /* Avisos no canto da tela, na linguagem "plus A". Só anima ao entrar e sair; parado, só a linha do tempo. */
+  html{font-size:min(calc(100vh / 10.8),calc(100vw / 19.2))}
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:transparent}
+  body{font-family:var(--pa-font);font-size:.16rem;line-height:1.4;color:#fff;-webkit-font-smoothing:antialiased;user-select:none}
+  .ic{width:1em;height:1em;fill:currentColor}
+  #pilha{position:fixed;right:.56rem;top:1.5rem;width:3.9rem;display:flex;flex-direction:column;pointer-events:none}
+  .nota{position:relative;display:grid;grid-template-columns:.5rem 1fr;margin-bottom:.08rem;background:var(--pa-slab);overflow:hidden;box-shadow:0 .16rem .24rem -.14rem rgba(0,0,0,.7);
+    animation:entra .6s var(--pa-ease) both;transition:height .35s var(--pa-ease),margin .35s var(--pa-ease),opacity .25s,transform .35s var(--pa-ease-in)}
+  @keyframes entra{from{opacity:0;transform:translateX(1.2rem);clip-path:inset(0 0 0 100%)}to{opacity:1;transform:none;clip-path:inset(0 0 0 0)}}
+  .selo{display:grid;place-items:center;font-size:.24rem;background:var(--pa-gold-lit);color:var(--pa-on-gold);box-shadow:var(--pa-gold-rim)}
+  .selo .ic{animation:pa-pop .5s var(--pa-spring) .2s both}
+  .nota.erro .selo{background:linear-gradient(180deg,#ff9a84,#e23b2a 55%,#9c1f14);color:#fff;box-shadow:inset 0 1px 0 rgba(255,230,224,.8),inset 0 -3px 0 rgba(80,10,4,.45)}
+  .nota.aviso .selo{background:linear-gradient(180deg,#ffe0a0,#f0a83a 55%,#a86a12);box-shadow:inset 0 1px 0 #fff6e0,inset 0 -3px 0 rgba(84,48,4,.45)}
+  .corpo{padding:.1rem .16rem .13rem .18rem;min-width:0}
+  .nota b{display:block;font-stretch:62%;font-style:italic;font-weight:900;text-transform:uppercase;font-size:.2rem;line-height:1.05}
+  .nota p{font-size:.145rem;line-height:1.35;color:var(--pa-mist);overflow-wrap:anywhere;animation:pa-up .5s var(--pa-ease) .15s both}
+  .tempo{position:absolute;left:.5rem;right:0;bottom:0;height:.02rem;background:var(--pa-gold);transform-origin:left;animation:tempo linear both}
+  .nota.erro .tempo{background:var(--pa-bad)}
+  @keyframes tempo{to{transform:scaleX(0)}}
+  .nota.sai{opacity:0;transform:translateX(.6rem);margin-bottom:0}
+  body.demo{background:#000 center/cover no-repeat}
 </style>
 </head>
-<body class="ou">
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-ok" viewBox="0 0 24 24"><path d="M9.500 16.200 5.300 12l-1.400 1.400 5.600 5.600 11-11-1.400-1.400z"/></symbol>
+  <symbol id="i-erro" viewBox="0 0 24 24"><path d="M6.400 5 5 6.400l5.600 5.600L5 17.600 6.400 19l5.600-5.600 5.600 5.600 1.400-1.400-5.600-5.600L19 6.400 17.600 5 12 10.600z"/></symbol>
+  <symbol id="i-aviso" viewBox="0 0 24 24"><path d="M10.800 3.500h2.400v11h-2.400zm0 13.800h2.400v2.700h-2.400z"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><path d="M10.800 9.500h2.400v10.500h-2.400zm0-5.500h2.400v2.900h-2.400z"/></symbol>
+</svg>
 <div id="pilha" aria-live="polite"></div>
 <script>
-  const cor = { ok: 'ou-toast--ok', aviso: 'ou-toast--warn', erro: 'ou-toast--bad' };
+  // contrato (client.lua): { tipo:'aviso', titulo, texto, estilo:'info'|'ok'|'aviso'|'erro', tempo }
   const titulo = { info: 'Aviso', ok: 'Pronto', aviso: 'Atenção', erro: 'Erro' };
+  function tirar(el) {
+    if (el._saiu) return;
+    el._saiu = true;
+    el.style.height = el.offsetHeight + 'px'; void el.offsetWidth;
+    el.classList.add('sai'); el.style.height = '0px';
+    setTimeout(() => el.remove(), 380);
+  }
   function aviso({ titulo: t, texto, estilo = 'info', tempo = 5000 }) {
+    if (!titulo[estilo]) estilo = 'info';
     const el = document.createElement('div');
-    el.className = 'ou-toast ' + (cor[estilo] || '');
-    el.innerHTML = '<div><b></b><p></p></div><i class="tempo"></i>';
-    el.querySelector('b').textContent = t || titulo[estilo] || 'Aviso';
+    el.className = 'nota ' + estilo;
+    el.innerHTML = `<div class="selo"><svg class="ic"><use href="#i-${estilo}"/></svg></div><div class="corpo"><b></b><p></p></div><i class="tempo"></i>`;
+    el.querySelector('b').textContent = t || titulo[estilo];
     el.querySelector('p').textContent = texto;
     el.querySelector('.tempo').style.animationDuration = tempo + 'ms';
     const pilha = document.getElementById('pilha');
     pilha.prepend(el);
-    while (pilha.children.length > 5) pilha.lastChild.remove();
-    setTimeout(() => { el.classList.add('is-out'); el.addEventListener('animationend', () => el.remove(), { once: true }); }, tempo);
+    [...pilha.children].filter(n => !n._saiu).slice(5).forEach(tirar);
+    setTimeout(() => tirar(el), tempo);
   }
   addEventListener('message', e => { if (e.data && e.data.tipo === 'aviso') aviso(e.data); });
   if (location.hash === '#demo') {

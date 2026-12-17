@@ -47,6 +47,15 @@ cb('inv_usar', function(d) TriggerServerEvent('rp:inv:usar', d.item) end)
 cb('inv_largar', function(d) TriggerServerEvent('rp:inv:largar', d.item, tonumber(d.qtd)) end)
 cb('inv_dar', function(d) TriggerServerEvent('rp:inv:dar', d.item, tonumber(d.qtd), tonumber(d.alvo)) end)
 cb('inv_pegar', function(d) TriggerServerEvent('rp:inv:pegar', tonumber(d.id)) end)
+-- acesso rápido (teclas 1 a 5): a tela conta que item está em cada tecla; apertar usa o item (o servidor confere)
+local atalhos = {}
+cb('inv_atalhos', function(d)
+    atalhos = {}
+    if type(d.itens) ~= 'table' then return end
+    for i = 1, 5 do
+        if type(d.itens[i]) == 'string' then atalhos[i] = d.itens[i] end
+    end
+end)
 cb('banco_depositar', function(d) TriggerServerEvent('rp:banco:depositar', tonumber(d.valor)) end)
 cb('banco_sacar', function(d) TriggerServerEvent('rp:banco:sacar', tonumber(d.valor)) end)
 cb('banco_transferir', function(d) TriggerServerEvent('rp:banco:transferir', tonumber(d.conta), tonumber(d.valor)) end)
@@ -56,6 +65,16 @@ RegisterCommand('inventario', function()
     if jogando and not aberto then TriggerServerEvent('rp:inv:abrir') end
 end)
 RegisterKeyMapping('inventario', 'Abrir o inventário', 'keyboard', 'I')
+
+for i = 1, 5 do
+    RegisterCommand('atalho' .. i, function()
+        if jogando and not aberto and atalhos[i] then
+            TriggerServerEvent('rp:inv:usar', atalhos[i])
+            SendNUIMessage({ tipo = 'atalho', dados = { slot = i } })
+        end
+    end)
+    RegisterKeyMapping('atalho' .. i, 'Acesso rápido ' .. i, 'keyboard', tostring(i))
+end
 
 local bancoPerto = nil
 RegisterCommand('usarbanco', function()

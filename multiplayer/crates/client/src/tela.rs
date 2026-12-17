@@ -234,12 +234,12 @@ impl Fonts {
 
 // ---------------------------------------------------------------- chat
 
-pub const ACCENT: Rgba = Rgba(217, 174, 90, 1.0); // ouro (docs/design/SISTEMA.md)
-const PANEL: Rgba = Rgba(12, 10, 8, 0.72);
-const PANEL_INPUT: Rgba = Rgba(12, 10, 8, 0.88);
-const TEXT: Rgba = Rgba(243, 236, 224, 1.0);
-const SOFT: Rgba = Rgba(185, 174, 155, 1.0);
-const DIM: Rgba = Rgba(124, 115, 101, 0.9);
+pub const ACCENT: Rgba = Rgba(226, 185, 95, 1.0); // ouro da linguagem "plus A" (design/plus-a/plus-a.css)
+const PANEL: Rgba = Rgba(8, 7, 6, 0.78);
+const PANEL_INPUT: Rgba = Rgba(8, 7, 6, 0.9);
+const TEXT: Rgba = Rgba(255, 255, 255, 1.0);
+const SOFT: Rgba = Rgba(201, 198, 191, 1.0);
+const DIM: Rgba = Rgba(150, 147, 140, 0.9);
 
 /// Quanto tempo uma mensagem nova fica na tela com o chat fechado.
 pub const SHOW_FOR: Duration = Duration::from_secs(10);
@@ -426,7 +426,7 @@ impl Chat {
         rows.reverse();
         let area_h = rows.len() as f32 * line_h + if rows.is_empty() { 0.0 } else { pad * 2.0 };
         if self.open {
-            cv.rect(x, top, width, area_h.max(line_h + pad * 2.0), 6.0 * s, PANEL);
+            cv.rect(x, top, width, area_h.max(line_h + pad * 2.0), 0.0, PANEL);
         }
         let mut y = top + pad;
         for (who, text, color) in &rows {
@@ -440,8 +440,8 @@ impl Chat {
         if self.open {
             let iy = top + area_h.max(line_h + pad * 2.0) + 8.0 * s;
             let ih = (40.0 * s).round();
-            cv.rect(x, iy, width, ih, 6.0 * s, PANEL_INPUT);
-            cv.rect(x, iy, (3.0 * s).max(2.0), ih, 1.5 * s, ACCENT);
+            cv.rect(x, iy, width, ih, 0.0, PANEL_INPUT);
+            cv.rect(x, iy, (4.0 * s).max(2.0), ih, 0.0, ACCENT);
             let ty = iy + (ih - f32::from(px) * 1.15) / 2.0;
             // o fim do texto sempre visível
             let mut shown: &str = &self.input;
@@ -485,7 +485,7 @@ pub fn draw_tags(cv: &mut Canvas, fonts: &mut Fonts, tags: &[Tag]) -> Option<(u3
         if bx + bw < 0.0 || by + bh < 0.0 || bx > cv.w as f32 || by > cv.h as f32 {
             continue;
         }
-        cv.rect(bx, by, bw, bh, bh / 2.0, PANEL);
+        cv.rect(bx, by, bw, bh, 0.0, PANEL);
         fonts.draw(cv, Face::Cond, t.px, bx + pad_x, by + pad_y, &text, Rgba(255, 255, 255, 0.96), true);
         area = Some(match area {
             None => (bx, by, bx + bw, by + bh),

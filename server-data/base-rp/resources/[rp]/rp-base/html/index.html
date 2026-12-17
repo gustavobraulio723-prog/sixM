@@ -3,107 +3,155 @@
 <head>
 <meta charset="utf-8">
 <title>rp-base</title>
-<link rel="stylesheet" href="ouro/ouro.css">
+<link rel="stylesheet" href="plus-a/plus-a.css">
 <link rel="stylesheet" href="app.css">
 </head>
-<body class="ou">
+<body>
+
+<!-- ícones da interface (uma cor só; a arte dos itens fica em plus-a/itens) -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-vida" viewBox="0 0 24 24"><path d="M12 21s-7.500-4.600-9.600-9.200C.900 8.400 2.900 4.500 6.600 4.500c2 0 3.600 1 5.400 3 1.800-2 3.400-3 5.400-3 3.700 0 5.700 3.900 4.200 7.300C19.500 16.400 12 21 12 21z"/></symbol>
+  <symbol id="i-colete" viewBox="0 0 24 24"><path d="M12 2l8 3v6c0 5.200-3.400 9.300-8 11-4.600-1.700-8-5.800-8-11V5z"/></symbol>
+  <symbol id="i-fome" viewBox="0 0 24 24"><path d="M6 2v7a2.500 2.500 0 0 0 2 2.450V22h2V11.450A2.500 2.500 0 0 0 12 9V2h-1.500v6h-1V2h-1v6h-1V2zm11 0c-1.900 1.600-3 4-3 6.800V14h2.500v8h2V2z"/></symbol>
+  <symbol id="i-sede" viewBox="0 0 24 24"><path d="M12 2.500s6.500 7 6.500 11.500a6.500 6.500 0 0 1-13 0C5.500 9.500 12 2.500 12 2.500z"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 15a3.500 3.500 0 0 0 3.500-3.500v-6a3.500 3.500 0 0 0-7 0v6A3.500 3.500 0 0 0 12 15zm6-3.500a6 6 0 0 1-12 0H4.500a7.500 7.500 0 0 0 6.750 7.460V22h1.500v-3.040a7.500 7.500 0 0 0 6.750-7.460z"/></symbol>
+  <symbol id="i-mochila" viewBox="0 0 24 24"><path d="M9 2.500h6V6h.500A4.500 4.500 0 0 1 20 10.500V19a2.500 2.500 0 0 1-2.500 2.500h-11A2.500 2.500 0 0 1 4 19v-8.500A4.500 4.500 0 0 1 8.500 6H9zm1.800 1.800V6h2.400V4.300zM7.500 13v2.200h9V13z"/></symbol>
+  <symbol id="i-chao" viewBox="0 0 24 24"><path d="M11 3h2v10.200l3.600-3.600L18 11l-6 6-6-6 1.400-1.400 3.600 3.600zM5 19h14v2H5z"/></symbol>
+  <symbol id="i-pessoa" viewBox="0 0 24 24"><path d="M12 12a4.500 4.500 0 1 0 0-9 4.500 4.500 0 0 0 0 9zm0 2c-4.400 0-8 2.200-8 5v2h16v-2c0-2.800-3.600-5-8-5z"/></symbol>
+  <symbol id="i-sucesso" viewBox="0 0 24 24"><path d="M9.500 16.200 5.300 12l-1.400 1.400 5.600 5.600 11-11-1.400-1.400z"/></symbol>
+  <symbol id="i-erro" viewBox="0 0 24 24"><path d="M6.400 5 5 6.400l5.600 5.600L5 17.600 6.400 19l5.600-5.600 5.600 5.600 1.400-1.400-5.600-5.600L19 6.400 17.600 5 12 10.600z"/></symbol>
+  <symbol id="i-aviso" viewBox="0 0 24 24"><path d="M10.800 3.500h2.400v11h-2.400zm0 13.800h2.400v2.700h-2.400z"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><path d="M10.800 9.500h2.400v10.500h-2.400zm0-5.500h2.400v2.900h-2.400z"/></symbol>
+  <symbol id="i-anuncio" viewBox="0 0 24 24"><path d="M3 9.500v5h3.200L12 19.500v-15L6.200 9.500zm11.500-1v7a4 4 0 0 0 0-7zm0-4.300v2.100a6 6 0 0 1 0 11.400v2.100a8 8 0 0 0 0-15.600z"/></symbol>
+  <symbol id="i-seta" viewBox="0 0 24 24"><path d="M13 5l-1.400 1.400 4.600 4.600H4v2h12.200l-4.600 4.600L13 19l7-7z"/></symbol>
+</svg>
 
 <!-- HUD -->
 <section id="hud" class="oculto">
   <div class="hud-status">
-    <div class="barra" data-k="vida"><span class="rot">Vida</span><span class="val">100</span><i><b></b></i></div>
-    <div class="barra" data-k="colete"><span class="rot">Colete</span><span class="val">0</span><i><b></b></i></div>
-    <div class="barra" data-k="fome"><span class="rot">Fome</span><span class="val">100</span><i><b></b></i></div>
-    <div class="barra" data-k="sede"><span class="rot">Sede</span><span class="val">100</span><i><b></b></i></div>
+    <div class="vida" data-k="vida">
+      <div class="topo"><svg class="ic"><use href="#i-vida"/></svg><b class="n pa-display pa-num">100</b><span class="rot">Vida</span></div>
+      <i class="trilho"><u></u><b></b></i>
+    </div>
+    <div class="colete" data-k="colete">
+      <div class="topo"><svg class="ic"><use href="#i-colete"/></svg><span class="rot">Colete</span><b class="n pa-display pa-num">0</b></div>
+      <i class="trilho"><u></u><b></b></i>
+    </div>
+    <div class="par">
+      <div class="mini" data-k="fome"><svg class="ic"><use href="#i-fome"/></svg><b class="n pa-display pa-num">100</b><span class="rot">Fome</span><i class="trilho"><b></b></i></div>
+      <div class="mini" data-k="sede"><svg class="ic"><use href="#i-sede"/></svg><b class="n pa-display pa-num">100</b><span class="rot">Sede</span><i class="trilho"><b></b></i></div>
+    </div>
   </div>
   <div class="hud-topo">
-    <div class="hora" id="hud-hora">--:--</div>
-    <div class="grana"><span class="rot">Carteira</span><strong id="hud-carteira">$ 0</strong></div>
-    <div class="grana"><span class="rot">Banco</span><strong id="hud-banco">$ 0</strong></div>
-    <div class="voz" id="hud-voz"><span class="ponto"></span>Voz</div>
-    <div class="ident" id="hud-id"></div>
+    <div class="voz" id="hud-voz"><svg class="ic"><use href="#i-mic"/></svg><i><b></b><b></b><b></b><b></b></i><span class="rot">Voz</span></div>
+    <div class="stat" data-g="carteira"><b class="pa-display pa-num" id="hud-carteira">$ 0</b><span class="rot">Carteira</span></div>
+    <div class="stat" data-g="banco"><b class="pa-display pa-num" id="hud-banco">$ 0</b><span class="rot">Banco</span></div>
+    <div class="stat hora"><b class="pa-display pa-num" id="hud-hora">--:--</b><span class="rot" id="hud-id"></span></div>
   </div>
+  <div class="hud-atalhos" id="hud-atalhos"></div>
 </section>
 
 <!-- dica de tecla -->
-<div id="dica" class="oculto"><kbd>E</kbd><span></span></div>
+<div id="dica" class="oculto"><kbd class="pa-gold"><span class="pa-display">E</span></kbd><div class="txt"><small class="pa-kicker">Usar</small><span class="pa-display"></span></div></div>
 
 <!-- notificações e anúncio -->
 <div id="notas"></div>
-<div id="anuncio" class="oculto"><small>Anúncio</small><p></p><em></em></div>
+<div id="anuncio" class="oculto">
+  <i class="fio"></i>
+  <small class="pa-kicker"><svg class="ic"><use href="#i-anuncio"/></svg>Anúncio</small>
+  <p class="pa-display"><span></span></p>
+  <em></em>
+  <i class="fio baixo"></i>
+</div>
 
 <!-- personagens -->
 <section id="personagens" class="tela oculto">
-  <div class="pers-esq">
-    <img class="logo" src="ouro/logo/multisix-logo.svg" alt="multiSIX">
-    <p class="sobre">Roleplay</p>
-    <h1>Quem você<br>vai ser <em>hoje</em>.</h1>
+  <div class="fundo"></div><div class="pa-grain"></div>
+  <header class="p-topo"><img class="logo" src="plus-a/logo/multisix-logo.svg" alt="multiSIX"><span class="pa-kicker">Roleplay</span></header>
+  <div class="p-esq">
+    <p class="pa-kicker entra">Seus personagens</p>
+    <h1 class="pa-display"><span class="mask"><span>Quem você</span></span><span class="mask"><span>vai ser <em class="pa-gold-text">hoje</em></span></span></h1>
     <ol id="pers-lista"></ol>
-    <p id="pers-vazio" class="fraco oculto">Nenhum personagem ainda. Crie o primeiro ao lado.</p>
   </div>
-  <form id="pers-form" class="pers-dir" autocomplete="off">
-    <p class="sobre">Novo personagem · <span id="pers-cont"></span></p>
-    <label>Nome<input name="nome" maxlength="16" required></label>
-    <label>Sobrenome<input name="sobrenome" maxlength="16" required></label>
-    <label>Idade<input name="idade" type="number" min="18" max="90" required></label>
-    <div class="sexo">
-      <button type="button" data-sexo="M" class="ativo">Masculino</button>
-      <button type="button" data-sexo="F">Feminino</button>
+  <form id="pers-form" class="p-dir" autocomplete="off">
+    <div class="cab"><p class="pa-kicker">Novo personagem</p><div class="vagas" id="pers-vagas"></div><span class="pa-label" id="pers-cont"></span></div>
+    <div class="previa pa-display" id="pers-previa"><span>Seu nome</span></div>
+    <label class="campo"><span>Nome</span><input name="nome" maxlength="16" required></label>
+    <label class="campo"><span>Sobrenome</span><input name="sobrenome" maxlength="16" required></label>
+    <div class="linha">
+      <label class="campo idade"><span>Idade</span><input name="idade" type="number" min="18" max="90" required></label>
+      <div class="sexo"><i class="pino"></i><button type="button" data-sexo="M" class="ativo">Masculino</button><button type="button" data-sexo="F">Feminino</button></div>
     </div>
     <p id="pers-erro" class="erro"></p>
-    <button class="primario" type="submit">Criar e entrar</button>
-    <p class="teclas fraco">Tab muda de campo · Enter confirma · setas escolhem</p>
+    <button class="pa-gold botao" type="submit"><span class="pa-display">Criar e entrar</span><kbd class="pa-kbd">Enter</kbd></button>
   </form>
+  <footer class="dicas"><span><kbd class="pa-kbd">Tab</kbd>Muda de campo</span><span><kbd class="pa-kbd">↑</kbd><kbd class="pa-kbd">↓</kbd>Escolhe</span><span><kbd class="pa-kbd">Enter</kbd>Confirma</span></footer>
 </section>
 
 <!-- inventário -->
-<section id="inventario" class="tela painel oculto">
-  <header>
-    <div><p class="sobre">Mochila</p><h2>Inventário</h2></div>
-    <div class="peso"><span id="inv-peso">0 / 30 kg</span><i><b id="inv-peso-barra"></b></i></div>
-    <button class="x" data-fechar>Esc</button>
-  </header>
-  <div class="inv-corpo">
-    <ul id="inv-lista" class="linhas"></ul>
-    <aside id="inv-detalhe">
-      <p class="fraco">Escolha um item.</p>
-    </aside>
+<section id="inventario" class="tela oculto">
+  <div class="fundo"></div>
+  <div class="inv-esq" data-solta="mochila">
+    <header>
+      <div class="selo pa-gold"><svg class="ic"><use href="#i-mochila"/></svg></div>
+      <div class="tit"><h2 class="pa-display">Inventário</h2><p>O que você carrega</p></div>
+      <div class="peso"><b class="pa-display pa-num" id="inv-peso">0</b><span id="inv-max">/ 30 kg</span></div>
+    </header>
+    <i class="trilho"><b id="inv-peso-barra"></b></i>
+    <div class="grade" id="inv-grade"></div>
+    <div class="at-cab"><h3 class="pa-display">Acesso rápido</h3><span>teclas 1 a 5, dentro e fora da mochila</span></div>
+    <div class="grade atalhos" id="inv-atalhos"></div>
   </div>
-  <footer>
-    <p class="sobre">No chão, perto de você</p>
-    <ul id="inv-chao" class="chao"></ul>
+  <div class="inv-dir">
+    <header>
+      <div class="selo"><svg class="ic"><use href="#i-chao"/></svg></div>
+      <div class="tit"><h2 class="pa-display">No chão</h2><p>Solte um item aqui para largar</p></div>
+      <div class="peso"><b class="pa-display pa-num" id="inv-chao-n">0</b><span>por perto</span></div>
+    </header>
+    <i class="trilho"></i>
+    <div class="dar" id="inv-dar"></div>
+    <div class="grade chao" id="inv-chao" data-solta="chao"></div>
+  </div>
+  <div class="inv-centro"><b class="pa-display" id="inv-nome"></b><span id="inv-sub"></span></div>
+  <footer class="dicas">
+    <span><kbd class="pa-kbd">Arrastar</kbd>Mover</span><span><kbd class="pa-kbd">Clique</kbd>Opções</span><span><kbd class="pa-kbd">2 cliques</kbd>Usar</span><span><kbd class="pa-kbd">1</kbd><kbd class="pa-kbd">5</kbd>Atalho</span><span><kbd class="pa-kbd">Esc</kbd>Fechar</span>
   </footer>
+  <div id="inv-menu" class="oculto"></div>
+  <div id="inv-qtd" class="oculto"></div>
 </section>
+<div id="inv-fantasma" class="oculto"></div>
 
 <!-- banco -->
-<section id="banco" class="tela painel oculto">
-  <header>
-    <div><p class="sobre" id="banco-agencia">Banco</p><h2>Sua conta <span class="fraco" id="banco-conta"></span></h2></div>
-    <button class="x" data-fechar>Esc</button>
-  </header>
-  <div class="banco-corpo">
+<section id="banco" class="tela oculto">
+  <div class="fundo"></div><div class="pa-grain"></div>
+  <div class="b-esq">
+    <p class="pa-kicker entra"><span id="banco-agencia">Banco</span><span id="banco-conta"></span></p>
     <div class="saldo">
-      <span class="rot">Saldo</span>
-      <strong id="banco-saldo">$ 0</strong>
-      <span class="rot">Carteira <b id="banco-carteira">$ 0</b></span>
+      <span class="pa-label">Saldo</span>
+      <div class="valor pa-display pa-num"><em class="pa-gold-text">$</em><span class="mask"><span id="banco-saldo">0</span></span></div>
     </div>
-    <div class="operar">
-      <nav class="abas">
-        <button data-aba="depositar" class="ativo">Depositar</button>
-        <button data-aba="sacar">Sacar</button>
-        <button data-aba="transferir">Transferir</button>
-      </nav>
-      <form id="banco-form" autocomplete="off">
-        <label id="banco-conta-campo" class="oculto">Conta de destino<input name="conta" type="number" min="1"></label>
-        <label>Valor<input name="valor" type="number" min="1" required></label>
-        <button class="primario" type="submit" id="banco-ok">Depositar</button>
-      </form>
-    </div>
-    <div class="extrato">
-      <p class="sobre">Extrato</p>
-      <ul id="banco-extrato" class="linhas"></ul>
-    </div>
+    <div class="carteira"><span class="pa-label">Na carteira</span><b class="pa-display pa-num" id="banco-carteira">$ 0</b></div>
+    <nav class="abas"><i class="fio"></i>
+      <button type="button" data-aba="depositar" class="ativo pa-display">Depositar</button>
+      <button type="button" data-aba="sacar" class="pa-display">Sacar</button>
+      <button type="button" data-aba="transferir" class="pa-display">Transferir</button>
+    </nav>
+    <form id="banco-form" autocomplete="off">
+      <div class="campos">
+        <label id="banco-conta-campo" class="campo oculto"><span>Conta de destino</span><input name="conta" type="number" min="1" placeholder="nº"></label>
+        <label class="campo valor"><span>Valor</span><div><em>$</em><input name="valor" type="number" min="1" required placeholder="0"></div></label>
+      </div>
+      <div class="rapido" id="banco-rapido">
+        <button type="button" data-v="100">+ 100</button><button type="button" data-v="500">+ 500</button><button type="button" data-v="1000">+ 1.000</button><button type="button" data-v="tudo">Tudo</button>
+      </div>
+      <button class="pa-gold botao" type="submit"><span class="pa-display" id="banco-ok">Depositar</span><kbd class="pa-kbd">Enter</kbd></button>
+    </form>
   </div>
+  <div class="b-dir">
+    <p class="pa-kicker">Extrato</p>
+    <ul id="banco-extrato"></ul>
+  </div>
+  <footer class="dicas"><span><kbd class="pa-kbd">Tab</kbd>Muda de campo</span><span><kbd class="pa-kbd">Enter</kbd>Confirma</span><span><kbd class="pa-kbd">Esc</kbd>Fechar</span></footer>
 </section>
 
 <script src="app.js"></script>

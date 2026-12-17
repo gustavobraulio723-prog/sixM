@@ -2,48 +2,76 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<link rel="stylesheet" href="ouro/ouro.css">
+<title>multiSIX</title>
+<link rel="stylesheet" href="plus-a/plus-a.css">
 <style>
-  html, body { margin: 0; height: 100%; background: var(--ou-bg); overflow: hidden; }
-  body { display: grid; grid-template-rows: auto 1fr auto; padding: 5vh 5vw 0; position: relative; isolation: isolate; }
-  /* luz baixa de pôr do sol que respira devagar */
-  body::before { content: ""; position: absolute; inset: 35% -20% -40% 20%; z-index: -1;
-    background: radial-gradient(50% 50% at 50% 60%, rgba(195, 148, 67, .16), transparent 70%);
-    animation: deriva 18s var(--ou-ease-in-out) infinite alternate; }
-  @keyframes deriva { to { transform: translate(-8%, -4%) scale(1.08); } }
-  header { display: flex; justify-content: space-between; align-items: center; }
-  header img { height: clamp(48px, 7vh, 84px); }
-  main { align-self: end; padding-bottom: 6vh; display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 4vw; }
-  h1 { font-size: clamp(56px, 9vw, 168px); }
-  .dica { margin-top: 4vh; max-width: 46ch; min-height: 3.2em; color: var(--ou-text-2); font-size: clamp(15px, 1.1vw, 19px); }
-  .dica span { display: block; transition: opacity var(--ou-t-slow) var(--ou-ease-out), transform var(--ou-t-slow) var(--ou-ease-out); }
-  .dica span.sai { opacity: 0; transform: translateY(-8px); }
-  .pct { font-family: var(--ou-font-label); font-weight: 600; font-size: clamp(64px, 10vw, 180px); line-height: .8; color: var(--ou-accent-hi); font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
-  .pct small { font-size: .3em; color: var(--ou-text-3); margin-left: .1em; }
-  footer { margin: 0 -5vw; }
-  .linha { display: flex; justify-content: space-between; padding: 14px 5vw; border-top: 1px solid var(--ou-line-neutral); }
-  .ou-progress { height: 3px; }
-  .ou-progress > i { transition: transform 1.2s var(--ou-ease-out); }
+  /* Tela de carregamento na linguagem "plus A". Aqui o jogo ainda não está desenhando, então pode ter
+     movimento contínuo (a foto anda devagar, o brilho passa na barra). 1rem = 100px em 1080 de altura. */
+  html{font-size:min(calc(100vh / 10.8),calc(100vw / 19.2))}
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:#000}
+  body{font-family:var(--pa-font);font-size:.16rem;line-height:1.4;color:#fff;-webkit-font-smoothing:antialiased;user-select:none;cursor:default}
+  ul{list-style:none}
+  .ic{width:1em;height:1em;flex:none;fill:currentColor}
+  .foto{position:absolute;right:0;top:0;width:81.25%;height:100%;object-fit:cover;object-position:58% 0;filter:brightness(.62);
+    -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 38%);mask-image:linear-gradient(90deg,transparent 0,#000 38%);
+    animation:fotoIn 1.8s var(--pa-ease) both,deriva 28s ease-in-out 1.8s infinite alternate}
+  @keyframes fotoIn{from{opacity:0;transform:scale(1.07)}}
+  @keyframes deriva{to{transform:scale(1.05) translateX(-.1rem)}}
+  .veu{position:absolute;inset:0;background:
+    linear-gradient(90deg,rgba(0,0,0,.85) 0,rgba(0,0,0,.2) 60%,rgba(0,0,0,.55) 100%),
+    linear-gradient(180deg,rgba(0,0,0,.7) 0,rgba(0,0,0,0) 1.8rem),
+    linear-gradient(180deg,rgba(0,0,0,0) 45%,#000 94%)}
+  .topo{position:absolute;left:.56rem;right:.56rem;top:.14rem;height:.96rem;display:flex;align-items:center;justify-content:space-between;animation:pa-down .7s var(--pa-ease) .15s both}
+  .topo img{height:.7rem;width:auto;display:block}
+  .principal{position:absolute;left:.56rem;bottom:1.7rem}
+  .principal .pa-kicker{font-size:.14rem;animation:pa-up .7s var(--pa-ease) .3s both}
+  .mask{display:block;overflow:hidden;padding:.04em .14em .08em .2rem;margin:0 0 -.04em -.2rem}
+  .mask>*{display:block}
+  .nome{font-size:.72rem;line-height:1;white-space:nowrap;animation:pa-rise .9s var(--pa-ease) .3s both}
+  .pct{display:flex;align-items:flex-start;font-size:3.8rem;line-height:.8;letter-spacing:-.03em;margin:.26rem 0 0 -.14rem;animation:pa-rise 1s var(--pa-ease) .4s both}
+  .pct .d{display:inline-block}
+  .pct .d.vira{animation:vira .45s var(--pa-ease)}
+  @keyframes vira{from{transform:translateY(.12em);opacity:.3}}
+  .pct i{font-style:inherit;font-size:.36em;line-height:1;margin:.1em 0 0 .08em;padding-right:.12em}
+  .lado{position:absolute;right:.56rem;bottom:1.7rem;width:4.4rem}
+  .passos li{display:flex;align-items:center;gap:.16rem;padding:.16rem 0;border-top:1px solid rgba(255,255,255,.18);font-size:.18rem;font-weight:600;letter-spacing:.01em;text-transform:uppercase;color:var(--pa-ash);
+    transition:color .5s;animation:pa-up .7s var(--pa-ease) calc(.6s + var(--n)*90ms) both}
+  .passos li:first-child{border-top:0}
+  .passos .m{position:relative;width:.2rem;height:.2rem;flex:none}
+  .passos .m::before{content:"";position:absolute;inset:.02rem;border:.02rem solid currentColor;border-radius:50%;opacity:.7;transition:opacity .3s}
+  .passos .m .ic{position:absolute;inset:0;width:.2rem;height:.2rem;color:var(--pa-gold);opacity:0;transform:scale(.3);transition:opacity .3s,transform .5s var(--pa-spring)}
+  .passos li.feito{color:var(--pa-smoke)}
+  .passos li.feito .m::before{opacity:0}
+  .passos li.feito .m .ic{opacity:1;transform:none}
+  .passos li.agora{color:#fff}
+  .passos li.agora .m::before{border-color:rgba(226,185,95,.3);border-top-color:var(--pa-gold);opacity:1;animation:pa-spin .9s linear infinite}
+  .barra{position:absolute;left:.56rem;right:.56rem;bottom:1.18rem;height:.08rem;background:rgba(255,255,255,.16);overflow:hidden;animation:pa-fade .6s linear .5s both}
+  .barra i{position:absolute;inset:0;background:var(--pa-gold-lit);box-shadow:inset 0 1px 0 rgba(255,246,214,.7);transform-origin:left;transform:scaleX(var(--p,0));transition:transform 1.2s var(--pa-ease)}
+  .barra b{position:absolute;top:0;bottom:0;left:0;width:1.6rem;background:linear-gradient(100deg,transparent,rgba(255,252,240,.85),transparent);animation:corre 2.6s var(--pa-ease-io) infinite;mix-blend-mode:screen}
+  @keyframes corre{from{transform:translateX(-1.8rem)}to{transform:translateX(calc(var(--p,0)*(100vw - 1.12rem)))}}
+  .pe{position:absolute;left:.56rem;right:.56rem;bottom:.32rem;height:.64rem;display:flex;align-items:center;gap:.4rem;font-size:.14rem;color:var(--pa-mist);animation:pa-fade .8s linear 1.1s both}
+  .pe dt{font-size:.12rem;font-weight:500;letter-spacing:.08em;text-transform:uppercase;color:var(--pa-ash);line-height:1.2}
+  .pe dd{font-size:.16rem;font-weight:600;color:#fff;min-height:1.4em;transition:opacity .4s var(--pa-ease),transform .4s var(--pa-ease)}
+  .pe dd.sai{opacity:0;transform:translateY(-.08rem)}
+  .pe .marca{margin-left:auto;font-size:.12rem;letter-spacing:.08em;text-transform:uppercase;color:var(--pa-ash)}
 </style>
 </head>
-<body class="ou">
-  <header>
-    <img class="ou-reveal" src="ouro/logo/multisix-logo.svg" alt="multiSIX">
-    <span class="ou-label ou-eyebrow ou-reveal" style="--i:2" id="servidor">Conectando</span>
-  </header>
-  <main>
-    <div>
-      <h1 class="ou-display">
-        <span class="ou-reveal-line"><span style="--i:2">Bem-vindo a</span></span>
-        <span class="ou-reveal-line"><span style="--i:3"><em>Leonida</em>.</span></span>
-      </h1>
-      <p class="dica ou-reveal" style="--i:6"><span id="dica"></span></p>
-    </div>
-    <div class="pct ou-reveal" style="--i:5"><span id="pct">0</span><small>%</small></div>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="i-ok" viewBox="0 0 24 24"><path d="M9.500 16.200 5.300 12l-1.400 1.400 5.600 5.600 11-11-1.400-1.400z"/></symbol></svg>
+  <img class="foto" src="plus-a/img/costa-wide.jpg" alt="">
+  <div class="veu"></div><div class="pa-grain"></div>
+  <header class="topo"><img src="plus-a/logo/multisix-logo.svg" alt="multiSIX"><span class="pa-kicker" id="servidor">Conectando</span></header>
+  <main class="principal">
+    <p class="pa-kicker">Entrando em</p>
+    <span class="mask"><span class="nome pa-display">Leonida</span></span>
+    <span class="mask"><span class="pct pa-display pa-num"><span id="pct"><span class="d">0</span></span><i class="pa-gold-text">%</i></span></span>
   </main>
-  <footer class="ou-reveal" style="--i:7">
-    <div class="ou-progress"><i id="barra"></i></div>
-    <div class="linha ou-label ou-faint"><span id="etapa">Preparando a cidade</span><span>multiSIX</span></div>
+  <aside class="lado"><ul class="passos" id="passos"></ul></aside>
+  <div class="barra"><i id="barra"></i><b></b></div>
+  <footer class="pe">
+    <dl><dt>Dica</dt><dd id="dica"></dd></dl>
+    <span class="marca">multiSIX</span>
   </footer>
 <script>
   const dicas = [
@@ -52,9 +80,11 @@
     'Aperte T para falar no chat e F8 para abrir o console.',
     'Seu dinheiro, roupas e carros ficam salvos no servidor.',
   ];
-  const etapas = [[0, 'Preparando a cidade'], [.25, 'Baixando os recursos do servidor'], [.6, 'Carregando o mapa'], [.9, 'Quase lá']];
+  const etapas = [[0, 'Preparando a cidade'], [.25, 'Baixando os recursos do servidor'], [.6, 'Carregando o mapa'], [.9, 'Entrando na cidade']];
   const $ = id => document.getElementById(id);
-  let alvo = 0, mostrado = 0, d = 0;
+  $('passos').innerHTML = etapas.map((e, i) => `<li style="--n:${i}"><span class="m"><svg class="ic"><use href="#i-ok"/></svg></span>${e[1]}</li>`).join('');
+  const passos = [...$('passos').children];
+  let alvo = 0, mostrado = 0, d = 0, texto = '';
   function trocaDica() {
     const el = $('dica'); el.classList.add('sai');
     setTimeout(() => { el.textContent = dicas[d++ % dicas.length]; el.classList.remove('sai'); }, 400);
@@ -64,9 +94,15 @@
   function quadro() { // número sobe suave até o alvo
     mostrado += (alvo - mostrado) * 0.08;
     if (Math.abs(alvo - mostrado) < 0.001) mostrado = alvo;
-    $('pct').textContent = Math.round(mostrado * 100);
-    $('barra').style.setProperty('--p', alvo);
-    $('etapa').textContent = etapas.filter(e => mostrado >= e[0]).pop()[1];
+    const novo = String(Math.round(mostrado * 100));
+    if (novo !== texto) { // só mexe no DOM quando o número muda; o dígito que mudou dá um pulinho
+      const caixa = $('pct'), antes = texto.padStart(novo.length, ' ');
+      caixa.innerHTML = [...novo].map((c, i) => `<span class="d${antes[i] !== c && texto ? ' vira' : ''}">${c}</span>`).join('');
+      texto = novo;
+      const agora = etapas.filter(e => mostrado >= e[0]).length - 1;
+      passos.forEach((li, i) => { li.classList.toggle('feito', i < agora || mostrado >= 1); li.classList.toggle('agora', i === agora && mostrado < 1); });
+    }
+    document.body.style.setProperty('--p', alvo);
     requestAnimationFrame(quadro);
   }
   requestAnimationFrame(quadro);
@@ -74,7 +110,7 @@
     const m = e.data || {};
     if (m.eventName === 'loadProgress') alvo = Math.max(alvo, Math.min(1, +m.loadFraction || 0));
   });
-  if (location.hash === '#demo') setTimeout(() => alvo = 0.64, 300);
+  if (location.hash === '#demo') setTimeout(() => alvo = 0.62, 300);
 </script>
 </body>
 </html>

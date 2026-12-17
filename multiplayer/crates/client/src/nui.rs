@@ -663,7 +663,7 @@ impl Screen {
                     } else if hovered {
                         bg = lighten(bg);
                     }
-                    cv.rect(x, y, w, h, n.radius.max(6.0) * s, bg);
+                    cv.rect(x, y, w, h, n.radius * s, bg);
                     let mut c = n.color.unwrap_or(TEXT);
                     if n.disabled {
                         c.3 *= 0.5;
@@ -673,7 +673,7 @@ impl Screen {
                     f.draw(cv, fc, size, x + (w - tw) / 2.0, ty, &n.text, c, false);
                 }
                 Kind::Input => {
-                    cv.rect(x, y, w, h, n.radius.max(6.0) * s, n.bg.unwrap_or(FIELD));
+                    cv.rect(x, y, w, h, n.radius * s, n.bg.unwrap_or(FIELD));
                     if focused {
                         cv.rect(x, y, (3.0 * s).max(2.0), h, 1.5 * s, ACCENT);
                     }
@@ -708,7 +708,7 @@ impl Screen {
                             break;
                         }
                         if sel == Some(k) {
-                            cv.rect(x, ry, w, rh, 4.0 * s, if focused { ROW_SEL } else { ROW_SEL_DIM });
+                            cv.rect(x, ry, w, rh, 0.0, if focused { ROW_SEL } else { ROW_SEL_DIM });
                             cv.rect(x, ry, (3.0 * s).max(2.0), rh, 1.5 * s, ACCENT);
                         }
                         let ty = ry + (rh - f32::from(size) * 1.15) / 2.0;
@@ -743,9 +743,9 @@ fn lighten(c: Rgba) -> Rgba {
 
 const ACCENT: Rgba = crate::tela::ACCENT;
 const TEXT: Rgba = Rgba(255, 255, 255, 1.0);
-const DIM: Rgba = Rgba(189, 179, 214, 0.85);
-const BUTTON: Rgba = Rgba(195, 148, 67, 0.95);
-const FIELD: Rgba = Rgba(7, 6, 5, 0.88);
+const DIM: Rgba = Rgba(201, 198, 191, 0.85);
+const BUTTON: Rgba = Rgba(176, 127, 44, 0.96);
+const FIELD: Rgba = Rgba(28, 27, 25, 0.92);
 const ROW_SEL: Rgba = Rgba(195, 148, 67, 0.26);
 const ROW_SEL_DIM: Rgba = Rgba(255, 255, 255, 0.12);
 

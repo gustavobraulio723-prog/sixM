@@ -1,0 +1,69 @@
+/* multiSIX "plus A": a linguagem visual aprovada (launcher e telas dentro do jogo).
+   Palco quase preto, letreiro condensado itálico pesado (Archivo), ouro metálico ILUMINADO
+   (luz em cima, borda de baixo mais escura, aro interno, faixa de brilho), superfícies cheias e
+   macias (nada de caixa com contorno), canto reto, movimento com propósito.
+   Este arquivo só tem os tijolos: cores, letra, ouro, tecla, rótulo, curvas e as animações base.
+   Cada tela põe o resto por cima. Medidas em rem: quem usa define o tamanho do rem. */
+@font-face{font-family:"Archivo";src:url(fonts/Archivo.woff) format("woff");font-weight:100 900;font-stretch:62% 125%;font-style:normal;font-display:block}
+@font-face{font-family:"Archivo";src:url(fonts/Archivo-Italic.woff) format("woff");font-weight:100 900;font-stretch:62% 125%;font-style:italic;font-display:block}
+
+:root{
+  color-scheme:dark;
+  /* palco */
+  --pa-black:#000;--pa-ink:#070605;--pa-iron:#12110f;--pa-charcoal:#1c1b19;
+  /* texto */
+  --pa-white:#fff;--pa-smoke:#f3f1ec;--pa-mist:#c9c6bf;--pa-steel:#96938c;--pa-ash:#74716b;
+  /* ouro */
+  --pa-gold:#e2b95f;--pa-gold-hi:#f8e6b0;--pa-gold-deep:#a87a2c;--pa-gold-dark:#6e4c17;--pa-on-gold:#1a1205;
+  /* ouro iluminado: claro em cima, quebra no meio, escuro embaixo (vertical) */
+  --pa-gold-lit:linear-gradient(180deg,#fff3cf 0%,#f1d48c 18%,#d9ad55 46%,#b07f2c 52%,#c99a44 72%,#8f6420 100%);
+  /* ouro escovado (horizontal), para fios e barras finas */
+  --pa-metal:linear-gradient(102deg,#b28230 0%,#d9ad55 14%,#f8e7b2 34%,#e3ba62 48%,#b78733 70%,#dcb25c 88%,#c2913c 100%);
+  /* o relevo do ouro: luz em cima, sombra embaixo, aro interno */
+  --pa-gold-rim:inset 0 1px 0 #fffaf0,inset 0 -3px 0 rgba(84,54,10,.5),inset 0 0 0 1px rgba(255,236,186,.35);
+  /* estados */
+  --pa-ok:#8fd19a;--pa-bad:#ff6a55;--pa-warn:#f0b34a;
+  /* superfícies cheias (sem contorno) */
+  --pa-fill-1:rgba(255,255,255,.06);--pa-fill-2:rgba(255,255,255,.1);--pa-fill-3:rgba(255,255,255,.17);
+  --pa-slab:rgba(8,7,6,.86);--pa-slab-solid:#0c0b09;
+  --pa-line:rgba(255,255,255,.16);
+  /* movimento */
+  --pa-ease:cubic-bezier(.16,1,.3,1);          /* saída longa: entradas */
+  --pa-ease-in:cubic-bezier(.7,0,.84,0);       /* saídas */
+  --pa-ease-io:cubic-bezier(.65,0,.35,1);
+  --pa-spring:cubic-bezier(.34,1.56,.64,1);    /* passa um pouco do ponto e volta */
+  --pa-font:"Archivo",system-ui,-apple-system,"Segoe UI",sans-serif;
+}
+
+/* letreiro: condensado, itálico, pesado, caixa alta */
+.pa-display{font-family:var(--pa-font);font-stretch:62%;font-style:italic;font-weight:900;text-transform:uppercase;line-height:.9;letter-spacing:-.012em}
+/* rótulo pequeno em caixa alta */
+.pa-kicker{font-family:var(--pa-font);font-size:.12rem;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--pa-gold)}
+.pa-label{font-family:var(--pa-font);font-size:.12rem;font-weight:500;letter-spacing:.08em;text-transform:uppercase;color:var(--pa-steel)}
+.pa-num{font-variant-numeric:tabular-nums}
+/* tecla */
+.pa-kbd{display:inline-grid;place-items:center;font-family:var(--pa-font);font-style:normal;font-stretch:100%;font-size:.12rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;line-height:1;min-width:.26rem;height:.26rem;padding:0 .08rem;background:rgba(255,255,255,.14);color:var(--pa-smoke);border-radius:.02rem;white-space:nowrap}
+/* texto em ouro iluminado */
+.pa-gold-text{background:var(--pa-gold-lit);-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent}
+/* botão/placa de ouro iluminado */
+.pa-gold{position:relative;overflow:hidden;background:var(--pa-gold-lit);color:var(--pa-on-gold);box-shadow:var(--pa-gold-rim),0 .22rem .34rem -.22rem #000}
+.pa-gold::before{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(100deg,rgba(255,255,255,0) 30%,rgba(255,252,240,.5) 46%,rgba(255,255,255,0) 60%)}
+.pa-gold::after{content:"";position:absolute;top:0;bottom:0;left:-40%;width:28%;pointer-events:none;background:linear-gradient(100deg,transparent,rgba(255,250,232,.8),transparent);transform:skewX(-12deg) translateX(-200%)}
+.pa-gold>*{position:relative}
+.pa-gold .pa-kbd{background:rgba(18,12,2,.88);color:var(--pa-gold-hi)}
+/* granulado parado (sem custo por quadro) */
+.pa-grain{position:absolute;inset:0;pointer-events:none;opacity:.07;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .9 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E")}
+
+/* animações base */
+@keyframes pa-fade{from{opacity:0}to{opacity:1}}
+@keyframes pa-up{from{opacity:0;transform:translateY(.18rem)}to{opacity:1;transform:none}}
+@keyframes pa-down{from{opacity:0;transform:translateY(-.14rem)}to{opacity:1;transform:none}}
+@keyframes pa-left{from{opacity:0;transform:translateX(.6rem)}to{opacity:1;transform:none}}
+@keyframes pa-right{from{opacity:0;transform:translateX(-.6rem)}to{opacity:1;transform:none}}
+@keyframes pa-rise{from{transform:translateY(108%)}to{transform:none}}          /* texto que sobe de trás de uma máscara */
+@keyframes pa-wipe{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0 0 0 0)}}
+@keyframes pa-grow-x{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+@keyframes pa-pop{0%{opacity:0;transform:scale(.6)}60%{opacity:1;transform:scale(1.08)}100%{opacity:1;transform:none}}
+@keyframes pa-sheen{from{transform:skewX(-12deg) translateX(-200%)}to{transform:skewX(-12deg) translateX(700%)}}
+@keyframes pa-spin{to{transform:rotate(360deg)}}

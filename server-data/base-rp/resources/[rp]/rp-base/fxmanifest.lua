@@ -19,10 +19,13 @@ server_script 'server/chat.lua'
 server_script 'server/inicio.lua'
 client_script 'client/main.lua'
 
+loadscreen 'html/carregando.html'
 ui_page 'html/index.html'
 files {
-    'html/index.html', 'html/app.css', 'html/app.js', 'html/ouro/ouro.css', 'html/ouro/logo/multisix-logo.svg',
-    'html/ouro/fonts/InstrumentSerif-Regular.ttf', 'html/ouro/fonts/InstrumentSerif-Italic.ttf',
-    'html/ouro/fonts/BarlowCondensed-SemiBold.ttf', 'html/ouro/fonts/BarlowCondensed-Bold.ttf',
-    'html/ouro/fonts/Inter-Regular.ttf', 'html/ouro/fonts/Inter-SemiBold.ttf',
+    'html/index.html', 'html/app.css', 'html/app.js',
+    'html/carregando.html', 'html/plus-a/img/costa-wide.jpg',
+    'html/plus-a/plus-a.css', 'html/plus-a/logo/multisix-logo.svg',
+    'html/plus-a/fonts/Archivo.woff', 'html/plus-a/fonts/Archivo-Italic.woff',
+    -- arte dos itens: um SVG por item do Config.itens (mesmo nome do item). Item sem arte usa generico.svg.
+    'html/plus-a/itens/*.svg',
 }

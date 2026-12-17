@@ -12,6 +12,8 @@ files {
     'html/style.css',
     'html/app.js',
     'html/img/*.svg',
+    'html/plus-a/plus-a.css',
+    'html/plus-a/fonts/*.woff',
 }
 
 shared_script 'config.lua'

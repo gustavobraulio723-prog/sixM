@@ -76,8 +76,8 @@ local function desenharMenu()
     if not menu then RemoveUi('roupas'); SetNuiFocus(false, false); return end
     local l = Config.lojasRoupa[lojaMenu]
     local tela = { tipo = 'coluna', posicao = 'esquerda', x = 60, largura = 520, padding = 22, espaco = 8,
-        fundo = '#100c1ee6', raio = 10, esc = 'roupas_esc',
-        { tipo = 'texto', texto = (l and l.nome or 'Loja de roupas'):upper(), fonte = 'titulo', tamanho = 32, cor = '#ff5fa2' } }
+        fundo = '#0c0b09f2', raio = 0, esc = 'roupas_esc',
+        { tipo = 'texto', texto = (l and l.nome or 'Loja de roupas'):upper(), fonte = 'titulo', tamanho = 32, cor = '#e2b95f' } }
     for n, pt in ipairs(Config.roupaPartes) do
         local it = Roupas.pegar(menu.roupa, pt.tipo, pt.slot)
         tela[#tela + 1] = { tipo = 'linha', espaco = 6,
@@ -123,7 +123,7 @@ CreateThread(function()
             local perto = c and not menu and Roupas.lojaPerto(c.x, c.y, c.z) ~= nil
             if perto ~= avisoNaTela then
                 avisoNaTela = perto
-                if perto then SetUi('roupas_aviso', { tipo = 'coluna', posicao = 'baixo', y = -120, padding = 12, fundo = '#100c1ecc', raio = 8,
+                if perto then SetUi('roupas_aviso', { tipo = 'coluna', posicao = 'baixo', y = -120, padding = 12, fundo = '#0c0b09e0', raio = 0,
                     { tipo = 'texto', texto = 'Aperte [E] para abrir a loja de roupas', tamanho = 22 } })
                 else RemoveUi('roupas_aviso') end
             end

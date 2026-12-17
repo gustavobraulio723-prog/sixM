@@ -28,6 +28,12 @@ Os admins estão em `server.json`, em `"admins": ["Oliveira", "Reflexo"]` (pelo 
 - **HUD**: vida, colete, fome, sede, carteira, banco, hora e se a voz está falando.
 - **Fome e sede** caem com o tempo. Zeradas, tiram vida.
 - **Inventário** (tecla **I**): usar, largar no chão, pegar do chão, dar para quem está perto. Itens têm peso.
+  Arraste os itens com o mouse: para outro quadrado, para o **acesso rápido** (teclas **1 a 5**, valem também com a
+  mochila fechada), para o chão ou para a faixa "Dar a ...". Um clique no item abre as opções; dois cliques usam.
+  A arte de cada item é um SVG em `rp-base/html/plus-a/itens/` com o mesmo nome do item no `Config.itens`
+  (item sem arte aparece como uma caixa).
+- **Telas**: tudo em `rp-base/html` (HTML/CSS/JS), na linguagem visual "plus A" do multiSIX (`html/plus-a/plus-a.css`).
+  A tela de carregamento do servidor é `html/carregando.html`.
   Água e refrigerante matam a sede, sanduíche e hambúrguer a fome, bandagem dá vida.
 - **Banco** (tecla **E** perto do banco): depositar, sacar, transferir e ver o extrato.
 - **Chat**: `/me` e `/do` (só quem está perto), `/ooc` (todos).
