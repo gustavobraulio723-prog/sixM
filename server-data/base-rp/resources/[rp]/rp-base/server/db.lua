@@ -27,9 +27,24 @@ end
 function DB.tabela(t)
     checar(t)
     if tabelas[t] then return tabelas[t] end
-    local txt = LoadResourceFile(recurso, 'dados/' .. t .. '.json')
-    local ok, dados = pcall(function() return txt and txt ~= '' and json.decode(txt) or nil end)
-    if txt and txt ~= '' and (not ok or type(dados) ~= 'table') then
+    local function ler(nome)
+        local txt = LoadResourceFile(recurso, nome)
+        local ok, dados = pcall(function() return txt and txt ~= '' and json.decode(txt) or nil end)
+        return txt, ok and type(dados) == 'table' and dados or nil
+    end
+    local txt, dados = ler('dados/' .. t .. '.json')
+    if txt and txt ~= '' and not dados then
+        -- v122c: estragado (ex.: só zeros depois do PC travar): usa a última cópia boa (.bak, gravada pelo servidor)
+        local _, bak = ler('dados/' .. t .. '.json.bak')
+        if bak then
+            print(('rp-base: dados/%s.json estava estragado; usei dados/%s.json.bak (a última cópia boa)'):format(t, t))
+            tabelas[t] = bak
+            sujas[t] = true -- regrava o arquivo bom
+            return tabelas[t]
+        end
+    end
+    local ok = dados ~= nil
+    if txt and txt ~= '' and not ok then
         -- arquivo estragado: não sobrescreve (o dono pode recuperar); começa vazio só na memória
         print(('rp-base: ERRO lendo dados/%s.json; a tabela fica só na memória até ser consertada'):format(t))
         tabelas[t] = {}
@@ -37,7 +52,7 @@ function DB.tabela(t)
         DB.travadas[t] = true
         return tabelas[t]
     end
-    tabelas[t] = type(dados) == 'table' and dados or {}
+    tabelas[t] = dados or {}
     return tabelas[t]
 end
 

@@ -1,5 +1,6 @@
 #include "accounts.h"
 #include "server.h"
+#include "gravar_seguro.h"
 #include "../net/sha256.h"
 
 #include <algorithm>
@@ -117,24 +118,9 @@ bool AccountStore::flush(std::string* err, bool force) {
         for (auto& c : a.characters) aj["characters"].push_back(toJson(c));
         root["accounts"][key] = std::move(aj);
     }
-    std::string tmp = path_ + ".tmp";
-    {
-        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-        out << root.dump(1) << "\n";
-        out.flush();
-        if (!out) {
-            if (err) *err = "não consegui gravar " + tmp;
-            return false;
-        }
-    }
-    std::error_code ec;
-    if (fs::exists(path_, ec)) fs::copy_file(path_, path_ + ".bak", fs::copy_options::overwrite_existing, ec);
-    ec.clear();
-    fs::rename(tmp, path_, ec); // troca atômica (no Windows a libstdc++ usa MoveFileEx com REPLACE_EXISTING)
-    if (ec) {
-        if (err) *err = "não consegui trocar " + path_ + ": " + ec.message();
-        return false;
-    }
+    // v122c: gravação que aguenta o PC travar (gravar_seguro.h); o último arquivo bom fica em accounts.json.bak
+    std::string txt = root.dump(1) + "\n";
+    if (!gravarSeguro(path_, txt.data(), txt.size(), err)) return false;
     dirty_ = false;
     return true;
 }

@@ -2,6 +2,7 @@
 
 #include "../net/sha256.h"
 #include "server.h"
+#include "gravar_seguro.h"
 
 #include "lauxlib.h"
 #include "lua.h"
@@ -1097,20 +1098,9 @@ void ResourceManager::registerNatives(Runtime& rt) {
         if (want >= 0 && (size_t)want < len) len = (size_t)want;
         bool ok = false;
         if (r && safeRelPath(path) && len <= (16u << 20)) {
-            std::error_code ec;
-            std::filesystem::path dst = std::filesystem::path(r->dir) / path, tmp = dst;
-            tmp += ".tmp";
-            std::filesystem::create_directories(dst.parent_path(), ec);
-            {
-                std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-                f.write(data, (std::streamsize)len);
-                ok = f.good();
-            }
-            if (ok) { // troca de uma vez: se o servidor cair no meio, o arquivo antigo continua inteiro
-                std::filesystem::rename(tmp, dst, ec);
-                ok = !ec;
-            }
-            if (!ok) std::filesystem::remove(tmp, ec);
+            // v122c: força o conteúdo para o disco antes da troca e guarda o último bom em <arquivo>.bak
+            // (gravar_seguro.h: um PC travado deixou dados/personagens.json só com zeros)
+            ok = gravarSeguro(std::filesystem::path(r->dir) / path, data, len);
         }
         lua_pushboolean(L, ok);
         return 1;
