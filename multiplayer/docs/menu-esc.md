@@ -112,3 +112,15 @@ Conclusão medida: **cortar as linhas 1..4 do encadeamento-fonte derruba o jogo*
 Hipótese não testada: algo no UI espera 6 linhas (navegação/índices/contagem). Por isso `menu_esc_so_mapa_config` agora só age com o valor `2`;
 `1` não faz nada. Próximos caminhos (nenhum medido): esconder as linhas depois de construídas (precisa achar o flag de visibilidade do widget) ou
 tirar a entrada pelo lado do jogo (condição por nome, `uiConditionStore` 0x008CD740). Antes disso, rodar `N esc` com o ESC aberto para ler os widgets vivos.
+
+## Causa provável dos 2 crashes e correção (16/12/2026, medido no exe; NÃO testada no jogo)
+O parser `0x04062610` NÃO conta os filhos andando pelo encadeamento `+0x30`. Ele chama `0x011CC480`, que faz `mov eax,[rdx+0x60]`: um u32 guardado
+no próprio nó-lista (`rdx` = nó-fonte). Com esse número ele aloca o vetor de elementos (`0x002945D0`) e o laço de filhos (`0x040628A9..0x040628EC`)
+para por ele (`cmp r15,r14`); o que sobra da conta é preenchido por elementos PADRÃO (laço `0x04062939`, chamando `0x04EFCE80` com um
+elemento vazio). Nosso filtro cortava o `+0x30` e deixava `+0x60 = 7`: o parser criava 4 elementos padrão vazios no lugar das linhas tiradas.
+Hipótese (não provada): esses elementos vazios derrubam a UI.
+Correção em `esc.rs::plano`: junto com o encadeamento escreve `+0x60 := linhas mantidas + 1` (u64 lido-e-reescrito, só o u32 baixo muda) e só se `+0x60`
+vale 7 agora; senão RECUSA e o log diz o valor real (isso mede sem escrever). `devolver`/`N reload` voltam o u64 original. O despejo da fonte
+agora mostra `contagem em +0x60`. Continua atrás de `menu_esc_so_mapa_config = 2`.
+**Teste:** `menu_esc_so_mapa_config = 2`, abrir o ESC. Log `lista de pausa reduzida ... 3 escrita(s)` + ESC com 2 linhas = deu certo. Log `RECUSADO ... contagem ... vale N`
+= a hipótese do +0x60 está errada para este nó (mandar o valor). Cair de novo = mandar o log; a causa então está fora do parser (widgets/navegação).

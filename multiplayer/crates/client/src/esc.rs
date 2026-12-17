@@ -59,6 +59,11 @@ pub const PATCH: usize = 14;
 
 pub const OFF_FILHO: u64 = 0x48;
 pub const OFF_IRMAO: u64 = 0x30;
+/// u32 com a quantidade de filhos do nó-lista. MEDIDO no exe: o parser 0x04062610 chama 0x011CC480 (`mov eax,[rdx+0x60]`) para saber quantos
+/// elementos alocar/preencher e termina o laço por essa conta (0x040628E6 `cmp r15,r14`), não só pelo encadeamento +0x30; o que sobra
+/// da conta vira elementos padrão (laço 0x04062939). Cortar o encadeamento sem baixar este número é a causa provável dos 2 crashes.
+pub const OFF_CONTAGEM: u64 = 0x60;
+pub const CONTAGEM_ORIGINAL: u32 = 7;
 pub const OFF_FLAGS: u64 = 0x1A;
 pub const FLAG_CRU: u8 = 0x20;
 pub const OFF_ATTR_VET: u64 = 0x08;
@@ -389,7 +394,7 @@ pub const NOS_MAX: usize = 48;
 
 /// Despejo legível da lista de pausa (vai para o arquivo).
 pub fn despejo_fonte(mem: &dyn Mem, l: &ListaPausa) -> String {
-    let mut t = format!("# esc: lista de pausa (fonte) no {:#x}; 6 linhas + painel {:#x}\n", l.no, l.pilha);
+    let mut t = format!("# esc: lista de pausa (fonte) no {:#x}; 6 linhas + painel {:#x}; contagem em +0x60 = {:?}\n", l.no, l.pilha, mem.u32(l.no + OFF_CONTAGEM));
     for (i, linha) in l.linhas.iter().enumerate() {
         t.push_str(&format!("linha {i} no {linha:#x}\n"));
         for (prof, no, attrs) in subarvore(mem, *linha, PROF_MAX, NOS_MAX) {
@@ -467,6 +472,17 @@ pub fn plano(mem: &dyn Mem, l: &ListaPausa, manter: &[usize]) -> Result<Vec<Escr
         if atual != par[1] {
             w.push(Escrita { addr: par[0] + OFF_IRMAO, antigo: atual, novo: par[1] });
         }
+    }
+    // A contagem guardada no nó (+0x60) tem que acompanhar o encadeamento. Só mexe se ela vale o original (6 linhas + painel):
+    // qualquer outro valor = a hipótese está errada para este nó, então RECUSA (nada escrito) e o log traz o valor medido.
+    if !w.is_empty() {
+        let c = mem.u32(l.no + OFF_CONTAGEM).ok_or(format!("nao li a contagem em {:#x}", l.no + OFF_CONTAGEM))?;
+        if c != CONTAGEM_ORIGINAL {
+            return Err(format!("contagem de filhos em {:#x} vale {c}, esperava {CONTAGEM_ORIGINAL}: nao reescrevo o encadeamento", l.no + OFF_CONTAGEM));
+        }
+        let antigo = ler(l.no + OFF_CONTAGEM)?;
+        let novo = (antigo & !0xFFFF_FFFF) | (cadeia.len() as u64);
+        w.push(Escrita { addr: l.no + OFF_CONTAGEM, antigo, novo });
     }
     Ok(w)
 }
@@ -1047,7 +1063,8 @@ mod tests {
 
     /// Escreve um nó em `addr` com `attrs` e filhos já criados. Strings ficam em 0x90000+.
     fn no(m: &mut FakeMem, addr: u64, attrs: &[(&str, Valor)], filho: u64, irmao: u64, str_ptr: &mut u64) {
-        let mut raw = vec![0u8; 0x60];
+        let mut raw = vec![0u8; 0x68];
+        raw[0x60..0x64].copy_from_slice(&7u32.to_le_bytes());
         raw[0x30..0x38].copy_from_slice(&irmao.to_le_bytes());
         raw[0x48..0x50].copy_from_slice(&filho.to_le_bytes());
         raw[0x10..0x12].copy_from_slice(&(attrs.len() as u16).to_le_bytes());
@@ -1235,16 +1252,28 @@ mod tests {
     }
 
     #[test]
-    fn plano_normal_e_uma_escrita() {
+    fn plano_normal_escreve_encadeamento_e_contagem() {
         let f = fonte(HASH_APP_MAPA, HASH_CONFIG);
         let l = forma_pausa(&f.m, f.no).unwrap();
         let w = plano(&f.m, &l, &[0, 5]).unwrap();
-        assert_eq!(w, vec![Escrita { addr: f.linhas[0] + 0x30, antigo: f.linhas[1], novo: f.linhas[5] }]);
+        assert_eq!(w[0], Escrita { addr: f.linhas[0] + 0x30, antigo: f.linhas[1], novo: f.linhas[5] });
+        // e a contagem de filhos (+0x60) cai de 7 para 3 (linha 0 + linha 5 + painel), mantendo o resto do u64
+        assert_eq!(w.len(), 2);
+        assert_eq!(w[1].addr, f.no + 0x60);
+        assert_eq!(w[1].novo & 0xFFFF_FFFF, 3);
+        assert_eq!(w[1].novo >> 32, w[1].antigo >> 32);
         // Mapa não primeiro: o pai passa a apontar para a linha mantida
         let w = plano(&f.m, &l, &[2, 5]).unwrap();
         assert_eq!(w[0], Escrita { addr: f.no + 0x48, antigo: f.linhas[0], novo: f.linhas[2] });
         assert_eq!(w[1], Escrita { addr: f.linhas[2] + 0x30, antigo: f.linhas[3], novo: f.linhas[5] });
+        assert_eq!(w[2].addr, f.no + 0x60);
         assert!(plano(&f.m, &l, &[]).is_err());
+        // contagem que não vale o original = recusa, sem escrita
+        let mut g = fonte(HASH_APP_MAPA, HASH_CONFIG);
+        sobrepor(&mut g.m, |m| m.put(g.no + 0x60, 9u32.to_le_bytes().to_vec()));
+        let lg = forma_pausa(&g.m, g.no).unwrap();
+        let e = plano(&g.m, &lg, &[0, 5]).unwrap_err();
+        assert!(e.contains("vale 9"), "{e}");
         assert!(plano(&f.m, &l, &[5, 0]).is_err());
     }
 
