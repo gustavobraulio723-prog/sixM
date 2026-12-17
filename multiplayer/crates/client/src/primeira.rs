@@ -76,6 +76,7 @@ pub enum Acao {
     DarControle,
     FecharCarregando,
     DesfazerPreto,
+    EncerrarAbertura,
 }
 
 #[derive(Default)]
@@ -87,6 +88,7 @@ pub struct Plano {
     livre_desde: Option<u64>,
     pub acabou: Option<&'static str>,
     pub acoes: u32,
+    visivel_sem_controle: u32,
 }
 
 fn preso(desde: &mut Option<u64>, agora: u64, cond: bool) -> bool {
@@ -137,6 +139,14 @@ impl Plano {
         }
         if preso(&mut self.sem_controle_desde, agora, !l.controle) {
             a.push(Acao::DarControle);
+            // v92c: mundo visível (sem preto, sem carregando) e mesmo assim sem controle 2 vezes seguidas:
+            // é a abertura 0xf024c932 segurando o jogador -> encerrar e recusar (cru::ABERTURA_ENCERRAR).
+            if !l.preto && !l.carregando {
+                self.visivel_sem_controle += 1;
+                if self.visivel_sem_controle == 2 {
+                    a.push(Acao::EncerrarAbertura);
+                }
+            }
         }
         if !a.is_empty() {
             self.acoes += a.len() as u32;
@@ -240,6 +250,10 @@ pub mod vivo {
                     Acao::DarControle => {
                         n(base, SET_CONTROLE, &[pid, 1, 0]);
                     }
+                    Acao::EncerrarAbertura => {
+                        crate::cru::ABERTURA_ENCERRAR.store(true, Ordering::Release);
+                        linhas.push("primeira_vez: mundo visivel sem controle -> encerrando e recusando a abertura 0xf024c932 (v92c)".into());
+                    }
                 }
             }
             if v.log.len() < 256 {
@@ -262,6 +276,17 @@ mod tests {
         assert!(p.passo(PRESO_MS - 1, travado, &mut log).is_empty());
         let a = p.passo(PRESO_MS, travado, &mut log);
         assert_eq!(a, vec![Acao::DesfazerPreto, Acao::DarControle]);
+        // v92c: visível sem controle duas vezes -> encerrar a abertura
+        let mut q = Plano::new(true);
+        let vis = Leitura { controle: false, preto: false, carregando: false };
+        let mut t = 0;
+        let mut todas = vec![];
+        for _ in 0..3 {
+            t += PRESO_MS;
+            q.passo(t - PRESO_MS, vis, &mut log);
+            todas.extend(q.passo(t, vis, &mut log));
+        }
+        assert_eq!(todas.iter().filter(|x| **x == Acao::EncerrarAbertura).count(), 1);
         assert!(p.passo(PRESO_MS + 500, travado, &mut log).is_empty(), "espera de novo");
     }
 

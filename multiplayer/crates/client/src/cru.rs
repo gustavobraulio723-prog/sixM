@@ -361,6 +361,17 @@ pub const PERMITIR_PADRAO: &[&str] = &[
 /// (mostra o mundo) quando esse script roda.
 pub const SEMPRE_PERMITIDOS: &[u32] = &[0x5B5E_EFFE /* story000 */, 0xF024_C932];
 
+/// v92c: 0xf024c932 é a abertura ("Vice City, dois anos antes" + cutscene com "segure Shift"). Precisa rodar
+/// para o mundo aparecer (v91c), mas segura o controle para sempre (log v91c sixm-client-8: tela clara,
+/// carregando 0, controle 0 por 90 s+, DarControle não pega). Quando primeira.rs vê isso, liga esta
+/// marca: a lista branca passa a encerrar e recusar 0xf024c932 (story000 está congelado e não segue o prólogo).
+pub const ABERTURA: u32 = 0xF024_C932;
+pub static ABERTURA_ENCERRAR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn abertura_encerrada(h: u32) -> bool {
+    h == ABERTURA && ABERTURA_ENCERRAR.load(std::sync::atomic::Ordering::Acquire)
+}
+
 pub fn permitir_padrao() -> Vec<u32> {
     parse_matar(&PERMITIR_PADRAO.join(",")).unwrap_or_default()
 }
@@ -496,6 +507,9 @@ impl Config {
 
     /// True when a running script with this name hash must be ended.
     pub fn alvo(&self, nome: u32) -> bool {
+        if abertura_encerrada(nome) {
+            return true;
+        }
         if self.lista_branca() {
             nome != 0 && nome != joaat("story000") && !self.permitidos().contains(&nome)
         } else {
@@ -2136,7 +2150,7 @@ pub mod vivo {
         let na_lista = LISTA[..n].iter().any(|h| h.load(Ordering::Relaxed) == hash);
         let orig = ORIG.load(Ordering::Acquire);
         let aberto = !PORTA_FECHADA.load(Ordering::Acquire) && !crate::primeira::jogador_pronto();
-        let recusar = !aberto && IMPOR.load(Ordering::Acquire) && if BRANCA.load(Ordering::Acquire) { !na_lista && hash != STORY000 } else { na_lista && RECUSAR.load(Ordering::Acquire) };
+        let recusar = super::abertura_encerrada(hash) || !aberto && IMPOR.load(Ordering::Acquire) && if BRANCA.load(Ordering::Acquire) { !na_lista && hash != STORY000 } else { na_lista && RECUSAR.load(Ordering::Acquire) };
         let (id, recusada) = if recusar || orig == 0 {
             (0, true)
         } else {
