@@ -407,6 +407,14 @@ pub fn subarvore(mem: &dyn Mem, raiz: u64, max_prof: usize, max_nos: usize) -> V
 pub const PROF_MAX: usize = 5;
 pub const NOS_MAX: usize = 48;
 
+/// v98c: os 0x68 primeiros bytes do nó em hex (as linhas do ESC não têm atributos com nome: o que as distingue está aqui).
+pub fn no_cru(mem: &dyn Mem, no: u64) -> String {
+    match mem.bytes(no, 0x68) {
+        Some(b) => b.chunks(8).map(|c| format!("{:016x}", u64::from_le_bytes(c.try_into().unwrap()))).collect::<Vec<_>>().join(" "),
+        None => "?".into(),
+    }
+}
+
 /// Despejo legível da lista de pausa (vai para o arquivo).
 pub fn despejo_fonte(mem: &dyn Mem, l: &ListaPausa) -> String {
     let mut t = format!("# esc: lista de pausa (fonte) no {:#x}; 6 linhas + painel {:#x}; contagem em +0x60 = {:?}\n", l.no, l.pilha, mem.u32(l.no + OFF_CONTAGEM));
@@ -414,7 +422,7 @@ pub fn despejo_fonte(mem: &dyn Mem, l: &ListaPausa) -> String {
         t.push_str(&format!("linha {i} no {linha:#x}\n"));
         for (prof, no, attrs) in subarvore(mem, *linha, PROF_MAX, NOS_MAX) {
             let a: Vec<String> = attrs.iter().map(|a| format!("{}={}", a.nome, a.valor.texto())).collect();
-            t.push_str(&format!("  {}{:#x}: {} {}\n", "  ".repeat(prof), no, a.join(" "), atributos_brutos(mem, no)));
+            t.push_str(&format!("  {}{:#x}: {} {} | cru {}\n", "  ".repeat(prof), no, a.join(" "), atributos_brutos(mem, no), no_cru(mem, no)));
         }
     }
     t.push_str(&format!("painel {:#x}\n", l.pilha));
@@ -874,7 +882,8 @@ pub mod vivo {
     static PAUSA_VISTA_MS: AtomicU64 = AtomicU64::new(0);
     static INICIO: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     const MAPA_JANELA_MS: u64 = 60_000;
-    const MAPA_MAX: usize = 24;
+    const MAPA_MAX: usize = 40;
+    const MAPA_ATRASO_MS: u64 = 1500;
 
     fn agora_ms() -> u64 {
         INICIO.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64 + 1
@@ -882,7 +891,9 @@ pub mod vivo {
 
     fn despejo_mapa(mem: &dyn Mem, elemento: u64) {
         let vista = PAUSA_VISTA_MS.load(Ordering::Acquire);
-        if vista == 0 || agora_ms() > vista + MAPA_JANELA_MS {
+        // v98c: as listas dos primeiros 1,5 s são do próprio ESC (v97c: as 24 saíram em 10 ms); o mapa abre depois.
+        let dt = agora_ms().saturating_sub(vista);
+        if vista == 0 || dt < MAPA_ATRASO_MS || dt > MAPA_JANELA_MS {
             return;
         }
         let Ok(mut g) = ESTADO.try_lock() else { return };
@@ -895,7 +906,7 @@ pub mod vivo {
         let mut t = format!("# esc/mapa: lista parseada {} ms depois do ESC, no {elemento:#x}, contagem +0x60 = {:?}\n", agora_ms() - vista, mem.u32(elemento + OFF_CONTAGEM));
         for (prof, no, attrs) in subarvore(mem, elemento, PROF_MAX, 200) {
             let a: Vec<String> = attrs.iter().map(|a| format!("{}={}", a.nome, a.valor.texto())).collect();
-            t.push_str(&format!("  {}{:#x}: {} {}\n", "  ".repeat(prof), no, a.join(" "), atributos_brutos(mem, no)));
+            t.push_str(&format!("  {}{:#x}: {} {} | cru {}\n", "  ".repeat(prof), no, a.join(" "), atributos_brutos(mem, no), no_cru(mem, no)));
         }
         st.log.push(format!("esc: lista do mapa {n} despejada em sixm-out-mapa-{n}.txt"));
         st.arquivos.push((format!("sixm-out-mapa-{n}.txt"), t));
