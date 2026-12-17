@@ -356,7 +356,8 @@ ${item(n++, 'Nome de jogador', S && S.player && !S.playerValid ? '<span class="w
     `<input class="field" id="f-name" maxlength="20" value="${esc(S ? S.player : '')}" placeholder="Seu nome" spellcheck="false">`)}
 ${item(n++, 'Personagens', S ? (S.chars ? `${S.chars} ${S.chars === 1 ? 'personagem' : 'personagens'}${S.charName ? ' · escolhido: ' + esc(S.charName) : ''}` : 'Nenhum personagem ainda. Crie um antes de entrar.') : '', '<button class="btn" data-cmd="native" data-page="characters">Gerenciar</button>')}
 ${item(n++, 'Mostrar no Discord', S && !S.discordConfigured ? 'O Discord ainda não foi configurado neste launcher.' : 'Mostra o servidor em que você está jogando no seu perfil.', tog('showDiscord', S && S.showDiscord))}
-${item(n++, 'Fechar o launcher ao jogar', 'Fecha esta janela quando o jogo abrir.', tog('closeOnPlay', S && S.closeOnPlay))}</div>`;
+${item(n++, 'Fechar o launcher ao jogar', 'Fecha esta janela quando o jogo abrir.', tog('closeOnPlay', S && S.closeOnPlay))}
+${item(n++, 'Abertura sem cortes', 'O launcher fica na tela até o jogo mostrar a primeira imagem e então se dissolve nele. Experimental.', tog('smoothStart', S && S.smoothStart))}</div>`;
   if (k === 'jogo') return H('Jogo', 'GTA VI e cliente', 'O multiSIX só abre com o GTA VI original instalado e íntegro.') + `<div class="st-items">
 ${item(n++, 'Pasta do GTA VI', `${esc(S ? S.gameChip : '')}<div class="path">${esc((S && S.gamePath) || 'Não definida')}</div>`, '<button class="btn" data-cmd="locate">Localizar</button><button class="btn" data-cmd="verify">Verificar</button>')}
 ${item(n++, 'Pasta do cliente multiSIX', `Versão disponível: ${esc((S && S.clientVersion) || '—')}${S && S.installSize ? ' · ' + esc(S.installSize) : ''}<div class="path">${esc((S && S.installDir) || '—')}</div>`, '<button class="btn" data-cmd="chdir">Alterar</button><button class="btn" data-cmd="opendir">Abrir</button>')}
@@ -396,7 +397,7 @@ function renderSettings() {
   const ix = SECS.findIndex((x) => x[0] === U.sec);
   const nb = navBtns[ix];
   if (nb) $('st-ind').style.transform = `translateY(${nb.parentElement.offsetTop}px)`;
-  const s2 = S ? JSON.stringify([S.player, S.playerValid, S.chars, S.charName, S.showDiscord, S.closeOnPlay, S.discordConfigured, S.gameChip, S.gamePath, S.installDir, S.clientVersion, S.busy, S.voice, S.inputs, S.outputs, S.audioError, S.ini, S.launcherVersion]) : '';
+  const s2 = S ? JSON.stringify([S.player, S.playerValid, S.chars, S.charName, S.showDiscord, S.closeOnPlay, S.smoothStart, S.discordConfigured, S.gameChip, S.gamePath, S.installDir, S.clientVersion, S.busy, S.voice, S.inputs, S.outputs, S.audioError, S.ini, S.launcherVersion]) : '';
   if (U.sec !== sig.sec || (s2 !== sig.settings && !capturing && !dragging && !document.activeElement.matches('#st-body input') && !$('st-body').querySelector('.sel.open'))) {
     const changed = U.sec !== sig.sec;
     sig.sec = U.sec; sig.settings = s2;
@@ -416,7 +417,7 @@ body.addEventListener('click', (e) => {
     const on = t.getAttribute('aria-checked') !== 'true';
     t.setAttribute('aria-checked', on);
     const id = t.dataset.t;
-    if (id === 'showDiscord' || id === 'closeOnPlay') send('setBool', {key: id, value: on});
+    if (id === 'showDiscord' || id === 'closeOnPlay' || id === 'smoothStart') send('setBool', {key: id, value: on});
     else if (id === 'v-enabled') send('voice', {enabled: on});
     else if (id.startsWith('ini-')) send('ini', {key: id.slice(4), value: on});
     else if (id === 'l-anim') { LOCAL.reduce = !on; saveLocal(); }

@@ -181,6 +181,7 @@ struct UserSettings {
     std::string installDir, player, gamePath, lastServer;
     std::vector<std::string> favorites, history; // chaves "host:porta"
     bool closeOnPlay = false;
+    bool smoothStart = false; // abertura sem cortes: o launcher segura a tela até o jogo mostrar o 1º quadro (plat::gameHandoff)
     bool showDiscord = true; // mostrar no Discord o que está jogando
 
     static fs::path file();
