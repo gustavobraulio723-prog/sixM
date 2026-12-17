@@ -40,6 +40,7 @@ struct Config {
     float slack = 3.f;                // m de folga em toda conferência (jitter, quantização)
     float boundXY = 20000.f;          // |x|,|y| até aqui (m)
     float minZ = -500.f, maxZ = 5000.f;
+    float voidZ = -60.f;              // abaixo disto o canonico caiu do mapa: aceita a posicao do cliente para ele sair (v109)
     int maxStatesPerSecond = 90;      // balde de fichas (o cliente manda ~30/s)
     int teleportGraceMs = 4000;       // depois de um teleporte do servidor, quanto esperar o cliente chegar
     int correctionMs = 200;           // correções repetidas no máximo a cada N ms
@@ -174,7 +175,11 @@ public:
         if (!std::isfinite(s.heading)) return reject(*p, Move::NotFinite, clientTime, now, true);
         if (std::fabs(in[0]) > cfg.boundXY || std::fabs(in[1]) > cfg.boundXY || in[2] < cfg.minZ || in[2] > cfg.maxZ)
             return reject(*p, Move::Bounds, clientTime, now, true);
-        if (p->has) {
+        // v109: canonico no limbo (caiu pelo chao) -> nao prende o jogador la; aceita a posicao nova (noclip/respawn).
+        if (p->has && p->c.pos[2] < cfg.voidZ && in[2] > p->c.pos[2]) {
+            p->teleporting = false;
+            p->excess = 0;
+        } else if (p->has) {
             float d[3] = {in[0] - p->c.pos[0], in[1] - p->c.pos[1], in[2] - p->c.pos[2]};
             if (p->teleporting) {
                 float dist = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
