@@ -7,12 +7,14 @@
 #include "lauxlib.h"
 #include "lua.h"
 #include "lualib.h"
+#include <nlohmann/json.hpp>
 
 #include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <mutex>
 #include <sstream>
 #include <memory>
@@ -276,6 +278,21 @@ int main(int argc, char** argv) {
         chefe.c.disconnect();
     }
     {
+        // v109: a Ana "caiu do mapa" antes de sair: posição salva no limbo (z -309.5) no personagens.json
+        std::ifstream in(dados / "personagens.json");
+        nlohmann::json pj = nlohmann::json::parse(in, nullptr, false);
+        in.close();
+        std::function<void(nlohmann::json&)> walk = [&](nlohmann::json& j) {
+            if (j.is_object()) {
+                if (j.contains("nome") && j["nome"] == "Ana") j["ultimaPosicao"] = {{"x", -490.7}, {"y", -1813.4}, {"z", -309.5}, {"heading", 0}};
+                for (auto& [k, v] : j.items()) walk(v);
+            } else if (j.is_array())
+                for (auto& v : j) walk(v);
+        };
+        if (!pj.is_discarded()) walk(pj);
+        std::ofstream(dados / "personagens.json") << pj.dump();
+    }
+    {
         // servidor ligado de novo, mesma pasta: tudo tem que voltar do arquivo
         Harness h(cfg);
         Player chefe, novo;
@@ -285,6 +302,8 @@ int main(int argc, char** argv) {
             chefe.c.sendEvent("base6m:escolherPersonagem", "[1]");
             CHECK(until({&chefe}, [&] { return chefe.g.got("Bem-vindo de volta, Ana Silva (#1)"); }));
             CHECK(!chefe.g.got("base6m:abrirCriacao"));
+            CHECK(!chefe.g.got("-309.5")); // v109: posição salva no limbo não é usada
+            CHECK(h.logs.has("no limbo"));
             CHECK(cmd(chefe, "/saldo", "Carteira: $350 | Banco: $4000"));
             CHECK(cmd(chefe, "/garagem", "1) carroteste ["));
             CHECK(cmd(chefe, "/inv", "1x Algema"));

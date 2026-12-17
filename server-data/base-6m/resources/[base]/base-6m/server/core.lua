@@ -62,10 +62,22 @@ function Base.porId(id)
     for src, p in pairs(Base.online) do if p.id == id then return src, p end end
 end
 
+-- v109: abaixo de Config.limboZ o jogador caiu do mapa; essa posição nunca é salva nem usada.
+function Base.posicaoBoa(c)
+    local z = c and tonumber(c.z)
+    return z ~= nil and z == z and z >= (Config.limboZ or -60.0)
+end
+
 function Base.nascer(src)
     local p = Base.personagem(src)
     if not p then return end
     local s = p.ultimaPosicao or Config.spawn
+    -- v109: posição salva no limbo (caiu do mapa, z abaixo de Config.limboZ) não vale: nasce no ponto padrão
+    if s and p.ultimaPosicao and not Base.posicaoBoa(s) then
+        print(('base-6m: posicao salva de %s no limbo (z %.1f); usando o ponto de nascer'):format(p.nome or '?', tonumber(s.z) or 0))
+        p.ultimaPosicao = nil
+        s = Config.spawn
+    end
     if s then
         local ped = GetPlayerPed(src)
         SetEntityCoords(ped, s.x, s.y, s.z)
@@ -206,7 +218,9 @@ AddEventHandler('playerDropped', function()
         local ped = GetPlayerPed(src)
         if Config.spawn and ped and DoesEntityExist(ped) then
             local c = GetEntityCoords(ped)
-            p.ultimaPosicao = { x = c.x, y = c.y, z = c.z, heading = GetEntityHeading(ped) }
+            if Base.posicaoBoa(c) then -- v109: no limbo fica a última posição boa
+                p.ultimaPosicao = { x = c.x, y = c.y, z = c.z, heading = GetEntityHeading(ped) }
+            end
         end
         DB.marcar('personagens')
         DB.salvarTudo()

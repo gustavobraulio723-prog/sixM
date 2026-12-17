@@ -350,6 +350,11 @@ Config Config::fromText(const std::string& text, const std::string& path, std::s
         snum("slack", sc.slack, 0, 100);
         snum("boundXY", sc.boundXY, 100, 1000000);
         snum("minZ", sc.minZ, -100000, 0);
+        snum("voidZ", sc.voidZ, -100000, 0);
+        snum("voidRescueXY", sc.voidRescueXY, 0, 100000);
+        snum("voidRespawnMs", sc.voidRespawnMs, 500, 600000);
+        snum("maxCorrections", sc.maxCorrections, 0, 1000);
+        snum("maxStuckRespawns", sc.maxStuckRespawns, 0, 100);
         snum("maxZ", sc.maxZ, 0, 100000);
         snum("maxStatesPerSecond", sc.maxStatesPerSecond, 5, 1000);
         snum("teleportGraceMs", sc.teleportGraceMs, 100, 60000);
@@ -691,6 +696,12 @@ void Server::handlePacket(const Address& from, const uint8_t* data, int n) {
             if (a.is_discarded()) break;
             if (!a.is_array()) a = json::array({a});
             uint16_t src = c->id;
+            if (name == "__lv:void") { // v109: o cliente caiu do mapa e pede para renascer
+                auto* pa = auth_.get(src);
+                bool below = auth_.inVoid(c->state.z) || (pa && pa->has && auth_.inVoid(pa->c.pos[2]));
+                if (below && now - c->voidAskAt >= 3000) rescuePlayer(src, "pediu para sair do limbo");
+                break;
+            }
             if (name.rfind("__v2:", 0) == 0) {
                 if (cfg_.sync.enabled()) v2Event(*c, name, a);
                 break;
@@ -979,6 +990,7 @@ void Server::tick() {
     }
     combatTick(now);
     if (cfg_.sync.enabled()) v2Tick(now);
+    voidTick(now);
     std::map<uint16_t, uint64_t> snapBytes;
     for (auto& [id, c] : clients_) {
         uint64_t before = c.bytesOut;
@@ -1667,7 +1679,38 @@ void Server::persistClient(Client& c) {
     if (!c.charId || !c.hasState) return;
     Account* a = accounts_.find(c.license);
     Character* ch = a ? accounts_.character(*a, c.charId) : nullptr;
-    if (ch) accounts_.savePosition(*ch, c.state.x, c.state.y, c.state.z, c.state.heading);
+    float cur[4] = {c.state.x, c.state.y, c.state.z, c.state.heading}, out[4];
+    // v109: nunca salva abaixo de voidZ (caiu do mapa): fica a última posição boa, ou a que já estava salva
+    if (ch && auth_.savePos(c.id, cur, out)) accounts_.savePosition(*ch, out[0], out[1], out[2], out[3]);
+}
+
+// v109: leva o jogador ao ponto de nascer (limbo, preso nas correções, pedido do cliente).
+// Sem spawnpoint: a última posição boa que o servidor viu. Sem nenhuma das duas: não faz nada.
+bool Server::rescuePlayer(uint16_t id, const char* why) {
+    auto it = clients_.find(id);
+    if (it == clients_.end()) return false;
+    SpawnPoint sp;
+    bool ok = res_ && res_->randomSpawn(sp);
+    if (!ok) {
+        auto* p = auth_.get(id);
+        if (p && p->hasGood) sp = SpawnPoint{p->good[0], p->good[1], p->good[2], p->good[3]}, ok = true;
+    }
+    if (!ok) return false;
+    log(it->second.name + ": " + why + " -> ponto de nascer " + std::to_string((int)sp.x) + " " + std::to_string((int)sp.y) + " " +
+        std::to_string((int)sp.z));
+    teleportPlayer(id, sp.x, sp.y, sp.z, sp.heading);
+    it->second.voidAskAt = nowMs();
+    return true;
+}
+
+void Server::voidTick(int64_t now) {
+    std::vector<std::pair<uint16_t, const char*>> todo;
+    for (auto& [id, c] : clients_) {
+        if (!c.hasState) continue;
+        if (auth_.voidTick(id, c.state.z, now)) todo.push_back({id, "caiu do mapa (limbo)"});
+        else if (auth_.takeStuck(id)) todo.push_back({id, "preso nas correcoes"});
+    }
+    for (auto& [id, why] : todo) rescuePlayer(id, why);
 }
 
 bool Server::saveAll(std::string* err) {
@@ -1717,7 +1760,7 @@ void Server::handleAccount(Client& c, uint8_t op, const std::string& body) {
         accounts_.touch();
         log(c.name + " carregou o personagem \"" + ch->name + "\" (#" + std::to_string(id) + ")");
         sendAccount(c, op, json{{"ok", true}, {"character", AccountStore::toJson(*ch)}});
-        if (ch->hasPosition) teleportPlayer(c.id, ch->x, ch->y, ch->z, ch->heading);
+        if (ch->hasPosition && !auth_.inVoid(ch->z)) teleportPlayer(c.id, ch->x, ch->y, ch->z, ch->heading);
         else if (SpawnPoint sp; res_ && res_->randomSpawn(sp)) teleportPlayer(c.id, sp.x, sp.y, sp.z, sp.heading);
         if (res_) res_->trigger("characterLoaded", json::array({c.id, id, ch->name}), c.id);
         return;

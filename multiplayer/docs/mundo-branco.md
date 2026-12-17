@@ -821,3 +821,9 @@ Mantido = o mundo precisa, só leitura, devolve valor (sem medida do retorno) ou
 
 Carro ("F Clone Key" / "R Smash Window"): opções de entrada do motor, não do story000; nenhuma nativa medida separa
 essas opções da entrada normal pela porta. NÃO feito (sem chave), para não quebrar a entrada no carro.
+
+Os anéis "WASD / Mouse" (v108c) NÃO são tutorial do story000: são o minigame de ligação direta (hotwire) do
+roubo de carro, que aparece depois de "Smash Window" ao entrar num carro trancado (prints do v108c). Fazem parte
+da mesma mecânica do motor acima. v109c: a opção do dono `carro_roubo` (0 = sem quebrar vidro / clonar chave /
+ligação direta) ficou de fora: nenhuma nativa medida desliga só essa mecânica, e os valores de
+SET_VEHICLE_DOORS_LOCKED que impedem arrombar (ou que abrem tudo) não foram medidos neste jogo.

@@ -291,6 +291,92 @@ static double pct(std::vector<double> v, double p) {
 
 int main() {
     // ------------------------------------------------------------------ parte 1: lógica
+    test("v109 limbo: canonico abaixo de voidZ aceita subir perto (o jogo devolvendo o ped), mas nao teleporte longe", [] {
+        A::Config c;
+        c.version = 2;
+        A::Authority a(c);
+        a.join(1, 0);
+        CHECK(a.propose(1, at(-490.7f, -1813.1f, 6), 1, 0) == A::Move::Ok);
+        int64_t t = 0;
+        float z = 6;
+        uint32_t ct = 2;
+        while (z > -309) { t += 1000; z -= 60; CHECK(a.propose(1, at(-490.7f, -1813.1f, z), ct++, t) == A::Move::Ok); }
+        CHECK(a.get(1)->c.pos[2] < c.voidZ);
+        CHECK(a.propose(1, at(5000, 5000, 10), ct++, t + 100) == A::Move::Speed); // longe no plano: nao
+        CHECK(a.propose(1, at(-490.8f, -1813.4f, 4.6f), ct++, t + 200) == A::Move::Ok); // o jogo pos no chao
+        CHECK(a.get(1)->c.pos[2] > 0);
+    });
+    test("v109 limbo: posicao salva nunca abaixo de voidZ (fica a ultima boa)", [] {
+        A::Config c;
+        c.version = 2;
+        A::Authority a(c);
+        a.join(1, 0);
+        float out[4];
+        float fundo[4] = {-490.7f, -1813.4f, -309.5f, 0};
+        CHECK(!a.savePos(1, fundo, out)); // nenhuma boa ainda: nao salva
+        CHECK(a.propose(1, at(-490.7f, -1813.1f, 6), 1, 0) == A::Move::Ok);
+        CHECK(a.savePos(1, fundo, out) && out[2] == 6.f);
+        float bom[4] = {1, 2, 3, 4};
+        CHECK(a.savePos(1, bom, out) && out[0] == 1 && out[2] == 3);
+        CHECK(a.inVoid(-309.5f) && !a.inVoid(6.f) && a.inVoid(NAN));
+    });
+    test("v109 limbo: mais de voidRespawnMs abaixo de voidZ -> renascer (uma vez), sair zera", [] {
+        A::Config c;
+        c.version = 2;
+        A::Authority a(c);
+        a.join(1, 0);
+        CHECK(!a.voidTick(1, -309, 1000));
+        CHECK(!a.voidTick(1, -309, 3500));
+        CHECK(a.voidTick(1, -309, 4000));
+        CHECK(!a.voidTick(1, -309, 4100)); // relogio recomecou
+        CHECK(!a.voidTick(1, 5, 5000));
+        CHECK(!a.voidTick(1, -309, 6000));
+        CHECK(!a.voidTick(1, -309, 8999));
+        CHECK(a.voidTick(1, -309, 9000));
+        a.teleport(1, 0, 0, 5, 0, 9500); // teleporte zera o relogio do limbo
+        CHECK(!a.voidTick(1, -309, 9600));
+        CHECK(a.stats.voidRespawns == 2);
+    });
+    test("v109 correcoes param depois de maxCorrections; preso -> ponto de nascer; depois aceita o cliente", [] {
+        A::Config c;
+        c.version = 2;
+        A::Authority a(c);
+        a.join(1, 0);
+        CHECK(a.propose(1, at(0, 0, 10), 1, 0) == A::Move::Ok);
+        uint32_t ct = 2;
+        int64_t t = 0;
+        int sent = 0, stuck = 0;
+        // cliente que nunca chega no canonico (o jogo poe ele em outro lugar toda vez)
+        for (int i = 0; i < 200; i++) {
+            t += 100;
+            a.propose(1, at(500, 0, 10), ct++, t);
+            if (a.takeCorrection(1, t)) sent++;
+            if (a.takeStuck(1)) { stuck++; a.teleport(1, 0, 0, 10, 0, t); }
+            if (a.get(1)->c.pos[0] == 500) break; // aceitou (resync)
+        }
+        CHECK(sent > 0 && sent <= (c.maxStuckRespawns + 1) * c.maxCorrections);
+        CHECK(stuck == c.maxStuckRespawns);
+        CHECK(a.get(1)->c.pos[0] == 500);
+        CHECK(a.stats.resyncs == 1);
+        // aceito: contadores zerados
+        CHECK(a.get(1)->corrStreak == 0 && a.get(1)->stuckCount == 0);
+    });
+    test("v109 correcoes: um aceito no meio zera a sequencia", [] {
+        A::Config c;
+        c.version = 2;
+        A::Authority a(c);
+        a.join(1, 0);
+        CHECK(a.propose(1, at(0, 0, 10), 1, 0) == A::Move::Ok);
+        uint32_t ct = 2;
+        int64_t t = 0;
+        for (int r = 0; r < 10; r++) {
+            for (int i = 0; i < 3; i++) { t += 250; a.propose(1, at(500, 0, 10), ct++, t); CHECK(a.takeCorrection(1, t)); }
+            t += 250;
+            CHECK(a.propose(1, at(0, 0, 10), ct++, t) == A::Move::Ok);
+        }
+        CHECK(!a.takeStuck(1));
+        CHECK(a.stats.stuck == 0);
+    });
     test("movimento honesto aceito, speedhack recusado e corrigido", [] {
         A::Authority a(A::Config{});
         a.cfg.version = 2;

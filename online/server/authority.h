@@ -40,7 +40,11 @@ struct Config {
     float slack = 3.f;                // m de folga em toda conferência (jitter, quantização)
     float boundXY = 20000.f;          // |x|,|y| até aqui (m)
     float minZ = -500.f, maxZ = 5000.f;
-    float voidZ = -60.f;              // abaixo disto o canonico caiu do mapa: aceita a posicao do cliente para ele sair (v109)
+    float voidZ = -60.f;              // abaixo disto caiu do mapa (limbo): nao salva, nao prende, renasce (v109)
+    float voidRescueXY = 100.f;       // m no plano: saindo do limbo para cima, o cliente pode aparecer ate aqui do canonico
+    int voidRespawnMs = 3000;         // tempo no limbo ate o servidor renascer o jogador no ponto de nascer
+    int maxCorrections = 5;           // correcoes seguidas sem nenhum State aceito: para de mandar (sem loop infinito)
+    int maxStuckRespawns = 2;         // depois de tantos "preso -> ponto de nascer" seguidos, aceita a posicao do cliente
     int maxStatesPerSecond = 90;      // balde de fichas (o cliente manda ~30/s)
     int teleportGraceMs = 4000;       // depois de um teleporte do servidor, quanto esperar o cliente chegar
     int correctionMs = 200;           // correções repetidas no máximo a cada N ms
@@ -104,10 +108,18 @@ struct PlayerAuth {
     uint32_t rejectedTime = 0;
     int64_t correctedAt = -1000000;
     float excess = 0;          // metros andados além do permitido, acumulados (a folga não se renova a cada pacote)
+    int corrStreak = 0;        // correções seguidas sem State aceito
+    bool stuck = false;        // desistiu das correções: o servidor deve mandar o jogador para o ponto de nascer
+    int stuckCount = 0;        // vezes seguidas que ficou preso (zera quando um State é aceito)
+    bool resync = false;       // aceita o próximo State como está (depois de maxStuckRespawns)
+    int64_t voidSince = -1;    // desde quando a posição está abaixo de voidZ (-1 = fora do limbo)
+    bool hasGood = false;      // última posição boa (acima de voidZ): é ela que vai para o save
+    float good[4] = {0, 0, 0, 0};
     uint64_t accepted = 0, rejected = 0, corrections = 0;
 };
 
 struct Stats {
+    uint64_t stuck = 0, resyncs = 0, voidRespawns = 0;
     uint64_t accepted = 0, corrections = 0, seatsOk = 0, seatsDenied = 0, bagSets = 0, bagDenied = 0;
     std::map<Move, uint64_t> rejected;
 };
@@ -175,8 +187,13 @@ public:
         if (!std::isfinite(s.heading)) return reject(*p, Move::NotFinite, clientTime, now, true);
         if (std::fabs(in[0]) > cfg.boundXY || std::fabs(in[1]) > cfg.boundXY || in[2] < cfg.minZ || in[2] > cfg.maxZ)
             return reject(*p, Move::Bounds, clientTime, now, true);
-        // v109: canonico no limbo (caiu pelo chao) -> nao prende o jogador la; aceita a posicao nova (noclip/respawn).
-        if (p->has && p->c.pos[2] < cfg.voidZ && in[2] > p->c.pos[2]) {
+        // v109: canonico no limbo (caiu pelo chao) -> nao prende o jogador la; aceita subir (noclip, o jogo
+        // devolvendo o ped ao chao) perto do mesmo ponto no plano. Teleporte pendente do servidor continua valendo.
+        float vdx = in[0] - p->c.pos[0], vdy = in[1] - p->c.pos[1];
+        bool voidRescue = p->has && !p->teleporting && p->c.pos[2] < cfg.voidZ && in[2] > p->c.pos[2] &&
+                          std::sqrt(vdx * vdx + vdy * vdy) <= cfg.voidRescueXY;
+        if (p->resync || voidRescue) {
+            p->resync = false;
             p->teleporting = false;
             p->excess = 0;
         } else if (p->has) {
@@ -229,6 +246,13 @@ public:
         p->checkedAt = now;
         if (clientTime) p->lastClientTime = clientTime;
         p->needCorrect = false;
+        p->corrStreak = 0;
+        p->stuck = false;
+        p->stuckCount = 0;
+        if (in[2] >= cfg.voidZ) {
+            p->hasGood = true;
+            p->good[0] = in[0], p->good[1] = in[1], p->good[2] = in[2], p->good[3] = s.heading;
+        }
         p->accepted++;
         stats.accepted++;
         return Move::Ok;
@@ -247,17 +271,64 @@ public:
         p->teleportUntil = now + cfg.teleportGraceMs;
         p->checkedAt = now;
         p->needCorrect = false;
+        p->voidSince = -1;
     }
 
-    // Deve mandar V2Correct agora? (marca a hora do envio)
+    // Deve mandar V2Correct agora? (marca a hora do envio). Depois de maxCorrections seguidas sem nenhum State
+    // aceito, para de mandar e marca "preso": o server.cpp leva o jogador ao ponto de nascer (takeStuck).
     bool takeCorrection(uint16_t id, int64_t now) {
         PlayerAuth* p = get(id);
         if (!p || !p->needCorrect || now - p->correctedAt < cfg.correctionMs) return false;
+        if (cfg.maxCorrections > 0 && p->corrStreak >= cfg.maxCorrections) {
+            p->needCorrect = false;
+            p->corrStreak = 0;
+            if (++p->stuckCount > cfg.maxStuckRespawns) {
+                p->resync = true; // nem o ponto de nascer funcionou: aceita o cliente em vez de brigar para sempre
+                p->teleporting = false;
+                p->stuckCount = 0;
+                stats.resyncs++;
+            } else {
+                p->stuck = true;
+                stats.stuck++;
+            }
+            return false;
+        }
+        p->corrStreak++;
         p->correctedAt = now;
         p->corrections++;
         stats.corrections++;
         return true;
     }
+    // Desistiu das correções e o servidor deve levar o jogador ao ponto de nascer? (consome o pedido)
+    bool takeStuck(uint16_t id) {
+        PlayerAuth* p = get(id);
+        if (!p || !p->stuck) return false;
+        p->stuck = false;
+        return true;
+    }
+    // Limbo: z = posição atual conhecida pelo servidor. true = passou voidRespawnMs abaixo de voidZ (renascer agora).
+    bool voidTick(uint16_t id, float z, int64_t now) {
+        PlayerAuth* p = get(id);
+        if (!p) return false;
+        if (!(z < cfg.voidZ)) { p->voidSince = -1; return false; }
+        if (p->voidSince < 0) p->voidSince = now;
+        if (now - p->voidSince < cfg.voidRespawnMs) return false;
+        p->voidSince = -1;
+        stats.voidRespawns++;
+        return true;
+    }
+    // Posição para salvar: nunca abaixo de voidZ. Devolve false se não houver nenhuma boa (não salva).
+    bool savePos(uint16_t id, float cur[4], float out[4]) const {
+        if (cur[2] >= cfg.voidZ && std::isfinite(cur[2])) {
+            for (int i = 0; i < 4; i++) out[i] = cur[i];
+            return true;
+        }
+        auto it = players.find(id);
+        if (it == players.end() || !it->second.hasGood) return false;
+        for (int i = 0; i < 4; i++) out[i] = it->second.good[i];
+        return true;
+    }
+    bool inVoid(float z) const { return !(z >= cfg.voidZ); }
     // Expulsar por violações?
     bool shouldKick(uint16_t id) const {
         auto it = players.find(id);

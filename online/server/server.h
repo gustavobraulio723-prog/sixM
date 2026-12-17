@@ -232,6 +232,7 @@ private:
         std::set<std::string> loginGroups; // grupos ganhos com /login nesta sessão
         int loginFails = 0;                // /login errados seguidos (5 = expulso)
         int64_t vitalsSentAt = 0;
+        int64_t voidAskAt = -1000000; // v109: último resgate do limbo (pedido do cliente tem intervalo)
         bool v2 = false; // mandou V2Hello (sync v2): recebe correções, bags, assentos
     };
 
@@ -241,6 +242,8 @@ private:
     void tick();
     void handleAccount(Client& c, uint8_t op, const std::string& body);
     void sendAccount(Client& c, uint8_t op, const nlohmann::json& reply);
+    bool rescuePlayer(uint16_t id, const char* why);
+    void voidTick(int64_t now);
     void persistClient(Client& c); // posição atual -> personagem (em memória)
     void sendSnapshot(Client& c);
     void onesyncTick(int64_t now, const std::map<uint16_t, uint64_t>& snapBytes);

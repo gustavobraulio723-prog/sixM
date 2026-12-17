@@ -777,6 +777,9 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
         cfg.nascer.lista().len()
     ));
     let mut next_tp = Instant::now();
+    // v109 (chao.rs): segura no ponto ate o chao carregar; no limbo pede ao servidor para renascer
+    let mut chao = crate::chao::Chao::default();
+    let mut chao_sonda_ok: Option<bool> = None;
     let mut next_combat = Instant::now();
     let mut combat_error = String::new();
     let mut server_max_health = 0i32;
@@ -1937,6 +1940,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                     Ok(()) => {
                         log.line(&format!("server teleport: moved to {:.1} {:.1} {:.1}", to[0], to[1], to[2]));
                         server_tp = None;
+                        chao.teleportado(to, now.duration_since(started).as_millis() as u64);
                     }
                     Err(e) if tries >= 10 => {
                         log.line(&format!("server teleport: gave up after 10 tries ({e})"));
@@ -1949,6 +1953,65 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                         server_tp = Some((to, tries + 1));
                     }
                 }
+            }
+        }
+        if cfg.server.is_some() && server_tp.is_none() {
+            let ok_sonda = *chao_sonda_ok.get_or_insert_with(|| {
+                let ok = crate::cru::conferir_hash(mem, base, crate::dev::GET_GROUND_Z.rva, crate::dev::GET_GROUND_Z.hash);
+                log.line(&format!("chao: sonda do chao (GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD) {}", if ok { "conferida" } else { "NAO bate com o exe: so segura no ponto" }));
+                ok
+            });
+            let agora = now.duration_since(started).as_millis() as u64;
+            let p32 = pos.map(|p| [p[0] as f32, p[1] as f32, p[2] as f32]);
+            let acao = chao.passo(agora, p32);
+            let wait = Duration::from_millis(250);
+            let mover = |to: [f32; 3]| -> Result<(), String> {
+                let me = hook::run_native(base, game::native::PLAYER_PED_ID, &[], 1, 1, wait)?.results;
+                if me[0] == 0 && me[1] == 0 {
+                    return Err("PLAYER_PED_ID returned no entity".to_string());
+                }
+                let c0 = to[0].to_bits() as u64 | (to[1].to_bits() as u64) << 32;
+                let args = [me[0], me[1], c0, to[2].to_bits() as u64, 0, 1, 1, (-1.0f32).to_bits() as u64];
+                hook::run_native(base, game::native::SET_ENTITY_COORDS_NO_OFFSET_DEFERRED, &args, 1, 1, wait).map(|_| ())
+            };
+            match acao {
+                crate::chao::Acao::Segurar(to) if hook::installed() => {
+                    if let Err(e) = mover(to) {
+                        log.line(&format!("chao: segurar falhou ({e})"));
+                    }
+                }
+                crate::chao::Acao::Sondar(p) if hook::installed() => {
+                    if ok_sonda {
+                        // buffers que vivem para sempre: a chamada roda na thread de script
+                        static SAIDA: std::sync::Mutex<usize> = std::sync::Mutex::new(0);
+                        let buf = {
+                            let mut g = SAIDA.lock().unwrap_or_else(|e| e.into_inner());
+                            if *g == 0 {
+                                *g = Box::leak(Box::new([0f32; 12])).as_mut_ptr() as usize;
+                            }
+                            *g as *mut f32
+                        };
+                        // SAFETY: buffer vazado (12 f32): z em [0], normal em [4..]
+                        unsafe { *buf = f32::NAN };
+                        let c0 = p[0].to_bits() as u64 | (p[1].to_bits() as u64) << 32;
+                        let r = hook::run_native(base, crate::dev::GET_GROUND_Z.rva, &[c0, p[2].to_bits() as u64, buf as u64, buf as u64 + 16], 1, 1, wait);
+                        let z = match r {
+                            // SAFETY: mesmo buffer vazado acima
+                            Ok(j) if j.results.first().is_some_and(|v| v & 0xFF != 0) => Some(unsafe { *buf }),
+                            _ => None,
+                        };
+                        if let Some(up) = chao.sonda(z) {
+                            let _ = mover(up);
+                        }
+                    }
+                }
+                crate::chao::Acao::PedirVoid => {
+                    s.send_event(crate::chao::EVENTO_VOID, "[]");
+                }
+                _ => {}
+            }
+            for l in chao.log.drain(..) {
+                log.line(&l);
             }
         }
         if cfg.combat {

@@ -5,6 +5,7 @@ Config = {}
 -- parado numa calçada perto de onde o save carrega. heading em graus.
 -- Para trocar: fique no lugar desejado, leia a linha "pos x=... y=... z=... heading=..." do sixm-client.log e cole aqui.
 -- nil = o servidor não teleporta ninguém.
+Config.limboZ = -60.0 -- v109: abaixo disto caiu do mapa (não salva, não nasce lá); igual ao "voidZ" do sync no server.json
 Config.spawn = { x = -2403.33, y = -3507.56, z = 9.24, heading = 246.0 }
 
 -- Conta do jogador: a licença do launcher 6M (vem sozinha quando ele entra pelo launcher).

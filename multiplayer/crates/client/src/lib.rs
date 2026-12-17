@@ -23,6 +23,7 @@ pub mod conta;
 pub mod continuar;
 pub mod cru;
 pub mod despejo;
+pub mod chao;
 pub mod dev;
 pub mod entrada;
 pub mod entradas;
