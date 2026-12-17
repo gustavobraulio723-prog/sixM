@@ -39,11 +39,14 @@ pub struct Config {
     /// ser encerrada (cru::ABERTURA_ENCERRAR), sem esperar o "jogador pronto" (que nos logs v100c..v105c nunca
     /// veio e caía nos 60 s; atividades entravam 50..60 s depois da abertura).
     pub cedo_atividades: u8,
+    /// v108 `mundo_branco_ui_historia = 0|1` (default 0): UI/tutorial/prompts/interações/colecionáveis/pesca e avisos
+    /// de HUD do story000 (atividades.rs, UI_HISTORIA + UI_ZERO). Entra no momento em que a abertura é encerrada.
+    pub ui_historia: u8,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { ligado: false, cedo: 1, transito: 1, atividades: 0, blips: 0, cedo_atividades: 0 }
+        Config { ligado: false, cedo: 1, transito: 1, atividades: 0, blips: 0, cedo_atividades: 0, ui_historia: 0 }
     }
 }
 
@@ -58,6 +61,7 @@ impl Config {
             "mundo_branco_atividades" if n <= 1 => self.atividades = n,
             "mundo_branco_blips" if n <= 1 => self.blips = n,
             "mundo_branco_atividades_cedo" if n <= 1 => self.cedo_atividades = n,
+            "mundo_branco_ui_historia" if n <= 1 => self.ui_historia = n,
             _ => return false,
         }
         true
@@ -118,6 +122,7 @@ mod testes {
         assert!(c.set("mundo_branco_blips", "1") && c.blips == 1);
         assert!(!c.set("mundo_branco_blips", "2") && c.blips == 1);
         assert!(c.set("mundo_branco_atividades_cedo", "1") && c.cedo_atividades == 1);
+        assert!(c.set("mundo_branco_ui_historia", "1") && c.ui_historia == 1);
     }
 
     #[test]

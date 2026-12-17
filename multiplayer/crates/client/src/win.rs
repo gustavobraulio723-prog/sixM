@@ -394,6 +394,9 @@ fn run(generation: u32) -> bool {
     if let Some(l) = crate::atividades::vivo::restaurar_blips(&SelfMem) {
         log.line(&l);
     }
+    if let Some(l) = crate::atividades::vivo::restaurar_ui(&SelfMem) {
+        log.line(&l);
+    }
     crate::clima::vivo::ligar(false);
     crate::hud::vivo::ligar(false);
     crate::pausa::vivo::desligar();
@@ -635,6 +638,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     // Primeira entrada (primeira.rs): ligado por padrão; conferido na imagem aqui, roda do gancho de scripts.
     let mut atividades_feito = false;
     let mut blips_feito = false;
+    let mut ui_feito = false;
     // v106: quando a abertura foi mandada encerrar (cru::ABERTURA_ENCERRAR), para mundo_branco_atividades_cedo.
     let mut abertura_fim: Option<Instant> = None;
     let mut primeira_pronto;
@@ -1882,6 +1886,11 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             // v106: com mundo_branco_atividades_cedo, 3 s depois de a abertura ser encerrada (ela sai em ~0.2 s, v97c..v105c).
             let cedo_ok = cfg.branco.cedo_atividades == 1 && abertura_fim.is_some_and(|t| now.duration_since(t) > Duration::from_secs(3));
             let pronto_atv = pronto || cedo_ok;
+            // v108: UI da história no mesmo instante em que a abertura é encerrada (o tutorial WASD/Mouse vem logo depois).
+            if !ui_feito && cfg.branco.ligado && cfg.branco.ui_historia == 1 && (abertura_fim.is_some() || pronto) {
+                ui_feito = true;
+                log.line(&format!("{} (t {:.1} s com jogador)", crate::atividades::vivo::aplicar_ui(mem, base), now.duration_since(desde).as_secs_f32()));
+            }
             if pronto_atv && !atividades_feito && cfg.branco.ligado && cfg.branco.atividades == 1 && now.duration_since(desde) > Duration::from_secs(2) {
                 atividades_feito = true;
                 log.line(&format!("{} (t {:.1} s com jogador)", crate::atividades::vivo::aplicar(mem, base), now.duration_since(desde).as_secs_f32()));
