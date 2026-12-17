@@ -348,6 +348,10 @@ pub struct Config {
 /// for the mission "launcher" that draws the map/world markers; blocking them may clear those).
 pub const PERMITIR_PADRAO: &[&str] = &[
     "story000", "regions", "0x9866af61", "0x9055121a", "0x8e304ce4", "0xa84e304a",
+    // v89c: story000 lança 0xf024c932 (programa pequeno, 0x2bf) logo que o jogador existe, no caminho
+    // "continuar" com 0 saves; a lista branca recusava em TODA sessão (logs v86l..v88c: 32.69s, 33.50s,
+    // 42.09s) e a tela ficava preta sem nenhum _INITIATE_SCREEN_FADE_OUT de script. Liberado.
+    "0xf024c932",
 ];
 
 pub fn permitir_padrao() -> Vec<u32> {
