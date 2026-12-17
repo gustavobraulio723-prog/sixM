@@ -366,6 +366,18 @@ pub const SEMPRE_PERMITIDOS: &[u32] = &[0x5B5E_EFFE /* story000 */, 0xF024_C932]
 /// carregando 0, controle 0 por 90 s+, DarControle não pega). Quando primeira.rs vê isso, liga esta
 /// marca: a lista branca passa a encerrar e recusar 0xf024c932 (story000 está congelado e não segue o prólogo).
 pub const ABERTURA: u32 = 0xF024_C932;
+
+/// Auditoria (docs/scripts-auditoria.md): conteúdo de história/atividade com NOME conhecido, visto largando
+/// nos logs (crash1 + teste41) ANTES do jogador ficar livre. Nenhum monta o mundo; com a lista branca ligada
+/// são recusados desde o boot (a porta aberta do v90c continua valendo para o resto, como a abertura).
+pub const SEMPRE_RECUSADOS: &[u32] = &[
+    0x71BD_9CF7, /* nieauthored */
+    0xEE31_86AF, /* billionaireprecinctassault */
+    0x3B87_E6A5, /* vehicleracing */
+    0x5CC8_BB14, /* drivethrumeltdown */
+    0x074C_5C69, /* storyhubs */
+    0x26AE_A22E, /* acthub */
+];
 pub static ABERTURA_ENCERRAR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn abertura_encerrada(h: u32) -> bool {
@@ -1731,6 +1743,12 @@ mod tests {
         assert_eq!(largada_linha(largada_empacotar(story, 0, 41, false)), "cru: largada: 0x5b5eeffe(story000) [nome] -> thread id 41");
         assert!(largada_linha(largada_empacotar(story, 1, 0, false)).contains("delegate") );
         assert!(largada_linha(largada_empacotar(joaat("vehicleracing"), 0, 0, true)).contains("RECUSADA: 0x"));
+        for n in ["nieauthored", "billionaireprecinctassault", "vehicleracing", "drivethrumeltdown", "storyhubs", "acthub"] {
+            assert!(SEMPRE_RECUSADOS.contains(&joaat(n)), "{n}");
+        }
+        for h in SEMPRE_RECUSADOS {
+            assert!(!SEMPRE_PERMITIDOS.contains(h) && !permitir_padrao().contains(h));
+        }
     }
 
     #[test]
@@ -2150,7 +2168,8 @@ pub mod vivo {
         let na_lista = LISTA[..n].iter().any(|h| h.load(Ordering::Relaxed) == hash);
         let orig = ORIG.load(Ordering::Acquire);
         let aberto = !PORTA_FECHADA.load(Ordering::Acquire) && !crate::primeira::jogador_pronto();
-        let recusar = super::abertura_encerrada(hash) || !aberto && IMPOR.load(Ordering::Acquire) && if BRANCA.load(Ordering::Acquire) { !na_lista && hash != STORY000 } else { na_lista && RECUSAR.load(Ordering::Acquire) };
+        let branca = BRANCA.load(Ordering::Acquire);
+        let recusar = super::abertura_encerrada(hash) || branca && super::SEMPRE_RECUSADOS.contains(&hash) || !aberto && IMPOR.load(Ordering::Acquire) && if BRANCA.load(Ordering::Acquire) { !na_lista && hash != STORY000 } else { na_lista && RECUSAR.load(Ordering::Acquire) };
         let (id, recusada) = if recusar || orig == 0 {
             (0, true)
         } else {
