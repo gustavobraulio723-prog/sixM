@@ -69,3 +69,15 @@ Efeito visual de tudo acima: NÃO medido no jogo.
 - Desconhecido: se o celular chega a desenhar 1 quadro antes de fechar; se `IS_CONTROL_JUST_PRESSED` vê a tecla que o VODKA manda;
   impedir o celular de abrir ANTES (sem nativa medida: `_SET_PLAYER_MOBILE_PHONE_MODE`/`_SET_MOBILE_PHONE_STATE_FOR_PED` sem
   significado medido, ficam desligadas); `CLEAR_FLOATING_HELP` (id sem significado medido, desligada); tipos de mensagem além do 4.
+
+## pendente: abas do mapa (MAP/BRIEF/PROGRESS) e o $0 — parado em 17/12 (v106c)
+- A barra de abas NÃO passa pelo parser de layout que o gancho do ESC vê: os widgets nascem quando o mapa abre.
+  Só a varredura completa com o mapa aberto acha (v104c: `sixm-out-mapa-vivo-19.txt`, seção `## ABAS?`).
+- Dono da barra: widget vtable RVA `0x0631AD00`, contagem de filhos u32 em `+0x16C` (= 3; `+0x168` também 3), vetor de filhos
+  em `+0x170`. Cada aba: vt `0x06310470` -> `0x0631AD00` -> (`0x0630F060`, `0x06310470` com 6 filhos, 4 deles vt `0x061A7660`).
+  Todo widget do mapa tem `joaat("map")` 0x8646B488 em `+0x84`. Texto das abas não decodificado (não é ASCII/UTF-16 em claro).
+  Ordem do vetor = ordem na tela (provado no ESC), então a 1ª aba deve ser MAP.
+- v105c (`menu_esc_mapa_so_map = 1`): contagem 3 -> 1 NÃO muda o desenho (as 3 abas continuaram) e ao FECHAR o mapa o jogo caiu:
+  0xC0000005 lendo 0x12E4 em larp+0x76C177 (pilha +0x10DA51A < +0x10DA4E3 < +0x16019B8 < +0xBD74D, thread do jogo). Desligado no base.
+- $0: não achado. A árvore sob o dono só tem as 3 abas; o pai do dono não foi achado (8 ponteiros para ele, nenhum é vetor de filhos reconhecido).
+- Próximo passo possível: achar o flag de visibilidade do widget (não a contagem), ou o pai da tela inteira para achar o $0.
