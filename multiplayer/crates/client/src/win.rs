@@ -671,7 +671,12 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
         let _ = std::fs::remove_file(&abas_guarda);
         log.line("esc: GUARDA ABAS: o jogo caiu logo depois de tirar BRIEF/PROGRESS na ultima vez; nesta abertura as abas ficam. A proxima tenta de novo.");
     }
-    let abas_ligado = esc_cfg.so_map;
+    if esc_cfg.so_map {
+        // v124: a contagem 3 -> 1 (v105c) não mudou o desenho e derrubou o jogo ao FECHAR o mapa (larp+0x76C177; o laço de
+        // desmontagem 0x010DA4A0 só solta os filhos até a contagem, os outros ficam pendurados). Desativado de vez.
+        esc_cfg.so_map = false;
+        log.line("esc: menu_esc_mapa_so_map = 1 IGNORADO: mudar a contagem de abas derrubou o jogo ao fechar o mapa (v105c); as abas so sao lidas");
+    }
     if esc_guarda_existia {
         let _ = std::fs::remove_file(&esc_guarda);
     }
@@ -1603,6 +1608,8 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                     log.line("esc: ESC visto; abra o Mapa e fique nele 2 minutos (MAP, BRIEF, PROGRESS): leitura a cada 5 s por 120 s");
                     // v104c: os widgets do mapa nascem quando o mapa abre (v102c/v103c: fora dos blocos aprendidos antes).
                     // Varredura completa de novo 10 s depois do ESC (com o mapa já aberto); os blocos novos substituem os antigos.
+                    let procurar_textos = !esc_cfg.sem_textos && MAPA_TEXTOS_FEITOS.load(Ordering::Acquire) < 2;
+                    let d_textos = dir.to_path_buf();
                     if !MAPA_RESCAN.swap(true, Ordering::AcqRel) {
                         std::thread::spawn(move || {
                             std::thread::sleep(std::time::Duration::from_secs(10));
@@ -1627,6 +1634,16 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                             if let Ok(mut g) = MAPA_LOG.lock() {
                                 g.push(linha);
                             }
+                            // v124 (só leitura): com o mapa aberto, procura "year(s) ago" (ASCII/UTF-16) na memória toda e quem aponta
+                            // para esses textos nos blocos dos widgets; e despeja o uiConditionStore (condições por nome da UI).
+                            if procurar_textos {
+                                let n = MAPA_TEXTOS_FEITOS.fetch_add(1, Ordering::AcqRel) + 1;
+                                let linhas = std::panic::catch_unwind(|| mapa_textos(base, &d_textos, n))
+                                    .unwrap_or_else(|_| vec!["esc: textos do mapa: procura falhou (panic contido)".into()]);
+                                if let Ok(mut g) = MAPA_LOG.lock() {
+                                    g.extend(linhas);
+                                }
+                            }
                             MAPA_RESCAN.store(false, Ordering::Release);
                         });
                     }
@@ -1640,6 +1657,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                     let k = MAPA_VIVO_SEQ.load(Ordering::Acquire);
                     let d = dir.to_path_buf();
                     let seg = t0.elapsed().as_secs();
+                    let mapa_vivo_feitos_agora = mapa_vivo_feitos;
                     std::thread::spawn(move || {
                         let t = Instant::now();
                         let r = std::panic::catch_unwind(|| {
@@ -1648,11 +1666,15 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                             crate::esc::medir_widgets(&SelfMem, base, &blocos, &agora, 3_000)
                         });
                         let ms = t.elapsed().as_millis();
-                        if let (true, Ok(m)) = (abas_ligado, &r) {
-                            for &(dono, vetor) in &m.abas {
-                                let l = cortar_abas(base, dono, vetor, &d);
+                        // v124: a barra de abas é só LIDA (o corte 3 -> 1 do v105c derrubou o jogo ao fechar o mapa). Resumo no log
+                        // nas 3 primeiras leituras de cada ESC (abas achadas + campos que mudam entre elas).
+                        if let Ok(m) = &r {
+                            if mapa_vivo_feitos_agora <= 3 {
                                 if let Ok(mut g) = MAPA_LOG.lock() {
-                                    g.push(l);
+                                    if m.abas.is_empty() {
+                                        g.push(format!("esc: abas do mapa: barra NAO achada na leitura {k} (mapa fechado ou forma diferente)"));
+                                    }
+                                    g.extend(m.resumo.iter().cloned());
                                 }
                             }
                         }
@@ -2397,30 +2419,53 @@ static DESPEJANDO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool
 /// Regiões que dá para ler: COMMIT, sem GUARD/NOACCESS/só-execução, fora das imagens (exe/dll).
 const MAPA_VIVO_N: usize = 24;
 
-/// v105c: barra MAP/BRIEF/PROGRESS com só MAP: contagem de filhos do dono (+0x16C) 3 -> 1 (o vetor fica igual; a 1ª é MAP,
-/// ordem da tela = ordem do vetor, como no ESC). Guarda gravada antes; apagada 15 s depois se o jogo seguiu.
-fn cortar_abas(base: u64, dono: u64, vetor: u64, dir: &std::path::Path) -> String {
-    let alvo = match crate::esc::plano_abas(&SelfMem, base, dono, vetor) {
-        Ok(a) => a,
-        Err(e) => return format!("esc: abas: nada feito ({e})"),
-    };
-    let guarda = dir.join(crate::esc::ABAS_GUARDA);
-    if std::fs::write(&guarda, b"abas do mapa encolhidas agora; se existe ao abrir, o jogo caiu logo depois\n").is_err() {
-        return "esc: abas: RECUSADO, sem arquivo de guarda".into();
+static MAPA_TEXTOS_FEITOS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// v124 (só leitura, `menu_esc_medir = 1` e `menu_esc_mapa_textos` != 0): roda com o mapa aberto, no máx. 2 vezes por sessão.
+/// 1) procura "year(s) ago" / "ago in" (ASCII e UTF-16) em toda a memória legível (até 180 s); 2) quem aponta para esses textos nos blocos
+/// dos widgets da tela (e de que widget é); 3) despeja o uiConditionStore e marca as entradas cujo hash é joaat de um nome de aba.
+/// Tudo vai para `sixm-out-mapa-textos-N.txt`; o resumo volta como linhas de log.
+fn mapa_textos(base: u64, dir: &std::path::Path, n: usize) -> Vec<String> {
+    let mut log = Vec::new();
+    let t0 = Instant::now();
+    let reg = regioes_legiveis();
+    let achados = crate::esc::achar_textos(&SelfMem, &reg, &|| t0.elapsed().as_secs() > 180);
+    let mut f = format!("# textos do mapa {n}: {} achado(s) em {} ms (procura: {:?})\n", achados.len(), t0.elapsed().as_millis(), crate::esc::TEXTOS_ANOS);
+    for (i, a) in achados.iter().enumerate() {
+        f.push_str(&format!("texto {i} em {:#x} (+copias {:x?}) {}: {:?}\n", a.inicio, a.outros, if a.utf16 { "utf16" } else { "ascii" }, a.texto));
     }
-    let b = 1u32.to_le_bytes();
-    let mut w = 0usize;
-    // SAFETY: endereço conferido agora (vt do dono, vetor e contagem 3); WriteProcessMemory valida o destino.
-    let ok = unsafe { WriteProcessMemory(GetCurrentProcess(), alvo as *mut c_void, b.as_ptr().cast(), 4, &mut w) } != 0 && w == 4;
-    std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_secs(15));
-        let _ = std::fs::remove_file(&guarda);
-    });
-    if ok {
-        format!("esc: abas do mapa: so MAP (dono {dono:#x}, contagem 3 -> 1)")
-    } else {
-        "esc: abas: escrita falhou".into()
+    log.push(format!("esc: textos do mapa: {} texto(s) com \"year(s) ago\"/\"ago in\" na memoria ({} ms) -> sixm-out-mapa-textos-{n}.txt", achados.len(), t0.elapsed().as_millis()));
+    for a in achados.iter().take(6) {
+        let curto: String = a.texto.chars().take(90).collect();
+        log.push(format!("esc: texto achado {:#x} {}: {curto:?}", a.inicio, if a.utf16 { "utf16" } else { "ascii" }));
     }
+    let blocos = MAPA_BLOCOS.lock().ok().and_then(|g| g.clone()).unwrap_or_default();
+    if !achados.is_empty() && !blocos.is_empty() {
+        let refs = crate::esc::quem_aponta_textos(&SelfMem, base, &blocos, &achados);
+        f.push_str(&format!("\n# ponteiros para esses textos nos blocos dos widgets: {}\n", refs.len()));
+        for (i, a, dono) in &refs {
+            let d = dono.map_or("sem widget conhecido perto".into(), |(w, vt)| format!("widget {w:#x} vt {vt:#x} (+{:#x})", a - w));
+            f.push_str(&format!("texto {i} <- {a:#x}: {d}\n"));
+        }
+        let com_widget = refs.iter().filter(|r| r.2.is_some()).count();
+        log.push(format!("esc: textos do mapa: {} ponteiro(s) para eles nos widgets da tela, {com_widget} dentro de widget conhecido", refs.len()));
+    }
+    // uiConditionStore (menu.rs): só leitura, e só se o código conferido bate.
+    match crate::menu::conferir(&SelfMem, base).and_then(|_| crate::menu::ler(&SelfMem, base)) {
+        Ok(v) => {
+            let nomes = crate::esc::NOMES_ABAS;
+            let marcas: Vec<String> = v
+                .iter()
+                .filter_map(|e| nomes.iter().find(|n| crate::cru::joaat(n) == e.hash).map(|n| format!("{}={n}", e.indice)))
+                .collect();
+            f.push_str(&format!("\n{}", crate::menu::texto(&SelfMem, base, &v)));
+            f.push_str(&format!("# nomes de aba conferidos (joaat): {nomes:?}\n# casaram: {marcas:?}\n"));
+            log.push(format!("esc: uiConditionStore: {} condicoes lidas; nomes de aba que casaram: {:?}", v.len(), marcas));
+        }
+        Err(e) => log.push(format!("esc: uiConditionStore nao lido ({e})")),
+    }
+    let _ = write_output(dir, &format!("sixm-out-mapa-textos-{n}.txt"), f.as_bytes());
+    log
 }
 static MAPA_RESCAN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static MAPA_APRENDER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
