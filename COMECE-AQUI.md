@@ -53,3 +53,16 @@ Regras:
 Minha tarefa agora é:
 <escreva aqui o que você quer>
 ```
+
+## Problema aberto agora (prioridade)
+
+**As telas do jogo (NUI) piscam.** Desde a v113c (commit 35b59d1) o desenho das páginas HTML foi trocado
+(captura pela placa de vídeo, thread `overlay.rs`, `online/sim/nui_gpu.h`, retângulos sujos). Desde então tudo
+pisca no jogo, até a tela de carregamento. A v118c voltou o CapturePreview como padrão, mas continuou piscando.
+Na **v112c** (commit 3d35090) as telas funcionavam sem piscar (só eram lentas, ~15 quadros/s).
+
+Caminho sugerido: voltar o caminho das telas para o da v112c (`online/nui/nui_host.cpp`, `online/sim/nui_win.*`,
+`multiplayer/crates/client/src/nui_html.rs`, `tela.rs`, `win.rs`, sem a thread do `overlay.rs`), mantendo o resto
+que veio depois (atualizador, launcher, telas plus-a, `SetCharacterSelect`). Depois deixar mais rápido aos poucos,
+com um teste garantindo que nenhum quadro sai sem a página enquanto ela está aberta.
+O log do jogo fica em `%LOCALAPPDATA%\VODKA\mods\sixm-client.log` (linhas `perf nui` e `nui-host`).
