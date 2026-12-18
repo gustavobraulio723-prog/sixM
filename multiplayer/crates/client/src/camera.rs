@@ -61,6 +61,10 @@ pub const CLEAR_FOCUS: Nat = Nat { nome: "CLEAR_FOCUS", hash: 0x1B6C_1041_7933_5
 pub const PLAYER_PED_ID: Nat = Nat { nome: "PLAYER_PED_ID", hash: 0x6471_F11F_F69D_8A77, rva: 0x0450_4480 };
 pub const GET_ENTITY_COORDS: Nat = Nat { nome: "GET_ENTITY_COORDS", hash: 0x6C66_0BB2_5792_A0F9, rva: 0x03C0_9D00 };
 
+/// v133: opcional (conferida à parte; sem ela a câmera funciona como antes, só sem a conferência da volta). Catálogo VISE
+/// (profiles/natives.1.0.2.1.json): CAMERA::IS_GAMEPLAY_CAM_RENDERING 0xB7CB1BED799F158E -> 0x03CD4260, sem argumentos -> bool.
+pub const IS_GAMEPLAY_CAM_RENDERING: Nat = Nat { nome: "IS_GAMEPLAY_CAM_RENDERING", hash: 0xB7CB_1BED_799F_158E, rva: 0x03CD_4260 };
+
 pub const TODAS: [Nat; 12] = [
     CREATE_CAMERA_WITH_PARAMS,
     DESTROY_CAM,
@@ -355,6 +359,11 @@ enum Estado {
     Rodando { cam: i32, tipo: u32, modo: Modo, inicio: u64, visto: u64, falhas: u8, ultima_existe: u64 },
     /// RENDER_SCRIPT_CAMS(0, suave) mandado; DESTROY_CAM quando a transição acabar.
     Soltando { cam: i32, ate: u64 },
+    /// v133: câmera solta; confere se a câmera do JOGO voltou para a tela. MEDIDO no v132c: um script da história deixou uma
+    /// câmera dele ligada (a tela ficou nela durante a órbita, em (57,-1895)) e, quando a nossa saiu, a tela voltou para a dela,
+    /// parada, até o jogador mexer. RENDER_SCRIPT_CAMS vale para o script que chama: aqui ele é chamado a cada tick (cada tick
+    /// roda num script diferente) até IS_GAMEPLAY_CAM_RENDERING dizer que a câmera do jogo voltou, ou DEVOLVE_MS.
+    Devolvendo { desde: u64, ultima: u64, vezes: u32 },
 }
 
 /// Sem um script com handler em tanto tempo: desiste (o jogo segue com a câmera normal).
@@ -368,22 +377,25 @@ pub const SEGURA_DIST: f32 = 30.0;
 pub const SEGURA_MS: u64 = 6_000;
 /// v131: tremor quando a descida bate num plano novo: dura TREMOR_MS e some com e^(-t/85 ms). Mexe só no ponto para onde a
 /// câmera olha (balança o ângulo ~0,35° no começo em qualquer altura: deslocamento = 0,6% da altura do plano).
-pub const TREMOR_MS: u64 = 420;
+pub const TREMOR_MS: u64 = 350;
 pub fn tremor(dt_ms: u64, altura: f32) -> V3 {
     if dt_ms >= TREMOR_MS {
         return [0.0; 3];
     }
     let t = dt_ms as f32 / 1000.0;
-    let a = (altura * 0.006).clamp(0.05, 6.0) * (-(dt_ms as f32) / 85.0).exp();
+    // v133: o dono achou forte o de 0,6%: um terço (0,2% da altura, ~0,12 grau) e some mais rápido
+    let a = (altura * 0.002).clamp(0.02, 2.0) * (-(dt_ms as f32) / 70.0).exp();
     let w = std::f32::consts::TAU;
     [a * (w * 21.0 * t).sin(), a * 0.6 * (w * 29.0 * t + 1.3).sin(), a * 0.8 * (w * 24.5 * t + 0.4).cos()]
 }
 /// v131: flash na troca para a câmera do personagem: a câmera solta FLASH_PICO_MS depois do flash começar (no pico do branco),
 /// com no máximo FLASH_SUAVE_MS de transição.
-pub const FLASH_PICO_MS: u64 = 75;
+pub const FLASH_PICO_MS: u64 = 90;
 pub const FLASH_SUAVE_MS: u32 = 300;
 /// Brilho do flash (0..1) t ms depois de começar: sobe rápido (75 ms, suave), cai em curva (~400 ms). 0 depois de FLASH_MS.
-pub const FLASH_MS: u64 = 520;
+pub const FLASH_MS: u64 = 1_300;
+/// v133: o branco fica no pico por FLASH_SEGURA_MS antes de cair (o dono achou o de 0,5 s curto).
+pub const FLASH_SEGURA_MS: u64 = 110;
 pub fn flash_alfa(t_ms: u64) -> f32 {
     const PICO: f32 = 0.9;
     let t = t_ms as f32;
@@ -392,13 +404,18 @@ pub fn flash_alfa(t_ms: u64) -> f32 {
     } else if t < FLASH_PICO_MS as f32 {
         let x = t / FLASH_PICO_MS as f32;
         PICO * x * x * (3.0 - 2.0 * x)
+    } else if t_ms < FLASH_PICO_MS + FLASH_SEGURA_MS {
+        PICO
     } else {
-        PICO * (-(t - FLASH_PICO_MS as f32) / 120.0).exp()
+        PICO * (-(t - (FLASH_PICO_MS + FLASH_SEGURA_MS) as f32) / 280.0).exp()
     }
 }
 /// v131: hora em que o flash começou (o win.rs desenha na camada por cima do jogo).
 pub static FLASH_DESDE: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
 
+/// v133: conferência da volta da câmera do jogo: a cada DEVOLVE_PASSO_MS, por no máximo DEVOLVE_MS.
+pub const DEVOLVE_PASSO_MS: u64 = 30;
+pub const DEVOLVE_MS: u64 = 4_000;
 /// Scripts diferentes tentados para criar a câmera antes de desistir.
 pub const SCRIPTS_MAX: usize = 6;
 /// Recriações por pedido de cinema (depois só religa o render).
@@ -433,6 +450,8 @@ pub struct Plano {
     handlers_ruins: Vec<u64>,
     /// Pedido de flash (lido e zerado por `tomar_flash`).
     flash: bool,
+    /// IS_GAMEPLAY_CAM_RENDERING conferida na imagem (liga a conferência da volta da câmera do jogo).
+    pub tem_gameplay: bool,
     /// Só testes: no lugar de ESPERAR_ABERTURA (estático, os testes rodam em paralelo).
     #[cfg(test)]
     espera_teste: Option<bool>,
@@ -440,7 +459,7 @@ pub struct Plano {
 
 impl Plano {
     pub fn novo(cfg: Config) -> Plano {
-        Plano { cfg, estado: Estado::Livre, fila: Vec::new(), recusados: Vec::new(), aceito: None, foco: false, esperou_abertura: false, recriadas: 0, handlers_ruins: Vec::new(), flash: false,
+        Plano { cfg, estado: Estado::Livre, fila: Vec::new(), recusados: Vec::new(), aceito: None, foco: false, esperou_abertura: false, recriadas: 0, handlers_ruins: Vec::new(), flash: false, tem_gameplay: false,
             #[cfg(test)]
             espera_teste: None,
         }
@@ -457,6 +476,7 @@ impl Plano {
             Estado::Rodando { modo: Modo::Orbita(_), .. } => "cinematica",
             Estado::Rodando { modo: Modo::Descida { .. }, .. } => "descida",
             Estado::Soltando { .. } => "soltando",
+            Estado::Devolvendo { .. } => "devolvendo",
         }
     }
 
@@ -604,9 +624,34 @@ impl Plano {
             Estado::Soltando { cam, ate } => {
                 if agora >= ate {
                     self.limpar(j, Some(cam), &mut log);
-                    Estado::Livre
+                    if self.tem_gameplay {
+                        Estado::Devolvendo { desde: agora, ultima: 0, vezes: 0 }
+                    } else {
+                        Estado::Livre
+                    }
                 } else {
                     Estado::Soltando { cam, ate }
+                }
+            }
+            Estado::Devolvendo { desde, ultima, vezes } => {
+                if agora.saturating_sub(ultima) < DEVOLVE_PASSO_MS {
+                    Estado::Devolvendo { desde, ultima, vezes }
+                } else if j.chamar(IS_GAMEPLAY_CAM_RENDERING, &[])[0] & 0xFF != 0 {
+                    log.push(if vezes == 0 {
+                        "camera: conferido: a camera do jogo voltou para a tela".to_string()
+                    } else {
+                        format!("camera: conferido: a camera do jogo voltou depois de {vezes} RENDER_SCRIPT_CAMS(0) em outros scripts")
+                    });
+                    Estado::Livre
+                } else if agora.saturating_sub(desde) > DEVOLVE_MS {
+                    log.push(format!("camera: a camera do jogo NAO voltou em {} ms ({vezes} tentativas); outra camera de script segue na tela", DEVOLVE_MS));
+                    Estado::Livre
+                } else {
+                    if vezes == 0 {
+                        log.push("camera: a camera do jogo nao voltou (outra camera de script na tela); desligo o render de script em cada script ate ela voltar".into());
+                    }
+                    j.chamar(RENDER_SCRIPT_CAMS, &[0, 0, 0, 1, 0, 0]);
+                    Estado::Devolvendo { desde, ultima: agora, vezes: vezes + 1 }
                 }
             }
         };
@@ -852,8 +897,16 @@ pub mod vivo {
         }
         let nomes: Vec<String> = TODAS.iter().map(|n| format!("{} {:#010x}", n.nome, n.rva)).collect();
         linhas.push(format!("camera: nativas conferidas: {}", nomes.join(", ")));
+        let mut plano = Plano::novo(cfg.clone());
+        plano.tem_gameplay = conferir(mem, base, &IS_GAMEPLAY_CAM_RENDERING);
+        linhas.push(format!(
+            "camera: {} {:#010x} {}",
+            IS_GAMEPLAY_CAM_RENDERING.nome,
+            IS_GAMEPLAY_CAM_RENDERING.rva,
+            if plano.tem_gameplay { "conferida (confere a volta da camera do jogo)" } else { "NAO conferida (sem conferencia da volta)" }
+        ));
         match ESTADO.lock() {
-            Ok(mut e) => *e = Some(Vivo { plano: Plano::novo(cfg.clone()), inicio: Instant::now(), log: Vec::new() }),
+            Ok(mut e) => *e = Some(Vivo { plano, inicio: Instant::now(), log: Vec::new() }),
             Err(_) => return (false, linhas),
         }
         DISPONIVEL.store(true, Ordering::Release);
@@ -928,6 +981,8 @@ mod tests {
         feitas: Vec<(&'static str, Vec<u64>)>,
         /// outro script prende a tela numa câmera dele (RENDER_SCRIPT_CAMS nosso não adianta)
         tela_presa: bool,
+        /// câmera de outro script na tela depois de soltar: quantos RENDER_SCRIPT_CAMS(0) até a do jogo voltar
+        outra_cam: u32,
     }
     impl Jogo for Falso {
         fn handler_atual(&mut self) -> u64 {
@@ -956,8 +1011,14 @@ mod tests {
                 }
                 "RENDER_SCRIPT_CAMS" => {
                     self.render = c[0] == 1;
+                    if c[0] == 0 && !self.cams.is_empty() {
+                        // nada
+                    } else if c[0] == 0 && self.cams.is_empty() {
+                        self.outra_cam = self.outra_cam.saturating_sub(1);
+                    }
                     [0; 4]
                 }
+                "IS_GAMEPLAY_CAM_RENDERING" => [(!self.render && self.outra_cam == 0) as u64, 0, 0, 0],
                 "SET_CAM_COORD" => {
                     self.pos_cam = vetor(c[1], c[2]);
                     [0; 4]
@@ -1285,12 +1346,37 @@ mod tests {
     }
 
     #[test]
+    fn depois_de_soltar_confere_a_camera_do_jogo() {
+        for (outra, voltou) in [(0u32, true), (3, true), (100_000, false)] {
+            let mut p = plano();
+            p.tem_gameplay = true;
+            let mut j = Falso { handler: 1, aceitos: vec![joaat("DEFAULT_SCRIPTED_CAMERA")], ..Default::default() };
+            p.pedir(lua("cinematica", r#"{"x":0,"y":0,"z":0}"#));
+            p.tick(0, &mut j);
+            j.outra_cam = outra;
+            p.pedir(Pedido::Parar { suave_ms: 0 });
+            let mut log = Vec::new();
+            let mut t = 10;
+            while t < 200 + DEVOLVE_MS + 500 && p.ocupado() {
+                log.extend(p.tick(t, &mut j));
+                t += 16;
+            }
+            assert!(!p.ocupado(), "{log:?}");
+            let ok = log.iter().any(|l| l.contains("conferido: a camera do jogo voltou"));
+            assert_eq!(ok, voltou, "{outra}: {log:?}");
+            if outra > 0 {
+                assert!(log.iter().any(|l| l.contains("desligo o render de script")));
+            }
+        }
+    }
+
+    #[test]
     fn tremor_pequeno_e_some() {
         let a0 = dist(tremor(10, 900.0), [0.0; 3]);
-        assert!(a0 > 0.5 && a0 < 7.0, "{a0}");
-        // ~0,35 grau na altura do plano
-        assert!((tremor(5, 35.0)[0].abs() + tremor(5, 35.0)[2].abs()) / 35.0 < 0.02);
-        assert!(dist(tremor(300, 900.0), [0.0; 3]) < 0.2 * 5.4);
+        assert!(a0 > 0.2 && a0 < 2.5, "{a0}");
+        // ~0,12 grau na altura do plano
+        assert!((tremor(5, 35.0)[0].abs() + tremor(5, 35.0)[2].abs()) / 35.0 < 0.006);
+        assert!(dist(tremor(250, 900.0), [0.0; 3]) < 0.1);
         assert_eq!(tremor(TREMOR_MS, 900.0), [0.0; 3]);
         for dt in (0..TREMOR_MS).step_by(7) {
             assert!(tremor(dt, 320.0).iter().all(|v| v.is_finite()));
@@ -1302,12 +1388,14 @@ mod tests {
         assert_eq!(flash_alfa(0), 0.0);
         assert!(flash_alfa(FLASH_PICO_MS) > 0.85);
         assert!(flash_alfa(40) < flash_alfa(FLASH_PICO_MS));
-        let mut ant = flash_alfa(FLASH_PICO_MS);
-        for t in (FLASH_PICO_MS + 10..FLASH_MS).step_by(10) {
+        assert_eq!(flash_alfa(FLASH_PICO_MS + FLASH_SEGURA_MS - 1), flash_alfa(FLASH_PICO_MS), "segura no pico");
+        let mut ant = flash_alfa(FLASH_PICO_MS + FLASH_SEGURA_MS);
+        for t in (FLASH_PICO_MS + FLASH_SEGURA_MS + 10..FLASH_MS).step_by(10) {
             let a = flash_alfa(t);
             assert!(a < ant && a >= 0.0);
             ant = a;
         }
+        assert!(flash_alfa(600) > 0.15, "ainda visivel em 0,6 s");
         assert!(flash_alfa(FLASH_MS - 1) < 0.05 && flash_alfa(FLASH_MS) == 0.0);
     }
 
