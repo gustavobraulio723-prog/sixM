@@ -393,9 +393,9 @@ pub fn tremor(dt_ms: u64, altura: f32) -> V3 {
 pub const FLASH_PICO_MS: u64 = 90;
 pub const FLASH_SUAVE_MS: u32 = 300;
 /// Brilho do flash (0..1) t ms depois de começar: sobe rápido (75 ms, suave), cai em curva (~400 ms). 0 depois de FLASH_MS.
-pub const FLASH_MS: u64 = 1_300;
+pub const FLASH_MS: u64 = 1_500;
 /// v133: o branco fica no pico por FLASH_SEGURA_MS antes de cair (o dono achou o de 0,5 s curto).
-pub const FLASH_SEGURA_MS: u64 = 110;
+pub const FLASH_SEGURA_MS: u64 = 150;
 pub fn flash_alfa(t_ms: u64) -> f32 {
     const PICO: f32 = 0.9;
     let t = t_ms as f32;
@@ -407,7 +407,8 @@ pub fn flash_alfa(t_ms: u64) -> f32 {
     } else if t_ms < FLASH_PICO_MS + FLASH_SEGURA_MS {
         PICO
     } else {
-        PICO * (-(t - (FLASH_PICO_MS + FLASH_SEGURA_MS) as f32) / 280.0).exp()
+        // v134: um pouco mais longo que o v133 (pedido do dono): segura 150 ms e cai com 330 ms
+        PICO * (-(t - (FLASH_PICO_MS + FLASH_SEGURA_MS) as f32) / 330.0).exp()
     }
 }
 /// v131: hora em que o flash começou (o win.rs desenha na camada por cima do jogo).

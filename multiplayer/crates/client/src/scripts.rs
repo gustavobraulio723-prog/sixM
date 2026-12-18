@@ -504,6 +504,12 @@ ShutdownLoadingScreen = ShutdownLoadingScreenNui
 -- até o ponto em cortes (troca de personagem do GTA V) e volta para a câmera do jogo. Sem x,y,z = o jogador.
 -- SixmCameraStop(suave_ms) solta a câmera. Aceitam vector3 no lugar de x, y, z.
 function SixmCameraAvailable() return __cam_ok() end
+-- v134: animacoes por cenario (cena.rs). Cada argumento e um cenario (numero ou "0x1234ABCD"); o primeiro que o jogo
+-- aceitar fica (ex.: a versao masculina e a feminina). O cliente confere no jogo e escreve no log.
+function SixmPlayScenario(...) return __cena_tocar({...}) end
+function SixmStopScenario() return __cena_parar() end
+function SixmScenarioPlaying() return __cena_tocando() end
+function SixmScenarioAvailable() return __cena_ok() end
 -- v130: true so com a NOSSA camera conferida na tela (a ultima conferencia, a cada 1 s, viu a camera de cinema)
 function SixmCameraOnScreen() return __cam_tela() end
 local function _camargs(x, y, z, o)
@@ -891,6 +897,25 @@ impl Runtime {
             })?,
         )?;
         g.set("__cam_ok", lua.create_function(|_, ()| Ok(crate::camera::disponivel()))?)?;
+        g.set(
+            "__cena_tocar",
+            lua.create_function(|_, t: Table| {
+                let mut l = Vec::new();
+                for v in t.sequence_values::<LuaValue>().flatten() {
+                    let h = match v {
+                        LuaValue::Integer(n) => u32::try_from(n).ok(),
+                        LuaValue::Number(n) if n >= 0.0 && n <= u32::MAX as f64 && n.fract() == 0.0 => Some(n as u32),
+                        LuaValue::String(s) => s.to_str().ok().and_then(|s| crate::cena::hash_de(&s)),
+                        _ => None,
+                    };
+                    l.extend(h);
+                }
+                Ok(!l.is_empty() && crate::cena::pedir(crate::cena::Pedido::Tocar(l)))
+            })?,
+        )?;
+        g.set("__cena_parar", lua.create_function(|_, ()| Ok(crate::cena::pedir(crate::cena::Pedido::Parar)))?)?;
+        g.set("__cena_tocando", lua.create_function(|_, ()| Ok(crate::cena::tocando()))?)?;
+        g.set("__cena_ok", lua.create_function(|_, ()| Ok(crate::cena::pronto()))?)?;
         g.set("__cam_tela", lua.create_function(|_, ()| Ok(crate::camera::NA_TELA.load(std::sync::atomic::Ordering::Acquire)))?)?;
         self.guarded(|lua| lua.load(PLATFORM_PRELUDE).set_name("=multisix-platform").exec())?;
         shared.borrow_mut().luas.insert(self.name.clone(), self.lua.clone());
@@ -1452,6 +1477,26 @@ mod tests {
         s.server_event("base6m:identidade", r#"[{"id":4}]"#);
         s.poll();
         assert!(s.screens.is_empty() && !s.screens.focused());
+    }
+
+    #[test]
+    fn base_rp_emotes() {
+        // v134: o rp-emotes de verdade carrega sem erro, lista, recusa nome errado e pede o cenário (sem jogo: SixmPlayScenario
+        // existe mas o cena.rs não está pronto, então avisa "Não deu")
+        let base = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../server-data/base-rp/resources/[rp]/");
+        let rd = |p: &str| std::fs::read_to_string(format!("{base}{p}")).unwrap();
+        let mut s = Scripts::default();
+        s.start(vec![Loaded { name: "rp-emotes".into(), scripts: vec![("client.lua".into(), rd("rp-emotes/client.lua"))] }]);
+        let out = s.poll();
+        assert!(out.logs.iter().all(|l| !l.contains("rro")), "{:?}", out.logs);
+        for linha in ["e", "e nada", "e dancar", "e parar"] {
+            assert!(s.run_command(linha), "{linha}");
+        }
+        let out = s.poll();
+        assert!(out.logs.iter().all(|l| !l.contains("rro")), "{:?}", out.logs);
+        let chat: Vec<String> = out.chat.iter().cloned().collect();
+        let tudo = format!("{chat:?} {:?}", out.logs);
+        assert!(tudo.contains("/e dancar") || tudo.contains("dancar"), "{tudo}");
     }
 
     #[test]

@@ -111,8 +111,8 @@ static PENDING: AtomicBool = AtomicBool::new(false);
 
 /// Names of the timed slots in `detour` (perf line every 10 s in the log).
 pub const PERF_NAMES: [&str; PERF_SLOTS] =
-    ["job", "puppet", "cru", "pvp", "combat", "blip", "icones", "dev", "zerado", "clima", "hud", "pausa", "carro", "modelo", "armas", "autosave", "primeira", "proprio", "camera"];
-pub const PERF_SLOTS: usize = 19;
+    ["job", "puppet", "cru", "pvp", "combat", "blip", "icones", "dev", "zerado", "clima", "hud", "pausa", "carro", "modelo", "armas", "autosave", "primeira", "proprio", "camera", "cena"];
+pub const PERF_SLOTS: usize = 20;
 static PERF_NS: [AtomicU64; PERF_SLOTS] = [const { AtomicU64::new(0) }; PERF_SLOTS];
 static PERF_MAX_NS: [AtomicU64; PERF_SLOTS] = [const { AtomicU64::new(0) }; PERF_SLOTS];
 static PERF_TICKS: AtomicU64 = AtomicU64::new(0);
@@ -198,6 +198,8 @@ unsafe extern "system" fn detour(a: usize, b: usize, c: usize, d: usize) -> u64 
         // camera.rs: CREATE_CAMERA_WITH_PARAMS precisa do handler do script atual (o nosso thread não tem):
         // roda também no tick dos scripts reais (cria só quando 0x00A54D90 != 0 neste tick).
         timed(18, || crate::camera::vivo::script_tick(base));
+        // cena.rs (v134): animações por cenário, como a câmera, no tick do script real
+        timed(19, || crate::cena::vivo::script_tick(base));
     }
     // SAFETY: the trampoline holds the original first bytes and jumps back into the function.
     let original: unsafe extern "system" fn(usize, usize, usize, usize) -> u64 =
@@ -231,6 +233,7 @@ pub fn modulos(base: u64, a: u64) {
     timed(15, || crate::autosave::vivo::script_tick(base));
     timed(16, || crate::primeira::vivo::script_tick(base));
     timed(18, || crate::camera::vivo::script_tick(base));
+    timed(19, || crate::cena::vivo::script_tick(base));
 }
 
 fn abs_jump(to: u64) -> [u8; 14] {

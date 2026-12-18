@@ -596,6 +596,10 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     } else {
         log.line("camera: camera = 0; pedidos de camera dos scripts so viram linha de log");
     }
+    // Animações dos scripts por cenário (cena.rs, v134): conferidas na imagem aqui, rodam do gancho de scripts.
+    for l in crate::cena::vivo::iniciar(mem, base) {
+        log.line(&l);
+    }
     // HUD limpo (hud.rs): conferido na imagem aqui, roda do gancho de scripts.
     let mut hud_pronto = false;
     let mut proxima_hud = Instant::now();
@@ -1567,6 +1571,9 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             }
         }
 
+        for l in crate::cena::vivo::drenar() {
+            log.line(&l);
+        }
         if camera_pronto {
             if pos.is_some() && !hook::installed() {
                 if let Err(e) = hook::install(base) {

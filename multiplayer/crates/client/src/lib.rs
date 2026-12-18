@@ -17,6 +17,7 @@ pub mod canais;
 pub mod icones;
 pub mod chat;
 pub mod camera;
+pub mod cena;
 pub mod clima;
 pub mod cmd;
 pub mod combat;
