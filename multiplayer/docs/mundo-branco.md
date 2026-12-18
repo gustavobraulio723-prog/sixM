@@ -115,6 +115,17 @@ Efeito visual de tudo acima: NÃO medido no jogo.
 - Pausadores classe 1 (0x074462F0): 1 do ESC (128,81 s) até depois de 149 s, com o mapa aberto: o sinal "menu aberto" vale com o mapa.
 - v127: lista compacta de TODAS as listas lidas com o menu aberto (`sixm-out-mapa-fonte-lista.txt`, até 4000, com textos crus dos nós-valor:
   ponteiro +0x50 e tamanho +0x58, visto nos despejos), despejo até 120 listas, leituras vivas recomeçam a cada ESC e a varredura é 4 s depois.
+### v128: fonte da barra de abas ACHADA no v126c e corte ligado por padrão
+- `sixm-out-mapa-fonte-lista.txt` (v126c), +8416 ms depois do ESC (o mapa abriu ~8,2 s depois): nó `0x136c6f980`, +0x60 = 4, 4 filhos
+  `type="rage__fwuiTabItemControl"` (cada um com um `rage__fwuiGrid`). O pai (+8415 ms, 5 filhos) traz o `rage__fwuiStackPanel`
+  das abas, `UIIcon` (Tab), `rage__fwuiPanel`, `UIIcon` (Q). Antes (+8413/8414) a `rage__fwuiTabHeaderControl`. Nenhum outro nó da lista
+  tem filhos desse tipo. As 16 candidatas genéricas (todas a 128,57 s, no ESC) eram do próprio ESC: o limite 16 acabou antes do mapa.
+- Corte (esc.rs `barra_de_abas` + `cortar_barra`): igual ao ESC (+0x48 e +0x60 antes do parser), só depois de ver o app do mapa abrir no
+  mesmo menu (`key="to_uiapp_progress"`, visto no v125c e no v126c), 1 vez por abertura do mapa. Aba mantida: a única com marca de mapa
+  (texto "map"/"..._map" ou joaat("map")), senão `menu_esc_abas_manter` (padrão 1: MAP é a 2ª na tela). `menu_esc_mapa_so_map_v2` padrão 1.
+- Risco não medido: o controle de abas pode guardar o índice da aba selecionada (MAP = 1) e, com 1 aba, ler fora. Se cair, a guarda
+  `sixm-abas-guarda.txt` desliga o corte na abertura seguinte e o log diz `GUARDA ABAS v2`.
+- A leitura viva segue sem achar a barra porque a varredura com o mapa aberto (17 GB) não termina antes de o mapa fechar; não importa mais.
 ## v106 (branch limpar-tudo): auditoria do que ainda é da história
 Fonte: logs v97c..v105c + dump do story000 (vmout/used.json, 806 nativas).
 - Scripts: com a lista branca só rodam story000, regions e o nosso thread (0xd65ed092). A abertura 0xf024c932 é

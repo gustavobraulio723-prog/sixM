@@ -216,7 +216,7 @@ impl Config {
             "menu_esc_manter" => self.manter = v.split(',').filter_map(valor_hash).collect(),
             "menu_esc_mapa_so_map" => self.so_map = v == "1",
             "menu_esc_mapa_textos" => self.sem_textos = v.trim() == "0",
-            "menu_esc_mapa_so_map_v2" => self.abas_v2 = v.trim() == "1",
+            "menu_esc_mapa_so_map_v2" => self.abas_v2 = v.trim() != "0",
             "menu_esc_abas_fonte" => self.abas_fonte = fonte_abas(v),
             "menu_esc_abas_manter" => {
                 if let Ok(n) = v.trim().parse::<usize>() {
@@ -251,7 +251,7 @@ impl Config {
         linhas: Vec::new(),
         so_map: false,
         sem_textos: false,
-        abas_v2: false,
+        abas_v2: true,
         abas_fonte: None,
         abas_manter: 1,
         abas_teclas_livres: false,
@@ -300,6 +300,77 @@ pub fn casa_fonte(c: &CandAbas, f: Option<(u32, usize, usize)>) -> bool {
 /// v126: dword em nó+0x20 do nó-fonte. Medido nos despejos (`sixm-out-mapa-*.txt`, v99c): repete em nós do mesmo tipo
 /// (ex.: 0x063fa3f2 em todo nó com atributo `type`), então serve de assinatura do elemento. O significado exato não é conhecido.
 pub const OFF_HASH_ELEM: u64 = 0x20;
+
+/// v128: tipo de cada aba da barra do mapa na fonte. MEDIDO no v126c (`sixm-out-mapa-fonte-lista.txt`, +8416 ms depois do ESC, quando o
+/// mapa abriu): nó 0x136c6f980 com +0x60 = 4 e 4 filhos, cada um com `type="rage__fwuiTabItemControl"` (e um `rage__fwuiGrid` dentro);
+/// o pai (+8415 ms, 5 filhos) é a grade com o StackPanel das abas, os 2 `UIIcon` (Tab e Q) e um painel. Em toda a lista só esse nó tem
+/// filhos desse tipo.
+pub const TIPO_ABA: &str = "rage__fwuiTabItemControl";
+/// v128: marca do app do mapa na fonte. MEDIDO: v125c (lista 37, 2,74 s depois do ESC) e v126c (+2471 ms) a máquina de estados lida quando
+/// o mapa abre tem `type="StateUIObjectStreamedSceneHost"` e os links `key="back"` e `key="to_uiapp_progress"`. Só corta a barra de abas
+/// depois de ver isso no mesmo menu (outras telas com abas, ex. Configurações, não são cortadas).
+pub const CHAVE_APP_MAPA: &str = "to_uiapp_progress";
+
+/// A sub-árvore (até 4 níveis, 80 nós) tem o atributo `key = <chave>`?
+pub fn tem_chave(mem: &dyn Mem, no: u64, chave: &str) -> bool {
+    subarvore(mem, no, 4, 80).into_iter().any(|(_, _, at)| at.iter().any(|a| a.nome == "key" && a.valor == Valor::Texto(chave.to_string())))
+}
+
+fn tipo_do_no(mem: &dyn Mem, no: u64) -> Option<String> {
+    atributos(mem, no).into_iter().find(|a| a.nome == "type").and_then(|a| match a.valor {
+        Valor::Texto(t) => Some(t),
+        _ => None,
+    })
+}
+
+/// A barra de abas na fonte: 2..=8 filhos, TODOS com `type = rage__fwuiTabItemControl`, e a contagem +0x60 igual ao encadeamento.
+pub fn barra_de_abas(mem: &dyn Mem, no: u64) -> Option<Vec<u64>> {
+    let f = filhos(mem, no, 9)?;
+    if !(2..=8).contains(&f.len()) || mem.u32(no + OFF_CONTAGEM)? as usize != f.len() {
+        return None;
+    }
+    f.iter().all(|c| tipo_do_no(mem, *c).as_deref() == Some(TIPO_ABA)).then_some(f)
+}
+
+/// Textos (atributos e nós-valor) e dwords de atributo da sub-árvore de uma aba, para achar qual é o MAP.
+pub fn marcas_da_aba(mem: &dyn Mem, aba: u64) -> (Vec<String>, Vec<u32>) {
+    let mut textos = Vec::new();
+    let mut dwords = Vec::new();
+    for (_, n, at) in subarvore(mem, aba, 8, 300) {
+        if let Some(t) = texto_cru(mem, n) {
+            textos.push(t);
+        }
+        for a in at {
+            match a.valor {
+                Valor::Texto(t) if a.nome != "type" => textos.push(format!("{}={t}", a.nome)),
+                Valor::Dword(d) => dwords.push(d),
+                _ => {}
+            }
+        }
+    }
+    (textos, dwords)
+}
+
+/// O texto marca o app/aba do mapa? ("map", "uiapp_map", "MAP", "...=map"; não "mapping"/"minimap").
+pub fn texto_e_mapa(t: &str) -> bool {
+    let v = t.rsplit('=').next().unwrap_or(t).trim().to_ascii_lowercase();
+    v == "map" || v.ends_with("_map") || v.ends_with(":map") || v.ends_with("/map") || v.ends_with(".map")
+}
+
+/// Escolhe a aba a manter: a ÚNICA cujas marcas dizem "map" (texto ou joaat("map")); senão o índice da config. Devolve (índice, motivo).
+pub fn escolher_aba(marcas: &[(Vec<String>, Vec<u32>)], padrao: usize) -> (usize, String) {
+    let achadas: Vec<usize> = marcas
+        .iter()
+        .enumerate()
+        .filter(|(_, (t, d))| t.iter().any(|x| texto_e_mapa(x)) || d.contains(&HASH_APP_MAPA))
+        .map(|(i, _)| i)
+        .collect();
+    match achadas.as_slice() {
+        [i] => (*i, format!("a aba {i} e a unica com marca de mapa")),
+        [] => (padrao, format!("nenhuma aba com marca de mapa; uso menu_esc_abas_manter = {padrao} (MAP e a 2a na tela)")),
+        v => (padrao, format!("marca de mapa em {v:?}; uso menu_esc_abas_manter = {padrao}")),
+    }
+}
 
 /// Candidato a lista-fonte de abas: 2..=8 filhos encadeados, todos com o mesmo dword +0x20 e cada um com sub-árvore de 6+ nós.
 #[derive(Clone, Debug, PartialEq)]
@@ -1363,6 +1434,7 @@ pub mod vivo {
         abas_guarda: Option<std::path::PathBuf>,
         abas_corte: Option<std::time::Instant>,
         abas_cortes: u32,
+        barras: u32,
     }
 
     pub const ASSINATURAS_MAX: usize = 4000;
@@ -1383,6 +1455,8 @@ pub mod vivo {
 
     /// v126: menu de pausa aberto agora (pausadores classe 1 > 0, lido pelo win.rs a cada ~100 ms).
     pub static MENU_ABERTO: AtomicBool = AtomicBool::new(false);
+    /// v128: o app do mapa abriu neste menu (visto `key=to_uiapp_progress` no parser). O win.rs zera quando o menu fecha.
+    pub static MAPA_APP: AtomicBool = AtomicBool::new(false);
 
     static ESTADO: Mutex<Option<Estado>> = Mutex::new(None);
 
@@ -1538,6 +1612,19 @@ pub mod vivo {
                 }
             }
         }
+        if !MAPA_APP.load(Ordering::Acquire) && tem_chave(mem, elemento, CHAVE_APP_MAPA) {
+            MAPA_APP.store(true, Ordering::Release);
+            if let Ok(mut g) = ESTADO.lock() {
+                if let Some(st) = g.as_mut() {
+                    st.log.push(format!("esc: app do mapa abrindo (key=\"{CHAVE_APP_MAPA}\" no {elemento:#x})"));
+                }
+            }
+        }
+        if let Some(f) = barra_de_abas(mem, elemento) {
+            // uma barra por abertura do mapa: depois dela a marca é apagada (voltar ao ESC e abrir outra tela com abas não corta nada)
+            cortar_barra(mem, elemento, &f, MAPA_APP.swap(false, Ordering::AcqRel));
+            return;
+        }
         let Some(c) = candidato_abas(mem, elemento) else { return };
         let Ok(mut g) = ESTADO.try_lock() else { return };
         let Some(st) = g.as_mut() else { return };
@@ -1565,7 +1652,7 @@ pub mod vivo {
         if !casa_fonte(&c, st.cfg.abas_fonte) {
             if st.cfg.abas_fonte.is_none() && st.abas_cortes == 0 {
                 st.abas_cortes = u32::MAX;
-                st.log.push("esc: abas v2 ligado mas sem menu_esc_abas_fonte: nada cortado (copie o valor da linha `abas FONTE candidata`)".into());
+                st.log.push("esc: abas: candidatas genericas so sao cortadas com menu_esc_abas_fonte (a barra rage__fwuiTabItemControl e cortada sozinha)".into());
             }
             return;
         }
@@ -1574,7 +1661,47 @@ pub mod vivo {
             st.log.push(format!("esc: abas: RECUSADO, menu_esc_abas_manter = {manter} mas a fonte tem {} abas", c.filhos.len()));
             return;
         }
-        let w = match plano_corte(mem, elemento, &c.filhos, &[manter]) {
+        aplicar_corte(st, mem, elemento, &c.filhos, manter);
+    }
+
+    /// v128: a barra de abas do mapa na fonte (filhos `rage__fwuiTabItemControl`): registra e, com `menu_esc_mapa_so_map_v2` (padrão
+    /// ligado), deixa só a aba do MAP antes do parser criar os widgets (mesmo corte do ESC). Espera o lock (é raro: 1 vez por abertura do mapa).
+    fn cortar_barra(mem: &dyn Mem, elemento: u64, f: &[u64], do_mapa: bool) {
+        let marcas: Vec<_> = f.iter().map(|a| marcas_da_aba(mem, *a)).collect();
+        let Ok(mut g) = ESTADO.lock() else { return };
+        let Some(st) = g.as_mut() else { return };
+        st.barras += 1;
+        let k = st.barras;
+        st.log.push(format!("esc: barra de abas do mapa na FONTE: no {elemento:#x}, {} abas {TIPO_ABA} (vez {k})", f.len()));
+        if k <= 4 {
+            let mut t = format!("# barra de abas do mapa na fonte, no {elemento:#x}, abas {f:x?}\n");
+            for (i, (tx, dw)) in marcas.iter().enumerate() {
+                t.push_str(&format!("# aba {i}: textos {tx:?} dwords {dw:08x?}\n"));
+            }
+            for (prof, no, attrs) in subarvore(mem, elemento, 9, 800) {
+                t.push_str(&linha_no(mem, prof, no, &attrs));
+            }
+            st.arquivos.push((format!("sixm-out-abas-barra-{k}.txt"), t));
+        }
+        if !st.cfg.abas_v2 {
+            st.log.push("esc: abas: corte desligado (menu_esc_mapa_so_map_v2 = 0); as abas ficam".into());
+            return;
+        }
+        if !do_mapa {
+            st.log.push(format!("esc: abas: barra vista SEM o app do mapa abrindo antes (key={CHAVE_APP_MAPA}); nao corto (outra tela com abas?)"));
+            return;
+        }
+        let (manter, motivo) = escolher_aba(&marcas, st.cfg.abas_manter);
+        if manter >= f.len() {
+            st.log.push(format!("esc: abas: RECUSADO, aba {manter} nao existe (a barra tem {})", f.len()));
+            return;
+        }
+        st.log.push(format!("esc: abas: mantenho a aba {manter} ({motivo})"));
+        aplicar_corte(st, mem, elemento, f, manter);
+    }
+
+    fn aplicar_corte(st: &mut Estado, mem: &dyn Mem, elemento: u64, f: &[u64], manter: usize) {
+        let w = match plano_corte(mem, elemento, f, &[manter]) {
             Ok(w) => w,
             Err(e) => {
                 st.log.push(format!("esc: abas: RECUSADO ao montar o corte: {e}"));
@@ -1595,8 +1722,8 @@ pub mod vivo {
         let mut feitos: Vec<&Escrita> = Vec::new();
         for e in &w {
             if !escrever_u64(e.addr, e.novo) {
-                for f in feitos.iter().rev() {
-                    escrever_u64(f.addr, f.antigo);
+                for x in feitos.iter().rev() {
+                    escrever_u64(x.addr, x.antigo);
                 }
                 st.log.push(format!("esc: abas: escrita em {:#x} falhou; desfeito", e.addr));
                 return;
@@ -1605,7 +1732,7 @@ pub mod vivo {
         }
         st.abas_cortes = st.abas_cortes.saturating_add(1);
         st.abas_corte = Some(std::time::Instant::now());
-        st.log.push(format!("esc: abas do mapa cortadas NA FONTE: ficou so a aba {manter} de {} (no {elemento:#x}, {} escrita(s))", c.filhos.len(), w.len()));
+        st.log.push(format!("esc: abas do mapa cortadas NA FONTE: ficou so a aba {manter} de {} (no {elemento:#x}, {} escrita(s))", f.len(), w.len()));
     }
 
     fn escrever_u64(addr: u64, v: u64) -> bool {
@@ -1627,7 +1754,7 @@ pub mod vivo {
             return (false, linhas);
         }
         if let Ok(mut g) = ESTADO.lock() {
-            *g = Some(Estado { cfg: cfg.clone(), aplicados: vec![], cortado: 0, vistos: vec![], recusas: 0, log: vec![], arquivos: vec![], guarda: guarda.clone(), corte: None, mapa_vistos: vec![], abas_vistos: vec![], abas_guarda: guarda.as_ref().map(|g| g.with_file_name(ABAS_GUARDA)), abas_corte: None, abas_cortes: 0 });
+            *g = Some(Estado { cfg: cfg.clone(), aplicados: vec![], cortado: 0, vistos: vec![], recusas: 0, log: vec![], arquivos: vec![], guarda: guarda.clone(), corte: None, mapa_vistos: vec![], abas_vistos: vec![], abas_guarda: guarda.as_ref().map(|g| g.with_file_name(ABAS_GUARDA)), abas_corte: None, abas_cortes: 0, barras: 0 });
         }
         BASE.store(base, Ordering::Release);
         if let Err(e) = instalar(base) {
@@ -2075,6 +2202,74 @@ mod tests {
         (m, raiz, abas)
     }
 
+    /// Barra como no v126c: nó com +0x60 = n e n filhos `type = rage__fwuiTabItemControl`.
+    fn barra(n: usize, tipo: &str) -> (FakeMem, u64, Vec<u64>) {
+        let mut m = FakeMem::default();
+        let mut sp = 0x6000_0000u64;
+        let raiz = 0x2000_0000u64;
+        let abas: Vec<u64> = (0..n as u64).map(|i| 0x2000_1000 + i * 0x1000).collect();
+        no(&mut m, raiz, &[], abas[0], 0, &mut sp);
+        let mut raw = m.bytes(raiz, 0x68).unwrap();
+        raw[0x60..0x64].copy_from_slice(&(n as u32).to_le_bytes());
+        m.put_front(raiz, raw);
+        for (i, a) in abas.iter().enumerate() {
+            let prox = abas.get(i + 1).copied().unwrap_or(0);
+            no(&mut m, *a, &[("type", Valor::Texto(tipo.into()))], 0, prox, &mut sp);
+        }
+        (m, raiz, abas)
+    }
+
+    #[test]
+    fn barra_de_abas_pelo_tipo_e_corte() {
+        let (m, raiz, abas) = barra(4, TIPO_ABA);
+        assert_eq!(barra_de_abas(&m, raiz), Some(abas.clone()));
+        let w = plano_corte(&m, raiz, &abas, &[1]).unwrap();
+        assert_eq!(w[0], Escrita { addr: raiz + OFF_FILHO, antigo: abas[0], novo: abas[1] });
+        assert_eq!(w[1].novo & 0xFFFF_FFFF, 1);
+        let (m2, raiz2, _) = barra(4, "rage__fwuiGrid");
+        assert_eq!(barra_de_abas(&m2, raiz2), None, "outro tipo nao e a barra");
+        // contagem +0x60 diferente do encadeamento: nao e a barra
+        let mut m3 = FakeMem::default();
+        let (mb, rb, _) = barra(3, TIPO_ABA);
+        m3.regions = mb.regions;
+        let mut raw = m3.bytes(rb, 0x68).unwrap();
+        raw[0x60..0x64].copy_from_slice(&5u32.to_le_bytes());
+        m3.put_front(rb, raw);
+        assert_eq!(barra_de_abas(&m3, rb), None);
+    }
+
+    #[test]
+    fn escolhe_a_aba_do_mapa() {
+        let nada = (vec![], vec![]);
+        let mapa = (vec!["app=uiapp_map".to_string()], vec![]);
+        assert_eq!(escolher_aba(&[nada.clone(), mapa.clone(), nada.clone(), nada.clone()], 1).0, 1);
+        assert_eq!(escolher_aba(&[mapa.clone(), nada.clone(), nada.clone()], 1).0, 0, "a marca manda mais que o padrao");
+        assert_eq!(escolher_aba(&[nada.clone(), (vec![], vec![HASH_APP_MAPA]), nada.clone()], 0).0, 1);
+        assert_eq!(escolher_aba(&[nada.clone(), nada.clone()], 1).0, 1, "sem marca: padrao");
+        assert_eq!(escolher_aba(&[mapa.clone(), mapa.clone()], 1).0, 1, "marca ambigua: padrao");
+        assert!(texto_e_mapa("MAP") && texto_e_mapa("uiapp_map") && texto_e_mapa("label=map"));
+        assert!(!texto_e_mapa("minimap") && !texto_e_mapa("mapping") && !texto_e_mapa("to_uiapp_progress"));
+    }
+
+    #[test]
+    fn chave_do_app_do_mapa() {
+        let mut m = FakeMem::default();
+        let mut sp = 0x6000_0000u64;
+        no(&mut m, 0x2000_0000, &[("type", Valor::Texto("StateUIObjectStreamedSceneHost".into()))], 0x2000_1000, 0, &mut sp);
+        no(&mut m, 0x2000_1000, &[("key", Valor::Texto("back".into()))], 0, 0x2000_2000, &mut sp);
+        no(&mut m, 0x2000_2000, &[("key", Valor::Texto(CHAVE_APP_MAPA.into()))], 0, 0, &mut sp);
+        assert!(tem_chave(&m, 0x2000_0000, CHAVE_APP_MAPA));
+        assert!(!tem_chave(&m, 0x2000_1000 + 0, "to_uiapp_brief"));
+    }
+
+    #[test]
+    fn v2_ligado_por_padrao() {
+        let mut c = Config::default();
+        assert!(c.abas_v2 && c.ligado());
+        c.set("menu_esc_mapa_so_map_v2", "0");
+        assert!(!c.abas_v2);
+    }
+
     #[test]
     fn texto_cru_e_assinatura() {
         let (mut m, raiz, abas) = fonte_de_abas(2);
@@ -2139,7 +2334,7 @@ mod tests {
     #[test]
     fn config_abas_v2() {
         let mut c = Config::default();
-        assert!(!c.abas_v2 && c.abas_fonte.is_none() && !c.abas_teclas_livres);
+        assert!(c.abas_v2 && c.abas_fonte.is_none() && !c.abas_teclas_livres);
         c.set("menu_esc_mapa_so_map_v2", "1");
         c.set("menu_esc_abas_fonte", "0x12AB34CD/4/12");
         c.set("menu_esc_abas_manter", "1");
@@ -2274,7 +2469,7 @@ mod tests {
         assert_eq!(c.manter[1], 123);
         assert_eq!(c.manter[2], crate::cru::joaat("MAP_NAME"));
         assert_eq!(c.linhas, vec![0, 5]);
-        assert!(!Config::default().ligado());
+        assert!(Config::default().ligado(), "v128: o corte das abas (v2) vem ligado, entao o gancho e instalado");
     }
 
     #[test]

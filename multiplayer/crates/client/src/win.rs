@@ -698,7 +698,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     if esc_cfg.abas_v2 {
         match esc_cfg.abas_fonte {
             Some((h, n, t)) => log.line(&format!("esc: abas v2 LIGADO: corta na fonte o no {h:#010x} com {n} abas ({t} nos cada; 0 = nao confere), mantem a aba {}", esc_cfg.abas_manter)),
-            None => log.line("esc: abas v2 LIGADO sem menu_esc_abas_fonte: so registra candidatas"),
+            None => log.line("esc: abas v2 LIGADO: corta na fonte a barra de abas rage__fwuiTabItemControl e deixa so o MAP (guarda sixm-abas-guarda.txt)"),
         }
     }
     if esc_cfg.so_map && abas_guarda.exists() {
@@ -1513,6 +1513,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 if aberto {
                     log.line(&format!("esc: menu de pausa ABERTO (pausadores classe 1 > 0); Tab/Q {}", if teclas_abas { "bloqueadas" } else { "livres (menu_esc_abas_teclas = 0)" }));
                 } else {
+                    crate::esc::vivo::MAPA_APP.store(false, std::sync::atomic::Ordering::Release);
                     let n = crate::tela::win::abas_engolidas();
                     log.line(&format!("esc: menu de pausa FECHADO; Tab/Q apagadas {n} vez(es) enquanto aberto"));
                 }
