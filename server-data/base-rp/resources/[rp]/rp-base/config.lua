@@ -35,10 +35,12 @@ Config.cameraDescida = {
 -- personagem = { x, y, z, heading } onde ele fica (meça com /coords parado no lugar);
 -- camera = { x, y, z } de onde a câmera olha (opcional: sem ela fica `distancia` m na frente dele, `altura` m acima do
 -- ponto dele, mirando `lado` m ao lado dele para ele ficar na direita da tela); olhar = { x, y, z } para onde mira (opcional).
--- A "frente" vem do heading como no GTA V (NÃO medido no VI): se a câmera ficar nas costas dele, preencha `camera`.
+-- heading = o do /coords (anti-horário a partir do leste: frente = cos, sen). A câmera calculada vai para o
+-- sixm-client.log ("rp-personagens: palco camera ..."): para ajustar, copie de lá para `camera`/`olhar` e mexa.
 Config.palco = {
     ligado = true,
-    personagem = nil, -- ex.: { x = 0.0, y = 0.0, z = 0.0, heading = 0.0 }
+    -- medido pelo Ian com /coords (18/12)
+    personagem = { x = -1160.30, y = -2002.82, z = 6.88, heading = 45.0 },
     camera = nil,
     olhar = nil,
     fov = 40.0, distancia = 3.2, altura = 0.45, lado = 0.85,

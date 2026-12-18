@@ -101,7 +101,9 @@ pub mod vivo {
         if let Some(t) = agora() {
             INTERESSE.store(t, Ordering::Release);
         }
-        *LIDO.try_lock().ok()?
+        // v156b: lock (não try_lock): com try_lock, quando o tick do script estava escrevendo, voltava nil e o HUD tirava o
+        // velocímetro por um instante ("hud sumiu, hud apareceu"). O tick segura o lock só para copiar a leitura.
+        *LIDO.lock().ok()?
     }
 
     pub fn drenar() -> Vec<String> {

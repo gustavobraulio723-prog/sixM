@@ -2061,11 +2061,11 @@ mod tests {
         let out = s.poll();
         assert!(out.logs.iter().all(|l| !l.contains("rro")), "{:?}", out.logs);
         assert_eq!(chamadas(&s), ["palco 100.0 200.0 30.0 0", "corpo M", "roupa 7"]);
-        // heading 0: câmera 3 m ao norte (+y), olhando para ele (órbita parada: giro 0, ângulo 90 = norte)
+        // heading 0 (o do /coords: 0 = +x): câmera 3 m a leste, olhando para ele (órbita parada: giro 0, ângulo 0 = leste)
         match &out.camera[..] {
             [crate::camera::Pedido::Cinematica(o)] => {
                 assert!((o.centro[0] - 100.0).abs() < 1e-3 && (o.centro[1] - 200.0).abs() < 1e-3 && (o.centro[2] - 30.3).abs() < 1e-3, "{o:?}");
-                assert!((o.raio - 3.0).abs() < 1e-3 && (o.altura - 0.2).abs() < 1e-3 && (o.angulo - 90.0).abs() < 1e-3 && o.giro == 0.0, "{o:?}");
+                assert!((o.raio - 3.0).abs() < 1e-3 && (o.altura - 0.2).abs() < 1e-3 && o.angulo.abs() < 1e-3 && o.giro == 0.0, "{o:?}");
             }
             c => panic!("{c:?}"),
         }
@@ -2201,10 +2201,13 @@ mod tests {
         let mut s = novo();
         s.server_event("rp:personagens", lista);
         s.poll();
+        grava(&mut s, "selecao-abertura", &mut f, "selecao.png");
+        s.screens.remove("rp-personagens", "rp_personagens_veu");
         grava(&mut s, "selecao", &mut f, "selecao.png");
         let mut s = novo();
         s.server_event("rp:personagens", r#"[{"lista":[],"max":3,"camera":{"ligada":true,"centro":{"x":-59.35,"y":-1873.96,"z":5.0}}}]"#);
         s.poll();
+        s.screens.remove("rp-personagens", "rp_personagens_veu");
         for c in "Oliveira".chars() {
             s.input(&Key::Char(c), false, 1920.0, &mut f);
         }
@@ -2224,9 +2227,14 @@ mod tests {
         s.server_event("rp:hud", hud);
         s.poll();
         grava(&mut s, "hud-a-pe", &mut f, "hud-no-jogo.png");
+        // entra no carro: o velocímetro sobe e aparece (300 ms); no meio da animação e parado
+        s.screens.tempo_ms = 1000;
         crate::painel::TESTE.with(|t| *t.borrow_mut() = Some(crate::painel::Painel { carro: true, kmh: 61.0, motor: true, porta: false, oxigenio: Some(1.0), submerso: false }));
         s.server_event("rp:hud", hud);
         s.poll();
+        s.screens.tempo_ms = 1060;
+        grava(&mut s, "hud-carro-entrando", &mut f, "hud-no-jogo.png");
+        s.screens.tempo_ms = 1400;
         grava(&mut s, "hud-carro", &mut f, "hud-no-jogo.png");
         crate::painel::TESTE.with(|t| *t.borrow_mut() = None);
     }

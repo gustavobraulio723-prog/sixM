@@ -94,8 +94,8 @@ local function atalhoDe(item)
 end
 
 -- ---------- HUD, avisos e dica (sempre na tela, sem foco) ----------
--- v156: HUD do desenho do Ian (hud-no-jogo): embaixo à direita vida e colete em 5 barrinhas com ícone e, só dentro do
--- carro, o velocímetro; embaixo à esquerda (em volta do minimapa) voz, direção e fome/sede em barrinhas com ícone.
+-- v156: HUD do desenho do Ian (hud-no-jogo): embaixo à direita vida e colete em 5 barrinhas com ícone, fome/sede ao lado
+-- e, só dentro do carro, o velocímetro (entra e sai animando); em cima à esquerda voz e direção (v156b).
 -- Dados: vida do jogo (SixmGetHealth), colete/fome/sede do servidor (rp:hud), carro/fôlego do jogo (SixmGetHudInfo,
 -- multiSIX v156), voz do evento local '6m:voz'. Sem dado = a peça não aparece (nada inventado).
 local VERMELHO, VIOLETA, LARANJA, AZUL, AMARELO, ROXO = '#ff2a43', '#6a3bff', '#ff7a1a', '#2b55ff', '#ffd21f', '#a524ff'
@@ -128,10 +128,13 @@ local function segmentos(pct, cor, icone)
     l[#l + 1] = { tipo = 'icone', icone = icone, largura = 17, cor = '#f3efe6', brilho = 5 }
     return l
 end
+-- velocímetro: tela própria ('rp_hud_velo') que ENTRA animando (sobe e aparece, 300 ms) quando ele entra no carro e SAI
+-- animando quando sai (anima = 'subir', animação do próprio multiSIX: só o pedaço dela é redesenhado). O aro de fora anda
+-- com a velocidade (sem nativa de marcha/rotação nesta versão do jogo).
 local function velocimetro(p)
     local kmh = math.floor((tonumber(p.kmh) or 0) + 0.5)
     local function luz(nome, aceso) return { tipo = 'icone', icone = nome, largura = 15, cor = aceso and '#f3efe6' or '#ffffff47' } end
-    return { tipo = 'camada', largura = 270, altura = 236,
+    return { tipo = 'camada', posicao = 'baixo-direita', x = -33, y = -110, largura = 270, altura = 236, anima = 'subir', anima_ms = 300, anima_y = 40,
         { tipo = 'arco', largura = 270, altura = 236, valor = kmh, maximo = 200, marcas = 20, cor = OURO },
         { tipo = 'texto', texto = tostring(kmh), tamanho = 50, fonte = 'display', cor = BRANCO, posicao = 'topo', y = 98 },
         { tipo = 'texto', texto = 'Km/h', tamanho = 14, fonte = 'display', cor = '#ffffff66', posicao = 'topo', y = 154 },
@@ -147,51 +150,55 @@ local function chip(icone, linhas)
     c[#c + 1] = { tipo = 'espaco', largura = 2 }
     return c
 end
+-- fome/sede/estresse/oxigênio: barrinha + ícone; sem dado = lugar vazio do mesmo tamanho (nada pula de lugar)
+local function celula(frac, cor, icone)
+    if frac == nil then return { tipo = 'espaco', largura = 64, altura = 14 } end
+    return { tipo = 'linha', espaco = 6, barrinha(frac, 44, 6, cor, 4), { tipo = 'icone', icone = icone, largura = 14, cor = BRANCO } }
+end
 
+local veloNaTela = false
 local function desenharHud()
     if not temUi or not jogando then return end
     local d = hudDados
     painel = SixmGetHudInfo and SixmGetHudInfo() or painel
+    -- v156b: embaixo à direita: [estresse fome | vida] e [oxigênio sede | colete]; em cima à esquerda: voz e direção
     local direita = { tipo = 'coluna', posicao = 'baixo-direita', x = -30, y = -50, espaco = 9, alinhar = 'direita' }
-    local esquerda = { tipo = 'camada', posicao = 'baixo-esquerda', x = 26, y = -70, largura = 440, altura = 220 }
+    local topo = { tipo = 'coluna', posicao = 'topo-esquerda', x = 26, y = 26, espaco = 6 }
+    local velo = nil
     if d and not aberto then -- com inventário/banco aberto o HUD some (como no design)
         -- multiSIX: a vida mostrada é a do jogo (SixmGetHealth, 0..200); sem ela, a do servidor
         local vj = SixmGetHealth and SixmGetHealth() or nil
         local vida = vj and vj / 2 or math.max(0, math.min(100, (tonumber(d.vida) or 0) / (tonumber(d.vidaMax) or 200) * 100))
         local colete = math.max(0, math.min(100, tonumber(d.colete) or 0))
-        if painel and painel.carro then direita[#direita + 1] = velocimetro(painel) end
-        direita[#direita + 1] = { tipo = 'espaco', altura = 2 }
-        direita[#direita + 1] = segmentos(vida, VERMELHO, 'coracao')
-        direita[#direita + 1] = segmentos(colete, VIOLETA, 'escudo')
+        if painel and painel.carro then velo = velocimetro(painel) end
+        -- estresse: só se o servidor mandar (não existe sistema de estresse ainda); oxigênio: só embaixo d'água
+        local estresse = tonumber(d.estresse) and tonumber(d.estresse) / 100 or nil
+        local oxi = painel and painel.oxigenio or nil
+        if oxi and not painel.submerso and oxi >= 0.98 then oxi = nil end
+        direita[#direita + 1] = { tipo = 'linha', espaco = 18,
+            { tipo = 'linha', espaco = 12, celula(estresse, AMARELO, 'estresse'), celula((tonumber(d.fome) or 0) / 100, LARANJA, 'comida') },
+            segmentos(vida, VERMELHO, 'coracao') }
+        direita[#direita + 1] = { tipo = 'linha', espaco = 18,
+            { tipo = 'linha', espaco = 12, celula(oxi, ROXO, 'oxigenio'), celula((tonumber(d.sede) or 0) / 100, AZUL, 'bebida') },
+            segmentos(colete, VIOLETA, 'escudo') }
 
-        -- voz e direção (em cima do minimapa)
         local ALCANCES = { 'Whisper', 'Normal', 'Shout' }
         local nomeVoz = voz and (voz.mudo and 'Muted' or (voz.ligada == false and 'No voice') or ALCANCES[tonumber(voz.alcance) or 0] or 'Voice') or 'Voice'
         local cv = chip('mic', { nomeVoz })
         if (voz and voz.falando) or (not voz and d.falando) then cv.borda, cv[1].cor = OURO, OURO end
-        esquerda[#esquerda + 1] = cv
+        topo[#topo + 1] = cv
         local dir = direcao()
-        if dir then
-            local cn = chip('seta', { dir }) -- nome da rua: sem nativa de texto da rua nesta versão do jogo
-            cn.y = 32
-            esquerda[#esquerda + 1] = cn
-        end
-        -- 2 x 2 ao lado do minimapa, como no desenho: estresse | fome em cima, oxigênio | sede embaixo. Estresse só se o
-        -- servidor mandar (não existe sistema de estresse ainda); oxigênio só com a leitura do jogo. Sem dado = lugar vazio.
-        local function celula(frac, cor, icone)
-            if frac == nil then return { tipo = 'espaco', largura = 64, altura = 14 } end
-            return { tipo = 'linha', espaco = 6, barrinha(frac, 44, 6, cor, 4), { tipo = 'icone', icone = icone, largura = 14, cor = BRANCO } }
-        end
-        local estresse = tonumber(d.estresse) and tonumber(d.estresse) / 100 or nil
-        local oxi = painel and painel.oxigenio or nil
-        local bloco = { tipo = 'coluna', espaco = 8, posicao = 'topo-esquerda', x = 287, y = 176,
-            { tipo = 'linha', espaco = 16, celula(estresse, AMARELO, 'estresse'), celula((tonumber(d.fome) or 0) / 100, LARANJA, 'comida') },
-            { tipo = 'linha', espaco = 16, celula(oxi, ROXO, 'oxigenio'), celula((tonumber(d.sede) or 0) / 100, AZUL, 'bebida') },
-        }
-        esquerda[#esquerda + 1] = bloco
+        if dir then topo[#topo + 1] = chip('seta', { dir }) end -- nome da rua: sem nativa de texto da rua nesta versão do jogo
     end
     SetUi('rp_hud', direita)
-    SetUi('rp_hud_topo', esquerda)
+    SetUi('rp_hud_topo', topo)
+    if velo then
+        SetUi('rp_hud_velo', velo)
+        veloNaTela = true
+    elseif veloNaTela then
+        RemoveUi('rp_hud_velo') -- sai animando
+        veloNaTela = false
+    end
 end
 
 -- v156: voz do multiSIX (alcance e quem fala) e o painel do jogo (carro, fôlego) a cada 0,2 s: redesenha só quando muda
@@ -205,7 +212,7 @@ CreateThread(function()
     while true do
         Wait(200)
         if jogando and not aberto then
-            painel = SixmGetHudInfo and SixmGetHudInfo() or nil
+            painel = SixmGetHudInfo and SixmGetHudInfo() or painel
             local p = painel or {}
             local chave = ('%s|%d|%s|%s|%d|%s'):format(tostring(p.carro), math.floor((tonumber(p.kmh) or 0) + 0.5), tostring(p.motor),
                 tostring(p.porta), math.floor((tonumber(p.oxigenio) or -1) * 50), tostring(direcao()))

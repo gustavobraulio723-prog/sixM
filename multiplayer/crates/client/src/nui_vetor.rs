@@ -235,9 +235,14 @@ pub fn desenhar_arco(cv: &mut Canvas, f: &mut Fonts, a: &Arco, x: f32, y: f32, w
     let r = w / 2.0 - 3.0 * s;
     let (cx, cy) = (x + w / 2.0, y + w / 2.0);
     let branco = Rgba(255, 255, 255, 0.92);
-    // aro de fora com brilho
-    cv.arco(cx, cy, r, 7.0 * s, a.inicio, a.fim, Rgba(255, 255, 255, 0.07));
-    cv.arco(cx, cy, r, 2.2 * s, a.inicio, a.fim, branco);
+    // aro de fora PROGRESSIVO (v156b): trilho apagado na volta toda e o aro aceso, com brilho, de `inicio` até o valor
+    // (a marcha/rotação do carro não têm nativa de leitura nesta versão: o aro anda com a velocidade)
+    let ate = a.angulo(a.valor);
+    cv.arco(cx, cy, r, 2.0 * s, a.inicio, a.fim, Rgba(255, 255, 255, 0.22));
+    if ate > a.inicio {
+        cv.arco(cx, cy, r, 9.0 * s, a.inicio, ate, Rgba(a.cor.0, a.cor.1, a.cor.2, 0.16));
+        cv.arco(cx, cy, r, 3.0 * s, a.inicio, ate, a.cor);
+    }
     // traços a cada max/40
     let passo = (a.marcas / 4.0).max(1.0);
     let n = (a.max / passo).round() as i32;

@@ -23,7 +23,8 @@ pub const CONFERE_MS: u64 = 400;
 /// Depois de soltar, manda o "solto" por tanto tempo (vários scripts).
 pub const SOLTA_MS: u64 = 3_000;
 
-/// Um lugar com direção (graus, como o config).
+/// Um lugar com direção (graus, como o config e o `/coords`: anti-horário a partir do +x do mapa, o mesmo da memória do
+/// personagem, `game::read_heading_deg`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Ponto {
     pub pos: [f32; 3],
@@ -37,14 +38,27 @@ pub fn ponto(x: f64, y: f64, z: f64, h: f64) -> Option<Ponto> {
     ok.then(|| Ponto { pos: p, heading: (h as f32).rem_euclid(360.0) })
 }
 
+/// v156b: a nativa de pôr o personagem recebe o rumo no jeito do jogo (radianos; game.rs: 0 = +y, como no GTA V), e o
+/// `/coords` dá o da memória (0 = +x). NÃO medido qual diferença é a certa: tenta nesta ordem e confere lendo a memória
+/// depois de pôr (fica a primeira que bate a menos de HEADING_TOL graus).
+pub const OFFSETS: [f32; 4] = [-90.0, 90.0, 0.0, 180.0];
+pub const HEADING_TOL: f32 = 20.0;
+/// Depois de pôr, espera tanto antes de conferir o rumo na memória.
+pub const CONFERE_HEADING_MS: u64 = 700;
+
+/// Diferença entre dois rumos em graus (-180..180).
+pub fn dif_angulo(a: f32, b: f32) -> f32 {
+    (a - b + 180.0).rem_euclid(360.0) - 180.0
+}
+
 /// O que o tick faz agora.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Passo {
     Nada,
-    /// congela (e leva ao ponto se `levar`)
-    Segura { levar: Option<Ponto> },
+    /// congela (e leva ao ponto se `levar`, com o rumo da NATIVA em graus)
+    Segura { levar: Option<(Ponto, f32)> },
     /// manda o "solto" (e leva ao ponto, uma vez)
-    Solta { levar: Option<Ponto> },
+    Solta { levar: Option<(Ponto, f32)> },
 }
 
 /// A máquina do palco, sem o jogo (testável).
@@ -54,6 +68,12 @@ pub struct Palco {
     conferido: u64,
     levado: bool,
     soltando: Option<(u64, Option<Ponto>, u8)>,
+    /// índice em OFFSETS em uso; `calibrado` = conferido na memória
+    tentativa: usize,
+    calibrado: bool,
+    conferir_rumo: Option<u64>,
+    /// linhas para o log
+    pub notas: Vec<String>,
 }
 
 impl Palco {
@@ -75,14 +95,22 @@ impl Palco {
         self.alvo.is_some()
     }
 
-    /// `pos`: onde o personagem está (None = não lido). Devolve o que mandar ao jogo.
-    pub fn passo(&mut self, agora: u64, pos: Option<[f32; 3]>) -> Passo {
+    /// Rumo da nativa (graus) para o rumo do config/memória `h`.
+    pub fn rumo_nativa(&self, h: f32) -> f32 {
+        (h + OFFSETS[self.tentativa.min(OFFSETS.len() - 1)]).rem_euclid(360.0)
+    }
+
+    /// `pos`: onde o personagem está; `rumo`: o rumo lido na memória (None = não lido). Devolve o que mandar ao jogo.
+    pub fn passo(&mut self, agora: u64, pos: Option<[f32; 3]>, rumo: Option<f32>) -> Passo {
         if let Some(a) = self.alvo {
             let mut levar = None;
             if !self.levado {
                 levar = Some(a);
                 self.levado = true;
                 self.conferido = agora;
+                if !self.calibrado {
+                    self.conferir_rumo = Some(agora + CONFERE_HEADING_MS);
+                }
             } else if agora >= self.conferido + CONFERE_MS {
                 self.conferido = agora;
                 if let Some(p) = pos {
@@ -92,7 +120,24 @@ impl Palco {
                     }
                 }
             }
-            return Passo::Segura { levar };
+            if let (Some(t), Some(r)) = (self.conferir_rumo, rumo) {
+                if agora >= t {
+                    self.conferir_rumo = None;
+                    let d = dif_angulo(r, a.heading);
+                    if d.abs() <= HEADING_TOL {
+                        self.calibrado = true;
+                        self.notas.push(format!("palco: rumo conferido na memoria: {r:.1} (pedido {:.1}); nativa = config {:+.0} graus", a.heading, OFFSETS[self.tentativa]));
+                    } else if self.tentativa + 1 < OFFSETS.len() {
+                        self.notas.push(format!("palco: rumo na memoria {r:.1}, pedido {:.1} (diferenca {d:.0}); tentando config {:+.0} graus", a.heading, OFFSETS[self.tentativa + 1]));
+                        self.tentativa += 1;
+                        self.levado = false;
+                    } else {
+                        self.notas.push(format!("palco: rumo nao bateu com nenhuma conversao (memoria {r:.1}, pedido {:.1}); fica a ultima", a.heading));
+                        self.calibrado = true;
+                    }
+                }
+            }
+            return Passo::Segura { levar: levar.map(|p| (p, self.rumo_nativa(p.heading))) };
         }
         if let Some((desde, destino, n)) = self.soltando {
             if agora >= desde + SOLTA_MS {
@@ -100,7 +145,7 @@ impl Palco {
                 return Passo::Nada;
             }
             // 1º tick: só solta; 2º: leva ao destino (uma vez)
-            let levar = if n == 1 { destino } else { None };
+            let levar = if n == 1 { destino.map(|p| (p, self.rumo_nativa(p.heading))) } else { None };
             self.soltando = Some((desde, destino, n.saturating_add(1)));
             return Passo::Solta { levar };
         }
@@ -108,16 +153,31 @@ impl Palco {
     }
 }
 
+/// v156b: hora do dia no palco (a tela de personagem tem que estar clara mesmo de noite): segura entre 12h e 14h, e ao
+/// soltar devolve a hora de antes. Com o `clima` ligado, ele não corrige a hora enquanto o palco está ativo (`ATIVO`).
+pub const HORA_PALCO: (u64, u64) = (13, 0);
+pub const CONFERE_HORA_MS: u64 = 1000;
+pub static ATIVO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Precisa mexer na hora? (hora, minuto do jogo) fora de 12:00..14:00.
+pub fn hora_fora(h: i32, m: i32) -> bool {
+    (0..24).contains(&h) && (0..60).contains(&m) && !(12..14).contains(&h)
+}
+
 #[cfg(windows)]
 pub mod vivo {
     use super::*;
+    use crate::clima::{GET_CLOCK_HOURS, GET_CLOCK_MINUTES, SET_CLOCK_TIME};
     use crate::hook;
+    use crate::win::SelfMem;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Mutex;
     use std::time::Instant;
 
     static PRONTO: AtomicBool = AtomicBool::new(false);
-    static ESTADO: Mutex<Option<(Palco, Instant)>> = Mutex::new(None);
+    static RELOGIO: AtomicBool = AtomicBool::new(false);
+    /// (palco, começo, última conferência da hora, hora de antes (h, m))
+    static ESTADO: Mutex<Option<(Palco, Instant, u64, Option<(u64, u64)>)>> = Mutex::new(None);
     static LOG: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
     pub fn iniciar(mem: &dyn crate::mem::Mem, base: u64) -> Vec<String> {
@@ -126,12 +186,17 @@ pub mod vivo {
             return vec![format!("palco: PARADO: o codigo em {:#010x} nao tem o hash de {}", n.rva, n.nome)];
         }
         PRONTO.store(true, Ordering::Release);
-        vec!["palco: nativas conferidas; SixmStage/SixmStageRelease ligados".into()]
+        let relogio = [SET_CLOCK_TIME, GET_CLOCK_HOURS, GET_CLOCK_MINUTES].iter().all(|n| crate::cru::conferir_hash(mem, base, n.rva, n.hash));
+        RELOGIO.store(relogio, Ordering::Release);
+        vec![format!(
+            "palco: nativas conferidas; SixmStage/SixmStageRelease ligados; hora clara no palco {}",
+            if relogio { "LIGADA (SET_CLOCK_TIME, a mesma do clima.rs)" } else { "DESLIGADA (relogio nao conferido)" }
+        )]
     }
 
     fn com<R>(f: impl FnOnce(&mut Palco, u64) -> R) -> Option<R> {
         let mut g = ESTADO.lock().ok()?;
-        let (p, t0) = g.get_or_insert_with(|| (Palco::default(), Instant::now()));
+        let (p, t0, _, _) = g.get_or_insert_with(|| (Palco::default(), Instant::now(), 0, None));
         let agora = t0.elapsed().as_millis() as u64;
         Some(f(p, agora))
     }
@@ -148,7 +213,8 @@ pub mod vivo {
         if !PRONTO.load(Ordering::Acquire) {
             return false;
         }
-        log(format!("palco: personagem no palco ({:.2}, {:.2}, {:.2}) heading {:.0}", p.pos[0], p.pos[1], p.pos[2], p.heading));
+        log(format!("palco: personagem no palco ({:.2}, {:.2}, {:.2}) heading {:.1}", p.pos[0], p.pos[1], p.pos[2], p.heading));
+        ATIVO.store(true, Ordering::Release);
         com(|s, _| s.por(p)).is_some()
     }
 
@@ -161,7 +227,7 @@ pub mod vivo {
     }
 
     pub fn ativo() -> bool {
-        ESTADO.try_lock().ok().and_then(|g| g.as_ref().map(|(p, _)| p.ativo())).unwrap_or(false)
+        ATIVO.load(Ordering::Acquire)
     }
 
     pub fn drenar() -> Vec<String> {
@@ -172,45 +238,77 @@ pub mod vivo {
         if !PRONTO.load(Ordering::Acquire) {
             return;
         }
-        // SAFETY (todas): hashes conferidos em `iniciar`; células do dev.rs (medidas no arquivo); tick de script.
-        let c = |n: Nat, cel: &[u64]| unsafe { hook::call_native(base, n.rva, cel) };
+        // SAFETY (todas): hashes conferidos em `iniciar`; células do dev.rs/clima.rs (medidas no arquivo); tick de script.
+        let c = |rva: u32, cel: &[u64]| unsafe { hook::call_native(base, rva, cel) };
         let Ok(mut g) = ESTADO.try_lock() else { return };
-        let Some((palco, t0)) = g.as_mut() else { return };
-        if !palco.ativo() && palco.passo(t0.elapsed().as_millis() as u64, None) == Passo::Nada {
+        let Some((palco, t0, ultima_hora, antes)) = g.as_mut() else { return };
+        let agora = t0.elapsed().as_millis() as u64;
+        if !palco.ativo() && palco.passo(agora, None, None) == Passo::Nada {
+            ATIVO.store(false, Ordering::Release);
             return;
         }
-        let me = c(PLAYER_PED_ID, &[]);
+        let me = c(PLAYER_PED_ID.rva, &[]);
         if me[0] == 0 && me[1] == 0 {
             return;
         }
         let pos = {
-            let r = c(GET_ENTITY_COORDS, &[me[0], me[1], 1]);
+            let r = c(GET_ENTITY_COORDS.rva, &[me[0], me[1], 1]);
             let v = crate::camera::vetor(r[0], r[1]);
             v.iter().all(|x| x.is_finite()).then_some(v)
         };
-        let levar = |p: Ponto| {
+        let rumo = crate::game::local_ped(&SelfMem, base).and_then(|p| crate::game::read_heading_deg(&SelfMem, base, &p));
+        let levar = |(p, rumo_nativa): (Ponto, f32)| {
             let v = crate::camera::celulas(p.pos);
-            c(SET_COORDS_HEADING_DEFERRED, &[me[0], me[1], v[0], v[1], p.heading.to_radians().to_bits() as u64, 1, 1, (-1.0f32).to_bits() as u64]);
+            c(SET_COORDS_HEADING_DEFERRED.rva, &[me[0], me[1], v[0], v[1], rumo_nativa.to_radians().to_bits() as u64, 1, 1, (-1.0f32).to_bits() as u64]);
         };
-        match palco.passo(t0.elapsed().as_millis() as u64, pos) {
+        let ativo = palco.ativo();
+        match palco.passo(agora, pos, rumo) {
             Passo::Nada => {}
             Passo::Segura { levar: l } => {
-                if let Some(p) = l {
+                if let Some(x) = l {
                     // solto um instante para o deferred mover (NÃO medido se move congelado)
-                    c(FREEZE_ENTITY_POSITION, &[me[0], me[1], 0]);
-                    levar(p);
-                    if let Some(v) = pos {
-                        log(format!("palco: levado ao palco (estava em {:.1}, {:.1}, {:.1})", v[0], v[1], v[2]));
-                    }
+                    c(FREEZE_ENTITY_POSITION.rva, &[me[0], me[1], 0]);
+                    levar(x);
+                    log(format!(
+                        "palco: levado ao palco (rumo da nativa {:.1} graus; estava em {})",
+                        x.1,
+                        pos.map_or("?".into(), |v| format!("{:.1}, {:.1}, {:.1}", v[0], v[1], v[2]))
+                    ));
                 }
-                c(FREEZE_ENTITY_POSITION, &[me[0], me[1], 1]);
+                c(FREEZE_ENTITY_POSITION.rva, &[me[0], me[1], 1]);
             }
             Passo::Solta { levar: l } => {
-                c(FREEZE_ENTITY_POSITION, &[me[0], me[1], 0]);
-                if let Some(p) = l {
-                    levar(p);
+                c(FREEZE_ENTITY_POSITION.rva, &[me[0], me[1], 0]);
+                if let Some(x) = l {
+                    levar(x);
                 }
             }
+        }
+        for n in palco.notas.drain(..) {
+            log(n);
+        }
+        // hora clara no palco; ao soltar, a hora de antes volta (uma vez)
+        if RELOGIO.load(Ordering::Acquire) {
+            if ativo && agora >= *ultima_hora + CONFERE_HORA_MS {
+                *ultima_hora = agora;
+                let h = c(GET_CLOCK_HOURS.rva, &[])[0] as u32 as i32;
+                let m = c(GET_CLOCK_MINUTES.rva, &[])[0] as u32 as i32;
+                if hora_fora(h, m) {
+                    if antes.is_none() {
+                        *antes = Some((h as u64, m as u64));
+                    }
+                    c(SET_CLOCK_TIME.rva, &[HORA_PALCO.0, HORA_PALCO.1, 0, 0]);
+                    log(format!("palco: hora do jogo {h:02}:{m:02} -> {:02}:{:02} (tela de personagem clara)", HORA_PALCO.0, HORA_PALCO.1));
+                }
+            } else if !ativo {
+                if let Some((h, m)) = antes.take() {
+                    c(SET_CLOCK_TIME.rva, &[h, m, 0, 0]);
+                    log(format!("palco: hora devolvida {h:02}:{m:02}"));
+                }
+            }
+        }
+        if !palco.ativo() {
+            ATIVO.store(false, Ordering::Release);
         }
     }
 }
@@ -249,23 +347,35 @@ mod tests {
     fn segura_leva_de_volta_e_solta() {
         let a = ponto(100.0, 200.0, 30.0, 45.0).unwrap();
         let mut p = Palco::default();
-        assert_eq!(p.passo(0, None), Passo::Nada);
+        assert_eq!(p.passo(0, None, None), Passo::Nada);
         p.por(a);
-        assert_eq!(p.passo(10, Some([0.0; 3])), Passo::Segura { levar: Some(a) }, "primeiro tick leva");
-        assert_eq!(p.passo(20, Some([0.0; 3])), Passo::Segura { levar: None }, "só congela até a próxima conferência");
-        assert_eq!(p.passo(10 + CONFERE_MS, Some([100.2, 200.0, 30.0])), Passo::Segura { levar: None }, "perto: fica");
-        assert_eq!(p.passo(10 + 2 * CONFERE_MS, Some([150.0, 200.0, 30.0])), Passo::Segura { levar: Some(a) }, "a troca de corpo tirou do lugar");
-        let nascer = ponto(-59.35, -1873.96, 5.0, 0.0).unwrap();
+        assert_eq!(p.passo(10, Some([0.0; 3]), None), Passo::Segura { levar: Some((a, 315.0)) }, "primeiro tick leva (45 - 90)");
+        assert_eq!(p.passo(20, Some([0.0; 3]), None), Passo::Segura { levar: None }, "só congela até a próxima conferência");
+        // rumo conferido na memória: bate -> calibrado
+        assert_eq!(p.passo(10 + CONFERE_HEADING_MS, Some([100.0, 200.0, 30.0]), Some(47.0)), Passo::Segura { levar: None });
+        assert!(p.notas.iter().any(|n| n.contains("conferido")));
+        assert_eq!(p.passo(720 + CONFERE_MS, Some([100.2, 200.0, 30.0]), None), Passo::Segura { levar: None }, "perto: fica");
+        assert_eq!(p.passo(720 + 2 * CONFERE_MS, Some([150.0, 200.0, 30.0]), None), Passo::Segura { levar: Some((a, 315.0)) }, "a troca de corpo tirou do lugar");
+        let nascer = ponto(-59.35, -1873.96, 5.0, 90.0).unwrap();
         p.soltar(Some(nascer), 5000);
         assert!(!p.ativo());
-        assert_eq!(p.passo(5001, None), Passo::Solta { levar: None }, "primeiro só solta");
-        assert_eq!(p.passo(5002, None), Passo::Solta { levar: Some(nascer) }, "depois leva ao ponto de nascer");
-        assert_eq!(p.passo(5003, None), Passo::Solta { levar: None });
-        assert_eq!(p.passo(5000 + SOLTA_MS, None), Passo::Nada);
+        assert_eq!(p.passo(5001, None, None), Passo::Solta { levar: None }, "primeiro só solta");
+        assert_eq!(p.passo(5002, None, None), Passo::Solta { levar: Some((nascer, 0.0)) }, "depois leva ao ponto de nascer");
+        assert_eq!(p.passo(5003, None, None), Passo::Solta { levar: None });
+        assert_eq!(p.passo(5000 + SOLTA_MS, None, None), Passo::Nada);
         // soltar sem palco nem destino: nada
         let mut q = Palco::default();
         q.soltar(None, 0);
-        assert_eq!(q.passo(1, None), Passo::Nada);
+        assert_eq!(q.passo(1, None, None), Passo::Nada);
+        // rumo errado na memória: tenta a próxima conversão (+90) e leva de novo
+        let mut r = Palco::default();
+        let b = ponto(1975.79, 1963.44, 22.93, 257.7).unwrap();
+        r.por(b);
+        assert!(matches!(r.passo(0, None, None), Passo::Segura { levar: Some((_, h)) } if (h - 167.7).abs() < 0.01));
+        r.passo(CONFERE_HEADING_MS, Some(b.pos), Some(77.7));
+        assert!(matches!(r.passo(CONFERE_HEADING_MS + 1, Some(b.pos), None), Passo::Segura { levar: Some((_, h)) } if (h - 347.7).abs() < 0.01));
+        assert_eq!(dif_angulo(350.0, 10.0), -20.0);
+        assert!(hora_fora(22, 0) && hora_fora(3, 30) && !hora_fora(12, 0) && !hora_fora(13, 59) && !hora_fora(99, 0));
     }
 
     #[test]
