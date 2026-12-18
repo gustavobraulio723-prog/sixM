@@ -55,18 +55,32 @@ struct Remote {
     /// The puppet entity that already got the "calm" calls (`boneco_calmo`).
     calmed: Option<Entity>,
     dress: Dress,
+    /// Fold of the items the dressing under way started with.
+    dress_fold: u64,
     /// Received positions with their arrival time, for `boneco_suave` (smoothed following).
     buf: sixm_proto::interp::Buffer,
 }
 
-/// Dressing a created puppet in the remote player's outfit (`aparencia_vestir = 1`, VISE recipe).
+/// Dressing a created puppet in the remote player's outfit (`aparencia_vestir = 1`).
+/// v140: after the fetch, the outfit natives of the report (roupa.rs: request of the collection ->
+/// loaded? -> `_0x33E80177B03DA5B6` with BOOL false -> keep 8 s -> release; VI:MP outfitsync.h, from
+/// ReVIved); the VISE add-to-ped task only when that path is refused or not ready.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Dress {
     Idle,
     Fetching { ped: Entity, coll: u32, task: u64, until: Instant },
+    Applying { ped: Entity, coll: u32, req: (u64, u64), until: Instant },
+    Holding { ped: Entity, coll: u32, until: Instant },
     Adding { ped: Entity, coll: u32, task: u64, until: Instant },
-    /// Dressed (or failed) for this ped with this many items; redone when either changes.
-    Done { ped: Entity, items: usize },
+    /// The add task waits for a script with the outfit task token.
+    AddPending { ped: Entity, coll: u32, until: Instant },
+    /// Dressed (or failed) for this ped with this outfit (fold of the item list); redone when either changes.
+    Done { ped: Entity, items: u64 },
+}
+
+/// Fold of an item list (order matters: the game keeps the order it captured).
+fn fold(items: &[u64]) -> u64 {
+    items.iter().fold(0xcbf2_9ce4_8422_2325u64 ^ items.len() as u64, |h, &i| (h ^ i).wrapping_mul(0x0000_0100_0000_01B3).rotate_left(5))
 }
 
 impl Remote {
@@ -96,6 +110,7 @@ impl Remote {
             items: Vec::new(),
             calmed: None,
             dress: Dress::Idle,
+            dress_fold: 0,
             buf: sixm_proto::interp::Buffer::new(SMOOTH_SAMPLES),
         }
     }
@@ -965,23 +980,27 @@ pub fn script_tick(base: u64, thread: u64) {
     }
 }
 
-/// One step of dressing puppet `e` (VISE recipe: collection with every item -> fetch task ->
-/// add-to-ped task -> release). Each task is pinned like ped creation. Runs only with
+/// One step of dressing puppet `e` (collection with every item -> fetch task -> roupa.rs apply path,
+/// or the VISE add-to-ped task -> release). Each task is pinned like ped creation. Runs only with
 /// `aparencia_vestir = 1` on created peds.
 fn dress_step(base: u64, thread: u64, id: u16, r: &mut Remote, e: Entity, now: Instant, events: &mut Vec<String>) {
     use crate::game::look as g;
     let release = |coll: u32| unsafe {
         hook::call_native(base, g::RELEASE_OUTFIT_COLLECTION, &[coll as u64]);
     };
+    let want = fold(&r.items);
+    let done = Dress::Done { ped: e, items: r.dress_fold };
     match r.dress {
-        Dress::Done { ped, items } if ped == e && items == r.items.len() => {}
+        Dress::Done { ped, items } if ped == e && items == want => {}
         Dress::Idle | Dress::Done { .. } => {
             if r.moves % 10 != 0 {
                 return; // at most one try every ~0.5 s
             }
+            r.dress_fold = want;
+            let done = Dress::Done { ped: e, items: want };
             let coll = unsafe { hook::call_native(base, g::REQUEST_OUTFIT_COLLECTION, &[]) }[0] as u32;
             if coll == 0 || coll & 0xFFFF == 0xFFFF {
-                r.dress = Dress::Done { ped: e, items: r.items.len() };
+                r.dress = done;
                 events.push(format!("player {id}: no free outfit collection ({coll:#x}); not dressed"));
                 return;
             }
@@ -994,8 +1013,48 @@ fn dress_step(base: u64, thread: u64, id: u16, r: &mut Remote, e: Entity, now: I
                 spawn::Outcome::NoToken => release(coll),
                 spawn::Outcome::Refused(why) => {
                     release(coll);
-                    r.dress = Dress::Done { ped: e, items: r.items.len() };
+                    r.dress = done;
                     events.push(format!("player {id}: dressing refused: {why}"));
+                }
+            }
+        }
+        Dress::Applying { ped, coll, req, until } => {
+            if ped != e || now > until {
+                if ped == e {
+                    events.push(format!("player {id}: outfit request {:016X}:{:08X} not loaded in 10 s; trying the add task", req.0, req.1 as u32));
+                    add_task(base, thread, id, r, e, coll, now, events);
+                } else {
+                    release(coll);
+                    r.dress = Dress::Idle;
+                }
+                return;
+            }
+            // SAFETY: roupa.rs checked these handlers' hashes in the image (`pronto`); cells measured there.
+            if unsafe { hook::call_native(base, crate::roupa::PEDIDO_CARREGADO.rva, &[req.0, req.1]) }[0] as u8 == 0 {
+                return;
+            }
+            let ok = unsafe { hook::call_native(base, crate::roupa::VESTIR.rva, &crate::roupa::celulas_vestir([e.0, e.1], req.0, req.1, false)) }[0] as u8 != 0;
+            events.push(format!("player {id}: outfit request {:016X}:{:08X} applied with _0x33E80177B03DA5B6: {}", req.0, req.1 as u32, if ok { "ok" } else { "refused" }));
+            if ok {
+                r.dress = Dress::Holding { ped: e, coll, until: now + Duration::from_millis(crate::roupa::SEGURAR_MS) };
+            } else {
+                add_task(base, thread, id, r, e, coll, now, events);
+            }
+        }
+        Dress::AddPending { ped, coll, until } => {
+            if ped != e || now > until {
+                release(coll);
+                r.dress = if ped == e { done } else { Dress::Idle };
+            } else {
+                add_task(base, thread, id, r, e, coll, now, events);
+            }
+        }
+        Dress::Holding { ped, coll, until } => {
+            if ped != e || now >= until {
+                release(coll);
+                r.dress = if ped == e { done } else { Dress::Idle };
+                if ped == e {
+                    events.push(format!("player {id}: dressed with {} items (request kept 8 s, collection released)", r.items.len()));
                 }
             }
         }
@@ -1003,7 +1062,7 @@ fn dress_step(base: u64, thread: u64, id: u16, r: &mut Remote, e: Entity, now: I
             let adding = matches!(r.dress, Dress::Adding { .. });
             if ped != e || now > until {
                 release(coll);
-                r.dress = Dress::Done { ped: e, items: r.items.len() };
+                r.dress = done;
                 if ped == e {
                     events.push(format!(
                         "player {id}: dressing timed out in the {} step (task status {:?})",
@@ -1020,21 +1079,43 @@ fn dress_step(base: u64, thread: u64, id: u16, r: &mut Remote, e: Entity, now: I
             }
             if adding {
                 release(coll);
-                r.dress = Dress::Done { ped: e, items: r.items.len() };
+                r.dress = done;
                 events.push(format!("player {id}: dressed with {} items (add task {task:#x} done)", r.items.len()));
                 return;
             }
-            match unsafe { spawn::outfit_task(base, thread, coll, Some(e)) } {
-                spawn::Outcome::Queued { task, .. } => {
-                    r.dress = Dress::Adding { ped: e, coll, task, until: now + Duration::from_secs(10) };
-                }
-                spawn::Outcome::NoToken => {}
-                spawn::Outcome::Refused(why) => {
-                    release(coll);
-                    r.dress = Dress::Done { ped: e, items: r.items.len() };
-                    events.push(format!("player {id}: dressing refused in the add step: {why}"));
-                }
+            if crate::roupa::pronto() {
+                // SAFETY: as above.
+                let c = unsafe { hook::call_native(base, crate::roupa::PEDIDO_DA_COLECAO.rva, &[coll as u64]) };
+                let req = (c[0], c[1] & 0xFFFF_FFFF);
+                events.push(format!("player {id}: fetch done; outfit request {:016X}:{:08X}", req.0, req.1 as u32));
+                r.dress = Dress::Applying { ped: e, coll, req, until: now + Duration::from_millis(crate::roupa::CARREGAR_MS) };
+            } else {
+                add_task(base, thread, id, r, e, coll, now, events);
             }
+        }
+    }
+}
+
+/// The VISE add-to-ped task on a fetched collection (fallback of the apply path).
+#[allow(clippy::too_many_arguments)]
+fn add_task(base: u64, thread: u64, id: u16, r: &mut Remote, e: Entity, coll: u32, now: Instant, events: &mut Vec<String>) {
+    let release = |coll: u32| unsafe {
+        hook::call_native(base, crate::game::look::RELEASE_OUTFIT_COLLECTION, &[coll as u64]);
+    };
+    match unsafe { spawn::outfit_task(base, thread, coll, Some(e)) } {
+        spawn::Outcome::Queued { task, .. } => {
+            r.dress = Dress::Adding { ped: e, coll, task, until: now + Duration::from_secs(10) };
+        }
+        // no token in this script: keep the collection, try the add again from the next tick
+        spawn::Outcome::NoToken => {
+            if !matches!(r.dress, Dress::AddPending { .. }) {
+                r.dress = Dress::AddPending { ped: e, coll, until: now + Duration::from_secs(10) };
+            }
+        }
+        spawn::Outcome::Refused(why) => {
+            release(coll);
+            r.dress = Dress::Done { ped: e, items: r.dress_fold };
+            events.push(format!("player {id}: dressing refused in the add step: {why}"));
         }
     }
 }

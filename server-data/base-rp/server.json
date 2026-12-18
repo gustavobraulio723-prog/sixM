@@ -23,6 +23,7 @@
     "rp-base",
     "rp-personagens",
     "rp-emotes",
+    "rp-roupas",
     "rp-exemplo"
   ],
   "admins": [
@@ -75,7 +76,10 @@
     "menu_esc_mapa_so_map_v2": "1",
     "menu_esc_abas_fonte": "",
     "menu_esc_abas_manter": "1",
-    "menu_esc_abas_teclas": "1"
+    "menu_esc_abas_teclas": "1",
+    "aparencia_ler": "1",
+    "aparencia": "1",
+    "aparencia_vestir": "1"
   },
   "requiredClient": "9715527d7fe8"
 }

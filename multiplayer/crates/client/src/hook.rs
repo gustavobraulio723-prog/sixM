@@ -202,6 +202,8 @@ unsafe extern "system" fn detour(a: usize, b: usize, c: usize, d: usize) -> u64 
         timed(19, || crate::cena::vivo::script_tick(base));
         // v137: troca Jason/Lucia (precisa de thread de script de verdade, como a câmera)
         timed(19, || crate::protagonista::vivo::script_tick(base));
+        // v140: roupa (roupa.rs): a busca da coleção precisa do token do programa, como o personagem
+        timed(13, || crate::roupa::vivo::script_tick(base, a as u64));
     }
     // SAFETY: the trampoline holds the original first bytes and jumps back into the function.
     let original: unsafe extern "system" fn(usize, usize, usize, usize) -> u64 =
@@ -231,6 +233,7 @@ pub fn modulos(base: u64, a: u64) {
     // o nosso thread não tem programa, então criar o ped daria NoToken para sempre.
     if !crate::proprio::vivo::ativo() {
         timed(13, || crate::modelo::vivo::script_tick(base, a as u64));
+        timed(13, || crate::roupa::vivo::script_tick(base, a as u64));
     }
     timed(14, || crate::armas::vivo::script_tick(base));
     timed(15, || crate::autosave::vivo::script_tick(base));
