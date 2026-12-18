@@ -1,14 +1,18 @@
 -- Armas pelo servidor (como GiveWeaponToPed / RemoveAllPedWeapons / SetPedAmmo do FiveM).
 -- O cliente do jogo aplica com armas = 1 no sixm.ini (multiplayer/crates/client/src/armas.rs). Evento:
---   __lv:arma  'weapon_pistol' [, municao]      dá a arma (sem municao = 1 pente)
+--   __lv:arma  'klose_k17' [, municao]          dá a arma (sem municao = 1 pente)
 --   __lv:arma  'tirar'                           tira todas as armas
---   __lv:arma  'municao', 'weapon_pistol', n     muda a munição daquele tipo
--- Nomes também podem ir sem "weapon_" ou como '0xHASH'. Só armas da tabela do jogo funcionam
--- (no jogo: N armas todas mostra a tabela).
+--   __lv:arma  'municao', 'klose_k17', n         muda a munição daquele tipo
+--   __lv:arma  'listar'                          escreve no log do cliente as armas que ele tem
+-- Nomes: o catálogo real do jogo (130 armas, do Kerosene, MIT): id 'klose_k17', nome 'Klose K17' ou '0xHASH'.
+-- No jogo: "N armas todas" escreve o catálogo no sixm-client.log. Nomes do GTA V ('weapon_pistol') não existem.
+-- No corpo cabem 2 longas, 2 curtas, 1 corpo a corpo e 1 de arremesso: o resto o cliente GUARDA (não equipa) e
+-- nunca joga arma no chão. O que não cabe no corpo é bom ficar no inventário (mochila) do servidor.
 Armas = {}
 function Armas.dar(alvo, nome, municao) TriggerClientEvent('__lv:arma', alvo, nome, municao) end
 function Armas.tirar(alvo) TriggerClientEvent('__lv:arma', alvo, 'tirar') end
 function Armas.municao(alvo, nome, n) TriggerClientEvent('__lv:arma', alvo, 'municao', nome, n) end
+function Armas.listar(alvo) TriggerClientEvent('__lv:arma', alvo, 'listar') end
 
 local function alvoDe(src, arg)
     local id = tonumber(arg)
