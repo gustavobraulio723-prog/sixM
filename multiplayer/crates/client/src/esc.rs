@@ -59,6 +59,8 @@ pub const PATCH: usize = 14;
 
 pub const OFF_FILHO: u64 = 0x48;
 pub const OFF_IRMAO: u64 = 0x30;
+/// Último filho. MEDIDO (v127c, `sixm-out-abas-barra-1.txt`): na barra de abas +0x40 = a 4a aba e +0x48 = a 1a.
+pub const OFF_ULTIMO: u64 = 0x40;
 /// u32 com a quantidade de filhos do nó-lista. MEDIDO no exe: o parser 0x04062610 chama 0x011CC480 (`mov eax,[rdx+0x60]`) para saber quantos
 /// elementos alocar/preencher e termina o laço por essa conta (0x040628E6 `cmp r15,r14`), não só pelo encadeamento +0x30; o que sobra
 /// da conta vira elementos padrão (laço 0x04062939). Cortar o encadeamento sem baixar este número é a causa provável dos 2 crashes.
@@ -260,7 +262,10 @@ impl Config {
 
 static CONFIG: Mutex<Config> = Mutex::new(Config::PADRAO);
 
-pub const ABAS_GUARDA: &str = "sixm-abas-guarda.txt";
+/// v128: guarda do corte das abas. v127c (contagem 4 -> 1) derrubou o jogo ao abrir o mapa; o v128 esconde as abas em vez de tirar,
+/// então usa outro arquivo (a guarda velha `sixm-abas-guarda.txt` é do corte antigo e é apagada ao abrir).
+pub const ABAS_GUARDA: &str = "sixm-abas3-guarda.txt";
+pub const ABAS_GUARDA_VELHA: &str = "sixm-abas-guarda.txt";
 
 /// v105c: decide se encolhe a barra de abas (só leitura aqui). Confere tudo de novo antes: vt do dono, contagem 3, vetor.
 /// Devolve o endereço do u32 a escrever (contagem em +0x16C) ou o motivo da recusa.
@@ -446,6 +451,51 @@ pub fn plano_corte(mem: &dyn Mem, no: u64, filhos_: &[u64], manter: &[usize]) ->
     // contagem +0x60 (0x011CC480 / `cmp r15,r14` em 0x040628E6), não pelo fim do encadeamento.
     let antigo = ler(no + OFF_CONTAGEM)?;
     w.push(Escrita { addr: no + OFF_CONTAGEM, antigo, novo: (antigo & !0xFFFF_FFFF) | cadeia.len() as u64 });
+    Ok(w)
+}
+
+/// Hash do nó-lista de filhos (`children`) no layout. MEDIDO: a barra de abas (v126c/v127c) e as listas de filhos de Grid/Panel têm +0x20 = este valor.
+pub const HASH_FILHOS: u32 = 0xc5a0_4dc4;
+
+/// v128: esconde as abas que não são `manter` SEM mudar a contagem da barra. MEDIDO no v127c: tirar abas (contagem 4 -> 1) derrubou o
+/// jogo 0,3 s depois (int3 no larp), provavelmente porque o app seleciona a aba pelo índice (MAP = 1). Aqui as 4 abas continuam
+/// existindo; de cada aba escondida só a lista de filhos do Grid do rótulo (imagem + painel com texto e sublinhado) fica vazia, com
+/// primeiro filho = 0, último = 0 e contagem = 0, igual a um nó sem filhos. Caminho: aba -> filho com +0x20 = HASH_FILHOS -> seu
+/// primeiro filho (o Grid, `type = rage__fwuiGrid`) -> filho do Grid com +0x20 = HASH_FILHOS.
+pub fn plano_esconder(mem: &dyn Mem, abas: &[u64], manter: usize) -> Result<Vec<Escrita>, String> {
+    if manter >= abas.len() {
+        return Err("manter invalido".into());
+    }
+    let ler = |a: u64| mem.u64(a).ok_or(format!("nao li {a:#x}"));
+    let lista_de = |no: u64| -> Result<u64, String> {
+        let f = filhos(mem, no, 16).ok_or(format!("nao li os filhos de {no:#x}"))?;
+        let l: Vec<u64> = f.into_iter().filter(|c| mem.u32(c + OFF_HASH_ELEM) == Some(HASH_FILHOS)).collect();
+        match l.as_slice() {
+            [x] => Ok(*x),
+            _ => Err(format!("{no:#x}: {} listas de filhos (esperava 1)", l.len())),
+        }
+    };
+    let mut w = Vec::new();
+    for (i, aba) in abas.iter().enumerate() {
+        if i == manter {
+            continue;
+        }
+        let la = lista_de(*aba)?;
+        let grid = ler(la + OFF_FILHO)?;
+        if tipo_do_no(mem, grid).as_deref() != Some("rage__fwuiGrid") {
+            return Err(format!("aba {i}: o conteudo {grid:#x} nao e rage__fwuiGrid"));
+        }
+        let lg = lista_de(grid)?;
+        let f = filhos(mem, lg, 16).ok_or(format!("aba {i}: nao li os filhos do Grid"))?;
+        let c = mem.u32(lg + OFF_CONTAGEM).ok_or("nao li a contagem")?;
+        if f.is_empty() || c as usize != f.len() {
+            return Err(format!("aba {i}: contagem {c} e encadeamento {} nao batem", f.len()));
+        }
+        let antigo_c = ler(lg + OFF_CONTAGEM)?;
+        w.push(Escrita { addr: lg + OFF_FILHO, antigo: ler(lg + OFF_FILHO)?, novo: 0 });
+        w.push(Escrita { addr: lg + OFF_ULTIMO, antigo: ler(lg + OFF_ULTIMO)?, novo: 0 });
+        w.push(Escrita { addr: lg + OFF_CONTAGEM, antigo: antigo_c, novo: antigo_c & !0xFFFF_FFFF });
+    }
     Ok(w)
 }
 
@@ -1696,8 +1746,11 @@ pub mod vivo {
             st.log.push(format!("esc: abas: RECUSADO, aba {manter} nao existe (a barra tem {})", f.len()));
             return;
         }
-        st.log.push(format!("esc: abas: mantenho a aba {manter} ({motivo})"));
-        aplicar_corte(st, mem, elemento, f, manter);
+        st.log.push(format!("esc: abas: mantenho a aba {manter} ({motivo}); as outras ficam escondidas (a barra continua com {} abas)", f.len()));
+        match plano_esconder(mem, f, manter) {
+            Ok(w) => aplicar_escritas(st, mem, w, &format!("abas do mapa ESCONDIDAS na fonte: so a aba {manter} de {} aparece (no {elemento:#x}", f.len())),
+            Err(e) => st.log.push(format!("esc: abas: RECUSADO ao montar o esconder: {e}")),
+        }
     }
 
     fn aplicar_corte(st: &mut Estado, mem: &dyn Mem, elemento: u64, f: &[u64], manter: usize) {
@@ -1708,6 +1761,10 @@ pub mod vivo {
                 return;
             }
         };
+        aplicar_escritas(st, mem, w, &format!("abas do mapa cortadas NA FONTE: ficou so a aba {manter} de {} (no {elemento:#x}", f.len()));
+    }
+
+    fn aplicar_escritas(st: &mut Estado, mem: &dyn Mem, w: Vec<Escrita>, msg: &str) {
         match &st.abas_guarda {
             Some(p) if std::fs::write(p, b"abas do mapa cortadas na fonte agora; se existe ao abrir, o jogo caiu logo depois\n").is_ok() => {}
             _ => {
@@ -1732,7 +1789,7 @@ pub mod vivo {
         }
         st.abas_cortes = st.abas_cortes.saturating_add(1);
         st.abas_corte = Some(std::time::Instant::now());
-        st.log.push(format!("esc: abas do mapa cortadas NA FONTE: ficou so a aba {manter} de {} (no {elemento:#x}, {} escrita(s))", f.len(), w.len()));
+        st.log.push(format!("esc: {msg}, {} escrita(s))", w.len()));
     }
 
     fn escrever_u64(addr: u64, v: u64) -> bool {
@@ -2236,6 +2293,65 @@ mod tests {
         raw[0x60..0x64].copy_from_slice(&5u32.to_le_bytes());
         m3.put_front(rb, raw);
         assert_eq!(barra_de_abas(&m3, rb), None);
+    }
+
+    fn por(m: &mut FakeMem, addr: u64, off: usize, v: &[u8]) {
+        let mut raw = m.bytes(addr, 0x68).unwrap();
+        raw[off..off + v.len()].copy_from_slice(v);
+        m.put_front(addr, raw);
+    }
+
+    /// Barra como a do v127c (`sixm-out-abas-barra-1.txt`): aba -> [props, lista(c5a04dc4) -> Grid -> [params, lista(c5a04dc4) -> [img, painel]]].
+    fn barra_real(n: usize) -> (FakeMem, Vec<u64>, Vec<u64>) {
+        let mut m = FakeMem::default();
+        let mut sp = 0x6000_0000u64;
+        let mut abas = vec![];
+        let mut listas_grid = vec![];
+        for i in 0..n as u64 {
+            let b = 0x2000_0000 + i * 0x10_000;
+            let (aba, props, la, grid, gp, lg, img, pn) = (b, b + 0x100, b + 0x200, b + 0x300, b + 0x400, b + 0x500, b + 0x600, b + 0x700);
+            let prox = if i + 1 < n as u64 { b + 0x10_000 } else { 0 };
+            no(&mut m, aba, &[("type", Valor::Texto(TIPO_ABA.into()))], props, prox, &mut sp);
+            no(&mut m, props, &[], 0, la, &mut sp);
+            no(&mut m, la, &[], grid, 0, &mut sp);
+            no(&mut m, grid, &[("type", Valor::Texto("rage__fwuiGrid".into()))], gp, 0, &mut sp);
+            no(&mut m, gp, &[], 0, lg, &mut sp);
+            no(&mut m, lg, &[], img, 0, &mut sp);
+            no(&mut m, img, &[("type", Valor::Texto("UIImage".into()))], 0, pn, &mut sp);
+            no(&mut m, pn, &[("type", Valor::Texto("rage__fwuiPanel".into()))], 0, 0, &mut sp);
+            for (a, c) in [(aba, 2u32), (props, 0), (la, 1), (grid, 2), (gp, 0), (lg, 2)] {
+                por(&mut m, a, 0x60, &c.to_le_bytes());
+            }
+            por(&mut m, props, 0x20, &0xe2b5_adb9u32.to_le_bytes());
+            por(&mut m, la, 0x20, &HASH_FILHOS.to_le_bytes());
+            por(&mut m, gp, 0x20, &0x1ee5_7836u32.to_le_bytes());
+            por(&mut m, lg, 0x20, &HASH_FILHOS.to_le_bytes());
+            por(&mut m, lg, 0x40, &pn.to_le_bytes());
+            abas.push(aba);
+            listas_grid.push(lg);
+        }
+        (m, abas, listas_grid)
+    }
+
+    #[test]
+    fn esconder_abas_sem_mudar_a_contagem_da_barra() {
+        let (m, abas, lg) = barra_real(4);
+        let w = plano_esconder(&m, &abas, 1).unwrap();
+        assert_eq!(w.len(), 9, "3 abas x (primeiro, ultimo, contagem)");
+        for i in [0usize, 2, 3] {
+            assert!(w.contains(&Escrita { addr: lg[i] + OFF_FILHO, antigo: lg[i] + 0x100, novo: 0 }));
+            assert!(w.contains(&Escrita { addr: lg[i] + OFF_ULTIMO, antigo: lg[i] + 0x200, novo: 0 }));
+            assert!(w.iter().any(|e| e.addr == lg[i] + OFF_CONTAGEM && e.novo & 0xFFFF_FFFF == 0));
+        }
+        assert!(w.iter().all(|e| !(lg[1]..lg[1] + 0x68).contains(&e.addr)), "o MAP nao e tocado");
+        assert!(w.iter().all(|e| !abas.iter().any(|a| (*a..*a + 0x68).contains(&e.addr))), "a barra e as abas nao mudam");
+        assert!(plano_esconder(&m, &abas, 4).is_err());
+        // conteudo que nao e Grid: recusa
+        let (mut m2, abas2, _) = barra_real(2);
+        let (grid0, img0) = (abas2[0] + 0x300, abas2[0] + 0x600);
+        let attrs_img = m2.bytes(img0, 0x18).unwrap();
+        por(&mut m2, grid0, 0x08, &attrs_img[0x08..0x18]);
+        assert!(plano_esconder(&m2, &abas2, 1).is_err());
     }
 
     #[test]

@@ -685,6 +685,17 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     // Menu do ESC só com Mapa/Configurações (esc.rs): só com `menu_esc_medir = 1` ou `menu_esc_so_mapa_config = 1`.
     let mut esc_pronto = false;
     let esc_guarda = dir.join(crate::esc::GUARDA_ARQUIVO);
+    // v128: a guarda velha das abas (`sixm-abas-guarda.txt`) é do corte que tirava abas (v127c). Se ela é mais nova que a guarda do ESC,
+    // o jogo caiu pelo corte das abas (no v127c: 0,3 s depois dele, 2 s depois do corte do ESC) e não pelo ESC: as duas são apagadas.
+    let abas_velha = dir.join(crate::esc::ABAS_GUARDA_VELHA);
+    if let Ok(ma) = std::fs::metadata(&abas_velha).and_then(|m| m.modified()) {
+        if std::fs::metadata(&esc_guarda).and_then(|m| m.modified()).is_ok_and(|me| ma >= me) {
+            let _ = std::fs::remove_file(&esc_guarda);
+            log.line("esc: guarda do ESC apagada: a queda da ultima vez veio do corte antigo das abas (guarda das abas mais nova)");
+        }
+        let _ = std::fs::remove_file(&abas_velha);
+        log.line("esc: guarda antiga das abas (v127c, tirava abas) apagada; o v128 esconde as abas em vez de tirar");
+    }
     let esc_guarda_existia = esc_guarda.exists();
     let (mut esc_cfg, esc_aviso) = crate::esc::aplicar_guarda(crate::esc::config(), esc_guarda_existia);
     // v105c guarda das abas do mapa: existe ao abrir = o jogo caiu logo depois de encolher as abas; nesta abertura não encolhe.
@@ -698,7 +709,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     if esc_cfg.abas_v2 {
         match esc_cfg.abas_fonte {
             Some((h, n, t)) => log.line(&format!("esc: abas v2 LIGADO: corta na fonte o no {h:#010x} com {n} abas ({t} nos cada; 0 = nao confere), mantem a aba {}", esc_cfg.abas_manter)),
-            None => log.line("esc: abas v2 LIGADO: corta na fonte a barra de abas rage__fwuiTabItemControl e deixa so o MAP (guarda sixm-abas-guarda.txt)"),
+            None => log.line("esc: abas v3 LIGADO: na fonte da barra rage__fwuiTabItemControl as abas que nao sao o MAP ficam vazias (a barra continua com todas; guarda sixm-abas3-guarda.txt)"),
         }
     }
     if esc_cfg.so_map && abas_guarda.exists() {
