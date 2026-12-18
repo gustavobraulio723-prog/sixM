@@ -520,6 +520,25 @@ function SixmDamage(n) return __vida_dano(tonumber(n) or 0) end
 function SixmSetProtagonist(v) return __protagonista(tostring(v or '')) end
 -- v140: o protagonista de verdade lido no jogo: 'jason', 'lucia' (ou hash em hex); nil antes da primeira leitura
 function SixmGetProtagonist() return __protagonista_real() end
+-- v140: armas do SEU personagem (armas.rs; o cliente precisa de armas = 1). Nome = id do catalogo do jogo
+-- ('klose_k17'), o nome ('Klose K17') ou '0x5875B5DC'; a lista: SixmWeaponCatalog(). O cliente confere com
+-- IS_WEAPON_VALID, equipa so se tem lugar no corpo (2 longas, 2 curtas, 1 corpo a corpo, 1 de arremesso) e senao
+-- GUARDA; nunca derruba arma no chao. Retornam true se o pedido entrou na fila (o resultado vai para o log, "armas:").
+-- municao nil = 1 pente.
+function SixmGiveWeapon(nome, municao) return __arma_dar(tostring(nome or ''), tonumber(municao)) end
+function SixmRemoveAllWeapons() return __arma_tirar() end
+function SixmSetWeaponAmmo(nome, n) return __arma_municao(tostring(nome or ''), tonumber(n) or 0) end
+-- a ultima foto (atualiza a cada chamada, chega no proximo quadro): { {id, nome, hash, tipo, noCorpo, naMao, balas}, ... }
+function SixmGetWeapons() return __arma_lista() end
+function SixmWeaponCatalog() return __arma_catalogo() end
+local function _armanome(a)
+    if type(a) == 'number' then return string.format('0x%08X', (math.tointeger(a) or 0) & 0xFFFFFFFF) end
+    return tostring(a or '')
+end
+-- nomes do FiveM: so o proprio personagem (o ped e ignorado)
+function GiveWeaponToPed(ped, arma, municao) return __arma_dar(_armanome(arma), tonumber(municao)) end
+function RemoveAllPedWeapons(ped) return __arma_tirar() end
+function SetPedAmmo(ped, arma, n) return __arma_municao(_armanome(arma), tonumber(n) or 0) end
 local function _camargs(x, y, z, o)
     if type(x) == 'table' then o, x, y, z = y, x.x, x.y, x.z end
     local t = {}
@@ -928,6 +947,67 @@ impl Runtime {
         g.set("__vida_dano", lua.create_function(|_, n: f64| Ok(n.is_finite() && crate::vida::danificar(n.round() as i32)))?)?;
         g.set("__protagonista", lua.create_function(|_, v: String| Ok(crate::protagonista::alvo_de(&v).is_some_and(crate::protagonista::pedir)))?)?;
         g.set("__protagonista_real", lua.create_function(|_, ()| Ok(crate::protagonista::real()))?)?;
+        // v140: armas (armas.rs). true = o pedido entrou na fila do cliente (armas = 1 e conferido no jogo).
+        g.set(
+            "__arma_dar",
+            lua.create_function(|_, (nome, municao): (String, Option<f64>)| {
+                let Some(hash) = crate::armas::arma(&nome) else { return Ok(false) };
+                let municao = match municao {
+                    None => None,
+                    Some(n) if n.is_finite() && (0.0..=9999.0).contains(&n) => Some(n.round() as u32),
+                    Some(_) => return Ok(false),
+                };
+                Ok(crate::armas::pedir_do_script(crate::armas::Pedido::Dar { hash, municao }))
+            })?,
+        )?;
+        g.set("__arma_tirar", lua.create_function(|_, ()| Ok(crate::armas::pedir_do_script(crate::armas::Pedido::Tirar)))?)?;
+        g.set(
+            "__arma_municao",
+            lua.create_function(|_, (nome, n): (String, f64)| {
+                let Some(hash) = crate::armas::arma(&nome) else { return Ok(false) };
+                if !n.is_finite() || !(0.0..=9999.0).contains(&n) {
+                    return Ok(false);
+                }
+                Ok(crate::armas::pedir_do_script(crate::armas::Pedido::Municao { hash, n: n.round() as u32 }))
+            })?,
+        )?;
+        g.set(
+            "__arma_lista",
+            lua.create_function(|lua, ()| {
+                crate::armas::pedir_do_script(crate::armas::Pedido::Atualizar);
+                let t = lua.create_table()?;
+                for (i, f) in crate::armas::foto().into_iter().enumerate() {
+                    let e = lua.create_table()?;
+                    e.set("id", f.id)?;
+                    e.set("nome", f.nome)?;
+                    e.set("hash", f.hash as i64)?;
+                    e.set("tipo", f.tipo.nome())?;
+                    e.set("noCorpo", f.no_corpo)?;
+                    e.set("naMao", f.na_mao)?;
+                    e.set("balas", f.balas)?;
+                    t.raw_set(i + 1, e)?;
+                }
+                Ok(t)
+            })?,
+        )?;
+        g.set(
+            "__arma_catalogo",
+            lua.create_function(|lua, ()| {
+                let t = lua.create_table()?;
+                for (i, c) in crate::armas_catalogo::CATALOGO.iter().enumerate() {
+                    let e = lua.create_table()?;
+                    e.set("id", crate::armas::id_de(c.nome))?;
+                    e.set("nome", c.nome)?;
+                    e.set("hash", c.hash as i64)?;
+                    e.set("categoria", crate::armas_catalogo::CATEGORIAS[c.cat as usize])?;
+                    e.set("classe", c.classe)?;
+                    e.set("fabricante", c.fabricante)?;
+                    e.set("calibre", c.calibre)?;
+                    t.raw_set(i + 1, e)?;
+                }
+                Ok(t)
+            })?,
+        )?;
         g.set("__cam_tela", lua.create_function(|_, ()| Ok(crate::camera::NA_TELA.load(std::sync::atomic::Ordering::Acquire)))?)?;
         self.guarded(|lua| lua.load(PLATFORM_PRELUDE).set_name("=multisix-platform").exec())?;
         shared.borrow_mut().luas.insert(self.name.clone(), self.lua.clone());
@@ -1960,6 +2040,31 @@ mod tests {
         assert_eq!(s.poll().camera, vec![Pedido::Parar { suave_ms: 0 }]);
         s.stop_all();
         assert!(s.poll().camera.is_empty(), "sem recursos rodando: nada a soltar");
+    }
+
+    #[test]
+    fn armas_lua() {
+        let mut s = Scripts::default();
+        s.start(vec![Loaded { name: "rp".into(), scripts: vec![("c.lua".into(), "cat = SixmWeaponCatalog()".into())] }]);
+        let app = &s.runtimes[0];
+        assert_eq!(app.eval("return #cat").unwrap(), json!(130));
+        assert_eq!(app.eval("for _, a in ipairs(cat) do if a.id == 'klose_k17' then return a.hash end end").unwrap(), json!(0x5875_B5DCu32));
+        assert_eq!(app.eval("return cat[1].categoria .. '|' .. cat[1].nome").unwrap(), json!("Pistols|Duke 1922"));
+        // fora do Windows não há jogo: tudo responde false, sem erro, e os nomes do FiveM existem
+        for f in [
+            "SixmGiveWeapon('klose_k17', 60)",
+            "SixmGiveWeapon('nada de nome;')",
+            "SixmRemoveAllWeapons()",
+            "SixmSetWeaponAmmo('Klose K17', 10)",
+            "GiveWeaponToPed(0, 0x5875B5DC, 30, false, true)",
+            "GiveWeaponToPed(0, -1, 30)",
+            "GiveWeaponToPed(0, 1.5, 30)",
+            "RemoveAllPedWeapons(0)",
+            "SetPedAmmo(0, 'klose_k17', 5)",
+        ] {
+            assert_eq!(app.eval(&format!("return {f}")).unwrap(), json!(false), "{f}");
+        }
+        assert_eq!(app.eval("return type(SixmGetWeapons())").unwrap(), json!("table"));
     }
 
     #[test]

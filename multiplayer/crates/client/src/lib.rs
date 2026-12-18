@@ -6,6 +6,7 @@
 
 pub mod appearance;
 pub mod armas;
+pub mod armas_catalogo;
 pub use sixm_update as atualizar;
 pub mod autosave;
 pub mod opcoes;

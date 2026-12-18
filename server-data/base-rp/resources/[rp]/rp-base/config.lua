@@ -36,6 +36,9 @@ Config.personagensMax = 3
 Config.idadeMin, Config.idadeMax = 18, 90
 
 -- ---------- Dinheiro ----------
+-- O dinheiro do RP fica SÓ no servidor (não é o dinheiro do jogo). A carteira do próprio jogo tem teto de 20.000
+-- (acima disso as lojas do jogo recusam); o rp-base nunca escreve nela. Se um dia espelhar, use no máximo este valor.
+Config.tetoCarteiraJogo = 20000
 Config.dinheiroInicial = { carteira = 500, banco = 2000 }
 Config.extratoMax = 15 -- quantas linhas o extrato do banco guarda
 

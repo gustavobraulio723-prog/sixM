@@ -35,11 +35,23 @@
 //! (vi-natives); mudar exige transações do inventário com structs não medidas por nós e GRAVA no save
 //! (apagaria o dinheiro do save do dono). Não há nativa de esconder esse texto do mapa. Caminho seguro:
 //! save base de jogo novo (`save_base`, docs/entrar-sem-save.md).
+//! Teto da carteira do jogo: $20.000 por personagem; acima disso as lojas do jogo recusam compras (Kerosene, visto no
+//! jogo: `research/cash/NOTES.md:92-98`, `src/kerosene.h:196` kWalletCap = 20000). Hoje NADA no multiSIX nem no
+//! base-rp escreve na carteira do jogo: o dinheiro do RP fica no servidor (rp-base `server/core.lua`). Se um dia
+//! espelharmos a carteira do servidor no jogo, o valor passa por `carteira_para_o_jogo` (nunca acima do teto).
 //!
 //! Gancho para o módulo de armas (`armas.rs`, outro agente): `liberar_armas(true)` faz o zerado parar de
 //! tirar armas (o servidor passa a mandar nelas). Padrão: false.
 
 use crate::blip::Nat;
+
+/// Teto da carteira do jogo (ver topo).
+pub const CARTEIRA_TETO_JOGO: u32 = 20_000;
+
+/// Valor do servidor -> valor que pode ir para a carteira do jogo: 0..=20.000.
+pub fn carteira_para_o_jogo(v: i64) -> u32 {
+    v.clamp(0, CARTEIRA_TETO_JOGO as i64) as u32
+}
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub const PLAYER_PED_ID: Nat = Nat { nome: "PLAYER_PED_ID", hash: 0x6471_F11F_F69D_8A77, rva: 0x0450_4480 };
@@ -461,6 +473,15 @@ pub mod vivo {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn carteira_do_jogo_nunca_passa_do_teto() {
+        assert_eq!(carteira_para_o_jogo(-5), 0);
+        assert_eq!(carteira_para_o_jogo(1500), 1500);
+        assert_eq!(carteira_para_o_jogo(20_000), 20_000);
+        assert_eq!(carteira_para_o_jogo(20_001), 20_000);
+        assert_eq!(carteira_para_o_jogo(i64::MAX), 20_000);
+    }
 
     struct Falso {
         chamadas: Vec<(&'static str, Vec<u64>)>,
