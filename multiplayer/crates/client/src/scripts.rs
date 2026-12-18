@@ -228,6 +228,40 @@ pub fn sync_pages(get: &mut dyn FnMut(&str, u64) -> Result<Vec<u8>, String>, cac
     out
 }
 
+/// v164: fotos de rosto que vêm junto com um recurso (`files { 'rostos/*.png' }` no fxmanifest, nome = id do
+/// modelo). Só as que faltam na pasta de fotos do jogador são baixadas (as tiradas no PC dele valem mais).
+pub fn sync_rostos(get: &mut dyn FnMut(&str, u64) -> Result<Vec<u8>, String>, pasta: &Path, notes: &mut Vec<String>) -> usize {
+    let Ok(index) = get("/resources.json", 4 << 20).and_then(|b| parse_index(&String::from_utf8_lossy(&b))) else { return 0 };
+    let mut n = 0;
+    for r in &index {
+        for f in &r.files {
+            let Some(id) = f.path.strip_prefix("rostos/").and_then(|x| x.strip_suffix(".png")) else { continue };
+            if !crate::rostos::id_ok(id) || f.size > 1 << 20 {
+                continue;
+            }
+            let local = pasta.join(format!("{id}.png"));
+            if local.exists() {
+                continue;
+            }
+            match get(&format!("/files/{}", url_path(&format!("{}/{}", r.name, f.path))), f.size) {
+                Ok(d) if sha256_hex(&d) == f.sha256 && d.starts_with(b"\x89PNG") => {
+                    let _ = std::fs::create_dir_all(pasta);
+                    if std::fs::write(&local, &d).is_ok() {
+                        crate::rostos::esquecer(id);
+                        n += 1;
+                    }
+                }
+                Ok(_) => notes.push(format!("rostos: {}/{} nao confere (SHA-256 ou PNG)", r.name, f.path)),
+                Err(e) => notes.push(format!("rostos: {}/{}: {e}", r.name, f.path)),
+            }
+        }
+    }
+    if n > 0 {
+        notes.push(format!("rostos: {n} foto(s) de rosto vieram do servidor"));
+    }
+    n
+}
+
 // ---------------------------------------------------------------- Lua <-> JSON
 
 /// Tabela Lua -> JSON. Sequência pura (1..n) vira lista; o resto vira objeto
@@ -1371,6 +1405,9 @@ impl Scripts {
             let mut get = |p: &str, max: u64| http_get(server, p, max);
             let r = sync(&mut get, &cache).map(|(l, mut notes)| {
                 let pages = sync_pages(&mut get, &cache, &mut notes);
+                if let Some(pasta) = crate::rostos::pasta_rostos() {
+                    sync_rostos(&mut get, &pasta, &mut notes);
+                }
                 (l, notes, pages)
             });
             let _ = tx.send(r);
@@ -3041,4 +3078,34 @@ mod tests {
         s.html_callback("loja", "naoexiste", "{}", 8);
         assert_eq!(s.html_out[0]["ok"], false);
     }
+
+#[cfg(test)]
+mod testes_rostos_do_servidor {
+    use super::*;
+    #[test]
+    fn baixa_so_as_fotos_que_faltam() {
+        let png: Vec<u8> = b"\x89PNG fake".to_vec();
+        let sha = sha256_hex(&png);
+        let idx = format!(r#"{{"resources":[{{"name":"rp-personagens","shared":[],"client":["client.lua"],"files":[
+            {{"path":"client.lua","size":1,"sha256":"00"}},
+            {{"path":"rostos/a_m_m_novo_00.png","size":{n},"sha256":"{sha}"}},
+            {{"path":"rostos/a_m_m_ja_tem_00.png","size":{n},"sha256":"{sha}"}}]}}]}}"#, n = png.len());
+        let d = std::env::temp_dir().join(format!("sixm-rostos-srv-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("a_m_m_ja_tem_00.png"), b"minha").unwrap();
+        let mut pedidos = Vec::new();
+        let mut get = |p: &str, _m: u64| -> Result<Vec<u8>, String> {
+            pedidos.push(p.to_string());
+            if p == "/resources.json" { Ok(idx.clone().into_bytes()) } else { Ok(png.clone()) }
+        };
+        let mut notes = Vec::new();
+        assert_eq!(sync_rostos(&mut get, &d, &mut notes), 1);
+        assert_eq!(pedidos, ["/resources.json", "/files/rp-personagens/rostos/a_m_m_novo_00.png"]);
+        assert_eq!(std::fs::read(d.join("a_m_m_ja_tem_00.png")).unwrap(), b"minha", "a do jogador fica");
+        assert!(d.join("a_m_m_novo_00.png").exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
 }
