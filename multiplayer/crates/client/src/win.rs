@@ -858,6 +858,11 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     let mut html_sem_paginas = false;
     let mut html_size = (0u32, 0u32);
     let mut html_dirty = false;
+    // v140: o pedaço da página HTML que mudou desde o último desenho; a imagem já tem a página toda desenhada (pode
+    // redesenhar só um pedaço); onde a seta do mouse foi desenhada por último
+    let mut html_mudou: Option<(u32, u32, u32, u32)> = None;
+    let mut html_base = false;
+    let mut seta_desenhada: Option<(i32, i32)> = None;
     let mut html_cursor: Option<(i32, i32)> = None;
     let mut html_botao = false; // botão esquerdo apertado (página HTML com o mouse)
     let mut loadscreen_html: Option<String> = None; // recurso do loadscreen HTML aberto no multisix-nui.exe
@@ -924,6 +929,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     let mut ui_rapida = false;
     let mut opcoes_proximo = Instant::now();
     let mut posicao_enviada = Instant::now();
+    let mut tela_modo_log = "";
     let mut tela_publicada: Vec<u8> = Vec::new(); // v136: a última imagem entregue inteira (telas com página HTML)
     let mut carregando_antes: Vec<u8> = Vec::new(); // a última imagem da tela de carregamento entregue (para mandar só o que mudou)
     loop {
@@ -932,7 +938,12 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
         // v131: com o flash da câmera na tela o laço anda a ~100/s para a curva do branco sair suave
         // v136: com qualquer tela nossa na frente (carregamento, telas de script, chat, flash) o laço anda a ~60/s (antes 20/s:
         // passar o mouse num botão e a tela de carregamento andavam a 20 e 10 quadros por segundo). Sem tela, 20/s como antes.
-        std::thread::sleep(if flash_desenhando { Duration::from_millis(8) } else if ui_rapida { Duration::from_millis(12) } else { TICK });
+        // v140: com tela nossa na frente o laço anda junto com os quadros do jogo (espera o present do VODKA, no máximo
+        // 20 ms) em vez de num relógio próprio; sem tela, 20/s como antes.
+        match tela_layer.as_mut() {
+            Some(l) if flash_desenhando || ui_rapida => l.esperar_quadro(Duration::from_millis(20)),
+            _ => std::thread::sleep(if flash_desenhando { Duration::from_millis(8) } else if ui_rapida { Duration::from_millis(12) } else { TICK }),
+        }
         let now = Instant::now();
         {
             let work = t_loop.duration_since(perf_prev).as_secs_f64() * 1000.0;
@@ -981,7 +992,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                     "tela: o VODKA nao leu a imagem em 60 s (VODKA sem a camada do 6M?); o chat nao aparece na tela".to_string()
                 } else {
                     let (w, h) = layer.output();
-                    format!("tela: VODKA desenha a camada do 6M ({w}x{h})")
+                    format!("tela: VODKA desenha a camada do 6M ({w}x{h}), entrega {}", layer.modo())
                 });
             }
             for line in chat.since(tela_seen) {
@@ -1069,8 +1080,9 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                         }
                     }
                 }
-                if hst.poll_frame() {
+                if let Some(r) = hst.poll_frame() {
                     html_dirty = true;
+                    html_mudou = crate::tela::union(html_mudou, Some(r));
                 }
                 if let Some((_, true)) = scripts.html_focus {
                     // o jogo prende e esconde o cursor do Windows: solta a cada volta e desenha a nossa seta (tela.rs)
@@ -1310,16 +1322,22 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                         _ => tela_canvas.insert(crate::tela::Canvas::new(w, h)),
                     };
                     let fonts = tela_fonts.get_or_insert_with(crate::tela::Fonts::load);
-                    match (loadscreen_html.as_ref(), html.as_ref().and_then(|x| x.frame.as_ref())) {
+                    html_base = false;
+                    match (loadscreen_html.as_ref(), html.as_ref().and_then(|x| x.frame())) {
                         (Some(_), Some((fw, fh, px))) => {
-                            cv.clear(); // loadscreen HTML do servidor (a página desenha o fundo inteiro)
-                            crate::nui_html::composite(&mut cv.px, cv.w, cv.h, px, *fw, *fh);
-                            // v136: entrega só o retângulo que mudou desde o último quadro
-                            if let Some(r) = cv.diferenca(&carregando_antes) {
+                            // loadscreen HTML do servidor (a página desenha o fundo inteiro). v140: só o pedaço que a
+                            // página mudou (vem do multisix-nui.exe); a primeira vez (ou depois de esconder), tudo.
+                            // `carregando_antes` aqui só marca "a imagem já tem a página" (antes: cópia de 20 MB).
+                            let r = if carregando_antes.is_empty() { Some((0, 0, cv.w, cv.h)) } else { html_mudou };
+                            html_mudou = None;
+                            if let Some(r) = r {
+                                cv.clear_rect(r);
+                                crate::nui_html::composite_rect(&mut cv.px, cv.w, cv.h, px, fw, fh, r);
                                 layer.publish(Some(cv), false, Some(r));
                             }
-                            carregando_antes.clear();
-                            carregando_antes.extend_from_slice(&cv.px);
+                            if carregando_antes.is_empty() {
+                                carregando_antes.push(1);
+                            }
                         }
                         _ => {
                             // v137: a parte parada fica guardada; a cada quadro só a barra, a % e o relógio (bem pequenos)
@@ -1355,7 +1373,12 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 Vec::new()
             };
             // v136: o laço anda rápido enquanto há tela que o jogador está olhando/mexendo (ver o sleep no começo do laço)
-            ui_rapida = carregando.active() || scripts.screens.focused() || tela_chat.open || scripts.html_focus.is_some();
+            // v140: página HTML na tela (mesmo sem foco) também: ela pode estar animando
+            ui_rapida = carregando.active()
+                || scripts.screens.focused()
+                || tela_chat.open
+                || scripts.html_focus.is_some()
+                || html.as_ref().is_some_and(|x| x.frame().is_some());
             // v131: flash da troca para a câmera do personagem (camera.rs pede, aqui desenha por cima de tudo)
             let flash_t = crate::camera::FLASH_DESDE.lock().ok().and_then(|f| *f).map(|t| now.saturating_duration_since(t).as_millis() as u64);
             match flash_t {
@@ -1401,7 +1424,50 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                     _ => tela_canvas.insert(crate::tela::Canvas::new(w, h)),
                 };
                 let fonts = tela_fonts.get_or_insert_with(crate::tela::Fonts::load);
-                let com_html = html.as_ref().is_some_and(|x| x.frame.is_some());
+                let com_html = html.as_ref().is_some_and(|x| x.frame().is_some());
+                // v140: só a página HTML e/ou a seta do mouse mudaram (o resto da imagem está igual): limpa, redesenha e
+                // entrega só esse pedaço (antes: imagem inteira refeita, comparada e copiada, 4 x 20 MB por quadro)
+                let seta_agora = match (scripts.html_focus.as_ref(), html_cursor) {
+                    (Some((_, true)), Some(c)) => Some(c),
+                    _ => None,
+                };
+                let escala = (h as f32 / 1080.0).max(0.75);
+                let seta_ret = |c: Option<(i32, i32)>| {
+                    c.map(|(x, y)| {
+                        let x0 = (x as f32 - 3.0 * escala).max(0.0) as u32;
+                        let y0 = (y as f32 - 3.0 * escala).max(0.0) as u32;
+                        (x0.min(w), y0.min(h), ((20.0 * escala) as u32 + 2).min(w - x0.min(w)), ((28.0 * escala) as u32 + 2).min(h - y0.min(h)))
+                    })
+                };
+                let quer_input_agora = tela_chat.open || scripts.screens.focused();
+                let so_html = html_base
+                    && com_html
+                    && !novo
+                    && !resized
+                    && !camada_velha
+                    && tags.is_empty()
+                    && tela_tags_area.is_none()
+                    && !scripts.screens.dirty
+                    && !tela_chat.needs_draw(now)
+                    && quer_input_agora == tela_input_publicado;
+                if so_html {
+                    html_dirty = false;
+                    let r = crate::tela::union(crate::tela::union(html_mudou.take(), seta_ret(seta_desenhada)), seta_ret(seta_agora));
+                    if let (Some(r), Some((fw, fh, px))) = (r, html.as_ref().and_then(|x| x.frame())) {
+                        cv.clear_rect(r);
+                        cv.set_clip(Some(r));
+                        tela_chat.draw(cv, fonts, now);
+                        scripts.screens.draw(cv, fonts);
+                        crate::nui_html::composite_rect(&mut cv.px, cv.w, cv.h, px, fw, fh, r);
+                        if let Some((cx, cy)) = seta_agora {
+                            cv.cursor(cx as f32, cy as f32, escala);
+                        }
+                        cv.set_clip(None);
+                        layer.publish(Some(cv), quer_input_agora, Some(r));
+                        tela_publicada.clear();
+                    }
+                    seta_desenhada = seta_agora;
+                } else {
                 // v120c: a imagem tem 3440x1440 = 20 MB. Limpar e entregar ela inteira a cada mexida do mouse
                 // travava o jogo. Tudo que se pinta fica no chat, nos nomes ou na área das telas: só isso é limpo
                 // (o que tinha antes) e entregue (o que tinha antes + o que tem agora). Página HTML: tudo, como antes.
@@ -1437,9 +1503,9 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 let area = crate::tela::draw_tags(cv, fonts, &tags);
                 scripts.screens.draw(cv, fonts);
                 cv.set_clip(None);
-                let html_frame = html.as_ref().and_then(|x| x.frame.as_ref());
+                let html_frame = html.as_ref().and_then(|x| x.frame());
                 if let Some((fw, fh, px)) = html_frame {
-                    crate::nui_html::composite(&mut cv.px, cv.w, cv.h, px, *fw, *fh);
+                    crate::nui_html::composite(&mut cv.px, cv.w, cv.h, px, fw, fh);
                 }
                 if let (Some((_, true)), Some((cx, cy))) = (scripts.html_focus.as_ref(), html_cursor) {
                     cv.cursor(cx as f32, cy as f32, (h as f32 / 1080.0).max(0.75));
@@ -1485,6 +1551,25 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 }
                 tela_ui_area = ui_area;
                 tela_tags_area = area;
+                // v140: a imagem agora tem a página inteira e a seta onde ela está
+                html_base = com_html && !camada_velha;
+                html_mudou = None;
+                seta_desenhada = seta_agora;
+                }
+            }
+            // v140: o ritmo da imagem única (VODKA antigo) segurou uma entrega: vai agora, com a imagem como está
+            if layer.pendente() {
+                if let Some(cv) = tela_canvas.as_ref() {
+                    layer.reenviar(cv);
+                }
+            }
+            let modo = layer.modo();
+            if layer.presents() > 0 && tela_modo_log != modo {
+                tela_modo_log = modo;
+                log.line(&match modo {
+                    "v2" => "tela: entrega v2 (troca tripla): o VODKA pega sempre a imagem inteira, sem piscar".to_string(),
+                    m => format!("tela: entrega {m} (VODKA sem a troca tripla): no maximo uma escrita por quadro do jogo"),
+                });
             }
         }
 

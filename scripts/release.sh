@@ -38,7 +38,7 @@ if [[ $BUILD == 1 ]]; then
   echo "== launcher, setup, voz (build-mingw.sh)"
   SIXM_BUILD_TAG=$TAG ./build-mingw.sh release >/tmp/sixm-release-mingw.log 2>&1 || { tail -30 /tmp/sixm-release-mingw.log; exit 1; }
   echo "== loader, play, cliente (cargo zigbuild, tag $TAG)"
-  (cd multiplayer && SIXM_BUILD_TAG=$TAG cargo zigbuild --release -p sixm-client -p sixm-loader -p sixm-play --target x86_64-pc-windows-gnu)
+  (cd multiplayer && SIXM_BUILD_TAG=$TAG cargo zigbuild --release -p sixm-client -p sixm-loader -p sixm-play -p sixm-nuicap --target x86_64-pc-windows-gnu)
 fi
 
 STAGE=$(mktemp -d); trap 'rm -rf "$STAGE"' EXIT
@@ -50,6 +50,7 @@ cp "$WIN/sixm-play.exe" "$STAGE/"
 cp "$WIN/sixm_loader.dll" "$STAGE/mods/sixm_client.dll"
 cp build-mingw/sixm_voice.dll "$STAGE/mods/"
 cp build-mingw/multisix-nui.exe "$STAGE/mods/"                     # NUI em HTML (WebView2), entra na lista assinada
+cp "$WIN/multisix_nuicap.dll" "$STAGE/mods/"                       # v140: captura WGC das páginas (sem ela: CapturePreview)
 cp third_party/webview2/x64/WebView2Loader.dll "$STAGE/mods/"
 cp hosting/setup/mods/sixm.ini "$STAGE/mods/sixm.ini"   # só configuração local do jogador (keep: nunca sobrescreve)
 cp build-mingw/6M.exe "$STAGE/6M-launcher/"

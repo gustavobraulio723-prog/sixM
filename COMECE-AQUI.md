@@ -66,3 +66,10 @@ Caminho sugerido: voltar o caminho das telas para o da v112c (`online/nui/nui_ho
 que veio depois (atualizador, launcher, telas plus-a, `SetCharacterSelect`). Depois deixar mais rápido aos poucos,
 com um teste garantindo que nenhum quadro sai sem a página enquanto ela está aberta.
 O log do jogo fica em `%LOCALAPPDATA%\VODKA\mods\sixm-client.log` (linhas `perf nui` e `nui-host`).
+
+v140 (branch agente-ui60): causa provável do piscar achada no consumidor do VODKA (`port/patches/0002`): com uma imagem
+só, quando a leitura dele pegava uma escrita nossa no meio, ele não desenhava NADA naquele quadro (piscava tudo,
+inclusive a tela de carregamento; quanto mais rápido a gente escrevia, mais piscava — por isso a v113c piorou).
+Agora: troca tripla (modlayer v2, precisa do vodka.exe novo do workflow 6m-port), o v1 desenha a última imagem boa,
+e com VODKA antigo o cliente escreve no máximo uma vez por quadro, longe do começo do present. Páginas HTML: captura
+WGC da janela (`multisix_nuicap.dll`) e troca tripla com retângulo (protocolo 4).
