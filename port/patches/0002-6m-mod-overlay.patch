@@ -555,10 +555,24 @@ index 0c91d48..af4a04c 100644
      let radial_wheel = crate::mouselook::radial_wheel_active();
      let rs_mouse = native_eligible && rs_mouse_held;
 diff --git a/crates/larp-hle/src/mouselook.rs b/crates/larp-hle/src/mouselook.rs
-index 551eefa..7887af4 100644
+index 551eefa..c1eaf58 100644
 --- a/crates/larp-hle/src/mouselook.rs
 +++ b/crates/larp-hle/src/mouselook.rs
-@@ -390,7 +390,7 @@ impl TickLock {
+@@ -312,7 +312,12 @@ unsafe extern "C" fn look_returned(_rax: u64, slot: *mut u64) {
+     let (sx, sy) = (zoom(0x30), zoom(0x34));
+     let inv_y = INVERT_Y.load(Ordering::Relaxed);
+     let scale = [sens * sx, if inv_y { sens * sy } else { -sens * sy }];
+-    let (dx, dy) = take_delta(block as usize, now_ms, scale);
++    let (mut dx, dy) = take_delta(block as usize, now_ms, scale);
++    if dx == 0 && dy == 0 {
++        // 6M: while a 6M screen has the input, a one-count look and its way
++        // back (`idle_keepalive`) keeps the title's idle camera off.
++        dx = idle_keepalive(now_ms);
++    }
+     if dx == 0 && dy == 0 {
+         return;
+     }
+@@ -390,7 +395,7 @@ impl TickLock {
  fn take_delta(block: usize, engine_ms: u32, scale: [f32; 2]) -> (i32, i32) {
      let now = now_us();
      let last = LAST_LOOK_US.swap(now, Ordering::Relaxed);
@@ -567,10 +581,101 @@ index 551eefa..7887af4 100644
          || RIGHT_STICK_OVERRIDE.load(Ordering::Relaxed)
          || STICK_ROUTED.load(Ordering::Relaxed)
          || radial_wheel_active()
-@@ -482,6 +482,13 @@ pub(crate) fn set_invert_y(on: bool) {
+@@ -482,6 +487,104 @@ pub(crate) fn set_invert_y(on: bool) {
      INVERT_Y.store(on, Ordering::Relaxed);
  }
  
++/// 6M: how often a 6M screen with the input marks the look as used.
++const KEEPALIVE_US: u64 = 4_000_000;
++
++/// 6M: the idle keep-alive. `next_us` when the next pulse is due, `step` the
++/// count given this tick (`+1`, then `-1` the next tick), with its tick.
++struct Keepalive {
++    on: bool,
++    next_us: u64,
++    back_due: bool,
++    step: i32,
++    step_us: u64,
++    step_ms: u32,
++    pulses: u32,
++    cinematic: bool,
++}
++
++static KEEPALIVE: std::sync::Mutex<Keepalive> = std::sync::Mutex::new(Keepalive {
++    on: false,
++    next_us: 0,
++    back_due: false,
++    step: 0,
++    step_us: 0,
++    step_ms: 0,
++    pulses: 0,
++    cinematic: false,
++});
++
++/// 6M: while a 6M screen takes the input the title gets no pad, no keys and
++/// no mouse look, so its idle timer runs out and the idle (cinematic) camera
++/// starts cutting between shots behind the screen. Every `KEEPALIVE_US` the
++/// look gets one mouse count right and, the next tick, one count left: the
++/// same as the smallest real mouse move and its way back (the look block's
++/// heading moves by one count's radians for one tick, then back; its input
++/// marks `+0x8c`, `+0x90`, `+0x94` say the look was used now, as for any
++/// mouse move). Nothing turns. The first pulse comes as the screen takes the
++/// input, which also ends an idle camera already running. Returns the count
++/// for this run of the look (both cameras of a tick get the same one).
++fn idle_keepalive(engine_ms: u32) -> i32 {
++    let taken = larp_gpu::modlayer::input_taken();
++    let mut k = KEEPALIVE.lock().unwrap_or_else(|e| e.into_inner());
++    if !taken && !k.on && !k.back_due {
++        return 0;
++    }
++    let now = now_us();
++    if k.step != 0 && same_tick(k.step_us, now, k.step_ms, engine_ms) {
++        return k.step;
++    }
++    let step = if k.back_due {
++        k.back_due = false;
++        -1
++    } else if !taken {
++        tracing::info!(pulses = k.pulses, "6M idle cam: the 6M screen gave the input back; keep-alive off");
++        k.on = false;
++        k.step = 0;
++        return 0;
++    } else {
++        if !k.on {
++            k.on = true;
++            k.next_us = now;
++            k.pulses = 0;
++            tracing::info!(every_ms = KEEPALIVE_US / 1000, "6M idle cam: a 6M screen has the input; keep-alive on (one-count look and back)");
++        }
++        // Logged only: whether an idle (cinematic) camera renders now (`vehicle`).
++        let cinematic = crate::vehicle::is_true_cinematic_camera_active();
++        if cinematic != k.cinematic {
++            k.cinematic = cinematic;
++            if cinematic {
++                tracing::warn!(pulses = k.pulses, "6M idle cam: a cinematic camera renders while a 6M screen has the input; pulsing now");
++                k.next_us = now;
++            } else {
++                tracing::info!(pulses = k.pulses, "6M idle cam: the cinematic camera stopped");
++            }
++        }
++        if now < k.next_us {
++            k.step = 0;
++            return 0;
++        }
++        k.next_us = now + KEEPALIVE_US;
++        k.pulses += 1;
++        k.back_due = true;
++        if k.pulses <= 3 || k.pulses % 15 == 0 {
++            tracing::info!(pulses = k.pulses, "6M idle cam: keep-alive pulse (look marked as used)");
++        }
++        1
++    };
++    k.step = step;
++    k.step_us = now;
++    k.step_ms = engine_ms;
++    step
++}
++
 +/// 6M: the mouse turns the camera: captured, and no 6M screen (`larp_gpu::modlayer`)
 +/// takes the input. Checked where the counts are gathered and taken, so a screen
 +/// opened between two polls of the pad turns nothing.
@@ -581,7 +686,7 @@ index 551eefa..7887af4 100644
  /// Whether the mouse is captured for the look now.
  pub fn captured() -> bool {
      CAPTURED.load(Ordering::Relaxed)
-@@ -534,7 +541,7 @@ unsafe extern "system" fn raw_wndproc(
+@@ -534,7 +637,7 @@ unsafe extern "system" fn raw_wndproc(
      lparam: isize,
  ) -> isize {
      use windows_sys::Win32::UI::WindowsAndMessaging::{DefWindowProcW, WM_INPUT};
@@ -590,7 +695,7 @@ index 551eefa..7887af4 100644
          raw_input(lparam);
      }
      // SAFETY: Win32 requires DefWindowProcW on WM_INPUT so the system frees the input buffer.
-@@ -787,7 +794,7 @@ pub fn window_message(hwnd: *mut std::ffi::c_void, message: u32, lparam: isize)
+@@ -787,7 +890,7 @@ pub fn window_message(hwnd: *mut std::ffi::c_void, message: u32, lparam: isize)
      if foreground == hwnd && RAW_WINDOW.swap(hwnd as usize, Ordering::Relaxed) != hwnd as usize {
          register_raw(hwnd);
      }
