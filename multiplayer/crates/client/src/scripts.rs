@@ -518,6 +518,8 @@ function SixmGetHealth() return __vida_ler() end
 -- v139: dano (positivo) ou cura (negativo) na escala 0..200, aplicado no jogo
 function SixmDamage(n) return __vida_dano(tonumber(n) or 0) end
 function SixmSetProtagonist(v) return __protagonista(tostring(v or '')) end
+-- v140: o protagonista de verdade lido no jogo: 'jason', 'lucia' (ou hash em hex); nil antes da primeira leitura
+function SixmGetProtagonist() return __protagonista_real() end
 local function _camargs(x, y, z, o)
     if type(x) == 'table' then o, x, y, z = y, x.x, x.y, x.z end
     local t = {}
@@ -925,6 +927,7 @@ impl Runtime {
         g.set("__vida_ler", lua.create_function(|_, ()| { let r = crate::vida::ler(); Ok((r.map(|x| x.0), r.map(|x| x.1))) })?)?;
         g.set("__vida_dano", lua.create_function(|_, n: f64| Ok(n.is_finite() && crate::vida::danificar(n.round() as i32)))?)?;
         g.set("__protagonista", lua.create_function(|_, v: String| Ok(crate::protagonista::alvo_de(&v).is_some_and(crate::protagonista::pedir)))?)?;
+        g.set("__protagonista_real", lua.create_function(|_, ()| Ok(crate::protagonista::real()))?)?;
         g.set("__cam_tela", lua.create_function(|_, ()| Ok(crate::camera::NA_TELA.load(std::sync::atomic::Ordering::Acquire)))?)?;
         self.guarded(|lua| lua.load(PLATFORM_PRELUDE).set_name("=multisix-platform").exec())?;
         shared.borrow_mut().luas.insert(self.name.clone(), self.lua.clone());

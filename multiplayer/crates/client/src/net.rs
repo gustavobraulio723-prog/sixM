@@ -119,6 +119,7 @@ pub fn parse_ini(text: &str) -> Config {
     let mut cfg = Config::default();
     let mut esc = crate::esc::Config::default();
     let mut continuar_dito = false;
+    let mut protagonista = true;
     for line in text.lines() {
         let line = line.split('#').next().unwrap_or("").trim();
         let Some((k, v)) = line.split_once('=') else { continue };
@@ -188,6 +189,7 @@ pub fn parse_ini(text: &str) -> Config {
             "menu_limpo" => cfg.menu_limpo = v == "1",
             k if k.starts_with("menu_esc_") => esc.set(k, v),
             "perf" => cfg.perf = v != "0",
+            "protagonista" => protagonista = v != "0",
             k @ ("menu_sem_pausa" | "menu_sem_pausa_foco") => {
                 cfg.pausa.set(k, v);
             }
@@ -230,6 +232,7 @@ pub fn parse_ini(text: &str) -> Config {
     // a sessão lv (lv.rs) lê daqui ao conectar
     crate::onesync::publish(cfg.onesync);
     crate::esc::publish(esc);
+    crate::protagonista::publicar_config(protagonista);
     cfg
 }
 
