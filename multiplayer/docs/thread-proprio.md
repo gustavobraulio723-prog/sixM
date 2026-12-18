@@ -42,8 +42,10 @@ A ponte 0x03DEC100 é `mov rax,[0x06C32278]; jmp rax`. Com `mundo_branco = 1`, d
 o cliente troca o deslocamento do `call` para a ponte (`E8 C1 1E E9 00`): o motor passa pelo mesmo filtro.
 
 ## 5. Primeira entrada (`primeira_vez_auto = 1`, padrão)
-A tela de brilho/calibração é do jogador: nada nosso aparece nem segura teclado/mouse antes do jogador
-existir, e nada aperta tecla por ele. Depois que o ped existe, a cada 500 ms: controle (`IS_PLAYER_CONTROL_ON`),
+v140 (pedido do dono, troca a regra antiga): a tela de brilho da primeira vez e a "aperte SHIFT" NUNCA aparecem.
+A tela de carregamento cobre o jogo desde o primeiro quadro e o `auto_continuar` (ligado por padrão) aperta
+SHIFT (= botão A no `bindings.ini` do VODKA) por baixo até o jogador existir. Nada nosso segura teclado/mouse
+antes disso. Arquivo de configuração com "brilho já calibrado": NÃO achado (ver `docs/entrada-sem-telas.md`). Depois que o ped existe, a cada 500 ms: controle (`IS_PLAYER_CONTROL_ON`),
 tela preta, tela de carregamento. Só se a MESMA trava durar 8 s: `SET_PLAYER_CONTROL(player,1,0)`,
 `SHUTDOWN_LOADING_SCREEN` + `BUSYSPINNER_OFF`, `_REVOKE_SCREEN_FADE_OUT(0,0,0)` (células sem significado
 medido). Para sozinho com 20 s livres ou 5 min. Handlers e células medidos (ver `primeira.rs`).
@@ -57,7 +59,8 @@ e `cru_transito` dentro do `__lv:config`.
 ## Teste no jogo (uma sessão)
 Servidor manda ao jogador entrar:
 `__lv:config ["mundo_branco=1","sem_save=1","thread_proprio=1","thread_proprio_story=1","primeira_vez_auto=1"]`.
-1. 1ª abertura (sem save): ver a tela de brilho, ajustar e confirmar. Log: `servidor_cfg: N chaves`.
+1. 1ª abertura (sem save): a tela de brilho NÃO aparece (fica por baixo da nossa; `auto_continuar` confirma).
+   Log: `servidor_cfg: N chaves`, `auto_continuar: parou (jogador no mundo)`.
 2. Fechar e abrir de novo (config do dono vale na partida). Log: `sem_save: 0x01B6B730 agora`,
    `thread_proprio: slot`, `o jogo chamou NOSSO thread`, `story000 CONGELADO`, `largada direta do motor`.
 3. Esperado: sem prólogo, jogador no mapa, anda. Se preso: `primeira_vez: preso ... -> [DarControle]`.

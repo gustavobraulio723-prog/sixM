@@ -23,13 +23,15 @@ void beginNoDrag();
 void addNoDrag(float x0, float y0, float x1, float y1);
 bool isNoDrag(float x, float y);
 
-// Abertura sem cortes (configuração "smoothStart", desligada por padrão).
-// Depois do Conectar o launcher NÃO some na hora: fica na tela ("Abrindo o GTA VI") até a janela do jogo
-// (vodka.exe) aparecer. Aí uma cortina preta cobre o monitor do jogo (esconde a janela branca e o pulo
-// janela -> tela cheia do VODKA) e o launcher fica por cima dela. Quando o VODKA já mostra quadros com a
-// camada do 6M (memória Local\6M-overlay-<pid>, contador de presents no byte 40), o launcher é minimizado
-// por trás da cortina, o jogo recebe o foco e a cortina se dissolve revelando o jogo.
-// Roda numa thread de trabalho (não na da interface). onWindow: chamada uma vez quando a janela do jogo aparece.
-enum class Handoff { Ready, NoWindow, GameClosed, Cancelled };
-Handoff gameHandoff(const std::atomic<bool>* cancel, void (*onWindow)());
+// Entrada no servidor (pedido do dono, v140): depois do Conectar o launcher fica na tela com a caixinha
+// "Conectando" até a janela do jogo (vodka.exe) aparecer E o cliente do 6M dizer que está de pé: a camada do 6M
+// (memória Local\6M-overlay-<pid>, tela.rs) com imagem publicada (byte 24 = 1) e o VODKA já mostrando quadros
+// dela (contador de presents no byte 40 subiu depois disso). Enquanto espera, uma cortina preta cobre o monitor do
+// jogo (esconde a janela branca e o pulo janela -> tela cheia do VODKA) e o launcher fica por cima dela.
+// Pronto: o launcher some por trás da cortina, o jogo recebe o foco, a cortina se dissolve e quem chamou fecha
+// o launcher. Falha: a cortina sai e o launcher fica, sem ficar por cima, para mostrar o erro na caixinha.
+// Roda numa thread de trabalho (não na da interface). onStage(n): 4 = janela do jogo apareceu, 5 = cliente de pé.
+enum class Handoff { Ready, NoWindow, GameClosed, Cancelled, NoClient };
+Handoff gameHandoff(const std::atomic<bool>* cancel, void (*onStage)(int));
+void hideNow(); // some com a janela do launcher na hora (antes de fechar)
 } // namespace plat

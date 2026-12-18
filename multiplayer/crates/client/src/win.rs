@@ -533,8 +533,11 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     let mut session_seen = false;
     let mut continuar = crate::continuar::Plano::new(cfg.auto_continuar, Instant::now());
     if cfg.auto_continuar {
-        log.line("auto_continuar: ligado (aperta SHIFT na tela 'aperte para continuar'; nunca visto no jogo)");
+        log.line("auto_continuar: ligado (aperta SHIFT na tela 'aperte para continuar' e na de brilho da primeira vez, por baixo da tela de carregamento)");
     }
+    // v140: o toque de SHIFT roda numa linha de execução à parte (o SendInput espera 60 ms entre descer e subir;
+    // no laço principal isso travava a tela de carregamento a cada toque).
+    let mut continuar_toque: Option<std::thread::JoinHandle<bool>> = None;
     // "Jogo cru" (cru.rs): checked against the live image here, run from the script hook.
     let mut cru_pronto = false;
     if cfg.cru.cru {
@@ -821,8 +824,12 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     let ja_entrou_antes = dir.join("sixm-ja-entrou.txt").exists();
     let mut ja_entrou = ja_entrou_antes;
     if !ja_entrou_antes {
-        log.line("carregando: primeira vez neste PC, tela de carregamento desligada para a tela de configuracao do jogo aparecer");
+        log.line("carregando: primeira vez neste PC (a tela de brilho do jogo fica por baixo da nossa e o auto_continuar confirma)");
     }
+    // v140 (pedido do dono): a tela de carregamento cobre o jogo desde o primeiro quadro até a tela de personagem;
+    // "aperte SHIFT" e a tela de brilho da primeira vez nunca aparecem (o auto_continuar responde por baixo).
+    // Saída de segurança: o auto_continuar parou sem o jogador existir -> a tela sai para o jogador ver o jogo.
+    let mut cobrir_desistiu = false;
     let mut carregando_next = Instant::now();
     // Scripts de cliente e telas dos scripts (scripts.rs, nui.rs): baixados do servidor ao conectar.
     let mut scripts = crate::scripts::Scripts::default();
@@ -1190,13 +1197,11 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                         });
                         loadscreen_rx = Some(rx);
                     }
-                    loadscreen = ls;
-                    if loadscreen.is_none() && carregando.active() {
-                        carregando.finish();
-                        layer.publish(None, false, None);
- carregando_antes.clear();
-                        camada_velha = true;
+                    if ls.is_none() && carregando.active() {
+                        // v140: sem loadscreen de recurso, a tela nativa (info.json do servidor) continua cobrindo
+                        log.line("carregando: servidor sem loadscreen de recurso; fica a tela nativa ate a tela de personagem");
                     }
+                    loadscreen = ls;
                 }
             }
             if carregando.active() {
@@ -1271,8 +1276,12 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                     let _ = write_output(dir, "sixm-ja-entrou.txt", b"1");
                     log.line("carregando: primeira entrada neste PC registrada (proxima vez a tela aparece)");
                 }
-                // Só desenha com loadscreen de recurso do servidor, e nunca na primeira vez neste PC (calibração do jogo).
-                let mostrar = loadscreen.is_some() && ja_entrou_antes && (crate::tela::win::any_input() || had_player || now.duration_since(tela_started) > Duration::from_secs(180));
+                // v140: cobre desde o primeiro quadro (antes: só depois da 1ª tecla e nunca na 1ª vez neste PC).
+                if !cobrir_desistiu && !had_player && continuar.acabou.is_some_and(|w| w != "jogador no mundo") {
+                    cobrir_desistiu = true;
+                    log.line("carregando: auto_continuar parou sem o jogador existir; a tela de carregamento sai para o jogador ver o jogo");
+                }
+                let mostrar = !cobrir_desistiu || had_player;
                 if carregando.active() && !mostrar && now >= carregando_next {
                     carregando_next = now + Duration::from_millis(500);
                     layer.publish(None, false, None);
@@ -1985,8 +1994,11 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
         }
 
         if continuar.ligado && continuar.acabou.is_none() {
-            if continuar.passo(now, pos.is_some(), game_window_in_front()) {
-                let ok = press_shift();
+            let livre = continuar_toque.as_ref().is_none_or(|t| t.is_finished());
+            if livre && continuar.passo(now, pos.is_some(), game_window_in_front()) {
+                continuar_toque = Some(std::thread::spawn(press_shift));
+            }
+            if let Some(ok) = continuar_toque.take_if(|t| t.is_finished()).and_then(|t| t.join().ok()) {
                 if continuar.toques == 1 || !ok {
                     log.line(&format!("auto_continuar: SHIFT {} (toque {})", if ok { "mandado" } else { "recusado pelo Windows" }, continuar.toques));
                 }

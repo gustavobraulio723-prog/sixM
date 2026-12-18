@@ -39,7 +39,8 @@ pub struct Config {
     /// `personagem = Nome`: personagem escolhido no launcher (o `sixm-play` escreve). Com licença,
     /// o cliente carrega (ou cria) esse personagem no servidor `lv` depois de conectar (`conta.rs`).
     pub personagem: Option<String>,
-    /// `auto_continuar = 0|1`: aperta SHIFT sozinho na tela "aperte para continuar" (`continuar.rs`). Desligado por padrão.
+    /// `auto_continuar = 0|1`: aperta SHIFT sozinho na tela "aperte para continuar" e na de brilho da primeira vez
+    /// (`continuar.rs`). LIGADO por padrão desde v140 (pedido do dono: essas telas nunca aparecem).
     pub auto_continuar: bool,
     /// Puppets that look like the remote player (`look.rs`), each off by default:
     /// `aparencia_ler = 1` reads our model + outfit items and sends them (event `6m:aparencia`);
@@ -110,7 +111,7 @@ impl Default for LookConfig {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, walk: false, protocol: crate::link::Protocol::Lv, entrada: crate::entrada::Mode::Off, entrada_pos: None, entrada_sessao: crate::entrada::SessionMode::Off, cru: crate::cru::Config::default(), branco: crate::branco::Config::default(), branco_log: Vec::new(), combat: false, pvp: crate::pvp::Config::default(), personagem: None, auto_continuar: false, look: LookConfig::default(), blip: crate::blip::Config::default(), icones: crate::icones::Config::padrao(), clima: crate::clima::Config::default(), camera: crate::camera::Config::default(), hud: crate::hud::Config::default(), pausa: crate::pausa::Config::default(), autosave: crate::autosave::Config::default(), primeira: crate::primeira::Config::default(), proprio: crate::proprio::Config::default(), atualizar: crate::atualizar::Config::default(), scripts_natives: 0, menu_limpo: false, perf: true, dev: crate::dev::Config::default(), carro: crate::carro::Config::default(), armas: crate::armas::Config::default(), modelo: crate::modelo::Config::default(), nascer: crate::freemode::Config::default(), zerado: crate::zerado::Config::default(), onesync: crate::onesync::Config::default() }
+        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, walk: false, protocol: crate::link::Protocol::Lv, entrada: crate::entrada::Mode::Off, entrada_pos: None, entrada_sessao: crate::entrada::SessionMode::Off, cru: crate::cru::Config::default(), branco: crate::branco::Config::default(), branco_log: Vec::new(), combat: false, pvp: crate::pvp::Config::default(), personagem: None, auto_continuar: true, look: LookConfig::default(), blip: crate::blip::Config::default(), icones: crate::icones::Config::padrao(), clima: crate::clima::Config::default(), camera: crate::camera::Config::default(), hud: crate::hud::Config::default(), pausa: crate::pausa::Config::default(), autosave: crate::autosave::Config::default(), primeira: crate::primeira::Config::default(), proprio: crate::proprio::Config::default(), atualizar: crate::atualizar::Config::default(), scripts_natives: 0, menu_limpo: false, perf: true, dev: crate::dev::Config::default(), carro: crate::carro::Config::default(), armas: crate::armas::Config::default(), modelo: crate::modelo::Config::default(), nascer: crate::freemode::Config::default(), zerado: crate::zerado::Config::default(), onesync: crate::onesync::Config::default() }
     }
 }
 
@@ -222,7 +223,7 @@ pub fn parse_ini(text: &str) -> Config {
             _ => {}
         }
     }
-    // primeira_vez_auto NÃO liga o SHIFT automático: a tela de brilho/calibração é do jogador (obrigatória).
+    // v140: a regra antiga ("a tela de brilho é do jogador") foi trocada pelo dono: auto_continuar já vem ligado.
     let _ = continuar_dito;
     // mundo_branco (branco.rs): preset sobre cru/zerado/autosave, depois de ler todas as chaves
     let b = cfg.branco;

@@ -31,6 +31,7 @@ const state = {
   wantPassword: false, pwTarget: '', toast: '', goto: '', focusName: false,
 };
 if (qs.get('mock') === 'connect') { state.launching = true; state.launchStep = 3; }
+if (qs.get('mock') === 'joinerr') state.launchErr = 'O GTA VI não abriu em 3 minutos. Confira se o VODKA abre sozinho e tente de novo.';
 if (qs.get('mock') === 'update') { state.busy = true; state.st = 'busy'; }
 if (qs.get('mock') === 'error') state.error = 'Não foi possível baixar a lista de arquivos do cliente (sem internet?).\nConfira sua conexão e tente de novo.';
 if (qs.get('mock') === 'first') state.wantFirstRun = true;
