@@ -202,6 +202,8 @@ unsafe extern "system" fn detour(a: usize, b: usize, c: usize, d: usize) -> u64 
         timed(19, || crate::cena::vivo::script_tick(base));
         // v137: troca Jason/Lucia (precisa de thread de script de verdade, como a câmera)
         timed(19, || crate::protagonista::vivo::script_tick(base));
+        // v140 mundo_vazio: só age no tick do story000 (o pedido fica preso ao script que chama)
+        timed(17, || crate::mundo_vazio::vivo::script_tick(base, a as u64));
     }
     // SAFETY: the trampoline holds the original first bytes and jumps back into the function.
     let original: unsafe extern "system" fn(usize, usize, usize, usize) -> u64 =
@@ -236,6 +238,7 @@ pub fn modulos(base: u64, a: u64) {
     timed(15, || crate::autosave::vivo::script_tick(base));
     timed(16, || crate::primeira::vivo::script_tick(base));
     timed(16, || crate::historia_save::vivo::script_tick(base, a as u64));
+    timed(17, || crate::mundo_vazio::vivo::script_tick(base, a as u64));
     timed(18, || crate::camera::vivo::script_tick(base));
     timed(19, || crate::cena::vivo::script_tick(base));
     timed(19, || crate::protagonista::vivo::script_tick(base));
