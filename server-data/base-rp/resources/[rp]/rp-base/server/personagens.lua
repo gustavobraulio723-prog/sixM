@@ -18,7 +18,7 @@ function Personagens.resumo(usuario)
         local b = Core.conta_bancaria(p.id)
         local g = {}
         for k in pairs(Core.grupos(p.id)) do g[#g + 1] = Config.grupos[k] and Config.grupos[k].nome or k end
-        r[#r + 1] = { id = p.id, nome = p.nome, sobrenome = p.sobrenome, idade = p.idade, sexo = p.sexo,
+        r[#r + 1] = { id = p.id, nome = p.nome, sobrenome = p.sobrenome, idade = p.idade, sexo = p.sexo, modelo = p.modelo,
             dinheiro = b.carteira + b.banco, grupos = g }
     end
     return r
@@ -39,7 +39,7 @@ function Personagens.palco()
         return nil
     end
     return { personagem = p.personagem, camera = ponto(p.camera) and p.camera or nil, olhar = ponto(p.olhar) and p.olhar or nil,
-        fov = p.fov, distancia = p.distancia, altura = p.altura, lado = p.lado }
+        fov = p.fov, distancia = p.distancia, altura = p.altura, lado = p.lado, rosto = type(p.rosto) == 'table' and p.rosto or nil }
 end
 
 function Personagens.mandarLista(src, erro)
@@ -88,7 +88,7 @@ function Personagens.entrarCom(src, p)
     local desc = Config.cameraDescida
     -- pos/descida: a tela de personagem (rp-personagens) faz a câmera descer até aqui
     TriggerClientEvent('rp:entrou', src, { id = p.id, nome = p.nome, sobrenome = p.sobrenome, idade = p.idade, sexo = p.sexo,
-        pos = { x = s.x, y = s.y, z = s.z }, descida = (desc and desc.ligada) and desc or nil })
+        modelo = p.modelo, pos = { x = s.x, y = s.y, z = s.z }, descida = (desc and desc.ligada) and desc or nil })
     TriggerEvent('rp:personagemEntrou', src, p.id)
     Core.notificar(src, 'sucesso', ('Welcome, %s %s.'):format(p.nome, p.sobrenome))
 end
@@ -101,7 +101,8 @@ function Personagens.criar(src, d)
     if not v then return false, err end
     if #listaDa(o.usuario) >= Config.personagensMax then return false, ('Limit of %d characters.'):format(Config.personagensMax) end
     local id = DB.proximo('personagem')
-    local p = { id = id, usuario = o.usuario, nome = v.nome, sobrenome = v.sobrenome, idade = v.idade, sexo = v.sexo,
+    -- v157: modelo = corpo OTHER (ped comum do jogo; nil = Jason/Lucia pelo sexo)
+    local p = { id = id, usuario = o.usuario, nome = v.nome, sobrenome = v.sobrenome, idade = v.idade, sexo = v.sexo, modelo = v.modelo,
         criado = os.time(), fome = 100, sede = 100 }
     DB.set('personagens', id, p)
     DB.set('bancos', id, { carteira = Config.dinheiroInicial.carteira, banco = Config.dinheiroInicial.banco, extrato = {} })

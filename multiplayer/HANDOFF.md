@@ -742,3 +742,15 @@ Receita (uma sessão): `cru_sonda = 30`, `cru_celular_fechar = 0`, `cru_controle
 - Preset que liga junto: lista branca de scripts (`cru_bloquear = 4`), cru (celular/missões/blips/HUD/eventos/polícia/trânsito), zerado, sem_autosave 2.
 - Novo: `cru::vivo::largada_cedo` toma o slot de largada (0x06C32278) assim que o jogo grava 0x029DE990, antes do jogador (`mundo_branco_cedo` 0|1|2; 1 = só log antes do jogador).
 - Desconhecidos e receitas (thread próprio P6, calar story000, trânsito pelo servidor): `docs/mundo-branco.md`.
+
+## 2026-12-18 — corpo OTHER na tela de personagem (`npc.rs`, `npc_catalogo.rs`, `rostos.rs`) — NADA rodou no jogo
+- Grade OTHER no rp-personagens: 399 peds comuns (VISE `ped_catalog_data.hpp`, categorias Ambient Male/Female, de Kerosene
+  `peds.txt`, MIT; sem "nude"); hash conferido com `modelo::model_hash` para todos. Prévia: `SixmStagePed(id)` cria o ped
+  (spawn.rs), põe no lugar do jogador no palco e esconde o jogador (nunca troca o jogador). Entrar: `SixmSetPlayerModel(id)`
+  -> CHANGE_PLAYER_PED (mesmos argumentos do protagonista.rs), antigo escondido em (4000, 4000, 2500); o palco só solta depois.
+  Guarda `sixm-npc-guarda.txt`/`sixm-npc-caiu.txt` (2 quedas suspeitas = OTHER desligado na versão). Limites: 24 peds criados e
+  2 trocas por sessão.
+- Fotos: sem REGISTER_PEDHEADSHOT nesta build; o cliente não lê a imagem do jogo. Usa a captura do VODKA v0.7.2
+  (`larp-gpu/src/capture.rs`: `LARP_CAPTURE` + arquivo `now`), ligada pelo loader (`<mods>\sixm-cache\quadros`, desliga com
+  `sixm-sem-captura.txt`). A camada do 6M some (`visible` = 0) durante a foto. Fotos em `mods\sixm-cache\rostos\<id>.png`.
+- Roupas: com corpo OTHER a loja mostra "NOT AVAILABLE"; `SixmWearItem` recusa tudo (`roupa::confere_npc`); servidor recusa.

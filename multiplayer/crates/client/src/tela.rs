@@ -1133,6 +1133,8 @@ pub mod win {
         /// v140: ritmo da imagem única (VODKA antigo) e o pedaço que ficou para depois por causa dele.
         ritmo: RitmoV1,
         atraso: Option<((u32, u32, u32, u32), bool)>,
+        /// v157: a camada tem imagem para mostrar (o cabeçalho `visible` fica 0 enquanto `rostos` tira uma foto)
+        vis: bool,
     }
 
     impl Layer {
@@ -1172,7 +1174,7 @@ pub mod win {
                     };
                     crate::tripla::Escritor::new(back)
                 });
-                Ok(Layer { base, seq, ult: None, v2, usando_v2: false, v2_tam: (0, 0), ritmo: RitmoV1::default(), atraso: None })
+                Ok(Layer { base, seq, ult: None, v2, usando_v2: false, v2_tam: (0, 0), ritmo: RitmoV1::default(), atraso: None, vis: false })
             }
         }
 
@@ -1189,6 +1191,14 @@ pub mod win {
         /// O tamanho da saída do jogo que o VODKA escreveu (0 se ainda não).
         pub fn output(&self) -> (u32, u32) {
             (self.u32_at(32), self.u32_at(36))
+        }
+
+        /// v157: some com a camada enquanto `rostos` tira a foto de um rosto (e volta depois); chamado a cada volta do laço.
+        pub fn sincronizar_esconder(&mut self) {
+            let quer = (self.vis && !crate::rostos::escondendo()) as u32;
+            if self.u32_at(24) != quer {
+                self.put_u32(24, quer);
+            }
         }
 
         /// Quantos presents o VODKA já viu (0 = VODKA sem a camada do 6M).
@@ -1274,6 +1284,7 @@ pub mod win {
                     self.ult = None;
                     self.atraso = None;
                     self.put_u32(28, 0);
+                    self.vis = false;
                     self.put_u32(24, 0);
                 }
             }
@@ -1319,7 +1330,8 @@ pub mod win {
             self.put_u32(V2_OFF + V2_BACK, back);
             self.put_u32(V2_OFF + V2_ENTREGAS, self.u32_at(V2_OFF + V2_ENTREGAS).wrapping_add(1));
             self.put_u32(28, u32::from(input));
-            self.put_u32(24, 1);
+            self.vis = true;
+            self.put_u32(24, (!crate::rostos::escondendo()) as u32);
         }
 
         /// Imagem única (VODKA sem a troca tripla), no ritmo de `RitmoV1`.
@@ -1369,7 +1381,8 @@ pub mod win {
             let grande = (w as u64) * (h as u64) * 4 > (cv.w as u64) * (cv.h as u64);
             self.ritmo.escreveu(self.presents(), grande);
             self.put_u32(28, u32::from(input));
-            self.put_u32(24, 1);
+            self.vis = true;
+            self.put_u32(24, (!crate::rostos::escondendo()) as u32);
         }
     }
 

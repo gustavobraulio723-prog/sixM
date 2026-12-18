@@ -286,7 +286,9 @@ fn parse_node(v: &Value, depth: usize, count: &mut usize) -> Result<Node, String
             let n = text_of(o.get(if kind == Kind::Image { "imagem" } else { "icone" }));
             match kind {
                 Kind::Icon if crate::nui_vetor::icone(&n).is_none() => return Err(format!("icone '{n}' desconhecido (use um de {:?})", crate::nui_vetor::NOMES)),
-                Kind::Image if n != "logo" => return Err(format!("imagem '{n}' desconhecida (só 'logo')")),
+                Kind::Image if n != "logo" && !n.strip_prefix("rosto:").is_some_and(crate::rostos::id_ok) => {
+                    return Err(format!("imagem '{n}' desconhecida (só 'logo' ou 'rosto:<id do catalogo>')"));
+                }
                 _ => n,
             }
         },
@@ -372,7 +374,8 @@ fn measure(n: &Node, avail: f32, stretch: bool, f: &mut Fonts) -> (f32, f32) {
             (w, n.height.unwrap_or(w))
         }
         Kind::Image => {
-            let (iw, ih) = crate::nui_vetor::logo().map_or((4.0, 1.0), |l| (l.0 as f32, l.1 as f32));
+            // v157: 'rosto:<id>' = foto quadrada do cache (rostos.rs)
+            let (iw, ih) = if n.name.starts_with("rosto:") { (1.0, 1.0) } else { crate::nui_vetor::logo().map_or((4.0, 1.0), |l| (l.0 as f32, l.1 as f32)) };
             match (n.width, n.height) {
                 (Some(w), Some(h)) => (w, h),
                 (Some(w), None) => (w, w * ih / iw),
@@ -971,8 +974,14 @@ impl Screen {
                     crate::nui_vetor::desenhar_arco(cv, f, &a, x, y, w, s);
                 }
                 Kind::Image => {
-                    if let Some((iw, ih, px)) = crate::nui_vetor::logo() {
-                        cv.imagem(x, y, w, h, *iw, *ih, px, n.color.map_or(1.0, |c| c.3));
+                    let a = n.color.map_or(1.0, |c| c.3);
+                    if let Some(id) = n.name.strip_prefix("rosto:") {
+                        // v157: foto do rosto (rostos.rs); sem o arquivo, nada (o Lua só pede as que existem)
+                        if let Some(img) = crate::rostos::imagem(id) {
+                            cv.imagem(x, y, w, h, img.0, img.1, &img.2, a);
+                        }
+                    } else if let Some((iw, ih, px)) = crate::nui_vetor::logo() {
+                        cv.imagem(x, y, w, h, *iw, *ih, px, a);
                     }
                 }
                 Kind::Diagonal => {
@@ -1867,6 +1876,9 @@ mod tests {
         // erros claros
         assert!(parse(&json!({"tipo": "icone", "icone": "dragao"})).unwrap_err().contains("dragao"));
         assert!(parse(&json!({"tipo": "imagem", "imagem": "foto"})).unwrap_err().contains("foto"));
+        // v157: foto de rosto do cache (id do catálogo); id com caminho é recusado
+        assert!(parse(&json!({"tipo": "imagem", "imagem": "rosto:a_m_x_aa_swampfolk_casual_mixed_low_00", "largura": 96})).is_ok());
+        assert!(parse(&json!({"tipo": "imagem", "imagem": "rosto:../x"})).is_err());
         assert!(parse(&json!({"tipo": "camada", "1": {"tipo": "espaco", "posicao": "lua"}})).is_err());
     }
 

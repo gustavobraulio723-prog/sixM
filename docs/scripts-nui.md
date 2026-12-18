@@ -89,7 +89,7 @@ Só na raiz: `posicao` = `'centro'` (padrão), `'esquerda'`, `'direita'`, `'topo
 | `'camada'` | (v156) filhos um POR CIMA do outro; cada filho escolhe onde fica com `posicao` (como a raiz, padrão `'topo-esquerda'`), `x`, `y` |
 | `'arco'` | (v156) velocímetro: `largura` = diâmetro, `valor`, `maximo` (200), `marcas` (20, de quanto em quanto vai um número), `inicio`/`fim` (graus, -140/140), `cor` (arco de dentro). O número do meio é um `texto` numa `camada` |
 | `'icone'` | (v156) ícone nosso: `icone = 'coracao'/'escudo'/'mic'/'seta'/'comida'/'bebida'/'estresse'/'oxigenio'/'farol'/'motor'/'porta'`, `largura`, `cor`, `brilho` |
-| `'imagem'` | (v156) `imagem = 'logo'` (logotipo multiSIX); `largura` e/ou `altura` (mantém a proporção) |
+| `'imagem'` | (v156) `imagem = 'logo'` (logotipo multiSIX); `largura` e/ou `altura` (mantém a proporção). (v157) `imagem = 'rosto:<id>'`: foto do rosto de um ped do catálogo OTHER (`SixmPedCatalog()`, campo `foto`), quadrada, lida de `mods\sixm-cache\rostos\<id>.png`; sem o arquivo não desenha nada |
 | `'diagonal'` | (v156) traço de baixo-esquerda a cima-direita da caixa (`de = 'topo-esquerda'`: de cima-esquerda a baixo-direita); `cor`, `grossura` |
 
 Campos novos (v156): `borda`, `borda_foco` (com foco/mouse em cima; no lugar da faixa de ouro), `borda_largura`;

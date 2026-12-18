@@ -374,7 +374,7 @@ pub trait Jogo {
     fn chamar(&mut self, n: Nat, celulas: &[u64]) -> [u64; 4];
     /// v147: a troca Jason/Lucia pedida pelo script ainda não apareceu (protagonista.rs): a descida segura o último plano.
     fn troca_de_protagonista(&mut self) -> bool {
-        crate::protagonista::segura_camera()
+        crate::protagonista::segura_camera() || crate::npc::segura_camera()
     }
 }
 

@@ -44,6 +44,10 @@ Config.palco = {
     camera = nil,
     olhar = nil,
     fov = 40.0, distancia = 3.2, altura = 0.45, lado = 0.85,
+    -- v157: câmera da foto do rosto dos corpos OTHER (multiSIX tira a foto no jogo, uma vez por modelo): `altura` do rosto
+    -- acima do ponto do personagem (m), `distancia` da câmera ao rosto (m), `fov`. NÃO medido: se a foto sair cortada,
+    -- mexa aqui e apague a foto em mods\sixm-cache\rostos\<modelo>.png para ela ser tirada de novo.
+    rosto = { altura = 0.62, distancia = 0.9, fov = 28.0 },
 }
 
 -- ---------- Contas e entrada ----------

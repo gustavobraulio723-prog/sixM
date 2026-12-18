@@ -32,8 +32,15 @@ function Regras.validarPersonagem(d, cfg)
     if not idade or idade ~= math.floor(idade) or idade < cfg.idadeMin or idade > cfg.idadeMax then
         return nil, ('Age between %d and %d.'):format(cfg.idadeMin, cfg.idadeMax)
     end
-    if sexo ~= 'M' and sexo ~= 'F' then return nil, 'Choose a character (Jason or Lucia).' end
-    return { nome = nome, sobrenome = sobrenome, idade = math.floor(idade), sexo = sexo }
+    -- v157: corpo OTHER: `modelo` = id de um ped comum do catálogo do multiSIX ('a_m_...' homem, 'a_f_...' mulher); o sexo
+    -- vem do nome do modelo. O cliente confere no catálogo dele e no jogo (IS_MODEL_VALID) antes de usar.
+    local modelo = d.modelo
+    if modelo ~= nil then
+        if type(modelo) ~= 'string' or #modelo > 80 or not modelo:match('^a_[mf]_[%l%d_]+$') then return nil, 'Invalid body.' end
+        sexo = modelo:sub(3, 3) == 'f' and 'F' or 'M'
+    end
+    if sexo ~= 'M' and sexo ~= 'F' then return nil, 'Choose a body (Jason, Lucia or Other).' end
+    return { nome = nome, sobrenome = sobrenome, idade = math.floor(idade), sexo = sexo, modelo = modelo }
 end
 
 -- peso total do inventário { item = quantidade }

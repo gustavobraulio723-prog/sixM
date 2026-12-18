@@ -5,6 +5,7 @@ local TELA = 'rp_personagens'
 -- linguagem plus-a (design/plus-a, aprovada): ouro, preto quente, Archivo Black Italic nos títulos
 local OURO, BRANCO, SUAVE, APAGADO, ERRO = '#e2b95f', '#f3efe6', '#96938c', '#5b5853', '#ff6a55'
 local estado = { lista = {}, max = 3, erro = nil, sexo = 'M', modo = nil, sel = nil } -- modo 'selecao' | 'criacao'; sel = id escolhido
+-- v157: corpo OTHER: estado.modelo = id do catálogo de peds do multiSIX (SixmPedCatalog) escolhido na criação (nil = Jason/Lucia)
 local jogando, aberta = false, false
 local temUi = SetUi ~= nil
 -- câmera da entrada (multiSIX camera.rs; config no rp-base/config.lua). Sem a função no cliente = sem câmera.
@@ -32,6 +33,25 @@ end
 -- aparece o JOGO: o palco (o seu personagem parado, a câmera olhando para ele) ou a câmera de cinema.
 local OURO_BOTAO, ESCURO_TXT, CINZA, BORDA, CAMPO = '#d9ad55', '#0d0b08', '#9a968e', '#ffffff38', '#0000004d'
 
+-- v157: catálogo dos corpos OTHER (peds comuns do jogo, multiSIX npc_catalogo.rs): { id, label, sexo, hash, foto }
+local temOutro = SixmPedCatalog ~= nil and SixmStagePed ~= nil and SixmSetPlayerModel ~= nil
+local catalogo, porId = {}, {}
+local function carregarCatalogo()
+    if not temOutro then return end
+    catalogo, porId = SixmPedCatalog() or {}, {}
+    for _, m in ipairs(catalogo) do porId[m.id] = m end
+end
+local function rotuloModelo(id)
+    if not porId[id] and #catalogo == 0 then carregarCatalogo() end
+    local m = porId[id]
+    return m and m.label or tostring(id)
+end
+local function curto(s, n) s = tostring(s) return #s > n and (s:sub(1, n - 3) .. '...') or s end
+local function corpoNome(p)
+    if p.modelo then return curto(rotuloModelo(p.modelo):upper(), 20) end
+    return p.sexo == 'F' and 'LUCIA' or 'JASON'
+end
+
 local function cartaoPersonagem(p)
     local sel = estado.sel == p.id
     return { tipo = 'coluna', acao = 'rpp_sel', dados = { id = p.id }, largura = 404, altura = 78, padding = 16, espaco = 3, raio = 6,
@@ -39,7 +59,7 @@ local function cartaoPersonagem(p)
         { tipo = 'linha', largura = 372,
             { tipo = 'texto', texto = 'NAME/ID', tamanho = 14, cor = CINZA },
             { tipo = 'espaco', estica = true },
-            { tipo = 'texto', texto = ('%s · %d YEARS'):format(p.sexo == 'F' and 'LUCIA' or 'JASON', tonumber(p.idade) or 0), tamanho = 12, cor = '#77736b' },
+            { tipo = 'texto', texto = ('%s · %d YEARS'):format(corpoNome(p), tonumber(p.idade) or 0), tamanho = 12, cor = '#77736b' },
         },
         { tipo = 'linha', espaco = 7,
             { tipo = 'texto', texto = ((p.nome or '') .. ' ' .. (p.sobrenome or '')):upper(), tamanho = 20, cor = BRANCO },
@@ -62,8 +82,15 @@ local function campo(id, rotulo, dica, max, acao)
 end
 
 local function corpo(s, nome)
-    local sel = estado.sexo == s
-    return { tipo = 'botao', texto = nome, acao = 'rpp_sexo', dados = { s = s }, largura = 198, altura = 56, raio = 6, fonte = 'forte', tamanho = 15,
+    local sel = estado.sexo == s and not estado.modelo
+    return { tipo = 'botao', texto = nome, acao = 'rpp_sexo', dados = { s = s }, largura = temOutro and 129 or 198, altura = 56, raio = 6, fonte = 'forte', tamanho = 15,
+        espacamento = 6, fundo = sel and '#e2b95f1f' or CAMPO, borda = sel and OURO or BORDA, borda_foco = OURO, cor = sel and OURO or BRANCO }
+end
+
+-- v157: terceiro corpo: OTHER abre a grade com os peds do jogo
+local function corpoOutro()
+    local sel = estado.modelo ~= nil
+    return { tipo = 'botao', texto = 'OTHER', acao = 'rpp_outro', largura = 129, altura = 56, raio = 6, fonte = 'forte', tamanho = 15,
         espacamento = 6, fundo = sel and '#e2b95f1f' or CAMPO, borda = sel and OURO or BORDA, borda_foco = OURO, cor = sel and OURO or BRANCO }
 end
 
@@ -86,7 +113,14 @@ local function coluna()
             c[#c + 1] = campo('nome', 'FIRST NAME', 'e.g. Rafael', 20)
             c[#c + 1] = campo('sobrenome', 'LAST NAME', 'e.g. Moura', 20)
             c[#c + 1] = campo('idade', 'AGE', 'e.g. 24', 2, 'rpp_criar')
-            c[#c + 1] = { tipo = 'linha', espaco = 8, corpo('M', 'JASON'), corpo('F', 'LUCIA') }
+            if temOutro then
+                c[#c + 1] = { tipo = 'linha', espaco = 8, corpo('M', 'JASON'), corpo('F', 'LUCIA'), corpoOutro() }
+                if estado.modelo then
+                    c[#c + 1] = { tipo = 'texto', texto = 'BODY: ' .. curto(rotuloModelo(estado.modelo):upper(), 30), tamanho = 14, cor = OURO, largura = 404 }
+                end
+            else
+                c[#c + 1] = { tipo = 'linha', espaco = 8, corpo('M', 'JASON'), corpo('F', 'LUCIA') }
+            end
             c[#c + 1] = confirmar('rpp_criar')
         end
         if #estado.lista > 0 then
@@ -102,9 +136,98 @@ local function coluna()
     return c
 end
 
+-- v157: grade OTHER: os peds do jogo, 5 x 3 por página, com a foto do rosto (multiSIX tira no jogo e guarda em
+-- mods\sixm-cache\rostos). Clicar mostra o ped no palco; USE THIS BODY escolhe.
+local grade = nil -- { pagina, filtro ('all' | 'M' | 'F'), sel = id, status = texto, fotos = texto }
+local COLS, LINHAS = 5, 3
+local fotografando = false
+local function filtrados()
+    local l = {}
+    for _, m in ipairs(catalogo) do
+        if grade.filtro == 'all' or m.sexo == grade.filtro then l[#l + 1] = m end
+    end
+    return l
+end
+local function paginaAtual()
+    local l = filtrados()
+    local por = COLS * LINHAS
+    local paginas = math.max(1, math.ceil(#l / por))
+    grade.pagina = math.max(1, math.min(paginas, grade.pagina or 1))
+    local r = {}
+    for i = (grade.pagina - 1) * por + 1, math.min(#l, grade.pagina * por) do r[#r + 1] = l[i] end
+    return r, paginas, #l
+end
+
+local function cartaoNpc(m)
+    local sel = grade.sel == m.id
+    local foto
+    if m.foto then
+        foto = { tipo = 'imagem', imagem = 'rosto:' .. m.id, largura = 142, altura = 142 }
+    else
+        foto = { tipo = 'coluna', largura = 142, altura = 142, fundo = '#ffffff08', padding = 12, espaco = 4,
+            { tipo = 'texto', texto = m.sexo == 'F' and 'FEMALE' or 'MALE', tamanho = 12, cor = APAGADO },
+            { tipo = 'texto', texto = 'NO PHOTO YET', tamanho = 11, cor = APAGADO } }
+    end
+    return { tipo = 'coluna', acao = 'rpp_npc', dados = { id = m.id }, largura = 150, altura = 196, padding = 4, espaco = 6, raio = 6,
+        fundo = CAMPO, borda = sel and OURO or BORDA, borda_largura = sel and 1.5 or 1, borda_foco = sel and OURO or '#e2b95f99',
+        foto,
+        { tipo = 'texto', texto = curto(m.label:upper(), 22), tamanho = 11, cor = sel and OURO or BRANCO, largura = 142 },
+    }
+end
+
+local function botaoPeq(texto, acao, dados, largura, ligado, desligado)
+    return { tipo = 'botao', texto = texto, acao = acao, dados = dados, largura = largura or 120, altura = 36, raio = 6, fonte = 'forte',
+        tamanho = 12, espacamento = 2, desligado = desligado, fundo = ligado and '#e2b95f1f' or CAMPO, borda = ligado and OURO or BORDA,
+        borda_foco = OURO, cor = ligado and OURO or BRANCO }
+end
+
+local function colunaGrade()
+    local itens, paginas, total = paginaAtual()
+    local c = { tipo = 'coluna', largura = 810, espaco = 10, posicao = 'topo-esquerda', x = 88, y = 120,
+        { tipo = 'texto', texto = 'OTHER', tamanho = 44, cor = BRANCO },
+        { tipo = 'texto', texto = 'PICK ANY PERSON FROM THE CITY AS YOUR BODY', tamanho = 20, cor = CINZA },
+        { tipo = 'linha', largura = 790, espaco = 8,
+            botaoPeq('ALL', 'rpp_npc_filtro', { f = 'all' }, 90, grade.filtro == 'all'),
+            botaoPeq('MALE', 'rpp_npc_filtro', { f = 'M' }, 90, grade.filtro == 'M'),
+            botaoPeq('FEMALE', 'rpp_npc_filtro', { f = 'F' }, 100, grade.filtro == 'F'),
+            { tipo = 'espaco', estica = true },
+            { tipo = 'texto', texto = ('%d PEOPLE · PAGE %d / %d'):format(total, grade.pagina, paginas), tamanho = 13, cor = CINZA },
+        },
+    }
+    for l = 0, LINHAS - 1 do
+        local linha = { tipo = 'linha', espaco = 10 }
+        for k = 1, COLS do
+            local m = itens[l * COLS + k]
+            if m then linha[#linha + 1] = cartaoNpc(m) end
+        end
+        if #linha > 0 then c[#c + 1] = linha end
+    end
+    local podeFoto = SixmPedPhotoAvailable and SixmPedPhotoAvailable()
+    c[#c + 1] = { tipo = 'linha', largura = 790, espaco = 8,
+        botaoPeq('‹ PREVIOUS', 'rpp_npc_pagina', { d = -1 }, 130, false, grade.pagina <= 1),
+        botaoPeq('NEXT ›', 'rpp_npc_pagina', { d = 1 }, 130, false, grade.pagina >= paginas),
+        { tipo = 'espaco', estica = true },
+        podeFoto and botaoPeq('TAKE MISSING PHOTOS', 'rpp_npc_fotos', nil, 220, false, fotografando) or nil,
+    }
+    local info = grade.status or (grade.sel and 'Loading...' or 'Click a person to see them on the right.')
+    c[#c + 1] = { tipo = 'texto', texto = info, tamanho = 15, cor = grade.falhou and ERRO or CINZA, largura = 790 }
+    c[#c + 1] = { tipo = 'texto', texto = grade.fotos or (podeFoto
+        and 'Photos are taken in the game the first time you look at someone (a short blink), then kept.'
+        or 'Face photos are not available in this game session (frame capture is off); you still see each person on the right.'),
+        tamanho = 13, cor = APAGADO, largura = 790 }
+    c[#c + 1] = { tipo = 'linha', espaco = 8,
+        { tipo = 'botao', texto = 'USE THIS BODY', acao = 'rpp_npc_usar', largura = 404, altura = 64, raio = 6, fonte = 'forte', tamanho = 20,
+            espacamento = 12, fundo = OURO_BOTAO, cor = ESCURO_TXT, brilho = 10, desligado = not grade.pronto },
+        { tipo = 'botao', texto = 'BACK', acao = 'rpp_npc_voltar', largura = 140, altura = 64, raio = 6, fundo = '#00000000',
+            cor = CINZA, fonte = 'forte', tamanho = 14, espacamento = 3, borda = BORDA },
+    }
+    return c
+end
+
 local function tela()
     local criando = estado.modo == 'criacao'
-    local t = { tipo = 'camada', posicao = 'topo-esquerda', largura = 9000, altura = 1080, esc = criando and 'rpp_voltar' or nil }
+    local t = { tipo = 'camada', posicao = 'topo-esquerda', largura = 9000, altura = 1080,
+        esc = grade and 'rpp_npc_voltar' or (criando and 'rpp_voltar' or nil) }
     -- fundo: sem a câmera do 6M na tela, escuro; com ela, só a esquerda escurece (o jogo aparece na direita)
     if cinema then
         t[#t + 1] = { tipo = 'espaco', largura = 1300, altura = 1080, fundo = '#050404f5', fundo_fim = '#05040400' }
@@ -120,8 +243,12 @@ local function tela()
     -- faixa de ouro na beirada
     t[#t + 1] = { tipo = 'espaco', largura = 10, altura = 1080, fundo = '#e2b95f55', fundo_fim = OURO, gradiente = 'vertical' }
     -- logotipo em cima da coluna (o grande, no meio, é o da abertura: o véu)
-    t[#t + 1] = { tipo = 'imagem', imagem = 'logo', largura = 400, x = 80, y = 100 }
-    t[#t + 1] = coluna()
+    if grade then
+        t[#t + 1] = colunaGrade()
+    else
+        t[#t + 1] = { tipo = 'imagem', imagem = 'logo', largura = 400, x = 80, y = 100 }
+        t[#t + 1] = coluna()
+    end
     return t
 end
 
@@ -202,18 +329,16 @@ end
 -- v156: palco (Config.palco no rp-base): o personagem parado num lugar e a câmera olhando para ele
 local palcoAtivo = false
 local corpoMostrado = nil
+local modeloMostrado = nil -- v157: o ped OTHER que aparece no palco (SixmStagePed)
+local palcoCfg = nil
 local avisouPalco = false
-local function ligarPalco(p)
-    if type(p) ~= 'table' or type(p.personagem) ~= 'table' then
-        if not avisouPalco then avisouPalco = true; print('rp-personagens: palco sem coordenadas (Config.palco.personagem); camera de cinema') end
-        return false
-    end
-    if not (temCamera and SixmStage) then print('rp-personagens: cliente sem SixmStage/camera; palco desligado') return false end
+
+-- câmera do palco: a do config ou `distancia` m na frente dele. O heading é o do /coords (o da memória do personagem,
+-- game::read_heading_deg: graus anti-horário a partir do +x), então a frente é (cos, sen), como o carro.rs (`frente`).
+local function cameraPalco(log)
+    local p = palcoCfg
+    if not p then return end
     local a = p.personagem
-    if not (numero(a.x) and numero(a.y) and numero(a.z)) then return false end
-    if not SixmStage(a.x, a.y, a.z, tonumber(a.heading) or 0.0) then print('rp-personagens: SixmStage recusado (veja "palco:" no sixm-client.log)') return false end
-    -- câmera: a do config ou `distancia` m na frente dele. O heading é o do /coords (o da memória do personagem,
-    -- game::read_heading_deg: graus anti-horário a partir do +x), então a frente é (cos, sen), como o carro.rs (`frente`).
     local h = math.rad(tonumber(a.heading) or 0.0)
     local dist, alt, lado = tonumber(p.distancia) or 3.2, tonumber(p.altura) or 0.45, tonumber(p.lado) or 0.85
     local cam = p.camera or { x = a.x + math.cos(h) * dist, y = a.y + math.sin(h) * dist, z = a.z + alt }
@@ -226,11 +351,35 @@ local function ligarPalco(p)
         dx, dy = dx / n, dy / n
         olhar = { x = a.x - dy * lado, y = a.y + dx * lado, z = a.z + 0.3 }
     end
-    print(('rp-personagens: palco camera (%.2f, %.2f, %.2f) olhando (%.2f, %.2f, %.2f); personagem (%.2f, %.2f, %.2f) heading %.1f')
-        :format(cam.x, cam.y, cam.z, olhar.x, olhar.y, olhar.z, a.x, a.y, a.z, tonumber(a.heading) or 0))
+    if log then
+        print(('rp-personagens: palco camera (%.2f, %.2f, %.2f) olhando (%.2f, %.2f, %.2f); personagem (%.2f, %.2f, %.2f) heading %.1f')
+            :format(cam.x, cam.y, cam.z, olhar.x, olhar.y, olhar.z, a.x, a.y, a.z, tonumber(a.heading) or 0))
+    end
     local rx, ry = cam.x - olhar.x, cam.y - olhar.y
     SixmCameraCinematic(olhar.x, olhar.y, olhar.z, { raio = math.sqrt(rx * rx + ry * ry), altura = cam.z - olhar.z,
         angulo = math.deg(math.atan(ry, rx)), giro = 0.0, fov = tonumber(p.fov) or 40.0 })
+end
+
+-- v157: câmera da foto do rosto (Config.palco.rosto): de frente, perto, no meio da tela (rostos.rs recorta o meio)
+local function cameraRosto()
+    local p = palcoCfg
+    local a, r = p.personagem, type(p.rosto) == 'table' and p.rosto or {}
+    local h = tonumber(a.heading) or 0.0
+    SixmCameraCinematic(a.x, a.y, a.z + (tonumber(r.altura) or 0.62), { raio = tonumber(r.distancia) or 0.9, altura = 0.02,
+        angulo = h, giro = 0.0, fov = tonumber(r.fov) or 28.0 })
+end
+
+local function ligarPalco(p)
+    if type(p) ~= 'table' or type(p.personagem) ~= 'table' then
+        if not avisouPalco then avisouPalco = true; print('rp-personagens: palco sem coordenadas (Config.palco.personagem); camera de cinema') end
+        return false
+    end
+    if not (temCamera and SixmStage) then print('rp-personagens: cliente sem SixmStage/camera; palco desligado') return false end
+    local a = p.personagem
+    if not (numero(a.x) and numero(a.y) and numero(a.z)) then return false end
+    if not SixmStage(a.x, a.y, a.z, tonumber(a.heading) or 0.0) then print('rp-personagens: SixmStage recusado (veja "palco:" no sixm-client.log)') return false end
+    palcoCfg = p
+    cameraPalco(true)
     cinema = temNaTela and SixmCameraOnScreen() or false
     palcoAtivo = true
     return true
@@ -240,16 +389,24 @@ local function acharSel()
     for _, p in ipairs(estado.lista) do if p.id == estado.sel then return p end end
 end
 -- no palco o corpo (Jason/Lucia) e a roupa salva seguem o personagem escolhido / o corpo escolhido na criação
+-- v157: corpo OTHER: o ped do modelo aparece no lugar do personagem (SixmStagePed); sem roupa (a loja é do Jason/Lucia)
 local function previa()
     if not palcoAtivo then return end
-    local sexo, id
+    local sexo, id, modelo
     if estado.modo == 'selecao' then
         local p = acharSel()
         if not p then return end
-        sexo, id = p.sexo == 'F' and 'F' or 'M', p.id
+        sexo, id, modelo = p.sexo == 'F' and 'F' or 'M', p.id, p.modelo
     else
         sexo = estado.sexo
+        modelo = (grade and grade.sel) or estado.modelo
     end
+    if not temOutro then modelo = nil end
+    if modeloMostrado ~= modelo and SixmStagePed then
+        modeloMostrado = modelo
+        SixmStagePed(modelo)
+    end
+    if modelo then return end
     if SixmSetProtagonist and corpoMostrado ~= sexo then
         corpoMostrado = sexo
         SixmSetProtagonist(sexo)
@@ -276,17 +433,47 @@ end)
 
 RegisterNetEvent('rp:entrou', function(d)
     jogando = true
+    grade = nil
     d = type(d) == 'table' and d or {}
-    -- multiSIX v137: masculino = Jason, feminino = Lucia (troca do protagonista do jogo)
-    if SixmSetProtagonist then SixmSetProtagonist(d.sexo == 'F' and 'F' or 'M') end
     fechar()
     -- solta o personagem do palco e leva para onde ele nasce (a descida começa da câmera do palco)
-    if palcoAtivo and SixmStageRelease then
-        local p = d.pos
-        if type(p) == 'table' then SixmStageRelease(p.x, p.y, p.z, p.heading) else SixmStageRelease() end
-        palcoAtivo = false
+    local function soltarEDescer()
+        if palcoAtivo and SixmStageRelease then
+            local p = d.pos
+            if type(p) == 'table' then SixmStageRelease(p.x, p.y, p.z, p.heading) else SixmStageRelease() end
+            palcoAtivo = false
+        end
+        descer(d)
     end
-    descer(d)
+    local function protagonista()
+        if SixmStagePed and modeloMostrado then SixmStagePed(nil) modeloMostrado = nil end
+        -- multiSIX v137: masculino = Jason, feminino = Lucia (troca do protagonista do jogo)
+        if SixmSetProtagonist then SixmSetProtagonist(d.sexo == 'F' and 'F' or 'M') end
+    end
+    -- v157: corpo OTHER: o ped vira o jogador (ainda no palco); o palco só solta quando a troca acabou
+    if type(d.modelo) == 'string' and temOutro and SixmSetPlayerModel(d.modelo) then
+        CreateThread(function()
+            local t0 = GetGameTimer()
+            while GetGameTimer() - t0 < 30000 do
+                Wait(200)
+                if SixmGetPlayerModel() == d.modelo then break end
+                if SixmStagePedStatus(d.modelo) == 'failed' then break end
+            end
+            if SixmGetPlayerModel() ~= d.modelo then
+                local _, why = SixmStagePedStatus(d.modelo)
+                print(('rp-personagens: corpo OTHER %s NAO aplicado (%s); usando %s'):format(d.modelo, tostring(why), d.sexo == 'F' and 'Lucia' or 'Jason'))
+                protagonista()
+                TriggerEvent('chat:addMessage', { args = { 'Base', ('Could not use the chosen body; playing as %s for now.'):format(d.sexo == 'F' and 'Lucia' or 'Jason') } })
+            else
+                print('rp-personagens: corpo OTHER aplicado: ' .. d.modelo)
+            end
+            soltarEDescer()
+        end)
+        return
+    end
+    if type(d.modelo) == 'string' then print('rp-personagens: cliente sem corpo OTHER (SixmSetPlayerModel); usando Jason/Lucia') end
+    protagonista()
+    soltarEDescer()
 end)
 
 -- trava: um pedido por vez (até a resposta do servidor ou 8 s)
@@ -302,6 +489,103 @@ local function entrar(id)
         TriggerServerEvent('rp:escolherPersonagem', tonumber(id))
     end
 end
+
+-- v157: foto do rosto do ped que está no palco (multiSIX rostos.rs): câmera no rosto, a tela some por um instante
+-- (a foto é do jogo, sem a nossa tela), a câmera volta. true quando a foto ficou pronta.
+local function fotografar(id)
+    if not (palcoCfg and SixmPedPhoto and SixmPedPhotoAvailable and SixmPedPhotoAvailable()) then return false, 'photos not available' end
+    fotografando = true
+    cameraRosto()
+    Wait(1200) -- a câmera chega e o jogo carrega o detalhe do rosto
+    local ok, why = false, 'busy'
+    if SixmPedPhoto(id) then
+        why = 'timeout'
+        local t0 = GetGameTimer()
+        while GetGameTimer() - t0 < 12000 do
+            Wait(150)
+            local st, w = SixmPedPhotoStatus(id)
+            if st == 'done' then ok, why = true, nil break end
+            if st == 'failed' then why = w or 'failed' break end
+        end
+    end
+    cameraPalco()
+    fotografando = false
+    if not ok then print(('rp-personagens: foto do rosto de %s falhou: %s'):format(id, tostring(why))) end
+    return ok, why
+end
+
+local tentouFoto = {} -- uma tentativa automática por modelo nesta sessão
+local function depoisDaFoto(ok, why)
+    if ok then
+        carregarCatalogo()
+        if grade then grade.fotos = nil end
+    elseif grade then
+        grade.fotos = 'Photo failed: ' .. tostring(why)
+    end
+    if grade and aberta then mostrar() end
+end
+
+-- botão TAKE MISSING PHOTOS: os da página sem foto, um por um (cada um aparece no palco antes)
+local function fotosDaPagina()
+    if not grade or fotografando then return end
+    local faltam = {}
+    for _, m in ipairs((paginaAtual())) do if not m.foto then faltam[#faltam + 1] = m.id end end
+    local volta = grade.sel
+    for i, id in ipairs(faltam) do
+        if not grade or jogando then break end
+        grade.fotos = ('Taking photos: %d / %d...'):format(i, #faltam)
+        mostrar()
+        modeloMostrado = id
+        SixmStagePed(id)
+        local t0, st = GetGameTimer(), nil
+        repeat Wait(200); st = SixmStagePedStatus(id) until st ~= 'loading' or GetGameTimer() - t0 > 25000
+        if st == 'ready' then
+            Wait(400)
+            local ok, why = fotografar(id)
+            tentouFoto[id] = true
+            if not ok and why ~= 'timeout' then depoisDaFoto(false, why) break end
+            carregarCatalogo()
+        else
+            local _, why = SixmStagePedStatus(id)
+            print(('rp-personagens: %s nao apareceu no palco (%s)'):format(id, tostring(why)))
+        end
+    end
+    if grade then
+        grade.fotos = grade.fotos and grade.fotos:find('^Photo failed') and grade.fotos or nil
+        modeloMostrado = nil
+        grade.sel = volta
+        previa()
+        if aberta then mostrar() end
+    end
+end
+
+-- estado do ped escolhido na grade (aparece / falhou) e a foto automática na primeira vez
+CreateThread(function()
+    while true do
+        Wait(300)
+        if grade and not jogando and not fotografando and grade.sel and SixmStagePedStatus then
+            local st, why = SixmStagePedStatus(grade.sel)
+            local texto, pronto, falhou
+            if st == 'ready' then
+                texto, pronto = rotuloModelo(grade.sel) .. ' is on the right. Use this body?', true
+            elseif st == 'failed' then
+                texto, falhou = 'This person cannot be used: ' .. tostring(why), true
+            else
+                texto = 'Loading ' .. rotuloModelo(grade.sel) .. '...'
+            end
+            if texto ~= grade.status or pronto ~= grade.pronto then
+                grade.status, grade.pronto, grade.falhou = texto, pronto or false, falhou or false
+                if aberta then mostrar() end
+            end
+            local m = porId[grade.sel]
+            if pronto and m and not m.foto and not tentouFoto[m.id] and SixmPedPhotoAvailable and SixmPedPhotoAvailable() then
+                tentouFoto[m.id] = true
+                Wait(600)
+                if grade and grade.sel == m.id then depoisDaFoto(fotografar(m.id)) end
+            end
+        end
+    end
+end)
 
 if RegisterNuiCallback then
     RegisterNuiCallback('rpp_jogar_cartao', function(d) entrar(d.dados and d.dados.id) end)
@@ -322,12 +606,61 @@ if RegisterNuiCallback then
         previa()
         mostrar()
     end)
-    RegisterNuiCallback('rpp_sexo', function(d) estado.sexo = (d.dados and d.dados.s) or 'M'; previa(); mostrar() end)
+    RegisterNuiCallback('rpp_sexo', function(d) estado.sexo = (d.dados and d.dados.s) or 'M'; estado.modelo = nil; previa(); mostrar() end)
     RegisterNuiCallback('rpp_criar', function(d)
         if jogando or not livre() then return end
         local v = d.valores or {}
         estado.erro = nil
-        TriggerServerEvent('rp:criarPersonagem', { nome = v.nome, sobrenome = v.sobrenome, idade = tonumber(v.idade), sexo = estado.sexo })
+        TriggerServerEvent('rp:criarPersonagem', { nome = v.nome, sobrenome = v.sobrenome, idade = tonumber(v.idade), sexo = estado.sexo, modelo = estado.modelo })
+    end)
+
+    -- v157: grade OTHER
+    RegisterNuiCallback('rpp_outro', function()
+        if not temOutro or jogando then return end
+        carregarCatalogo()
+        local m = estado.modelo and porId[estado.modelo]
+        grade = { pagina = 1, filtro = 'all', sel = estado.modelo }
+        if m then
+            -- abre na página do modelo já escolhido
+            for i, x in ipairs(catalogo) do if x.id == m.id then grade.pagina = math.floor((i - 1) / (COLS * LINHAS)) + 1 break end end
+        end
+        previa()
+        mostrar()
+    end)
+    RegisterNuiCallback('rpp_npc', function(d)
+        local id = d.dados and d.dados.id
+        if not grade or fotografando or type(id) ~= 'string' or not porId[id] then return end
+        grade.sel, grade.status, grade.pronto, grade.falhou = id, nil, false, false
+        previa()
+        mostrar()
+    end)
+    RegisterNuiCallback('rpp_npc_filtro', function(d)
+        if not grade then return end
+        grade.filtro, grade.pagina = (d.dados and d.dados.f) or 'all', 1
+        mostrar()
+    end)
+    RegisterNuiCallback('rpp_npc_pagina', function(d)
+        if not grade then return end
+        grade.pagina = (grade.pagina or 1) + (tonumber(d.dados and d.dados.d) or 0)
+        mostrar()
+    end)
+    RegisterNuiCallback('rpp_npc_usar', function()
+        if not grade or fotografando or not grade.sel or not grade.pronto then return end
+        local m = porId[grade.sel]
+        estado.modelo, estado.sexo = grade.sel, m and m.sexo or estado.sexo
+        grade = nil
+        previa()
+        mostrar()
+    end)
+    RegisterNuiCallback('rpp_npc_voltar', function()
+        if not grade or fotografando then return end
+        grade = nil
+        previa()
+        mostrar()
+    end)
+    RegisterNuiCallback('rpp_npc_fotos', function()
+        if not grade or fotografando then return end
+        CreateThread(function() fotosDaPagina() end)
     end)
 end
 

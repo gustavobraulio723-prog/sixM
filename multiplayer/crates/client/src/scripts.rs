@@ -525,6 +525,20 @@ function SixmSetVehicleFuel(f) return __comb_por(tonumber(f) or -1) end
 -- v140: piso do tanque 0..1 (1.0 = combustivel infinito, 0.0 = normal)
 function SixmSetVehicleMinFuel(f) return __comb_min(tonumber(f) or -1) end
 function SixmSetProtagonist(v) return __protagonista(tostring(v or '')) end
+-- v157: corpo OTHER (npc.rs): peds comuns do jogo como corpo do personagem. Catálogo: { {id, label, sexo ('M'/'F'),
+-- hash ('0x...'), foto (true se a foto do rosto já existe)}, ... }. SixmStagePed(id) mostra o ped no palco (nil = o
+-- jogador); SixmStagePedStatus(id) -> 'ready' | 'loading' | 'failed', motivo | nil. SixmSetPlayerModel(id): o ped vira
+-- o jogador (ao entrar no jogo); SixmGetPlayerModel() -> id quando o corpo do jogador já é o ped, senão nil.
+function SixmPedCatalog() return __npc_catalogo() end
+function SixmStagePed(id) return __npc_previa(id and tostring(id) or '') end
+function SixmStagePedStatus(id) return __npc_estado(tostring(id or '')) end
+function SixmSetPlayerModel(id) return __npc_trocar(tostring(id or '')) end
+function SixmGetPlayerModel() return __npc_ativo() end
+-- v157: foto do rosto (rostos.rs; o Lua mostra o ped e aponta a câmera para o rosto antes): true se começou;
+-- status 'done' | 'busy' | 'failed', motivo | nil. Disponível = captura de quadros do VODKA ligada.
+function SixmPedPhoto(id) return __rosto_pedir(tostring(id or '')) end
+function SixmPedPhotoStatus(id) return __rosto_estado(tostring(id or '')) end
+function SixmPedPhotoAvailable() return __rosto_ok() end
 -- v156: HUD: { carro, kmh, motor, porta, oxigenio (0..1), submerso }; nil antes da primeira leitura ou sem as nativas
 -- (painel.rs). A primeira chamada liga a leitura (a cada 0,15 s) por 10 s depois da última chamada.
 function SixmGetHudInfo() return __painel_ler() end
@@ -1011,6 +1025,63 @@ impl Runtime {
         g.set("__vida_dano", lua.create_function(|_, n: f64| Ok(n.is_finite() && crate::vida::danificar(n.round() as i32)))?)?;
         g.set("__protagonista", lua.create_function(|_, v: String| Ok(crate::protagonista::alvo_de(&v).is_some_and(crate::protagonista::pedir)))?)?;
         g.set("__protagonista_real", lua.create_function(|_, ()| Ok(crate::protagonista::real()))?)?;
+        // v157: corpo OTHER (npc.rs) e fotos dos rostos (rostos.rs)
+        g.set(
+            "__npc_catalogo",
+            lua.create_function(|lua, ()| {
+                let fotos: std::collections::HashSet<String> = crate::rostos::com_foto().into_iter().collect();
+                let t = lua.create_table()?;
+                for (i, (id, h, sexo)) in crate::npc_catalogo::MODELOS.iter().enumerate() {
+                    let e = lua.create_table()?;
+                    e.set("id", *id)?;
+                    e.set("label", crate::npc_catalogo::rotulo(id))?;
+                    e.set("sexo", sexo.to_string())?;
+                    e.set("hash", format!("{h:#018x}"))?;
+                    e.set("foto", fotos.contains(*id))?;
+                    t.raw_set(i + 1, e)?;
+                }
+                Ok(t)
+            })?,
+        )?;
+        g.set(
+            "__npc_previa",
+            lua.create_function(|_, id: String| {
+                if id.is_empty() {
+                    return Ok(crate::npc::previa(None));
+                }
+                Ok(crate::npc_catalogo::achar(&id).is_some_and(|m| crate::npc::previa(Some(m.1))))
+            })?,
+        )?;
+        g.set(
+            "__npc_estado",
+            lua.create_function(|_, id: String| {
+                let Some(m) = crate::npc_catalogo::achar(&id) else { return Ok((Some("failed".to_string()), Some("not in the catalogue".to_string()))) };
+                Ok(match crate::npc::estado(m.1) {
+                    crate::npc::Estado::Nenhum => (None, None),
+                    crate::npc::Estado::Carregando => (Some("loading".into()), None),
+                    crate::npc::Estado::Pronto => (Some("ready".into()), None),
+                    crate::npc::Estado::Falhou(w) => (Some("failed".into()), Some(w)),
+                })
+            })?,
+        )?;
+        g.set("__npc_trocar", lua.create_function(|_, id: String| Ok(crate::npc_catalogo::achar(&id).is_some_and(|m| crate::npc::trocar(m.1))))?)?;
+        g.set(
+            "__npc_ativo",
+            lua.create_function(|_, ()| Ok(crate::npc::ativo().map(|m| crate::npc_catalogo::MODELOS.iter().find(|x| x.1 == m).map_or_else(|| format!("{m:#018x}"), |x| x.0.to_string()))))?,
+        )?;
+        g.set("__rosto_pedir", lua.create_function(|_, id: String| Ok(crate::npc_catalogo::achar(&id).is_some_and(|m| crate::rostos::pedir(m.0))))?)?;
+        g.set(
+            "__rosto_estado",
+            lua.create_function(|_, id: String| {
+                Ok(match crate::npc_catalogo::achar(&id).and_then(|m| crate::rostos::status(m.0)) {
+                    None => (None, None),
+                    Some(crate::rostos::Status::Andando) => (Some("busy".to_string()), None),
+                    Some(crate::rostos::Status::Pronto) => (Some("done".to_string()), None),
+                    Some(crate::rostos::Status::Falhou(w)) => (Some("failed".to_string()), Some(w)),
+                })
+            })?,
+        )?;
+        g.set("__rosto_ok", lua.create_function(|_, ()| Ok(crate::rostos::disponivel()))?)?;
         // v140: armas (armas.rs). true = o pedido entrou na fila do cliente (armas = 1 e conferido no jogo).
         g.set(
             "__arma_dar",
@@ -2081,6 +2152,62 @@ mod tests {
         let out = s.poll();
         assert!(chamadas(&s).is_empty(), "{:?}", chamadas(&s));
         assert!(matches!(&out.camera[..], [crate::camera::Pedido::Cinematica(o)] if o.centro == [1.5, 2.5, 3.0] && o.giro != 0.0), "{:?}", out.camera);
+    }
+
+    #[test]
+    fn corpo_other_na_tela_de_personagem() {
+        // v157: OTHER abre a grade dos peds do jogo; clicar mostra o ped no palco (SixmStagePed), USE THIS BODY escolhe,
+        // criar manda `modelo`; ao entrar com modelo o ped vira o jogador e só então o palco solta.
+        let base = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../server-data/base-rp/resources/[rp]/");
+        let rd = |p: &str| std::fs::read_to_string(format!("{base}{p}")).unwrap();
+        let espia = "chamadas = {}
+            ativo = nil
+            function SixmStage() return true end
+            function SixmStageRelease() chamadas[#chamadas + 1] = 'solta' return true end
+            function SixmSetProtagonist(v) chamadas[#chamadas + 1] = 'corpo ' .. v return true end
+            function SixmPedCatalog() return { { id = 'a_m_m_myways_00', label = 'Myways', sexo = 'M', hash = '0x1', foto = false },
+                { id = 'a_f_x_aa_swampfolk_casual_mixed_low_00', label = 'Swampfolk Casual', sexo = 'F', hash = '0x2', foto = true } } end
+            function SixmStagePed(id) chamadas[#chamadas + 1] = 'npc ' .. tostring(id) return true end
+            function SixmStagePedStatus(id) return 'ready' end
+            function SixmSetPlayerModel(id) chamadas[#chamadas + 1] = 'vira ' .. id; ativo = id return true end
+            function SixmGetPlayerModel() return ativo end
+            function SixmPedPhotoAvailable() return false end";
+        let mut s = Scripts::default();
+        s.start(vec![Loaded { name: "rp-personagens".into(), scripts: vec![("espia.lua".into(), espia.into()), ("client.lua".into(), rd("rp-personagens/client.lua"))] }]);
+        s.poll();
+        let chamadas = |s: &Scripts| -> Vec<String> {
+            match s.runtimes[0].eval("return chamadas").unwrap() {
+                Value::Array(a) => a.iter().map(|v| v.as_str().unwrap_or("").to_string()).collect(),
+                _ => Vec::new(),
+            }
+        };
+        s.server_event("rp:personagens", r#"[{"lista":[],"max":3,"palco":{"personagem":{"x":100.0,"y":200.0,"z":30.0,"heading":0.0},"rosto":{"altura":0.6}}}]"#);
+        let out = s.poll();
+        assert!(out.logs.iter().all(|l| !l.contains("rro") && !l.contains("SetUi(")), "{:?}", out.logs);
+        s.runtimes[0].nui("rpp_outro", &json!({})).unwrap();
+        let out = s.poll();
+        assert!(out.logs.iter().all(|l| !l.contains("rro") && !l.contains("SetUi(")), "{:?}", out.logs);
+        s.runtimes[0].nui("rpp_npc", &json!({"dados": {"id": "a_f_x_aa_swampfolk_casual_mixed_low_00"}})).unwrap();
+        s.poll();
+        assert!(chamadas(&s).contains(&"npc a_f_x_aa_swampfolk_casual_mixed_low_00".to_string()), "{:?}", chamadas(&s));
+        std::thread::sleep(std::time::Duration::from_millis(450));
+        s.poll();
+        s.runtimes[0].nui("rpp_npc_usar", &json!({})).unwrap();
+        s.poll();
+        s.runtimes[0].nui("rpp_criar", &json!({"valores": {"nome": "Ana", "sobrenome": "Silva", "idade": "30"}})).unwrap();
+        let out = s.poll();
+        let criar = out.server_events.iter().find(|e| e.0 == "rp:criarPersonagem").expect("criar");
+        assert!(criar.1.contains("a_f_x_aa_swampfolk_casual_mixed_low_00") && criar.1.contains("\"F\""), "{criar:?}");
+        // entrar: vira o ped, depois solta o palco; nada de Jason/Lucia
+        s.server_event("rp:entrou", r#"[{"id":3,"sexo":"F","modelo":"a_f_x_aa_swampfolk_casual_mixed_low_00","pos":{"x":1.0,"y":2.0,"z":3.0}}]"#);
+        s.poll();
+        std::thread::sleep(std::time::Duration::from_millis(450));
+        s.poll();
+        let c = chamadas(&s);
+        let vira = c.iter().position(|x| x.starts_with("vira ")).expect("vira");
+        let solta = c.iter().position(|x| x == "solta").expect("solta");
+        assert!(vira < solta, "{c:?}");
+        assert!(!c[vira..].iter().any(|x| x.starts_with("corpo ")), "nada de Jason/Lucia depois: {c:?}");
     }
 
     /// v156: prévia do HUD e das telas de personagem do desenho do Ian, em PNG 1920x1080 por cima de uma cena do jogo

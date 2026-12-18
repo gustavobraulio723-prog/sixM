@@ -52,6 +52,13 @@ local function sexoDe(src)
     return i and i.sexo == 'F' and 'F' or 'M'
 end
 
+-- v157: personagem com corpo OTHER (ped comum do jogo): o catálogo só tem peças do Jason/Lucia; a loja fica fechada
+local AVISO_NPC = 'The clothes shop only has Jason and Lucia items. Your character uses another body (Other).'
+local function npcDe(src)
+    local i = rp():GetIdentity(src)
+    return i and type(i.modelo) == 'string' and i.modelo ~= ''
+end
+
 local function lista(usando)
     local l = {}
     for _, h in pairs(usando) do l[#l + 1] = h end
@@ -65,7 +72,8 @@ local function mandar(src, abrir)
     local m = rp():GetMoney(src) or {}
     local salvas = {}
     for i, s in ipairs(r.salvas) do salvas[i] = { nome = s.nome, pecas = #lista(s.usando or {}) } end
-    TriggerClientEvent('rp:roupas', src, { sexo = sexoDe(src), usando = r.usando, salvas = salvas, carteira = m.carteira, abrir = abrir or nil })
+    TriggerClientEvent('rp:roupas', src, { sexo = sexoDe(src), usando = r.usando, salvas = salvas, carteira = m.carteira, abrir = abrir or nil,
+        npc = npcDe(src) or nil })
 end
 
 local function avisar(src, tipo, texto) rp():Notify(src, tipo, texto) end
@@ -81,8 +89,9 @@ RegisterNetEvent('rp:roupas:previa', function(id)
     id = tonumber(id)
     if not id or rp():GetCharId(src) then return end
     local meus, sexo = rp():GetUserChars(src) or {}, nil
-    for _, c in ipairs(meus) do if c.id == id then sexo = c.sexo == 'F' and 'F' or 'M' end end
-    if not sexo then return end
+    local npc = false
+    for _, c in ipairs(meus) do if c.id == id then sexo = c.sexo == 'F' and 'F' or 'M'; npc = type(c.modelo) == 'string' end end
+    if not sexo or npc then return end -- v157: corpo OTHER: nada de roupa (o palco mostra o ped dele)
     local t, tirar, visto = tabela(), {}, {}
     for _, c in ipairs(meus) do
         local r = t[tostring(c.id)]
@@ -99,6 +108,7 @@ end)
 
 -- v155: o corpo de verdade no jogo (mandado pelo cliente) tem que ser o do personagem; nil = cliente antigo (passa)
 local function corpoErrado(src, corpo)
+    if npcDe(src) or corpo == 'N' then avisar(src, 'erro', AVISO_NPC) return true end
     if corpo ~= 'M' and corpo ~= 'F' then return false end
     local sexo = sexoDe(src)
     if corpo == sexo then return false end
@@ -109,6 +119,7 @@ end
 -- a roupa salva do personagem que serve no corpo dele (nunca peça do outro sexo)
 local function vestirSalva(src, r)
     local sexo, v = sexoDe(src), {}
+    if npcDe(src) then return v end -- v157: corpo OTHER
     for _, h in ipairs(lista(r.usando)) do
         if Roupas.achar(h, sexo) then v[#v + 1] = h end
     end

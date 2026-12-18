@@ -32,6 +32,27 @@ unsafe extern "system" {
     fn GetProcAddress(module: *mut c_void, name: *const u8) -> *mut c_void;
     fn GetCurrentProcessId() -> u32;
     fn GetLastError() -> u32;
+    fn GetEnvironmentVariableW(name: *const u16, buf: *mut u16, n: u32) -> u32;
+    fn SetEnvironmentVariableW(name: *const u16, value: *const u16) -> i32;
+}
+
+/// v157: fotos dos rostos (cliente `rostos.rs`): o VODKA salva um quadro do jogo quando `LARP_CAPTURE=<pasta>` estava no
+/// ambiente no primeiro present e aparece `now` nessa pasta (`larp-gpu/src/capture.rs`, v0.7.2). Este DLL é carregado
+/// antes do jogo (antes do primeiro present), então põe `<mods>\sixm-cache\quadros` se ninguém pôs. Efeito colateral do
+/// VODKA: salva também os quadros de número potência de 2 (o cliente apaga). Desligar: `sixm-sem-captura.txt` em mods.
+fn ligar_captura(dir: &Path) {
+    if dir.join("sixm-sem-captura.txt").exists() {
+        return;
+    }
+    let nome: Vec<u16> = "LARP_CAPTURE".encode_utf16().chain(Some(0)).collect();
+    let mut buf = [0u16; 4];
+    // SAFETY: nome terminado em zero; buffer de 4.
+    if unsafe { GetEnvironmentVariableW(nome.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) } != 0 {
+        return; // já posto (por quem abre o VODKA): fica o de quem pôs
+    }
+    let valor: Vec<u16> = dir.join("sixm-cache").join("quadros").as_os_str().encode_wide().chain(Some(0)).collect();
+    // SAFETY: os dois terminados em zero.
+    unsafe { SetEnvironmentVariableW(nome.as_ptr(), valor.as_ptr()) };
 }
 
 static MODULE: AtomicUsize = AtomicUsize::new(0);
@@ -114,6 +135,7 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
 pub unsafe extern "system" fn DllMain(module: *mut c_void, reason: u32, _reserved: *mut c_void) -> i32 {
     if reason == 1 {
         MODULE.store(module as usize, Ordering::Release);
+        ligar_captura(&own_dir());
         // SAFETY: plain Win32 calls with valid arguments.
         unsafe {
             let h = CreateThread(std::ptr::null_mut(), 0, worker, std::ptr::null_mut(), 0, std::ptr::null_mut());

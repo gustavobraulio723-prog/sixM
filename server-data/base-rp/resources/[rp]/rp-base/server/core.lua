@@ -186,7 +186,8 @@ exports('GetSource', function(charId) return Core.sourceDe(charId) end)
 exports('GetIdentity', function(src)
     local p = Core.personagem(src)
     if not p then return nil end
-    return { id = p.id, usuario = p.usuario, nome = p.nome, sobrenome = p.sobrenome, idade = p.idade, sexo = p.sexo }
+    -- v157: modelo = corpo OTHER (id do catálogo de peds do multiSIX, ex. 'a_m_x_aa_swampfolk_casual_mixed_low_00'); nil = Jason/Lucia
+    return { id = p.id, usuario = p.usuario, nome = p.nome, sobrenome = p.sobrenome, idade = p.idade, sexo = p.sexo, modelo = p.modelo }
 end)
 exports('HasGroup', function(src, g) return Core.temGrupo(src, g) end)
 exports('HasPermission', function(src, perm) return Core.temPermissao(src, perm) end)
@@ -203,6 +204,6 @@ exports('GetUserChars', function(src)
     local u = Core.usuario(src)
     if not u then return {} end
     local l = {}
-    for _, p in ipairs(Personagens.listaDa(u)) do l[#l + 1] = { id = p.id, sexo = p.sexo } end
+    for _, p in ipairs(Personagens.listaDa(u)) do l[#l + 1] = { id = p.id, sexo = p.sexo, modelo = p.modelo } end
     return l
 end)

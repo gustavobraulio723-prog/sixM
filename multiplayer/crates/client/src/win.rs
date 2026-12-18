@@ -671,6 +671,9 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     for l in crate::protagonista::vivo::iniciar(mem, base, &dir) {
         log.line(&l);
     }
+    for l in crate::npc::vivo::iniciar(mem, base, &dir).into_iter().chain(crate::rostos::iniciar(&dir)) {
+        log.line(&l);
+    }
     for l in crate::mundo_vazio::vivo::iniciar(&cfg.mundo_vazio, &cfg.cru, mem, base) {
         log.line(&l);
     }
@@ -1017,6 +1020,11 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
         match tela_layer.as_mut() {
             Some(l) if flash_desenhando || ui_rapida => l.esperar_quadro(Duration::from_millis(20)),
             _ => std::thread::sleep(if flash_desenhando { Duration::from_millis(8) } else if ui_rapida { Duration::from_millis(12) } else { TICK }),
+        }
+        // v157: fotos dos rostos (rostos.rs): o contador de presents do VODKA e a camada escondida durante a foto
+        if let Some(l) = tela_layer.as_mut() {
+            crate::rostos::anotar_presents(l.presents());
+            l.sincronizar_esconder();
         }
         let now = Instant::now();
         etapas = crate::tela::Etapas::new(now);
@@ -1865,6 +1873,9 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             log.line(&l);
         }
         for l in crate::protagonista::vivo::drenar() {
+            log.line(&l);
+        }
+        for l in crate::npc::vivo::drenar().into_iter().chain(crate::rostos::drenar()) {
             log.line(&l);
         }
         for l in crate::mundo_vazio::vivo::drenar() {

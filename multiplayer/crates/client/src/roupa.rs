@@ -600,9 +600,19 @@ pub fn confere_corpo(item: u64, sexo_catalogo: Option<i64>, corpo: u32) -> Resul
     Err(format!("roupa: RECUSADO vestir {:08X}: a peca e do {} e o corpo e {corpo} (nao mistura corpo e roupa)", item as u32, nome(quer)))
 }
 
+/// v157: linha de recusa com o corpo OTHER (um ped comum, npc.rs).
+pub fn confere_npc(item: u64, modelo: u64) -> String {
+    format!("roupa: RECUSADO vestir {:08X}: o corpo e o ped {} (corpo OTHER), e o catalogo so tem pecas do Jason/Lucia", item as u32, crate::npc::nome(modelo))
+}
+
 /// Lua `SixmWearItem(h, sexo)`: confere o corpo (se o sexo do catálogo veio) e põe na fila.
 pub fn vestir_conferido(item: u64, sexo_catalogo: Option<i64>) -> bool {
-    if let Err(l) = confere_corpo(item, sexo_catalogo, crate::protagonista::real_hash()) {
+    // v157: corpo OTHER (npc.rs): as peças do catálogo são do Jason/Lucia; nenhuma vai num ped comum
+    let r = match crate::npc::ativo() {
+        Some(m) => Err(confere_npc(item, m)),
+        None => confere_corpo(item, sexo_catalogo, crate::protagonista::real_hash()),
+    };
+    if let Err(l) = r {
         if let Ok(mut g) = PLANO.lock() {
             g.get_or_insert_with(Plano::default).log.push(l);
         }
@@ -781,6 +791,7 @@ mod tests {
         assert!(confere_corpo(0x5A25_A67E, Some(2), JASON).is_err());
         assert!(confere_corpo(0x5A25_A67E, Some(1), 0).unwrap_err().contains("ainda nao lido"));
         assert!(confere_corpo(0x5A25_A67E, Some(7), JASON).is_err());
+        assert!(confere_npc(0x5A25_A67E, crate::npc_catalogo::MODELOS[0].1).contains("corpo OTHER"));
     }
 
     #[test]

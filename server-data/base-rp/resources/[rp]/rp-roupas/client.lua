@@ -17,16 +17,23 @@ local aberta = false
 local sexoConhecido = false   -- o servidor já disse o sexo do personagem ('rp:roupas' ou 'rp:roupas:aplicar')
 local precisaRevestir = false -- alguma roupa ficou sem vestir por causa do corpo errado
 local ultimoCorpo = false
+-- v157: corpo OTHER (um ped comum do jogo, rp-personagens): o catálogo só tem peças do Jason/Lucia; a loja não abre
+local AVISO_NPC = 'The clothes shop only has Jason and Lucia items. Your character uses another body (Other).'
+local function corpoNpc()
+    return estado.npc == true or (SixmGetPlayerModel ~= nil and SixmGetPlayerModel() ~= nil)
+end
 local function corpoReal()
+    if corpoNpc() then return 'N' end
     if not SixmGetProtagonist then return estado.sexo end -- cliente antigo: confia no personagem (como antes)
     local p = SixmGetProtagonist()
     if p == 'jason' then return 'M' elseif p == 'lucia' then return 'F' end
     return nil
 end
-local function nomeCorpo(s) return s == 'F' and 'LUCIA' or 'JASON' end
+local function nomeCorpo(s) return s == 'N' and 'OTHER' or s == 'F' and 'LUCIA' or 'JASON' end
 local function corpoBate() return corpoReal() == estado.sexo end
 local function avisoCorpo()
     local c = corpoReal()
+    if c == 'N' then return AVISO_NPC end
     if c == nil then return 'Please wait: reading your character\'s body in the game.' end
     return ('Please wait: your character is still switching to %s (the body in the game is %s).'):format(nomeCorpo(estado.sexo), nomeCorpo(c))
 end
@@ -99,7 +106,11 @@ local function telaLoja()
 
     local meio = { tipo = 'coluna', largura = 760, espaco = 10 }
     local bate = corpoBate()
-    if not bate then
+    if corpoNpc() then
+        meio[#meio + 1] = txt('NOT AVAILABLE', 60, BRANCO, 'display')
+        meio[#meio + 1] = txt(AVISO_NPC, 18, OURO, 'forte')
+        meio[#meio + 1] = txt('Clothes for other bodies are not supported yet.', 14, SUAVE)
+    elseif not bate then
         meio[#meio + 1] = txt('PLEASE WAIT', 60, BRANCO, 'display')
         meio[#meio + 1] = txt(avisoCorpo(), 18, OURO, 'forte')
         meio[#meio + 1] = txt('The shop opens by itself once the game body matches your character.', 14, SUAVE)
@@ -206,6 +217,7 @@ RegisterNetEvent('rp:roupas', function(d)
     estado.usando = type(d.usando) == 'table' and d.usando or {}
     estado.salvas = type(d.salvas) == 'table' and d.salvas or {}
     estado.carteira = tonumber(d.carteira) or estado.carteira
+    estado.npc = d.npc == true
     if d.abrir then abrir() else desenhar() end
     conferirCorpo()
 end)
@@ -240,6 +252,7 @@ RegisterNetEvent('rp:roupas:aplicar', function(d)
     if type(d) ~= 'table' or not temRoupa then return end
     if d.sexo == 'F' or d.sexo == 'M' then estado.sexo = d.sexo; sexoConhecido = true end
     conferirCorpo()
+    if corpoNpc() then print('roupas: NAO vestido: corpo OTHER (ped comum); o catalogo so tem pecas do Jason/Lucia') return end
     -- v155: corpo errado (ou ainda não lido): nada é posto nem tirado; quando o corpo ficar certo, a roupa salva vem de novo
     if not corpoBate() then
         precisaRevestir = true

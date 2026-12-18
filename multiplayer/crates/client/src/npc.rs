@@ -1,0 +1,963 @@
+//! v157: corpo "OTHER" da tela de personagem: qualquer ped comum do jogo (catálogo `npc_catalogo.rs`) como corpo do
+//! personagem, em vez do Jason/Lucia.
+//!
+//! Duas coisas, com a mesma máquina (`Plano`, testável sem o jogo):
+//! - PRÉVIA no palco (`SixmStagePed(id)`): cria um ped do modelo escolhido onde o jogador está (o palco segura o jogador
+//!   lá), parado, sem colisão, de frente como o jogador; o jogador fica invisível enquanto a prévia aparece. Escolher
+//!   outro modelo esconde o anterior (fica guardado: voltar a ele não cria de novo). `SixmStagePed(nil)` mostra o
+//!   jogador de novo. NADA de troca de jogador na prévia (a troca de verdade tem limite por sessão).
+//! - TROCA (`SixmSetPlayerModel(id)`, ao entrar no jogo): o ped da prévia daquele modelo (ou um novo, criado do lado
+//!   do jogador) vira o jogador com CHANGE_PLAYER_PED, o mesmo caminho e os mesmos argumentos do protagonista.rs; o
+//!   ped antigo fica escondido e parado em (4000, 4000, 2500), como o jogo faz com o protagonista de folga.
+//!
+//! Nativas (todas com hash conferido na imagem viva em `iniciar`; RVA/hash do catálogo VISE e do NativeDB do ViceHook,
+//! as mesmas que o protagonista.rs/modelo.rs/spawn.rs já usam):
+//! - CHANGE_PLAYER_PED 0x044FCEA0 (u8 jogador 0, Ped 2 células, BOOL, BOOL, BOOL): VISE player-swap §1.2 diz que serve
+//!   para QUALQUER CPed (NPC também); ViceHook mediu no jogo com o protagonista. Com NPC: NÃO MEDIDO por nós.
+//! - IS_MODEL_VALID 0x0445F9B0, IS_MODEL_A_PED 0x044604E0, HAS_MODEL_LOADED 0x044695E0, REQUEST_MODEL 0x04461060,
+//!   GET_ENTITY_MODEL 0x03C0A460, GET_CLOSEST_PED 0x04BCA8C0 (modelo.rs/puppet.rs; células do VISE wardrobe §1.1).
+//! - Criar: `spawn::create` (_CREATE_PED_OUTFIT_VARIANT com o token do programa; o caminho dos bonecos, visto
+//!   funcionando no jogo). Achar o ped criado: GET_CLOSEST_PED perto do ponto, do modelo pedido, visto duas vezes.
+//! - Esconder/mostrar: SET_ENTITY_VISIBLE / SET_ENTITY_COLLISION / FREEZE_ENTITY_POSITION; mover:
+//!   _SET_ENTITY_COORDS_NO_OFFSET_DEFERRED; rumo: GET_/SET_ENTITY_HEADING (o par que o protagonista.rs usa).
+//!
+//! Guarda contra crash (igual à do protagonista.rs, arquivos próprios): `sixm-npc-guarda.txt` é gravado ANTES da primeira
+//! chamada que cria ped ou troca o jogador e apagado 30 s depois do fim; se sobrar ao abrir, conta uma queda suspeita
+//! da versão em `sixm-npc-caiu.txt`; com 2, o corpo OTHER fica desligado nesta versão (o Lua recebe false).
+
+use crate::hud::Nat;
+use crate::protagonista::{
+    CHANGE_PLAYER_PED, FREEZE_ENTITY_POSITION, GET_ENTITY_COORDS, GET_ENTITY_HEADING, IS_ENTITY_DEAD, IS_PED_IN_ANY_VEHICLE, PLAYER_PED_ID,
+    SET_ENTITY_COLLISION, SET_ENTITY_HEADING, SET_ENTITY_VISIBLE,
+};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+pub const IS_MODEL_VALID: Nat = Nat { nome: "IS_MODEL_VALID", hash: 0xF848_F103_C6D3_7271, rva: 0x0445_F9B0 };
+pub const IS_MODEL_A_PED: Nat = Nat { nome: "IS_MODEL_A_PED", hash: 0x292E_8225_3C0F_6216, rva: 0x0446_04E0 };
+pub const HAS_MODEL_LOADED: Nat = Nat { nome: "HAS_MODEL_LOADED", hash: 0x622A_2E49_ED7C_4747, rva: 0x0446_95E0 };
+pub const REQUEST_MODEL: Nat = Nat { nome: "REQUEST_MODEL", hash: 0x9DB9_03CF_05D7_01C5, rva: 0x0446_1060 };
+pub const GET_ENTITY_MODEL: Nat = Nat { nome: "GET_ENTITY_MODEL", hash: 0x6DEF_2C9A_2589_560C, rva: 0x03C0_A460 };
+pub const GET_CLOSEST_PED: Nat = Nat { nome: "GET_CLOSEST_PED", hash: 0x5880_7E9B_3CC5_4789, rva: 0x04BC_A8C0 };
+pub const SET_COORDS: Nat = Nat { nome: "_SET_ENTITY_COORDS_NO_OFFSET_DEFERRED", hash: 0x8A3B_B2FC_B350_7760, rva: 0x03CD_7220 };
+
+pub const TODAS: [Nat; 17] = [
+    CHANGE_PLAYER_PED,
+    PLAYER_PED_ID,
+    GET_ENTITY_COORDS,
+    GET_ENTITY_HEADING,
+    SET_ENTITY_HEADING,
+    IS_ENTITY_DEAD,
+    IS_PED_IN_ANY_VEHICLE,
+    SET_ENTITY_VISIBLE,
+    FREEZE_ENTITY_POSITION,
+    SET_ENTITY_COLLISION,
+    IS_MODEL_VALID,
+    IS_MODEL_A_PED,
+    HAS_MODEL_LOADED,
+    REQUEST_MODEL,
+    GET_ENTITY_MODEL,
+    GET_CLOSEST_PED,
+    SET_COORDS,
+];
+
+pub const GUARDA_ARQUIVO: &str = "sixm-npc-guarda.txt";
+pub const CAIU_ARQUIVO: &str = "sixm-npc-caiu.txt";
+
+pub type Ped = [u64; 2];
+
+/// Onde o jogo deixa o protagonista de folga (ViceHook `docs/research/player-model.md`, medido por eles).
+pub const ESCONDERIJO: [f32; 3] = [4000.0, 4000.0, 2500.0];
+/// O ped novo nasce a tanto do jogador (x), para o GET_CLOSEST_PED achar ele e não o jogador (modelo.rs).
+pub const AFASTAR_M: f32 = 1.5;
+pub const PROCURA_RAIO: f32 = 3.0;
+pub const PASSO_MS: u64 = 150;
+pub const SEGURA_MS: u64 = 400;
+pub const CARREGAR_MS: u64 = 20_000;
+pub const CRIAR_MS: u64 = 15_000;
+pub const PROCURAR_MS: u64 = 10_000;
+pub const ESPERA_TROCA_MS: u64 = 2_000;
+pub const ACABAMENTO_MS: u64 = 3_000;
+pub const DEVOLVER_M: f32 = 3.0;
+/// Peds criados por sessão (os segura-tarefa do spawn.rs são 96 no total, divididos com bonecos e carros).
+pub const CRIADOS_MAX: u32 = 24;
+pub const PEDIDOS_TROCA_MAX: u8 = 2;
+pub const TROCAS_SESSAO_MAX: u8 = 2;
+
+/// O modelo que é o corpo do jogador agora (0 = nenhum: protagonista). Para a loja de roupas e o Lua.
+static ATIVO: AtomicU64 = AtomicU64::new(0);
+pub fn ativo() -> Option<u64> {
+    match ATIVO.load(Ordering::Acquire) {
+        0 => None,
+        m => Some(m),
+    }
+}
+#[cfg_attr(not(windows), allow(dead_code))]
+fn anotar_ativo(m: Option<u64>) {
+    ATIVO.store(m.unwrap_or(0), Ordering::Release);
+}
+
+pub trait Jogo {
+    fn handler_atual(&mut self) -> u64;
+    fn trocando(&mut self) -> bool;
+    fn chamar(&mut self, n: Nat, c: &[u64]) -> [u64; 4];
+    fn mover(&mut self, ped: Ped, p: [f32; 3]);
+    /// `spawn::create`: Ok(true) = o jogo aceitou (o ped chega uns quadros depois); Ok(false) = este script não tem o
+    /// token (tenta no próximo tick); Err = recusado.
+    fn criar(&mut self, modelo: u64, pos: [f32; 3]) -> Result<bool, String>;
+    /// GET_CLOSEST_PED (o mais perto de `pos` em `raio`).
+    fn mais_perto(&mut self, pos: [f32; 3], raio: f32) -> Option<Ped>;
+    fn guarda(&mut self, texto: &str) -> bool;
+}
+
+fn vazio(p: Ped) -> bool {
+    p[0] == 0 && p[1] == 0
+}
+
+fn dist(a: [f32; 3], b: [f32; 3]) -> f32 {
+    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+}
+
+fn coords(j: &mut dyn Jogo, p: Ped) -> Option<[f32; 3]> {
+    let r = j.chamar(GET_ENTITY_COORDS, &[p[0], p[1], 1]);
+    let v = [f32::from_bits(r[0] as u32), f32::from_bits((r[0] >> 32) as u32), f32::from_bits(r[1] as u32)];
+    (v.iter().all(|c| c.is_finite()) && (v[0].abs() > 2.0 || v[1].abs() > 2.0)).then_some(v)
+}
+
+fn rumo(j: &mut dyn Jogo, p: Ped) -> f32 {
+    let h = f32::from_bits(j.chamar(GET_ENTITY_HEADING, &[p[0], p[1]])[0] as u32);
+    if h.is_finite() { h } else { 0.0 }
+}
+
+fn modelo_de(j: &mut dyn Jogo, p: Ped) -> u64 {
+    j.chamar(GET_ENTITY_MODEL, &[p[0], p[1]])[0]
+}
+
+/// visível + colisão + solto (`mostrar`) ou o contrário.
+fn mostrar(j: &mut dyn Jogo, p: Ped, sim: bool, colisao: bool) {
+    j.chamar(SET_ENTITY_VISIBLE, &[p[0], p[1], sim as u64]);
+    j.chamar(SET_ENTITY_COLLISION, &[p[0], p[1], colisao as u64, 0, 0]);
+    j.chamar(FREEZE_ENTITY_POSITION, &[p[0], p[1], (!sim || !colisao) as u64]);
+}
+
+pub fn nome(m: u64) -> String {
+    crate::npc_catalogo::MODELOS.iter().find(|x| x.1 == m).map_or_else(|| format!("{m:#018x}"), |x| x.0.to_string())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Fase {
+    Validar,
+    Carregar { ate: u64 },
+    Criar { pos: [f32; 3], ate: u64 },
+    Procurar { pos: [f32; 3], visto: Option<Ped>, ate: u64 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Troca {
+    Preparar,
+    Conferir { ped: Ped, desde: u64 },
+    Acabar { ped: Ped, desde: u64 },
+}
+
+/// Estado da prévia para o Lua.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Estado {
+    Nenhum,
+    Carregando,
+    Pronto,
+    Falhou(String),
+}
+
+#[derive(Default)]
+pub struct Plano {
+    /// Modelo pedido para a prévia (None = o jogador).
+    previa: Option<u64>,
+    /// Modelo pedido para virar o jogador.
+    troca: Option<u64>,
+    /// Peds criados por nós (modelo, ped).
+    peds: Vec<(u64, Ped)>,
+    /// O que aparece no palco agora.
+    mostrado: Option<(u64, Ped)>,
+    criando: Option<(u64, Fase)>,
+    troca_fase: Option<Troca>,
+    falhou: Option<(u64, String)>,
+    criados: u32,
+    pedidos_troca: u8,
+    trocas: u8,
+    antigo: Option<Ped>,
+    onde: Option<([f32; 3], f32)>,
+    ultimo: u64,
+    segura: u64,
+    jogador_escondido: bool,
+    guarda_gravada: bool,
+    pub terminou_mexendo: bool,
+    pub ativo: Option<u64>,
+    pub log: Vec<String>,
+}
+
+impl Plano {
+    pub fn pedir_previa(&mut self, m: Option<u64>) {
+        if self.previa != m {
+            self.log.push(format!("npc: previa {}", m.map_or("do jogador".into(), nome)));
+        }
+        self.previa = m;
+        if self.falhou.as_ref().is_some_and(|(f, _)| Some(*f) != m) {
+            self.falhou = None;
+        }
+    }
+
+    pub fn pedir_troca(&mut self, m: u64) {
+        self.log.push(format!("npc: pedido para virar {}", nome(m)));
+        self.troca = Some(m);
+        self.troca_fase = None;
+        self.pedidos_troca = 0;
+    }
+
+    pub fn ocupado(&self) -> bool {
+        self.troca.is_some() || self.criando.is_some()
+    }
+
+    /// A câmera de descida segura o último plano enquanto a troca não aparece (como o protagonista).
+    pub fn segura_camera(&self) -> bool {
+        self.troca.is_some() && !matches!(self.troca_fase, Some(Troca::Acabar { .. }))
+    }
+
+    pub fn estado(&self, m: u64) -> Estado {
+        if let Some((f, w)) = &self.falhou {
+            if *f == m {
+                return Estado::Falhou(w.clone());
+            }
+        }
+        if self.mostrado.is_some_and(|(x, _)| x == m) {
+            return Estado::Pronto;
+        }
+        if self.previa == Some(m) || self.criando.is_some_and(|(x, _)| x == m) {
+            return Estado::Carregando;
+        }
+        Estado::Nenhum
+    }
+
+    fn gravar_guarda(&mut self, j: &mut dyn Jogo, o_que: &str) -> bool {
+        if self.guarda_gravada {
+            return true;
+        }
+        if j.guarda(o_que) {
+            self.guarda_gravada = true;
+            true
+        } else {
+            self.log.push("npc: RECUSADO: nao deu para gravar o arquivo de guarda contra crash".into());
+            false
+        }
+    }
+
+    /// Acabou de mexer no jogo: a guarda sai `GUARDA_SEGUNDOS` depois (se o jogo seguir vivo).
+    fn mexeu(&mut self) {
+        if self.guarda_gravada {
+            self.guarda_gravada = false;
+            self.terminou_mexendo = true;
+        }
+    }
+
+    fn falhar(&mut self, m: u64, why: String) {
+        self.log.push(format!("npc: {} nao serviu: {why}", nome(m)));
+        self.falhou = Some((m, why));
+        self.criando = None;
+        self.mexeu();
+        if self.previa == Some(m) {
+            self.previa = None;
+        }
+        if self.troca == Some(m) {
+            self.troca = None;
+            self.troca_fase = None;
+        }
+    }
+
+    pub fn tick(&mut self, agora: u64, j: &mut dyn Jogo) {
+        if self.previa.is_none() && self.troca.is_none() && self.mostrado.is_none() && self.criando.is_none() && !self.jogador_escondido {
+            return;
+        }
+        if agora < self.ultimo + PASSO_MS && !matches!(self.criando, Some((_, Fase::Criar { .. }))) {
+            return;
+        }
+        if j.handler_atual() == 0 || j.trocando() {
+            return;
+        }
+        let eu = j.chamar(PLAYER_PED_ID, &[]);
+        let eu: Ped = [eu[0], eu[1]];
+        if vazio(eu) {
+            return;
+        }
+        self.ultimo = agora;
+        if self.troca.is_some() {
+            self.tick_troca(agora, j, eu);
+            return;
+        }
+        // Prévia: o que aparece mudou?
+        if self.mostrado.map(|(m, _)| m) != self.previa {
+            if let Some((m, p)) = self.mostrado.take() {
+                mostrar(j, p, false, false);
+                self.log.push(format!("npc: previa de {} escondida", nome(m)));
+            }
+            match self.previa {
+                None => {
+                    if self.jogador_escondido {
+                        j.chamar(SET_ENTITY_VISIBLE, &[eu[0], eu[1], 1]);
+                        self.jogador_escondido = false;
+                        self.log.push("npc: o jogador aparece de novo no palco".into());
+                    }
+                    self.criando = None;
+                }
+                Some(m) => {
+                    if let Some(p) = self.peds.iter().find(|x| x.0 == m).map(|x| x.1) {
+                        self.mostrado = Some((m, p));
+                        self.segura = 0;
+                        self.log.push(format!("npc: previa de {} (ja criado)", nome(m)));
+                    } else if self.criando.map(|(x, _)| x) != Some(m) {
+                        self.criando = Some((m, Fase::Validar));
+                    }
+                }
+            }
+        }
+        if let Some((m, _)) = self.criando {
+            if let Some(p) = self.tick_criar(agora, j, eu) {
+                self.peds.push((m, p));
+                self.mexeu();
+                if self.previa == Some(m) {
+                    self.mostrado = Some((m, p));
+                    self.segura = 0;
+                    self.log.push(format!("npc: previa de {} pronta no palco", nome(m)));
+                } else {
+                    mostrar(j, p, false, false);
+                }
+            }
+        }
+        // Segura a prévia no lugar do jogador; o jogador invisível.
+        if let Some((_, p)) = self.mostrado {
+            if agora >= self.segura + SEGURA_MS {
+                self.segura = agora;
+                j.chamar(SET_ENTITY_VISIBLE, &[eu[0], eu[1], 0]);
+                self.jogador_escondido = true;
+                if let Some(c) = coords(j, eu) {
+                    if coords(j, p).is_none_or(|q| dist(q, c) > 0.3) {
+                        j.chamar(FREEZE_ENTITY_POSITION, &[p[0], p[1], 0]);
+                        j.mover(p, c);
+                    }
+                    let h = rumo(j, eu);
+                    j.chamar(SET_ENTITY_HEADING, &[p[0], p[1], h.to_bits() as u64]);
+                }
+                j.chamar(SET_ENTITY_VISIBLE, &[p[0], p[1], 1]);
+                j.chamar(SET_ENTITY_COLLISION, &[p[0], p[1], 0, 0, 0]);
+                j.chamar(FREEZE_ENTITY_POSITION, &[p[0], p[1], 1]);
+            }
+        }
+    }
+
+    /// Um passo da criação do modelo em `self.criando`. Devolve o ped quando achado.
+    fn tick_criar(&mut self, agora: u64, j: &mut dyn Jogo, eu: Ped) -> Option<Ped> {
+        let (m, fase) = self.criando?;
+        match fase {
+            Fase::Validar => {
+                if crate::npc_catalogo::MODELOS.iter().all(|x| x.1 != m) {
+                    self.falhar(m, "not in the catalogue".into());
+                    return None;
+                }
+                if self.criados >= CRIADOS_MAX {
+                    self.falhar(m, format!("limit of {CRIADOS_MAX} new bodies in this session (restart the game)"));
+                    return None;
+                }
+                let valido = j.chamar(IS_MODEL_VALID, &[m])[0] & 1 != 0;
+                let ped = j.chamar(IS_MODEL_A_PED, &[m])[0] & 1 != 0;
+                if !valido || !ped {
+                    self.falhar(m, format!("this game build does not have it (IS_MODEL_VALID {valido}, IS_MODEL_A_PED {ped})"));
+                    return None;
+                }
+                j.chamar(REQUEST_MODEL, &[m]);
+                self.log.push(format!("npc: {} valido; carregando", nome(m)));
+                self.criando = Some((m, Fase::Carregar { ate: agora + CARREGAR_MS }));
+            }
+            Fase::Carregar { ate } => {
+                if j.chamar(HAS_MODEL_LOADED, &[m])[0] & 1 != 0 {
+                    let Some(c) = coords(j, eu) else { return None };
+                    if !self.gravar_guarda(j, &format!("criando {}", nome(m))) {
+                        self.falhar(m, "crash guard file".into());
+                        return None;
+                    }
+                    let pos = [c[0] + AFASTAR_M, c[1], c[2]];
+                    self.criando = Some((m, Fase::Criar { pos, ate: agora + CRIAR_MS }));
+                } else if agora > ate {
+                    self.falhar(m, format!("the model did not load in {} s", CARREGAR_MS / 1000));
+                } else {
+                    j.chamar(REQUEST_MODEL, &[m]);
+                }
+            }
+            Fase::Criar { pos, ate } => {
+                if agora > ate {
+                    self.falhar(m, format!("no game script created the ped in {} s", CRIAR_MS / 1000));
+                    return None;
+                }
+                match j.criar(m, pos) {
+                    Ok(true) => {
+                        self.criados += 1;
+                        self.log.push(format!("npc: o jogo aceitou criar {} ({}/{CRIADOS_MAX} nesta sessao)", nome(m), self.criados));
+                        self.criando = Some((m, Fase::Procurar { pos, visto: None, ate: agora + PROCURAR_MS }));
+                    }
+                    Ok(false) => {}
+                    Err(w) => self.falhar(m, format!("creation refused: {w}")),
+                }
+            }
+            Fase::Procurar { pos, visto, ate } => {
+                if agora > ate {
+                    self.falhar(m, format!("the new ped did not appear in {} s", PROCURAR_MS / 1000));
+                    return None;
+                }
+                let conhecidos: Vec<Ped> = self.peds.iter().map(|x| x.1).collect();
+                let achado = j.mais_perto(pos, PROCURA_RAIO).filter(|p| *p != eu && !conhecidos.contains(p) && !vazio(*p));
+                let achado = achado.filter(|p| modelo_de(j, *p) == m);
+                if achado.is_some() && achado == visto {
+                    let p = achado.unwrap();
+                    self.criando = None;
+                    return Some(p);
+                }
+                self.criando = Some((m, Fase::Procurar { pos, visto: achado, ate }));
+            }
+        }
+        None
+    }
+
+    fn fim_troca(&mut self, l: String) {
+        self.log.push(l);
+        self.troca = None;
+        self.troca_fase = None;
+        self.mexeu();
+    }
+
+    fn tick_troca(&mut self, agora: u64, j: &mut dyn Jogo, eu: Ped) {
+        let Some(m) = self.troca else { return };
+        match self.troca_fase {
+            Some(Troca::Conferir { ped, desde }) => {
+                let agora_eu = j.chamar(PLAYER_PED_ID, &[]);
+                if [agora_eu[0], agora_eu[1]] == ped {
+                    self.log.push(format!("npc: CHANGE_PLAYER_PED feito: o jogador agora e {} ({} ms)", nome(m), agora.saturating_sub(desde)));
+                    self.troca_fase = Some(Troca::Acabar { ped, desde: agora });
+                    self.peds.retain(|x| x.1 != ped);
+                    self.mostrado = None;
+                    self.previa = None;
+                    self.jogador_escondido = false;
+                } else if agora >= desde + ESPERA_TROCA_MS {
+                    if self.pedidos_troca >= PEDIDOS_TROCA_MAX {
+                        mostrar(j, ped, false, false);
+                        j.chamar(SET_ENTITY_VISIBLE, &[eu[0], eu[1], 1]);
+                        self.fim_troca(format!("npc: o jogo nao trocou o jogador para {} depois de {} pedido(s); segue o corpo de antes", nome(m), self.pedidos_troca));
+                    } else {
+                        self.troca_fase = Some(Troca::Preparar);
+                    }
+                }
+                return;
+            }
+            Some(Troca::Acabar { ped, desde }) => {
+                mostrar(j, eu, true, true);
+                if let Some(old) = self.antigo.filter(|o| *o != eu) {
+                    mostrar(j, old, false, false);
+                    j.mover(old, ESCONDERIJO);
+                }
+                if let Some((p, h)) = self.onde {
+                    if coords(j, eu).is_some_and(|c| dist(c, p) > DEVOLVER_M) {
+                        j.mover(eu, p);
+                        j.chamar(SET_ENTITY_HEADING, &[eu[0], eu[1], h.to_bits() as u64]);
+                    }
+                }
+                if agora >= desde + ACABAMENTO_MS {
+                    let _ = ped;
+                    // só agora (o Lua espera isto para soltar o palco: antes, o "devolver" acima brigaria com ele)
+                    self.ativo = Some(m);
+                    self.fim_troca(format!("npc: pronto: o corpo do jogador e {}", nome(m)));
+                }
+                return;
+            }
+            _ => {}
+        }
+        if self.ativo == Some(m) && modelo_de(j, eu) == m {
+            self.fim_troca(format!("npc: ja e {} (nada a trocar)", nome(m)));
+            return;
+        }
+        if self.trocas >= TROCAS_SESSAO_MAX {
+            let l = format!("npc: limite de {TROCAS_SESSAO_MAX} trocas de corpo nesta sessao; {} recusado", nome(m));
+            self.falhou = Some((m, "limit of body changes in this session".into()));
+            self.fim_troca(l);
+            return;
+        }
+        // morto / no carro: espera
+        if j.chamar(IS_ENTITY_DEAD, &[eu[0], eu[1]])[0] as u8 != 0 || j.chamar(IS_PED_IN_ANY_VEHICLE, &[eu[0], eu[1], 0, 0, 0])[0] & 1 != 0 {
+            return;
+        }
+        // o ped do modelo: o da prévia (ou um que criamos antes), senão cria um do lado
+        let ped = self.peds.iter().find(|x| x.0 == m).map(|x| x.1).filter(|p| modelo_de(j, *p) == m);
+        let Some(ped) = ped else {
+            if self.criando.map(|(x, _)| x) != Some(m) {
+                self.criando = Some((m, Fase::Validar));
+            }
+            if let Some(p) = self.tick_criar(agora, j, eu) {
+                self.peds.push((m, p));
+                mostrar(j, p, false, false);
+            }
+            return;
+        };
+        if self.onde.is_none() || self.antigo != Some(eu) {
+            if let Some(c) = coords(j, eu) {
+                self.onde = Some((c, rumo(j, eu)));
+            }
+            self.antigo = Some(eu);
+        }
+        if !self.gravar_guarda(j, &format!("CHANGE_PLAYER_PED -> {}", nome(m))) {
+            self.falhou = Some((m, "crash guard file".into()));
+            self.fim_troca("npc: troca recusada (guarda)".into());
+            return;
+        }
+        mostrar(j, ped, true, true);
+        if let Some((p, h)) = self.onde {
+            j.mover(ped, p);
+            j.chamar(SET_ENTITY_HEADING, &[ped[0], ped[1], h.to_bits() as u64]);
+        }
+        // Argumentos do próprio jogo (ViceHook: programa 0x96db713f), os mesmos do protagonista.rs.
+        let r = j.chamar(CHANGE_PLAYER_PED, &[0, ped[0], ped[1], 0, 1, 0]);
+        self.pedidos_troca += 1;
+        self.trocas += 1;
+        self.troca_fase = Some(Troca::Conferir { ped, desde: agora });
+        self.log.push(format!("npc: CHANGE_PLAYER_PED -> {} ({}/{PEDIDOS_TROCA_MAX}, resposta {})", nome(m), self.pedidos_troca, r[0] as u8));
+    }
+
+    /// A cada tanto (sem pedido): o corpo do jogador ainda é o NPC? (o protagonista.rs pode trocar de volta)
+    pub fn conferir_ativo(&mut self, j: &mut dyn Jogo) {
+        let Some(m) = self.ativo else { return };
+        if self.troca.is_some() || j.handler_atual() == 0 || j.trocando() {
+            return;
+        }
+        let eu = j.chamar(PLAYER_PED_ID, &[]);
+        if vazio([eu[0], eu[1]]) {
+            return;
+        }
+        let agora = modelo_de(j, [eu[0], eu[1]]);
+        if agora != 0 && agora != m {
+            self.log.push(format!("npc: o corpo do jogador nao e mais {} ({agora:#x}); corpo OTHER desligado", nome(m)));
+            self.ativo = None;
+        }
+    }
+}
+
+#[cfg(windows)]
+pub mod vivo {
+    use super::*;
+    use crate::hook;
+    use std::path::PathBuf;
+    use std::sync::Mutex;
+    use std::sync::atomic::AtomicBool;
+    use std::time::{Duration, Instant};
+
+    static PRONTO: AtomicBool = AtomicBool::new(false);
+    static SEGURA: AtomicBool = AtomicBool::new(false);
+    static ESTADO: Mutex<Option<(Plano, Instant)>> = Mutex::new(None);
+    static GUARDA: Mutex<Option<(PathBuf, PathBuf)>> = Mutex::new(None);
+    static SOLTAR: Mutex<Option<Instant>> = Mutex::new(None);
+    static CONFERE: Mutex<Option<Instant>> = Mutex::new(None);
+
+    struct Real {
+        base: u64,
+        thread: u64,
+    }
+    impl Jogo for Real {
+        fn handler_atual(&mut self) -> u64 {
+            // SAFETY: a função conferida pelo blip.rs/camera.rs (bytes de 0x00A54D90).
+            let f: unsafe extern "system" fn() -> u64 = unsafe { std::mem::transmute((self.base + crate::blip::HANDLER_ATUAL as u64) as usize) };
+            unsafe { f() }
+        }
+        fn trocando(&mut self) -> bool {
+            // SAFETY: byte global do exe (game::modelo::SWITCH_IN_PROGRESS), só leitura.
+            unsafe { std::ptr::read_volatile((self.base + crate::protagonista::TROCA_EM_ANDAMENTO as u64) as *const u8) != 0 }
+        }
+        fn chamar(&mut self, n: Nat, c: &[u64]) -> [u64; 4] {
+            // SAFETY: hashes conferidos em `iniciar`; células como VISE/ViceHook; tick de script de verdade.
+            unsafe { hook::call_native(self.base, n.rva, c) }
+        }
+        fn mover(&mut self, ped: Ped, p: [f32; 3]) {
+            let c0 = p[0].to_bits() as u64 | (p[1].to_bits() as u64) << 32;
+            let args = [ped[0], ped[1], c0, p[2].to_bits() as u64, 0, 1, 1, (-1.0f32).to_bits() as u64];
+            unsafe { hook::call_native(self.base, SET_COORDS.rva, &args) };
+        }
+        fn criar(&mut self, modelo: u64, pos: [f32; 3]) -> Result<bool, String> {
+            // SAFETY: gancho do interpretador, thread de script do jogo (o mesmo caminho do modelo.rs/puppet.rs).
+            match unsafe { crate::spawn::create(self.base, self.thread, modelo, pos, 0.0) } {
+                crate::spawn::Outcome::Queued { .. } => Ok(true),
+                crate::spawn::Outcome::NoToken => Ok(false),
+                crate::spawn::Outcome::Refused(w) => Err(w.to_string()),
+            }
+        }
+        fn mais_perto(&mut self, pos: [f32; 3], raio: f32) -> Option<Ped> {
+            let mut out = [0u64; 4];
+            let c0 = pos[0].to_bits() as u64 | (pos[1].to_bits() as u64) << 32;
+            let cells = [c0, pos[2].to_bits() as u64, raio.to_bits() as u64, 1, 1, out.as_mut_ptr() as u64, 0, 0, 0, 0];
+            // SAFETY: células do modelo.rs (VISE wardrobe §1.1); `out` tem 32 bytes (o jogo escreve 16).
+            let ok = unsafe { hook::call_native(self.base, GET_CLOSEST_PED.rva, &cells) }[0] & 1 != 0;
+            (ok && !vazio([out[0], out[1]])).then_some([out[0], out[1]])
+        }
+        fn guarda(&mut self, texto: &str) -> bool {
+            let Some(p) = GUARDA.lock().ok().and_then(|g| g.as_ref().map(|(g, _)| g.clone())) else { return false };
+            std::fs::write(&p, format!("{texto}\n")).is_ok()
+        }
+    }
+
+    pub fn iniciar(mem: &dyn crate::mem::Mem, base: u64, dir: &std::path::Path) -> Vec<String> {
+        PRONTO.store(false, Ordering::Release);
+        let mut log = Vec::new();
+        let guarda = dir.join(GUARDA_ARQUIVO);
+        let caiu = dir.join(CAIU_ARQUIVO);
+        let versao = option_env!("SIXM_BUILD_TAG").unwrap_or("untagged");
+        let g = std::fs::read_to_string(&guarda).ok();
+        let c = std::fs::read_to_string(&caiu).ok();
+        let (ligado, novo, linha) = crate::protagonista::decidir_guarda(g.as_deref(), c.as_deref(), versao);
+        let _ = std::fs::remove_file(&guarda);
+        match novo {
+            Some(t) => {
+                let _ = std::fs::write(&caiu, format!("{t}\n"));
+            }
+            None => {
+                let _ = std::fs::remove_file(&caiu);
+            }
+        }
+        log.extend(linha.map(|l| l.replace("protagonista:", "npc:").replace(crate::protagonista::CAIU_ARQUIVO, CAIU_ARQUIVO).replace("a troca", "o corpo OTHER")));
+        if let Ok(mut e) = GUARDA.lock() {
+            *e = Some((guarda, caiu));
+        }
+        if !ligado {
+            log.push("npc: corpo OTHER desligado nesta versao (quedas suspeitas); SixmStagePed/SixmSetPlayerModel devolvem false".into());
+            return log;
+        }
+        if let Some(n) = TODAS.iter().find(|n| !crate::cru::conferir_hash(mem, base, n.rva, n.hash)) {
+            log.push(format!("npc: PARADO: o codigo em {:#010x} nao tem o hash de {}", n.rva, n.nome));
+            return log;
+        }
+        if !crate::blip::conferir_handler_atual(mem, base) || !crate::spawn::pin_helper_matches(base) {
+            log.push("npc: PARADO: handler do script ou o segura-tarefa do spawn nao batem".into());
+            return log;
+        }
+        if let Ok(mut e) = ESTADO.lock() {
+            *e = Some((Plano::default(), Instant::now()));
+        }
+        PRONTO.store(true, Ordering::Release);
+        log.push(format!("npc: nativas conferidas; corpo OTHER ligado ({} modelos no catalogo; guarda {GUARDA_ARQUIVO})", crate::npc_catalogo::MODELOS.len()));
+        log
+    }
+
+    fn com<R>(f: impl FnOnce(&mut Plano) -> R) -> Option<R> {
+        if !PRONTO.load(Ordering::Acquire) {
+            return None;
+        }
+        let mut g = ESTADO.lock().ok()?;
+        g.as_mut().map(|(p, _)| f(p))
+    }
+
+    pub fn previa(m: Option<u64>) -> bool {
+        com(|p| p.pedir_previa(m)).is_some()
+    }
+
+    pub fn trocar(m: u64) -> bool {
+        let ok = com(|p| p.pedir_troca(m)).is_some();
+        if ok {
+            SEGURA.store(true, Ordering::Release);
+        }
+        ok
+    }
+
+    pub fn estado(m: u64) -> Estado {
+        com(|p| p.estado(m)).unwrap_or(Estado::Falhou("the OTHER body is off in this client (see sixm-client.log, 'npc:')".into()))
+    }
+
+    pub fn segura_camera() -> bool {
+        SEGURA.load(Ordering::Acquire)
+    }
+
+    pub fn drenar() -> Vec<String> {
+        let mut v = ESTADO.try_lock().ok().and_then(|mut e| e.as_mut().map(|(p, _)| std::mem::take(&mut p.log))).unwrap_or_default();
+        if let Ok(mut s) = SOLTAR.try_lock() {
+            if s.is_some_and(|t| t.elapsed().as_secs() >= crate::protagonista::GUARDA_SEGUNDOS) {
+                *s = None;
+                if let Some((g, c)) = GUARDA.lock().ok().and_then(|g| g.clone()) {
+                    let _ = std::fs::remove_file(g);
+                    let _ = std::fs::remove_file(c);
+                }
+                v.push(format!("npc: o jogo seguiu {} s depois de mexer no corpo; guarda apagada", crate::protagonista::GUARDA_SEGUNDOS));
+            }
+        }
+        v
+    }
+
+    pub fn script_tick(base: u64, thread: u64) {
+        if !PRONTO.load(Ordering::Acquire) {
+            return;
+        }
+        let Ok(mut g) = ESTADO.try_lock() else { return };
+        let Some((p, inicio)) = g.as_mut() else { return };
+        let agora = inicio.elapsed().as_millis() as u64 + PASSO_MS;
+        let mut j = Real { base, thread };
+        p.tick(agora, &mut j);
+        if p.ativo.is_some() && !p.ocupado() {
+            if let Ok(mut c) = CONFERE.try_lock() {
+                if c.is_none_or(|t| t.elapsed() >= Duration::from_secs(2)) {
+                    *c = Some(Instant::now());
+                    p.conferir_ativo(&mut j);
+                }
+            }
+        }
+        anotar_ativo(p.ativo);
+        if std::mem::take(&mut p.terminou_mexendo) {
+            if let Ok(mut s) = SOLTAR.try_lock() {
+                *s = Some(Instant::now());
+            }
+        }
+        SEGURA.store(p.segura_camera(), Ordering::Release);
+    }
+}
+
+#[cfg(windows)]
+pub fn previa(m: Option<u64>) -> bool {
+    vivo::previa(m)
+}
+#[cfg(not(windows))]
+pub fn previa(_: Option<u64>) -> bool {
+    false
+}
+#[cfg(windows)]
+pub fn trocar(m: u64) -> bool {
+    vivo::trocar(m)
+}
+#[cfg(not(windows))]
+pub fn trocar(_: u64) -> bool {
+    false
+}
+#[cfg(windows)]
+pub fn estado(m: u64) -> Estado {
+    vivo::estado(m)
+}
+#[cfg(not(windows))]
+pub fn estado(_: u64) -> Estado {
+    Estado::Falhou("no game here".into())
+}
+
+#[cfg(windows)]
+pub fn segura_camera() -> bool {
+    vivo::segura_camera()
+}
+#[cfg(not(windows))]
+pub fn segura_camera() -> bool {
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const EU: Ped = [7, 8];
+    const NOVO: Ped = [0x51, 0x52];
+    const OUTRO: Ped = [0x61, 0x62];
+
+    struct Falso {
+        handler: u64,
+        modelo_eu: u64,
+        jogador: Ped,
+        valido: bool,
+        carregado: bool,
+        token: bool,
+        criados: Vec<(u64, [f32; 3])>,
+        /// os peds que existem no mundo (ped, modelo)
+        mundo: Vec<(Ped, u64)>,
+        troca_funciona: bool,
+        guardas: Vec<String>,
+        chamadas: Vec<(&'static str, Vec<u64>)>,
+        movidos: Vec<(Ped, [f32; 3])>,
+    }
+    impl Falso {
+        fn novo() -> Falso {
+            Falso {
+                handler: 5,
+                modelo_eu: 0xAAAA,
+                jogador: EU,
+                valido: true,
+                carregado: true,
+                token: true,
+                criados: vec![],
+                mundo: vec![],
+                troca_funciona: true,
+                guardas: vec![],
+                chamadas: vec![],
+                movidos: vec![],
+            }
+        }
+        fn conta(&self, n: &str) -> usize {
+            self.chamadas.iter().filter(|c| c.0 == n).count()
+        }
+    }
+    impl Jogo for Falso {
+        fn handler_atual(&mut self) -> u64 {
+            self.handler
+        }
+        fn trocando(&mut self) -> bool {
+            false
+        }
+        fn chamar(&mut self, n: Nat, c: &[u64]) -> [u64; 4] {
+            self.chamadas.push((n.nome, c.to_vec()));
+            let pos = |x: f32, y: f32, z: f32| [(x.to_bits() as u64) | (y.to_bits() as u64) << 32, z.to_bits() as u64, 0, 0];
+            match n.nome {
+                "PLAYER_PED_ID" => [self.jogador[0], self.jogador[1], 0, 0],
+                "IS_MODEL_VALID" | "IS_MODEL_A_PED" => [self.valido as u64, 0, 0, 0],
+                "HAS_MODEL_LOADED" => [self.carregado as u64, 0, 0, 0],
+                "GET_ENTITY_MODEL" if [c[0], c[1]] == EU => [self.modelo_eu, 0, 0, 0],
+                "GET_ENTITY_MODEL" => [self.mundo.iter().find(|x| x.0 == [c[0], c[1]]).map_or(0, |x| x.1), 0, 0, 0],
+                "GET_ENTITY_COORDS" if [c[0], c[1]] == self.jogador => pos(100.0, 200.0, 30.0),
+                "GET_ENTITY_COORDS" => pos(101.5, 200.0, 30.0),
+                "GET_ENTITY_HEADING" => [90.0f32.to_bits() as u64, 0, 0, 0],
+                "CHANGE_PLAYER_PED" => {
+                    assert!(!self.guardas.is_empty(), "guarda antes da troca");
+                    assert_eq!(&c[3..], &[0, 1, 0], "argumentos do proprio jogo");
+                    if self.troca_funciona {
+                        self.jogador = [c[1], c[2]];
+                    }
+                    [self.troca_funciona as u64, 0, 0, 0]
+                }
+                _ => [0; 4],
+            }
+        }
+        fn mover(&mut self, p: Ped, v: [f32; 3]) {
+            self.movidos.push((p, v));
+        }
+        fn criar(&mut self, m: u64, pos: [f32; 3]) -> Result<bool, String> {
+            if !self.token {
+                return Ok(false);
+            }
+            assert!(!self.guardas.is_empty(), "guarda antes de criar");
+            self.criados.push((m, pos));
+            let p = if self.mundo.iter().any(|x| x.0 == NOVO) { OUTRO } else { NOVO };
+            self.mundo.push((p, m));
+            Ok(true)
+        }
+        fn mais_perto(&mut self, _: [f32; 3], _: f32) -> Option<Ped> {
+            self.mundo.last().map(|x| x.0)
+        }
+        fn guarda(&mut self, t: &str) -> bool {
+            self.guardas.push(t.into());
+            true
+        }
+    }
+
+    fn rodar(p: &mut Plano, j: &mut Falso, de: u64, ate: u64) -> u64 {
+        let mut t = de;
+        while t < ate {
+            p.tick(t, j);
+            t += 50;
+        }
+        t
+    }
+
+    fn m(i: usize) -> u64 {
+        crate::npc_catalogo::MODELOS[i].1
+    }
+
+    #[test]
+    fn previa_cria_mostra_no_lugar_do_jogador_e_reusa() {
+        let mut p = Plano::default();
+        let mut j = Falso::novo();
+        p.pedir_previa(Some(m(0)));
+        assert_eq!(p.estado(m(0)), Estado::Carregando);
+        let t = rodar(&mut p, &mut j, 1000, 4000);
+        assert_eq!(p.estado(m(0)), Estado::Pronto, "{:?}", p.log);
+        assert_eq!(j.criados, vec![(m(0), [101.5, 200.0, 30.0])], "criado do lado (x + 1.5)");
+        assert!(j.movidos.contains(&(NOVO, [100.0, 200.0, 30.0])), "levado ao lugar do jogador");
+        assert!(j.chamadas.iter().any(|c| c.0 == "SET_ENTITY_VISIBLE" && c.1 == vec![EU[0], EU[1], 0]), "jogador escondido");
+        assert_eq!(j.conta("CHANGE_PLAYER_PED"), 0, "previa nunca troca o jogador");
+        assert!(p.terminou_mexendo);
+        // outro modelo e volta: o primeiro nao e criado de novo
+        p.pedir_previa(Some(m(1)));
+        let t = rodar(&mut p, &mut j, t, t + 3000);
+        assert_eq!(p.estado(m(1)), Estado::Pronto);
+        p.pedir_previa(Some(m(0)));
+        let t = rodar(&mut p, &mut j, t, t + 1000);
+        assert_eq!(p.estado(m(0)), Estado::Pronto);
+        assert_eq!(j.criados.len(), 2);
+        // de volta ao jogador
+        p.pedir_previa(None);
+        rodar(&mut p, &mut j, t, t + 1000);
+        assert!(j.chamadas.iter().rev().any(|c| c.0 == "SET_ENTITY_VISIBLE" && c.1 == vec![EU[0], EU[1], 1]));
+        assert_eq!(p.estado(m(0)), Estado::Nenhum);
+    }
+
+    #[test]
+    fn modelo_que_nao_existe_falha_com_motivo() {
+        let mut p = Plano::default();
+        let mut j = Falso { valido: false, ..Falso::novo() };
+        p.pedir_previa(Some(m(3)));
+        rodar(&mut p, &mut j, 1000, 2000);
+        assert!(matches!(p.estado(m(3)), Estado::Falhou(w) if w.contains("does not have it")));
+        assert!(j.criados.is_empty() && j.guardas.is_empty());
+        // fora do catalogo
+        p.pedir_previa(Some(0x1234));
+        rodar(&mut p, &mut j, 2000, 3000);
+        assert!(matches!(p.estado(0x1234), Estado::Falhou(w) if w.contains("catalogue")));
+        // sem token: espera, depois passa do tempo
+        let mut p = Plano::default();
+        let mut j = Falso { token: false, ..Falso::novo() };
+        p.pedir_previa(Some(m(2)));
+        rodar(&mut p, &mut j, 1000, 1000 + CRIAR_MS + 1000);
+        assert!(matches!(p.estado(m(2)), Estado::Falhou(w) if w.contains("no game script")));
+    }
+
+    #[test]
+    fn troca_usa_o_ped_da_previa_e_esconde_o_antigo() {
+        let mut p = Plano::default();
+        let mut j = Falso::novo();
+        p.pedir_previa(Some(m(0)));
+        let t = rodar(&mut p, &mut j, 1000, 4000);
+        p.pedir_troca(m(0));
+        assert!(p.segura_camera());
+        let t = rodar(&mut p, &mut j, t, t + 6000);
+        assert_eq!(j.conta("CHANGE_PLAYER_PED"), 1);
+        assert_eq!(j.criados.len(), 1, "o ped da previa virou o jogador");
+        assert_eq!(j.jogador, NOVO);
+        assert_eq!(p.ativo, Some(m(0)));
+        assert!(j.movidos.contains(&(EU, ESCONDERIJO)), "antigo escondido");
+        assert!(!p.ocupado() && !p.segura_camera(), "{:?}", p.log);
+        assert!(p.log.iter().any(|l| l.contains("pronto: o corpo do jogador")));
+        // o corpo mudou por fora: desliga
+        j.mundo.iter_mut().for_each(|x| x.1 = 0xBBBB);
+        p.conferir_ativo(&mut j);
+        assert_eq!(p.ativo, None);
+        let _ = t;
+    }
+
+    #[test]
+    fn troca_sem_previa_cria_e_limite_de_trocas() {
+        let mut p = Plano::default();
+        let mut j = Falso::novo();
+        p.pedir_troca(m(5));
+        rodar(&mut p, &mut j, 1000, 10_000);
+        assert_eq!(j.criados.len(), 1);
+        assert_eq!(j.conta("CHANGE_PLAYER_PED"), 1);
+        assert_eq!(p.ativo, Some(m(5)));
+        // o jogo nao troca: no maximo 2 pedidos e o jogador volta a aparecer
+        let mut p = Plano::default();
+        let mut j = Falso { troca_funciona: false, ..Falso::novo() };
+        p.pedir_troca(m(5));
+        rodar(&mut p, &mut j, 1000, 20_000);
+        assert_eq!(j.conta("CHANGE_PLAYER_PED"), PEDIDOS_TROCA_MAX as usize);
+        assert!(p.log.iter().any(|l| l.contains("nao trocou")));
+        assert!(!p.ocupado());
+        // limite por sessao
+        p.pedir_troca(m(6));
+        rodar(&mut p, &mut j, 20_000, 40_000);
+        assert_eq!(j.conta("CHANGE_PLAYER_PED"), TROCAS_SESSAO_MAX as usize);
+        assert!(matches!(p.estado(m(6)), Estado::Falhou(w) if w.contains("limit")));
+        // sem script de verdade: nada
+        let mut p = Plano::default();
+        let mut j = Falso { handler: 0, ..Falso::novo() };
+        p.pedir_troca(m(5));
+        rodar(&mut p, &mut j, 1000, 5000);
+        assert!(j.chamadas.is_empty());
+        assert!(TODAS.iter().all(|n| n.rva != 0x022D_3120), "nunca PLAYER_ID");
+    }
+}

@@ -21,7 +21,15 @@ ok(v and v.nome == 'Ana' and v.idade == 30, 'personagem válido: ' .. tostring(e
 ok(Regras.validarPersonagem({ nome = 'João', sobrenome = 'Araújo', idade = 25, sexo = 'M' }, Config) ~= nil, 'acentos aceitos')
 ok(select(2, Regras.validarPersonagem({ nome = 'An4', sobrenome = 'Silva', idade = 30, sexo = 'F' }, Config)) == 'First and last name with letters only.', 'número no nome')
 ok(select(2, Regras.validarPersonagem({ nome = 'Ana', sobrenome = 'Silva', idade = 12, sexo = 'F' }, Config)) == 'Age between 18 and 90.', 'idade baixa')
-ok(select(2, Regras.validarPersonagem({ nome = 'Ana', sobrenome = 'Silva', idade = 30, sexo = 'X' }, Config)) == 'Choose a character (Jason or Lucia).', 'sexo')
+ok(select(2, Regras.validarPersonagem({ nome = 'Ana', sobrenome = 'Silva', idade = 30, sexo = 'X' }, Config)) == 'Choose a body (Jason, Lucia or Other).', 'sexo')
+-- v157: corpo OTHER (ped comum do catálogo do multiSIX): o sexo vem do nome do modelo
+local n = Regras.validarPersonagem({ nome = 'Ana', sobrenome = 'Silva', idade = 30, sexo = 'M', modelo = 'a_f_x_aa_swampfolk_casual_mixed_low_00' }, Config)
+ok(n and n.modelo == 'a_f_x_aa_swampfolk_casual_mixed_low_00' and n.sexo == 'F', 'modelo OTHER feminino')
+n = Regras.validarPersonagem({ nome = 'Rui', sobrenome = 'Silva', idade = 30, modelo = 'a_m_m_myways_00' }, Config)
+ok(n and n.sexo == 'M', 'modelo OTHER masculino sem sexo')
+ok(select(2, Regras.validarPersonagem({ nome = 'Ana', sobrenome = 'Silva', idade = 30, sexo = 'F', modelo = 'player_story000_00' }, Config)) == 'Invalid body.', 'protagonista/estranho recusado')
+ok(select(2, Regras.validarPersonagem({ nome = 'Ana', sobrenome = 'Silva', idade = 30, sexo = 'F', modelo = 'a_f_../x' }, Config)) == 'Invalid body.', 'caminho recusado')
+ok(Regras.validarPersonagem({ nome = 'Ana', sobrenome = 'Silva', idade = 30, sexo = 'F' }, Config).modelo == nil, 'sem modelo = Jason/Lucia')
 ok(Regras.validarPersonagem({ nome = 'Ana Maria', sobrenome = 'Silva', idade = 30, sexo = 'F' }, Config) == nil, 'espaço no nome')
 
 -- inventário
