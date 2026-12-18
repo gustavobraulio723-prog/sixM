@@ -181,12 +181,27 @@ local function mesmaCategoria(vestir)
     return tirar
 end
 
+-- v150d: cada peça sai UMA vez (no v150c a mesma peça ia 5 vezes: a lista do jogo repete itens) e o log mostra
+-- quanto tempo passou do clique na loja até o pedido chegar ao multiSIX ("roupas: clique -> aplicar ... ms").
+local ultimoClique
+local function clicou() ultimoClique = GetGameTimer and GetGameTimer() or nil end
+
 RegisterNetEvent('rp:roupas:aplicar', function(d)
     if type(d) ~= 'table' or not temRoupa then return end
     local vestir = type(d.vestir) == 'table' and d.vestir or {}
-    for _, h in ipairs(type(d.tirar) == 'table' and d.tirar or {}) do SixmRemoveItem('0x' .. tostring(h)) end
-    for _, h in ipairs(mesmaCategoria(vestir)) do SixmRemoveItem('0x' .. h) end
+    local visto, tirar = {}, {}
+    local function tira(h)
+        local k = Roupas.hashDe('0x' .. tostring(h)) or tostring(h):upper()
+        if not visto[k] then visto[k] = true; tirar[#tirar + 1] = '0x' .. k end
+    end
+    for _, h in ipairs(type(d.tirar) == 'table' and d.tirar or {}) do tira(h) end
+    for _, h in ipairs(mesmaCategoria(vestir)) do tira(h) end
+    for _, h in ipairs(tirar) do SixmRemoveItem(h) end
     for _, h in ipairs(vestir) do SixmWearItem('0x' .. tostring(h)) end
+    if ultimoClique and GetGameTimer then
+        print(('roupas: clique -> aplicar em %d ms (tirar %d, vestir %d)'):format(GetGameTimer() - ultimoClique, #tirar, #vestir))
+        ultimoClique = nil
+    end
 end)
 
 if RegisterNuiCallback then
@@ -194,10 +209,10 @@ if RegisterNuiCallback then
     RegisterNuiCallback('roupas_cat', function(d) estado.cat = tonumber(d.dados and d.dados.i) or 1; estado.pagina = 1; estado.busca = ''; desenhar() end)
     RegisterNuiCallback('roupas_pagina', function(d) estado.pagina = estado.pagina + (tonumber(d.dados and d.dados.d) or 0); desenhar() end)
     RegisterNuiCallback('roupas_buscar', function(d) estado.busca = tostring(d.valores and d.valores.busca or ''); estado.pagina = 1; desenhar() end)
-    RegisterNuiCallback('roupas_comprar', function(d) if d.dados and d.dados.h then TriggerServerEvent('rp:roupas:comprar', d.dados.h) end end)
-    RegisterNuiCallback('roupas_tirar', function(d) if d.dados and d.dados.c then TriggerServerEvent('rp:roupas:tirar', d.dados.c) end end)
+    RegisterNuiCallback('roupas_comprar', function(d) clicou(); if d.dados and d.dados.h then TriggerServerEvent('rp:roupas:comprar', d.dados.h) end end)
+    RegisterNuiCallback('roupas_tirar', function(d) clicou(); if d.dados and d.dados.c then TriggerServerEvent('rp:roupas:tirar', d.dados.c) end end)
     RegisterNuiCallback('roupas_salvar', function(d) TriggerServerEvent('rp:roupas:salvar', tostring(d.valores and d.valores.nome or '')) end)
-    RegisterNuiCallback('roupas_usar', function(d) TriggerServerEvent('rp:roupas:usarSalva', tonumber(d.dados and d.dados.i)) end)
+    RegisterNuiCallback('roupas_usar', function(d) clicou(); TriggerServerEvent('rp:roupas:usarSalva', tonumber(d.dados and d.dados.i)) end)
     RegisterNuiCallback('roupas_apagar', function(d) TriggerServerEvent('rp:roupas:apagarSalva', tonumber(d.dados and d.dados.i)) end)
 end
 

@@ -29,6 +29,9 @@
 //! 2. senão: coleção com o item -> `_FETCH_OUTFIT_COLLECTION_KITS_ASYNC` (carrega; usa 1 dos 96 seguradores de tarefa
 //!    da sessão, spawn.rs) -> tenta pôr direto de novo -> senão o pedido da coleção (AFA0) até carregar (FCB8) e
 //!    aplica com BOOL falso (receita do VI:MP) -> segura 8 s -> solta a coleção.
+//! v150d: o "segura 8 s" não trava mais a fila (lista `segurando`; a mais velha solta 1 s depois de uma roupa mais
+//! nova aplicada); pedidos juntos viram um lote com o estado final de cada peça; com poucos seguradores de tarefa
+//! (`RESERVA_TAREFAS`) aplica sem a busca (receita do VI:MP pura, NÃO MEDIDA em jogo).
 //! v147 (v146c em jogo: "some o personagem todo e mostra so a peca"): o passo 2 aplicava uma coleção de 1 item, e o
 //! pedido da coleção é a APARÊNCIA INTEIRA (a leitura seguinte: 1 item contra 37). Agora a coleção é a roupa atual
 //! (`_COPY_PED_OUTFIT_TO_COLLECTION`) - as tiradas + as novas, um lote por fila; sem conseguir ler a roupa, NÃO veste.
@@ -146,6 +149,10 @@ pub trait Jogo {
     fn roupa_atual(&mut self, ped: [u64; 2]) -> Option<Vec<u64>>;
     /// A última roupa lida pelo win.rs (reserva quando a leitura de agora falha).
     fn roupa_lida(&mut self) -> Option<Vec<u64>>;
+    /// Seguradores de tarefa livres na sessão (spawn.rs: 96, nunca voltam; pessoas e carros usam os mesmos).
+    fn tarefas_livres(&mut self) -> usize;
+    /// A roupa que acabou de ser aplicada (SixmGetWornItems fica certo antes da releitura do win.rs, 1,5 s depois).
+    fn anotar_usando(&mut self, itens: &[u64]);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -155,13 +162,26 @@ enum Passo {
     Montar,
     Buscando { coll: u32, task: u64, ate: u64 },
     Esperando { coll: u32, pedido: (u64, u64), ate: u64 },
-    Segurando { coll: u32, ate: u64 },
+    /// v150d: sem busca (receita do VI:MP: pedir -> esperar carregar), só quando os seguradores de tarefa estão no fim.
+    SemBusca { coll: u32, pedido: (u64, u64), ate: u64 },
     /// Tirou peça(s) sem vestir nada: confere depois de `ate` se saiu mesmo (senão monta a roupa sem ela).
     Conferindo { ate: u64 },
 }
 
 pub const CONFERIR_MS: u64 = 1_500;
 pub const FORA_MAX: usize = 64;
+/// v150d: coleções seguradas ao mesmo tempo (cada uma segura 8 s DEPOIS de aplicar, sem travar o próximo pedido).
+pub const SEGURADAS_MAX: usize = 4;
+/// v150d: uma coleção mais velha, já trocada por uma roupa mais nova aplicada, solta este tempo depois da nova.
+pub const SOLTAR_ANTIGA_MS: u64 = 1_000;
+/// v150d: seguradores de tarefa que a roupa deixa para pessoas e carros (abaixo disto: sem busca).
+pub const RESERVA_TAREFAS: usize = 16;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Segura {
+    coll: u32,
+    ate: u64,
+}
 
 /// Fila e passos. `mudou` = vestiu/tirou algo (win.rs lê a roupa de novo e manda aos outros).
 ///
@@ -169,6 +189,12 @@ pub const FORA_MAX: usize = 64;
 /// direta nunca pegou e o pedido de uma coleção de 1 item trocou a roupa INTEIRA (a leitura seguinte deu
 /// "1 item(s)" contra 37 antes): o pedido da coleção é a aparência toda. Agora a coleção é a roupa atual
 /// (`_COPY_PED_OUTFIT_TO_COLLECTION`, a mesma leitura do `read_local_look`) - as tiradas + as novas.
+///
+/// v150d (v150c em jogo: "demora muito pra entrar no personagem"; log `v150-run.log` 180.87/189.07/197.26/205.49 s):
+/// cada aplicação levava 0,2 s, mas o passo "segura 8 s" travava a fila, então cada clique esperava o anterior
+/// soltar (8,2 s entre um e outro). Agora a coleção aplicada vai para `segurando` (solta sozinha em 8 s, ou 1 s
+/// depois de uma roupa mais nova aplicada) e o próximo lote começa no tick seguinte. Os pedidos que chegam juntos
+/// viram UM lote com o estado final de cada peça (o último pedido ganha; sem repetir a mesma peça).
 #[derive(Debug)]
 pub struct Plano {
     fila: VecDeque<Pedido>,
@@ -179,11 +205,32 @@ pub struct Plano {
     fora: Vec<u32>,
     /// peças novas do lote atual (com pacote)
     lote: Vec<u64>,
+    /// coleções já aplicadas, seguradas até `ate` (não travam a fila)
+    segurando: Vec<Segura>,
+    /// a roupa montada na coleção em curso
+    em_curso: Vec<u64>,
+    /// a última roupa aplicada e quando (base do próximo lote enquanto a releitura do jogo pode estar velha)
+    ultima: Option<(Vec<u64>, u64)>,
+    /// quando chegou o primeiro pedido ainda na fila (ms do relógio do módulo)
+    pub chegou: Option<u64>,
+    avisou_cheio: bool,
 }
 
 impl Default for Plano {
     fn default() -> Self {
-        Plano { fila: VecDeque::new(), passo: Passo::Parado, log: Vec::new(), mudou: false, fora: Vec::new(), lote: Vec::new() }
+        Plano {
+            fila: VecDeque::new(),
+            passo: Passo::Parado,
+            log: Vec::new(),
+            mudou: false,
+            fora: Vec::new(),
+            lote: Vec::new(),
+            segurando: Vec::new(),
+            em_curso: Vec::new(),
+            ultima: None,
+            chegou: None,
+            avisou_cheio: false,
+        }
     }
 }
 
@@ -197,8 +244,27 @@ pub fn montar_roupa(atual: &[u64], fora: &[u32], novas: &[u64]) -> Vec<u64> {
         }
         r.push(i);
     }
-    r.extend(novas.iter().map(|n| com_pacote(*n)));
+    for n in novas {
+        if !r.iter().any(|x| *x as u32 == *n as u32) {
+            r.push(com_pacote(*n));
+        }
+    }
     r
+}
+
+/// O estado final de cada peça de uma fila (o último pedido de cada peça ganha), na ordem da primeira vez.
+pub fn resumir(fila: impl IntoIterator<Item = Pedido>) -> Vec<Pedido> {
+    let mut fim: Vec<Pedido> = Vec::new();
+    for p in fila {
+        let k = match p {
+            Pedido::Vestir(i) | Pedido::Tirar(i) => i as u32,
+        };
+        match fim.iter_mut().find(|e| matches!(**e, Pedido::Vestir(i) | Pedido::Tirar(i) if i as u32 == k)) {
+            Some(e) => *e = p,
+            None => fim.push(p),
+        }
+    }
+    fim
 }
 
 fn lista_hex(v: &[u64]) -> String {
@@ -215,7 +281,7 @@ impl Plano {
     }
 
     pub fn ocupado(&self) -> bool {
-        !self.fila.is_empty() || self.passo != Passo::Parado
+        !self.fila.is_empty() || self.passo != Passo::Parado || !self.segurando.is_empty()
     }
 
     fn direto_com(j: &mut dyn Jogo, ped: [u64; 2], item: u64) -> Option<bool> {
@@ -233,10 +299,11 @@ impl Plano {
         }
     }
 
-    /// Tira a fila inteira de uma vez (um lote): tirar = a nativa direto; vestir = vai para o lote.
+    /// Tira a fila inteira de uma vez (um lote, já resumido): tirar = a nativa direto (uma vez por peça);
+    /// vestir = vai para o lote.
     fn lote_da_fila(&mut self, j: &mut dyn Jogo, ped: [u64; 2]) -> usize {
         let mut tiradas = 0;
-        while let Some(p) = self.fila.pop_front() {
+        for p in resumir(self.fila.drain(..)) {
             match p {
                 Pedido::Tirar(item) => {
                     let k = item as u32;
@@ -259,20 +326,38 @@ impl Plano {
         tiradas
     }
 
-    /// Lê a roupa atual (ou a última lida) e começa a coleção da roupa inteira.
+    /// Solta as coleções seguradas que venceram.
+    fn soltar_vencidas(&mut self, agora: u64, j: &mut dyn Jogo) {
+        let mut i = 0;
+        while i < self.segurando.len() {
+            if agora >= self.segurando[i].ate {
+                let s = self.segurando.remove(i);
+                j.soltar(s.coll);
+            } else {
+                i += 1;
+            }
+        }
+    }
+
+    /// Lê a roupa atual (ou a última aplicada / a última lida) e começa a coleção da roupa inteira.
     fn montar(&mut self, agora: u64, j: &mut dyn Jogo, ped: [u64; 2]) -> Passo {
-        let (atual, de_onde) = match j.roupa_atual(ped) {
-            Some(v) if !v.is_empty() => (v, "lida agora"),
-            _ => match j.roupa_lida() {
-                Some(v) if !v.is_empty() => (v, "ultima leitura"),
-                _ => {
-                    self.log.push(format!(
-                        "roupa: NAO vesti {}: nao consegui ler a roupa atual (vestir so a peca tiraria o resto)",
-                        lista_hex(&self.lote)
-                    ));
-                    self.lote.clear();
-                    return Passo::Parado;
-                }
+        // logo depois de aplicar, a leitura do jogo pode ainda não ter a peça nova: a base é a roupa que montamos
+        let recente = self.ultima.as_ref().filter(|(r, t)| !r.is_empty() && agora < t + SEGURAR_MS).map(|(r, _)| r.clone());
+        let (atual, de_onde) = match recente {
+            Some(v) => (v, "ultima aplicada"),
+            None => match j.roupa_atual(ped) {
+                Some(v) if !v.is_empty() => (v, "lida agora"),
+                _ => match j.roupa_lida() {
+                    Some(v) if !v.is_empty() => (v, "ultima leitura"),
+                    _ => {
+                        self.log.push(format!(
+                            "roupa: NAO vesti {}: nao consegui ler a roupa atual (vestir so a peca tiraria o resto)",
+                            lista_hex(&self.lote)
+                        ));
+                        self.lote.clear();
+                        return Passo::Parado;
+                    }
+                },
             },
         };
         let roupa = montar_roupa(&atual, &self.fora, &self.lote);
@@ -282,14 +367,26 @@ impl Plano {
             return Passo::Parado;
         };
         let aceitos = roupa.iter().filter(|i| j.por_na_colecao(coll, **i)).count();
+        let livres = j.tarefas_livres();
+        let cabeca = format!(
+            "roupa: montando a roupa inteira ({de_onde}): {} pecas = {} atuais - tiradas + novas [{}]; colecao {coll:#x} aceitou {aceitos}",
+            roupa.len(),
+            atual.len(),
+            lista_hex(&self.lote)
+        );
+        self.em_curso = roupa;
+        if livres <= RESERVA_TAREFAS {
+            // sem busca (receita do VI:MP): não gasta segurador; os que sobram ficam para pessoas e carros
+            let pedido = j.pedido_da_colecao(coll);
+            self.log.push(format!(
+                "{cabeca}; SEM busca ({livres} seguradores de tarefa livres, {RESERVA_TAREFAS} guardados): pedido {:016X}:{:08X}",
+                pedido.0, pedido.1 as u32
+            ));
+            return Passo::SemBusca { coll, pedido, ate: agora + CARREGAR_MS };
+        }
         match j.buscar(coll) {
             Ok(Some(task)) => {
-                self.log.push(format!(
-                    "roupa: montando a roupa inteira ({de_onde}): {} pecas = {} atuais - tiradas + novas [{}]; colecao {coll:#x} aceitou {aceitos}, tarefa {task:#x}",
-                    roupa.len(),
-                    atual.len(),
-                    lista_hex(&self.lote)
-                ));
+                self.log.push(format!("{cabeca}, tarefa {task:#x} ({} seguradores livres)", livres - 1));
                 Passo::Buscando { coll, task, ate: agora + CARREGAR_MS }
             }
             Ok(None) => {
@@ -305,13 +402,48 @@ impl Plano {
         }
     }
 
+    /// Aplica o pedido carregado; a coleção fica segurada 8 s sem travar a fila.
+    fn aplicar(&mut self, agora: u64, j: &mut dyn Jogo, coll: u32, pedido: (u64, u64), jeito: &str) -> Passo {
+        let ok = j.ped().is_some_and(|ped| j.vestir(ped, pedido.0, pedido.1, false));
+        self.mudou |= ok;
+        let demora = self.chegou.take().map(|c| format!(" ({} ms desde o pedido)", agora.saturating_sub(c))).unwrap_or_default();
+        self.log.push(format!(
+            "roupa: roupa inteira aplicada{jeito} com [{}]: {}{demora}",
+            lista_hex(&self.lote),
+            if ok { "ok" } else { "o jogo recusou" }
+        ));
+        if ok {
+            // a roupa mais nova manda: as coleções antigas soltam logo depois
+            for s in &mut self.segurando {
+                s.ate = s.ate.min(agora + SOLTAR_ANTIGA_MS);
+            }
+            let roupa = std::mem::take(&mut self.em_curso);
+            j.anotar_usando(&roupa);
+            self.ultima = Some((roupa, agora));
+        }
+        self.lote.clear();
+        self.segurando.push(Segura { coll, ate: agora + SEGURAR_MS });
+        Passo::Parado
+    }
+
     pub fn tick(&mut self, agora: u64, j: &mut dyn Jogo) {
+        self.soltar_vencidas(agora, j);
         self.passo = match self.passo {
             Passo::Parado | Passo::Conferindo { .. } if !self.fila.is_empty() => {
+                if self.segurando.len() >= SEGURADAS_MAX {
+                    // as mais velhas soltam em no máximo 1 s depois da última aplicada; os pedidos se juntam enquanto isso
+                    if !self.avisou_cheio {
+                        self.avisou_cheio = true;
+                        self.log.push(format!("roupa: {SEGURADAS_MAX} colecoes seguradas; o proximo lote espera uma soltar"));
+                    }
+                    return;
+                }
+                self.avisou_cheio = false;
                 let Some(ped) = j.ped() else {
                     self.log.push(format!("roupa: {} pedido(s) sem personagem; descartados", self.fila.len()));
                     self.fila.clear();
                     self.lote.clear();
+                    self.chegou = None;
                     self.passo = Passo::Parado;
                     return;
                 };
@@ -330,8 +462,10 @@ impl Plano {
                 if !self.lote.is_empty() {
                     self.montar(agora, j, ped)
                 } else if tiradas > 0 {
+                    self.chegou = None;
                     Passo::Conferindo { ate: agora + CONFERIR_MS }
                 } else {
+                    self.chegou = None;
                     Passo::Parado
                 }
             }
@@ -356,6 +490,8 @@ impl Plano {
                     Some(v) if v.iter().any(|i| self.fora.contains(&(*i as u32))) => {
                         let ficou: Vec<u64> = v.iter().copied().filter(|i| self.fora.contains(&(*i as u32))).collect();
                         self.log.push(format!("roupa: tirar: {} continua no corpo; montando a roupa sem ela", lista_hex(&ficou)));
+                        // a base é o que o jogo diz agora (não a última montada)
+                        self.ultima = None;
                         self.montar(agora, j, ped)
                     }
                     Some(v) => {
@@ -379,39 +515,42 @@ impl Plano {
                 } else {
                     let pedido = j.pedido_da_colecao(coll);
                     self.log.push(format!("roupa: roupa inteira carregada; pedido da colecao {:016X}:{:08X}", pedido.0, pedido.1 as u32));
-                    Passo::Esperando { coll, pedido, ate: agora + CARREGAR_MS }
+                    // costuma já estar carregado (v150c: carregada e aplicada no mesmo tick): aplica sem esperar outro tick
+                    if j.carregado(pedido) {
+                        self.aplicar(agora, j, coll, pedido, "")
+                    } else {
+                        Passo::Esperando { coll, pedido, ate: agora + CARREGAR_MS }
+                    }
                 }
             }
-            Passo::Esperando { coll, pedido, ate } => {
+            Passo::Esperando { coll, pedido, ate } | Passo::SemBusca { coll, pedido, ate } => {
+                let sem = matches!(self.passo, Passo::SemBusca { .. });
                 if agora > ate {
                     j.soltar(coll);
-                    self.log.push(format!("roupa: {} FALHOU: o pedido da colecao nao carregou em {} s (nada mudou)", lista_hex(&self.lote), CARREGAR_MS / 1000));
-                    self.lote.clear();
-                    Passo::Parado
-                } else if !j.carregado(pedido) {
-                    Passo::Esperando { coll, pedido, ate }
-                } else {
-                    let ok = j.ped().is_some_and(|ped| j.vestir(ped, pedido.0, pedido.1, false));
-                    self.mudou |= ok;
                     self.log.push(format!(
-                        "roupa: roupa inteira aplicada com [{}]: {}",
+                        "roupa: {} FALHOU: o pedido da colecao nao carregou em {} s{} (nada mudou)",
                         lista_hex(&self.lote),
-                        if ok { "ok" } else { "o jogo recusou" }
+                        CARREGAR_MS / 1000,
+                        if sem { " sem busca" } else { "" }
                     ));
                     self.lote.clear();
-                    Passo::Segurando { coll, ate: agora + SEGURAR_MS }
-                }
-            }
-            Passo::Segurando { coll, ate } => {
-                if agora < ate {
-                    Passo::Segurando { coll, ate }
-                } else {
-                    j.soltar(coll);
+                    self.chegou = None;
                     Passo::Parado
+                } else if !j.carregado(pedido) {
+                    self.passo
+                } else {
+                    self.aplicar(agora, j, coll, pedido, if sem { " sem busca" } else { "" })
                 }
             }
         };
     }
+}
+
+/// Relógio do módulo (ms desde o primeiro uso): pedidos (Lua) e ticks usam o mesmo.
+static INICIO: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+
+pub fn agora_ms() -> u64 {
+    INICIO.lock().map(|mut i| i.get_or_insert_with(std::time::Instant::now).elapsed().as_millis() as u64).unwrap_or(0)
 }
 
 /// Plano global + a última roupa lida do nosso personagem (win.rs `read_local_look`).
@@ -429,7 +568,18 @@ pub fn pedir(p: Pedido) -> bool {
     if !pronto() && !cfg!(test) {
         return false;
     }
-    PLANO.lock().map(|mut g| g.get_or_insert_with(Plano::default).pedir(p)).unwrap_or(false)
+    let agora = agora_ms();
+    PLANO
+        .lock()
+        .map(|mut g| {
+            let plano = g.get_or_insert_with(Plano::default);
+            let ok = plano.pedir(p);
+            if ok {
+                plano.chegou.get_or_insert(agora);
+            }
+            ok
+        })
+        .unwrap_or(false)
 }
 
 /// Testes: o que está na fila.
@@ -470,9 +620,6 @@ pub mod vivo {
     use super::*;
     use crate::hook;
     use std::sync::atomic::Ordering;
-    use std::time::Instant;
-
-    static INICIO: Mutex<Option<Instant>> = Mutex::new(None);
 
     pub fn iniciar(mem: &dyn crate::mem::Mem, base: u64) -> Vec<String> {
         PRONTO.store(false, Ordering::Release);
@@ -480,7 +627,7 @@ pub mod vivo {
             return vec![format!("roupa: PARADO: o codigo em {:#010x} nao tem o hash de {}", n.rva, n.nome)];
         }
         PRONTO.store(true, Ordering::Release);
-        vec!["roupa: 11 nativas conferidas; SixmWearItem/SixmRemoveItem ligados (v147: vestir monta a roupa inteira)".into()]
+        vec!["roupa: 11 nativas conferidas; SixmWearItem/SixmRemoveItem ligados (v150d: monta a roupa inteira; segura sem travar a fila)".into()]
     }
 
     struct Real {
@@ -546,6 +693,12 @@ pub mod vivo {
         fn roupa_lida(&mut self) -> Option<Vec<u64>> {
             super::usando()
         }
+        fn tarefas_livres(&mut self) -> usize {
+            crate::spawn::holders_left()
+        }
+        fn anotar_usando(&mut self, itens: &[u64]) {
+            super::guardar_usando(itens);
+        }
     }
 
     /// Tick de script de verdade (a busca precisa do token do programa deste script).
@@ -558,7 +711,7 @@ pub mod vivo {
         if !p.ocupado() {
             return;
         }
-        let agora = INICIO.try_lock().map(|mut i| i.get_or_insert_with(Instant::now).elapsed().as_millis() as u64).unwrap_or(0);
+        let agora = super::agora_ms();
         p.tick(agora, &mut Real { base, thread });
     }
 }
@@ -615,6 +768,11 @@ mod tests {
         chamadas: Vec<String>,
         na_colecao: Vec<u64>,
         soltas: Vec<u32>,
+        /// None = 96 (o começo da sessão)
+        livres: Option<usize>,
+        buscas: usize,
+        proxima: u32,
+        anotada: Option<Vec<u64>>,
     }
     impl Jogo for Falso {
         fn ped(&mut self) -> Option<[u64; 2]> {
@@ -631,7 +789,10 @@ mod tests {
             self.chamadas.push(format!("tirar {item:x}"));
         }
         fn nova_colecao(&mut self) -> Option<u32> {
-            Some(0x10003)
+            // a primeira é 0x10003 (os testes antigos contam com ela); depois uma nova a cada pedido
+            let c = 0x10003 + self.proxima;
+            self.proxima += 1;
+            Some(c)
         }
         fn por_na_colecao(&mut self, _: u32, item: u64) -> bool {
             self.na_colecao.push(item);
@@ -641,6 +802,9 @@ mod tests {
             self.soltas.push(coll);
         }
         fn buscar(&mut self, _: u32) -> Result<Option<u64>, &'static str> {
+            if self.token {
+                self.buscas += 1;
+            }
             Ok(self.token.then_some(0x9000_0000))
         }
         fn tarefa_pronta(&mut self, _: u64) -> Option<bool> {
@@ -657,6 +821,12 @@ mod tests {
         }
         fn roupa_lida(&mut self) -> Option<Vec<u64>> {
             self.lida.clone()
+        }
+        fn tarefas_livres(&mut self) -> usize {
+            self.livres.unwrap_or(96)
+        }
+        fn anotar_usando(&mut self, itens: &[u64]) {
+            self.anotada = Some(itens.to_vec());
         }
     }
 
@@ -695,6 +865,7 @@ mod tests {
         assert_eq!(j.soltas, [0x10003], "sem token: solta e tenta de novo");
         assert!(p.ocupado());
         j.token = true;
+        j.proxima = 0;
         j.na_colecao.clear();
         p.tick(10, &mut j);
         assert!(matches!(p.passo, Passo::Buscando { .. }));
@@ -709,11 +880,13 @@ mod tests {
         j.pedido_carregado = true;
         p.tick(50, &mut j);
         assert_eq!(j.chamadas.last().unwrap(), "vestir aaaa ff070404 false");
-        assert!(matches!(p.passo, Passo::Segurando { .. }) && p.mudou);
+        assert!(p.passo == Passo::Parado && p.mudou, "v150d: a fila nao espera os 8 s");
+        assert_eq!(j.anotada.as_deref(), Some(&[CORPO, CALCA, 0x44E2_1C90_5A25_A67E][..]), "SixmGetWornItems ja ve a peca");
         p.tick(50 + SEGURAR_MS - 1, &mut j);
         assert_eq!(j.soltas.len(), 1, "segura 8 s");
+        assert!(p.ocupado());
         p.tick(50 + SEGURAR_MS, &mut j);
-        assert_eq!(j.soltas.len(), 2);
+        assert_eq!(j.soltas, [0x10003, 0x10003]);
         assert!(!p.ocupado());
         assert!(p.log.iter().any(|l| l.contains("roupa inteira aplicada")), "{:?}", p.log);
     }
@@ -769,5 +942,99 @@ mod tests {
             assert!(p.pedir(Pedido::Tirar(1)));
         }
         assert!(!p.pedir(Pedido::Tirar(1)));
+    }
+
+    /// v150c: cada clique esperava o anterior segurar 8 s (log 180.87 -> 189.07 -> 197.26 s). Agora o segundo
+    /// clique começa no tick seguinte, com a roupa recém aplicada como base, e a coleção velha solta 1 s depois.
+    #[test]
+    fn cliques_seguidos_nao_esperam_os_8_s() {
+        let mut p = Plano::default();
+        let mut j = Falso { token: true, busca_pronta: true, pedido_carregado: true, atual: Some(vec![CORPO, CAMISA_VELHA, CALCA]), ..Default::default() };
+        p.pedir(Pedido::Tirar(CAMISA_VELHA));
+        p.pedir(Pedido::Vestir(0x3333_3333));
+        p.tick(0, &mut j);
+        assert!(matches!(p.passo, Passo::Buscando { .. }));
+        p.tick(16, &mut j);
+        assert_eq!(p.passo, Passo::Parado, "carregada e aplicada no mesmo tick");
+        assert!(p.log.iter().any(|l| l.contains("roupa inteira aplicada com [33333333]: ok")), "{:?}", p.log);
+        // o jogo ainda devolve a roupa velha (a releitura atrasa): a base tem que ser a que montamos
+        j.atual = Some(vec![CORPO, CAMISA_VELHA, CALCA]);
+        j.na_colecao.clear();
+        p.pedir(Pedido::Tirar(0x3333_3333));
+        p.pedir(Pedido::Vestir(0x4444_4444));
+        p.tick(100, &mut j);
+        assert_eq!(j.na_colecao, [CORPO, CALCA, 0x44E2_1C90_4444_4444]);
+        assert!(p.log.iter().any(|l| l.contains("(ultima aplicada)")), "{:?}", p.log);
+        p.tick(116, &mut j);
+        assert_eq!(p.passo, Passo::Parado);
+        assert!(j.soltas.is_empty(), "nada solto ainda");
+        p.tick(116 + SOLTAR_ANTIGA_MS, &mut j);
+        assert_eq!(j.soltas, [0x10003], "a antiga solta 1 s depois da nova");
+        p.tick(116 + SEGURAR_MS, &mut j);
+        assert_eq!(j.soltas, [0x10003, 0x10004]);
+        assert!(!p.ocupado());
+        assert_eq!(j.buscas, 2);
+    }
+
+    /// v150c 205.49 s: "tirar CC330494" 5 vezes no mesmo lote.
+    #[test]
+    fn lote_resumido_ultimo_pedido_ganha() {
+        assert_eq!(
+            resumir([Pedido::Tirar(0xCC33_0494), Pedido::Tirar(0xCC33_0494), Pedido::Vestir(0x1), Pedido::Tirar(0x44E2_1C90_CC33_0494), Pedido::Tirar(0x1)]),
+            [Pedido::Tirar(0x44E2_1C90_CC33_0494), Pedido::Tirar(0x1)]
+        );
+        assert_eq!(resumir([Pedido::Tirar(0x2), Pedido::Vestir(0x2)]), [Pedido::Vestir(0x2)]);
+        let mut p = Plano::default();
+        let mut j = Falso { token: true, atual: Some(vec![CORPO, CALCA]), ..Default::default() };
+        for _ in 0..5 {
+            p.pedir(Pedido::Tirar(0xCC33_0494));
+        }
+        p.pedir(Pedido::Tirar(0x5555_5555));
+        p.pedir(Pedido::Vestir(0x5555_5555));
+        p.tick(0, &mut j);
+        assert_eq!(j.chamadas.iter().filter(|c| c.starts_with("tirar")).collect::<Vec<_>>(), ["tirar cc330494"]);
+        assert_eq!(j.na_colecao, [CORPO, CALCA, 0x44E2_1C90_5555_5555], "tirou e vestiu de novo: fica vestida");
+    }
+
+    #[test]
+    fn sem_seguradores_sobrando_aplica_sem_busca() {
+        let mut p = Plano::default();
+        let mut j = Falso { token: true, livres: Some(RESERVA_TAREFAS), atual: Some(vec![CORPO]), ..Default::default() };
+        p.pedir(Pedido::Vestir(0x77));
+        p.tick(0, &mut j);
+        assert!(matches!(p.passo, Passo::SemBusca { .. }));
+        assert_eq!(j.buscas, 0, "nao gasta segurador");
+        p.tick(10, &mut j);
+        assert!(matches!(p.passo, Passo::SemBusca { .. }), "esperando carregar");
+        j.pedido_carregado = true;
+        p.tick(20, &mut j);
+        assert_eq!(p.passo, Passo::Parado);
+        assert!(p.log.iter().any(|l| l.contains("aplicada sem busca")), "{:?}", p.log);
+        // não carregou em 10 s: desiste e solta
+        let mut p = Plano::default();
+        let mut j = Falso { token: true, livres: Some(0), atual: Some(vec![CORPO]), ..Default::default() };
+        p.pedir(Pedido::Vestir(0x77));
+        p.tick(0, &mut j);
+        p.tick(CARREGAR_MS + 1, &mut j);
+        assert_eq!(j.soltas, [0x10003]);
+        assert!(!p.ocupado());
+    }
+
+    #[test]
+    fn colecoes_seguradas_tem_limite() {
+        let mut p = Plano::default();
+        let mut j = Falso { token: true, busca_pronta: true, pedido_carregado: true, atual: Some(vec![CORPO]), ..Default::default() };
+        // falha ao aplicar: as antigas não são trocadas por uma nova, cada uma segura os 8 s inteiros
+        j.pedido_carregado = false;
+        for n in 0..SEGURADAS_MAX as u64 {
+            p.segurando.push(Segura { coll: 0x500 + n as u32, ate: 1_000 + n });
+        }
+        p.pedir(Pedido::Vestir(0x77));
+        p.tick(0, &mut j);
+        assert!(j.na_colecao.is_empty() && p.ocupado(), "espera uma soltar");
+        assert!(p.log.iter().any(|l| l.contains("colecoes seguradas")));
+        p.tick(1_000, &mut j);
+        assert_eq!(j.soltas, [0x500]);
+        assert_eq!(j.na_colecao, [CORPO, 0x44E2_1C90_0000_0077], "com uma livre, monta");
     }
 }
