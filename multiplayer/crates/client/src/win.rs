@@ -435,6 +435,47 @@ fn run(generation: u32) -> bool {
     true
 }
 
+/// v145: copia cada `saves*/**/SettingsProfileSettings*/vN/0` para `mods/perfil-<pasta>-vN.bin` (uma vez por arquivo).
+fn copiar_perfis(raiz: &std::path::Path, dir: &std::path::Path) -> Vec<String> {
+    let mut log = Vec::new();
+    let Ok(rd) = std::fs::read_dir(raiz) else { return log };
+    for s in rd.flatten().filter(|e| e.file_name().to_string_lossy().starts_with("saves")) {
+        let pasta = s.file_name().to_string_lossy().to_string();
+        let mut pilha = vec![s.path()];
+        let mut n = 0;
+        while let Some(p) = pilha.pop() {
+            n += 1;
+            if n > 200 {
+                break;
+            }
+            let Ok(rd) = std::fs::read_dir(&p) else { continue };
+            for e in rd.flatten() {
+                let ep = e.path();
+                if !ep.is_dir() {
+                    continue;
+                }
+                let nome = e.file_name().to_string_lossy().to_string();
+                if nome.starts_with("SettingsProfileSettings") {
+                    for v in std::fs::read_dir(&ep).into_iter().flatten().flatten() {
+                        let vn = v.file_name().to_string_lossy().to_string();
+                        let origem = v.path().join("0");
+                        let destino = dir.join(format!("perfil-{pasta}-{vn}.bin"));
+                        if origem.is_file() && !destino.exists() {
+                            match std::fs::copy(&origem, &destino) {
+                                Ok(b) => log.push(format!("perfil: copiei {} ({b} bytes) de {pasta}", destino.display())),
+                                Err(er) => log.push(format!("perfil: nao copiei {}: {er}", origem.display())),
+                            }
+                        }
+                    }
+                } else {
+                    pilha.push(ep);
+                }
+            }
+        }
+    }
+    log
+}
+
 fn run_probe(mem: &SelfMem, base: u64, dir: &std::path::Path, log: &mut Log) {
     let mut out = match File::create(dir.join("sixm-probe.bin")) {
         Ok(f) => f,
@@ -516,6 +557,13 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     let atualizador = crate::atualizar::iniciar(&cfg.atualizar, dir);
     // conta: licença do launcher (%APPDATA%), senha de uma vez só do sixm-play, personagem do ini
     let appdata = std::env::var_os("APPDATA").map(std::path::PathBuf::from);
+    // v145: copia (só leitura na origem) os saves de configurações do jogo para a pasta mods, para descobrir onde o
+    // jogo guarda "brilho já configurado" (comparar a cópia de antes e a de depois). Não muda nada no jogo.
+    if let Some(ad) = appdata.as_ref() {
+        for l in copiar_perfis(&ad.join("app.skuza.vodka").join("data").join("7952987A"), &dir) {
+            log.line(&l);
+        }
+    }
     let creds = crate::conta::credentials(appdata.as_deref(), &dir.join("sixm-senha.txt"));
     let mut conta = crate::conta::Conta::new(cfg.personagem.clone());
     log.line(&format!(
