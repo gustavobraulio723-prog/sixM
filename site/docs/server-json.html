@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>server.json reference · multiSIX Docs</title>
+<meta name="description" content="Every setting in the multiSIX server&#x27;s server.json file, with defaults.">
+<meta name="theme-color" content="#000000">
+<link rel="canonical" href="https://multisix.net/docs/server-json">
+<meta property="og:title" content="server.json reference · multiSIX Docs">
+<meta property="og:description" content="Every setting in the multiSIX server&#x27;s server.json file, with defaults.">
+<link rel="icon" href="/assets/logo/multisix-monograma.svg" type="image/svg+xml">
+<link rel="preload" href="/assets/fonts/Archivo.woff" as="font" type="font/woff" crossorigin>
+<link rel="stylesheet" href="/assets/css/docs.css">
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="top">
+  <button class="sb-toggle" type="button" aria-expanded="false" aria-controls="sidebar" aria-label="Open navigation"><i></i><i></i><i></i></button>
+  <a class="top-logo" href="/" aria-label="multiSIX home"><img src="/assets/logo/multisix-logo-flat.svg" alt="multiSIX" width="110" height="40"></a>
+  <a class="top-docs" href="/docs">Docs</a>
+  <div class="search" role="search">
+    <label class="sr" for="q">Search the docs</label>
+    <input id="q" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-controls="results" aria-expanded="false">
+    <kbd>/</kbd>
+    <div class="results" id="results" role="listbox" hidden></div>
+  </div>
+  <nav class="top-links" aria-label="Site">
+    <a href="/">Home</a>
+    <a href="https://discord.gg/T4jbvQJPBG" target="_blank" rel="noopener">Discord</a>
+    <span class="soon" title="The launcher is not released yet">Download · <em>Soon</em></span>
+  </nav>
+</header>
+<div class="wrap">
+  <aside class="sidebar" id="sidebar" aria-label="Documentation">
+    <div class="sb-group"><p class="sb-title">Introduction</p><ul>
+<li><a href="/docs">What is multiSIX</a></li>
+<li><a href="/docs/coming-from-fivem">Coming from FiveM</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Players</p><ul>
+<li><a href="/docs/getting-started">Getting started</a></li>
+<li><a href="/docs/launcher">The launcher</a></li>
+<li><a href="/docs/voice-chat">Voice chat</a></li>
+<li><a href="/docs/troubleshooting">Troubleshooting</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Server owners</p><ul>
+<li><a href="/docs/server-setup">Server setup</a></li>
+<li><a href="/docs/server-json" aria-current="page">server.json reference</a></li>
+<li><a href="/docs/server-cfg">server.cfg (FiveM style)</a></li>
+<li><a href="/docs/administration">Administration</a></li>
+<li><a href="/docs/loading-screens">Loading screens</a></li>
+<li><a href="/docs/example-servers">Example servers</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Scripting</p><ul>
+<li><a href="/docs/scripting">Your first resource</a></li>
+<li><a href="/docs/resources">Resources &amp; manifest</a></li>
+<li><a href="/docs/events">Events</a></li>
+<li><a href="/docs/nui">NUI (HTML pages)</a></li>
+<li><a href="/docs/in-game-ui">SetUi screens</a></li>
+<li><a href="/docs/maps-and-streaming">Maps &amp; streamed files</a></li>
+<li><a href="/docs/state-and-storage">State, storage &amp; buckets</a></li>
+<li><a href="/docs/localization">Languages in resources</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Reference</p><ul>
+<li><a href="/docs/server-functions">Server functions</a></li>
+<li><a href="/docs/client-functions">Client functions</a></li>
+<li><a href="/docs/event-reference">Built-in events</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Project</p><ul>
+<li><a href="/docs/faq">FAQ</a></li>
+<li><a href="/docs/contributing">Contributing</a></li>
+</ul></div>
+  </aside>
+  <main class="main" id="content">
+    <article class="prose">
+      <p class="crumb">Server owners</p>
+      <h1 id="server-json-reference">server.json reference</h1>
+<p><code>server.json</code> sits next to the server program. If it does not exist, the server creates it with the defaults on first start. Edit it and restart the server. If the JSON is invalid, the server prints the error and tells you which field is wrong.</p>
+<p>You can pass another file with <code>--config path/to/server.json</code>. To use a FiveM-style config instead, see <a href="/docs/server-cfg">server.cfg</a>.</p>
+<h2 id="a-complete-example">A complete example</h2>
+<div class="hl"><pre><span></span><code><span class="p">{</span>
+<span class="w">  </span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"My multiSIX server"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"description"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Serious roleplay. English."</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"motd"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Welcome! Read the rules with /rules."</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"tags"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"roleplay"</span><span class="p">,</span><span class="w"> </span><span class="s2">"en"</span><span class="p">],</span>
+<span class="w">  </span><span class="nt">"website"</span><span class="p">:</span><span class="w"> </span><span class="s2">"https://example.com"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"discord"</span><span class="p">:</span><span class="w"> </span><span class="s2">"https://discord.gg/your-invite"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"port"</span><span class="p">:</span><span class="w"> </span><span class="mi">30120</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"maxPlayers"</span><span class="p">:</span><span class="w"> </span><span class="mi">64</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"resourcesDir"</span><span class="p">:</span><span class="w"> </span><span class="s2">"resources"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"resources"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"base-6m"</span><span class="p">],</span>
+<span class="w">  </span><span class="nt">"convars"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"idioma"</span><span class="p">:</span><span class="w"> </span><span class="s2">"en"</span><span class="w"> </span><span class="p">},</span>
+<span class="w">  </span><span class="nt">"voiceEnabled"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"voiceRanges"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="mi">3</span><span class="p">,</span><span class="w"> </span><span class="mi">8</span><span class="p">,</span><span class="w"> </span><span class="mi">20</span><span class="p">],</span>
+<span class="w">  </span><span class="nt">"sync"</span><span class="p">:</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"platform"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span>
+<span class="p">}</span>
+</code></pre></div>
+
+<h2 id="server-listing">Server listing</h2>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Default</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>name</code></td>
+<td><code>"Meu servidor Leonida VI"</code></td>
+<td>Name in the launcher's server list.</td>
+</tr>
+<tr>
+<td><code>description</code></td>
+<td>—</td>
+<td>Text in the server details panel.</td>
+</tr>
+<tr>
+<td><code>motd</code></td>
+<td>—</td>
+<td>Message shown to players when they join.</td>
+</tr>
+<tr>
+<td><code>tags</code></td>
+<td><code>["freeroam","pt-br"]</code></td>
+<td>Up to 8 tags; players search them with <code>#tag</code>.</td>
+</tr>
+<tr>
+<td><code>version</code></td>
+<td><code>"1.0.0"</code></td>
+<td>Your server's own version string, shown in the browser.</td>
+</tr>
+<tr>
+<td><code>website</code></td>
+<td><code>""</code></td>
+<td><code>https://</code> only. Becomes a button in players' Discord presence.</td>
+</tr>
+<tr>
+<td><code>discord</code></td>
+<td><code>""</code></td>
+<td><code>https://discord.gg/…</code> invite. Also a Discord presence button.</td>
+</tr>
+<tr>
+<td><code>master</code></td>
+<td><code>""</code></td>
+<td><code>host:port</code> of a public server list. Empty = the server is not announced (players can still join by IP).</td>
+</tr>
+<tr>
+<td><code>loadingScreen</code></td>
+<td>—</td>
+<td>Your loading screen. See <a href="/docs/loading-screens">Loading screens</a>.</td>
+</tr>
+<tr>
+<td><code>requiredClient</code></td>
+<td><code>""</code></td>
+<td>Client build players must run. The launcher compares it before starting the game and updates itself. Empty = any build.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="network-and-sync">Network and sync</h2>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Default</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>port</code></td>
+<td><code>30120</code></td>
+<td>UDP (game) and TCP (status, <code>/info.json</code>, <code>/players.json</code>, resource downloads).</td>
+</tr>
+<tr>
+<td><code>maxPlayers</code></td>
+<td><code>64</code></td>
+<td>Player limit (1–1024).</td>
+</tr>
+<tr>
+<td><code>tickRate</code></td>
+<td><code>30</code></td>
+<td>Snapshots per second sent to each player (5–120).</td>
+</tr>
+<tr>
+<td><code>cullRadius</code></td>
+<td><code>424</code></td>
+<td>Metres. Players only receive what is within this radius.</td>
+</tr>
+<tr>
+<td><code>maxEntitiesPerPlayer</code></td>
+<td><code>512</code></td>
+<td>Most entities sent to one player: players first, then vehicles, props and peds.</td>
+</tr>
+<tr>
+<td><code>nearRadius</code></td>
+<td><code>100</code></td>
+<td>Metres. Inside it, players get full-rate updates; farther ones are sent less often when the server is crowded.</td>
+</tr>
+<tr>
+<td><code>alwaysNearest</code></td>
+<td><code>8</code></td>
+<td>The nearest N players always get full-rate updates.</td>
+</tr>
+<tr>
+<td><code>rateBudget</code></td>
+<td><code>24</code></td>
+<td>Adaptive rate: how many players at full rate per snapshot before slowing down the far ones. <code>0</code> = off.</td>
+</tr>
+<tr>
+<td><code>maxSpeed</code></td>
+<td><code>150</code></td>
+<td>m/s. Faster movement is rejected (anti-teleport).</td>
+</tr>
+<tr>
+<td><code>timeoutSeconds</code></td>
+<td><code>15</code></td>
+<td>Silence before a player is dropped.</td>
+</tr>
+<tr>
+<td><code>chatBurst</code>, <code>chatRefillMs</code></td>
+<td><code>5</code>, <code>1500</code></td>
+<td>Chat flood limit: messages in a row, then one more every N ms.</td>
+</tr>
+<tr>
+<td><code>sync</code></td>
+<td><code>1</code></td>
+<td><code>2</code> turns on server-authoritative movement (and OneSync). Also accepts an object with tuning values such as <code>footSpeed</code> and <code>vehicleSpeed</code>.</td>
+</tr>
+<tr>
+<td><code>onesync</code></td>
+<td>off</td>
+<td><code>true</code>, or an object (<code>radius</code>, <code>bytesPerSecond</code>, …) for entity ownership and culling.</td>
+</tr>
+</tbody>
+</table>
+<div class="admonition experimental">
+<p class="admonition-title">Experimental</p>
+<p><code>sync</code> and <code>onesync</code> tuning values change between versions. Keep the values from the example servers unless you are testing.</p>
+</div>
+<h2 id="resources-and-scripts">Resources and scripts</h2>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Default</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>resourcesDir</code></td>
+<td><code>"resources"</code></td>
+<td>Folder with your resources.</td>
+</tr>
+<tr>
+<td><code>resources</code></td>
+<td>example list</td>
+<td>Resources to <code>ensure</code> on start, in order — like <code>ensure</code> lines in FiveM's <code>server.cfg</code>.</td>
+</tr>
+<tr>
+<td><code>convars</code></td>
+<td><code>{}</code></td>
+<td>Values your scripts read with <code>GetConvar</code>. The convar <code>idioma</code> sets the server's default language (<code>en</code>, <code>pt</code>, <code>fr</code>).</td>
+</tr>
+<tr>
+<td><code>platform</code></td>
+<td><code>false</code></td>
+<td>Turns on the FiveM-style platform API: state bags, KVP, replicated convars, ACE, HTTP, deferrals and routing buckets. See <a href="/docs/state-and-storage">State, storage &amp; buckets</a>.</td>
+</tr>
+<tr>
+<td><code>kvpDir</code></td>
+<td><code>"kvp"</code></td>
+<td>Where KVP data is saved: <code>&lt;kvpDir&gt;/&lt;resource&gt;.json</code>.</td>
+</tr>
+<tr>
+<td><code>game</code></td>
+<td><code>{…}</code></td>
+<td>Client options sent to every player on join. They override the player's local client settings, so the world is the same for everyone. Start from the values in the <a href="/docs/example-servers">example servers</a>.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="accounts">Accounts</h2>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Default</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>accountsFile</code></td>
+<td><code>"accounts.json"</code></td>
+<td>Where accounts are stored. <code>""</code> keeps them in memory only.</td>
+</tr>
+<tr>
+<td><code>saveIntervalSeconds</code></td>
+<td><code>60</code></td>
+<td>How often positions and accounts are saved (also on leave and shutdown).</td>
+</tr>
+<tr>
+<td><code>requireLicense</code></td>
+<td><code>false</code></td>
+<td><code>true</code> refuses players who do not send a license key (anyone not using the launcher).</td>
+</tr>
+<tr>
+<td><code>maxCharacters</code></td>
+<td><code>5</code></td>
+<td>Characters per account.</td>
+</tr>
+<tr>
+<td><code>startMoney</code></td>
+<td><code>500</code></td>
+<td>Money for new characters.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="voice">Voice</h2>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Default</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>voiceEnabled</code></td>
+<td><code>true</code></td>
+<td>Proximity voice on or off.</td>
+</tr>
+<tr>
+<td><code>voiceRanges</code></td>
+<td><code>[3, 8, 20]</code></td>
+<td>Whisper, normal and shout ranges in metres.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="admin-and-access">Admin and access</h2>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Default</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>password</code></td>
+<td><code>""</code></td>
+<td>Server password. Empty = open.</td>
+</tr>
+<tr>
+<td><code>whitelist</code></td>
+<td>off</td>
+<td><code>{ "enabled": true, "identifiers": ["license:…", "ip:…"] }</code>.</td>
+</tr>
+<tr>
+<td><code>admin</code></td>
+<td>groups <code>user</code>, <code>moderator</code>, <code>admin</code></td>
+<td>Groups, principals, staff logins, ban and audit files. See <a href="/docs/administration">Administration</a>.</td>
+</tr>
+<tr>
+<td><code>admins</code></td>
+<td><code>[]</code></td>
+<td>Legacy: names that become <code>admin</code>. Prefer <code>admin.principals</code>.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="combat">Combat</h2>
+<p>The server owns every player's health and armour and validates each reported shot.</p>
+<div class="hl"><pre><span></span><code><span class="nt">"combat"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="nt">"enabled"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"maxHealth"</span><span class="p">:</span><span class="w"> </span><span class="mi">200</span><span class="p">,</span><span class="w"> </span><span class="nt">"maxArmor"</span><span class="p">:</span><span class="w"> </span><span class="mi">100</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"respawnSeconds"</span><span class="p">:</span><span class="w"> </span><span class="mi">5</span><span class="p">,</span><span class="w"> </span><span class="nt">"spawnProtectionSeconds"</span><span class="p">:</span><span class="w"> </span><span class="mi">3</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"maxDamagePerShot"</span><span class="p">:</span><span class="w"> </span><span class="mi">150</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"fallback"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"damage"</span><span class="p">:</span><span class="w"> </span><span class="mi">25</span><span class="p">,</span><span class="w"> </span><span class="nt">"rpm"</span><span class="p">:</span><span class="w"> </span><span class="mi">600</span><span class="p">,</span><span class="w"> </span><span class="nt">"range"</span><span class="p">:</span><span class="w"> </span><span class="mi">150</span><span class="p">,</span><span class="w"> </span><span class="nt">"headMult"</span><span class="p">:</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="nt">"limbMult"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.75</span><span class="w"> </span><span class="p">},</span>
+<span class="w">  </span><span class="nt">"weapons"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"0x1B06D571"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"damage"</span><span class="p">:</span><span class="w"> </span><span class="mi">40</span><span class="p">,</span><span class="w"> </span><span class="nt">"rpm"</span><span class="p">:</span><span class="w"> </span><span class="mi">300</span><span class="p">,</span><span class="w"> </span><span class="nt">"range"</span><span class="p">:</span><span class="w"> </span><span class="mi">60</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="p">}</span>
+<span class="p">}</span>
+</code></pre></div>
+
+<p><code>weapons</code> is keyed by the weapon hash. Weapons not in the list use <code>fallback</code>.</p>
+<div class="admonition experimental">
+<p class="admonition-title">Experimental</p>
+<p>Reading health, armour and shots inside GTA VI is still being measured. Today the in-game client reports deaths and handles respawn; the rest of the validation runs on the server and in tests.</p>
+</div>
+    </article>
+    <nav class="pager" aria-label="Previous and next page"><a class="prev" href="/docs/server-setup"><small>Previous</small><span>Server setup</span></a><a class="next" href="/docs/server-cfg"><small>Next</small><span>server.cfg (FiveM style)</span></a></nav>
+    <footer class="dfoot">
+      <p>multiSIX is an independent project, not affiliated with Rockstar Games or Take-Two Interactive.</p>
+      <p><a href="https://discord.gg/T4jbvQJPBG" target="_blank" rel="noopener">Found a mistake? Tell us on Discord.</a></p>
+    </footer>
+  </main>
+  <aside class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li><a href="#a-complete-example">A complete example</a></li><li><a href="#server-listing">Server listing</a></li><li><a href="#network-and-sync">Network and sync</a></li><li><a href="#resources-and-scripts">Resources and scripts</a></li><li><a href="#accounts">Accounts</a></li><li><a href="#voice">Voice</a></li><li><a href="#admin-and-access">Admin and access</a></li><li><a href="#combat">Combat</a></li></ul></aside>
+</div>
+<script src="/assets/js/docs.js" defer></script>
+</body>
+</html>

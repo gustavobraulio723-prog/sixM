@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Built-in events · multiSIX Docs</title>
+<meta name="description" content="Events raised by the multiSIX server and client — players joining and leaving, chat, resources, combat and vehicles.">
+<meta name="theme-color" content="#000000">
+<link rel="canonical" href="https://multisix.net/docs/event-reference">
+<meta property="og:title" content="Built-in events · multiSIX Docs">
+<meta property="og:description" content="Events raised by the multiSIX server and client — players joining and leaving, chat, resources, combat and vehicles.">
+<link rel="icon" href="/assets/logo/multisix-monograma.svg" type="image/svg+xml">
+<link rel="preload" href="/assets/fonts/Archivo.woff" as="font" type="font/woff" crossorigin>
+<link rel="stylesheet" href="/assets/css/docs.css">
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="top">
+  <button class="sb-toggle" type="button" aria-expanded="false" aria-controls="sidebar" aria-label="Open navigation"><i></i><i></i><i></i></button>
+  <a class="top-logo" href="/" aria-label="multiSIX home"><img src="/assets/logo/multisix-logo-flat.svg" alt="multiSIX" width="110" height="40"></a>
+  <a class="top-docs" href="/docs">Docs</a>
+  <div class="search" role="search">
+    <label class="sr" for="q">Search the docs</label>
+    <input id="q" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-controls="results" aria-expanded="false">
+    <kbd>/</kbd>
+    <div class="results" id="results" role="listbox" hidden></div>
+  </div>
+  <nav class="top-links" aria-label="Site">
+    <a href="/">Home</a>
+    <a href="https://discord.gg/T4jbvQJPBG" target="_blank" rel="noopener">Discord</a>
+    <span class="soon" title="The launcher is not released yet">Download · <em>Soon</em></span>
+  </nav>
+</header>
+<div class="wrap">
+  <aside class="sidebar" id="sidebar" aria-label="Documentation">
+    <div class="sb-group"><p class="sb-title">Introduction</p><ul>
+<li><a href="/docs">What is multiSIX</a></li>
+<li><a href="/docs/coming-from-fivem">Coming from FiveM</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Players</p><ul>
+<li><a href="/docs/getting-started">Getting started</a></li>
+<li><a href="/docs/launcher">The launcher</a></li>
+<li><a href="/docs/voice-chat">Voice chat</a></li>
+<li><a href="/docs/troubleshooting">Troubleshooting</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Server owners</p><ul>
+<li><a href="/docs/server-setup">Server setup</a></li>
+<li><a href="/docs/server-json">server.json reference</a></li>
+<li><a href="/docs/server-cfg">server.cfg (FiveM style)</a></li>
+<li><a href="/docs/administration">Administration</a></li>
+<li><a href="/docs/loading-screens">Loading screens</a></li>
+<li><a href="/docs/example-servers">Example servers</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Scripting</p><ul>
+<li><a href="/docs/scripting">Your first resource</a></li>
+<li><a href="/docs/resources">Resources &amp; manifest</a></li>
+<li><a href="/docs/events">Events</a></li>
+<li><a href="/docs/nui">NUI (HTML pages)</a></li>
+<li><a href="/docs/in-game-ui">SetUi screens</a></li>
+<li><a href="/docs/maps-and-streaming">Maps &amp; streamed files</a></li>
+<li><a href="/docs/state-and-storage">State, storage &amp; buckets</a></li>
+<li><a href="/docs/localization">Languages in resources</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Reference</p><ul>
+<li><a href="/docs/server-functions">Server functions</a></li>
+<li><a href="/docs/client-functions">Client functions</a></li>
+<li><a href="/docs/event-reference" aria-current="page">Built-in events</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Project</p><ul>
+<li><a href="/docs/faq">FAQ</a></li>
+<li><a href="/docs/contributing">Contributing</a></li>
+</ul></div>
+  </aside>
+  <main class="main" id="content">
+    <article class="prose">
+      <p class="crumb">Reference</p>
+      <h1 id="built-in-events">Built-in events</h1>
+<p>Events the server and the client raise by themselves. Listen with <code>AddEventHandler</code>.</p>
+<h2 id="server">Server</h2>
+<table>
+<thead>
+<tr>
+<th>Event</th>
+<th>Arguments</th>
+<th>When</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>playerConnecting</code></td>
+<td><code>name, setKickReason, deferrals</code></td>
+<td>A player is joining. With the platform API you can defer and refuse. See <a href="/docs/state-and-storage#connection-deferrals">deferrals</a>.</td>
+</tr>
+<tr>
+<td><code>playerJoining</code></td>
+<td>— (<code>source</code> = the player)</td>
+<td>The player entered the server.</td>
+</tr>
+<tr>
+<td><code>playerDropped</code></td>
+<td><code>reason</code></td>
+<td>The player left. <code>GetPlayerName(source)</code> still works here.</td>
+</tr>
+<tr>
+<td><code>chatMessage</code></td>
+<td><code>source, author, text</code></td>
+<td>A chat line. <code>CancelEvent()</code> blocks it.</td>
+</tr>
+<tr>
+<td><code>onResourceStart</code> / <code>onServerResourceStart</code></td>
+<td><code>resourceName</code></td>
+<td>A resource started (raised to every resource).</td>
+</tr>
+<tr>
+<td><code>onResourceStop</code> / <code>onServerResourceStop</code></td>
+<td><code>resourceName</code></td>
+<td>A resource stopped.</td>
+</tr>
+<tr>
+<td><code>lv:playerDamaged</code></td>
+<td><code>victim, attacker, weapon, damage, health, armour, zone</code></td>
+<td>Validated damage. Zone: 0 body, 1 head, 2 limb.</td>
+</tr>
+<tr>
+<td><code>lv:playerDied</code></td>
+<td><code>victim, killer, weapon, respawnMs</code></td>
+<td><code>killer</code> is <code>65535</code> for no one (a fall, a crash…).</td>
+</tr>
+<tr>
+<td><code>lv:playerRespawned</code></td>
+<td><code>player</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>lv:playerEnteredVehicle</code></td>
+<td><code>player, vehicle, seat</code></td>
+<td>A player got into a vehicle.</td>
+</tr>
+<tr>
+<td><code>lv:playerLeftVehicle</code></td>
+<td><code>player, vehicle</code></td>
+<td>A player got out of a vehicle.</td>
+</tr>
+</tbody>
+</table>
+<div class="hl"><pre><span></span><code><span class="nf">AddEventHandler</span><span class="p">(</span><span class="s1">'playerDropped'</span><span class="p">,</span><span class="w"> </span><span class="kr">function</span><span class="p">(</span><span class="nv">reason</span><span class="p">)</span>
+<span class="w">  </span><span class="nb">print</span><span class="p">(</span><span class="nf">GetPlayerName</span><span class="p">(</span><span class="nv">source</span><span class="p">)</span><span class="w"> </span><span class="o">..</span><span class="w"> </span><span class="s1">' left: '</span><span class="w"> </span><span class="o">..</span><span class="w"> </span><span class="nv">reason</span><span class="p">)</span>
+<span class="kr">end</span><span class="p">)</span>
+
+<span class="nf">AddEventHandler</span><span class="p">(</span><span class="s1">'lv:playerDied'</span><span class="p">,</span><span class="w"> </span><span class="kr">function</span><span class="p">(</span><span class="nv">victim</span><span class="p">,</span><span class="w"> </span><span class="nv">killer</span><span class="p">,</span><span class="w"> </span><span class="nv">weapon</span><span class="p">)</span>
+<span class="w">  </span><span class="kr">if</span><span class="w"> </span><span class="nv">killer</span><span class="w"> </span><span class="o">~=</span><span class="w"> </span><span class="mi">65535</span><span class="w"> </span><span class="kr">then</span>
+<span class="w">    </span><span class="nf">TriggerClientEvent</span><span class="p">(</span><span class="s1">'chat:addMessage'</span><span class="p">,</span><span class="w"> </span><span class="o">-</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nv">args</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="s1">'Kill'</span><span class="p">,</span><span class="w"> </span><span class="nf">GetPlayerName</span><span class="p">(</span><span class="nv">killer</span><span class="p">)</span><span class="w"> </span><span class="o">..</span><span class="w"> </span><span class="s1">' → '</span><span class="w"> </span><span class="o">..</span><span class="w"> </span><span class="nf">GetPlayerName</span><span class="p">(</span><span class="nv">victim</span><span class="p">)</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="p">})</span>
+<span class="w">  </span><span class="kr">end</span>
+<span class="kr">end</span><span class="p">)</span>
+</code></pre></div>
+
+<h2 id="client">Client</h2>
+<table>
+<thead>
+<tr>
+<th>Event</th>
+<th>Arguments</th>
+<th>When</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>onClientResourceStart</code></td>
+<td><code>resourceName</code></td>
+<td>A resource started on this client.</td>
+</tr>
+<tr>
+<td><code>onClientResourceStop</code></td>
+<td><code>resourceName</code></td>
+<td>A resource stopped.</td>
+</tr>
+<tr>
+<td><code>6m:voz</code></td>
+<td>range, name, talking, muted</td>
+<td>Voice state changed. Use it to draw a voice HUD.</td>
+</tr>
+<tr>
+<td><em>any server event</em></td>
+<td>—</td>
+<td>Anything the server sends with <code>TriggerClientEvent</code>, if you called <code>RegisterNetEvent</code>.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="events-with-a-meaning">Events with a meaning</h2>
+<table>
+<thead>
+<tr>
+<th>Event</th>
+<th>Direction</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>chat:addMessage</code></td>
+<td>server → client, or local</td>
+<td><code>{ color = {r,g,b}, args = { 'Author', 'text' } }</code> writes a line in chat.</td>
+</tr>
+<tr>
+<td><code>multisix:idioma</code></td>
+<td>client → server</td>
+<td>The player's language (<code>'en'</code>, <code>'pt'</code>, <code>'fr'</code>), sent by translated resources. See <a href="/docs/localization">Languages</a>.</td>
+</tr>
+</tbody>
+</table>
+<div class="admonition experimental">
+<p class="admonition-title">Combat events</p>
+<p><code>lv:</code> combat events are raised by the server's combat validation. Inside GTA VI the client currently reports deaths and respawns; damage reporting depends on game values still being measured.</p>
+</div>
+    </article>
+    <nav class="pager" aria-label="Previous and next page"><a class="prev" href="/docs/client-functions"><small>Previous</small><span>Client functions</span></a><a class="next" href="/docs/faq"><small>Next</small><span>FAQ</span></a></nav>
+    <footer class="dfoot">
+      <p>multiSIX is an independent project, not affiliated with Rockstar Games or Take-Two Interactive.</p>
+      <p><a href="https://discord.gg/T4jbvQJPBG" target="_blank" rel="noopener">Found a mistake? Tell us on Discord.</a></p>
+    </footer>
+  </main>
+  <aside class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li><a href="#server">Server</a></li><li><a href="#client">Client</a></li><li><a href="#events-with-a-meaning">Events with a meaning</a></li></ul></aside>
+</div>
+<script src="/assets/js/docs.js" defer></script>
+</body>
+</html>

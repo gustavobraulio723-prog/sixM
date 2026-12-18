@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Example servers · multiSIX Docs</title>
+<meta name="description" content="Base 6M and Base RP — two ready-made multiSIX servers to start from.">
+<meta name="theme-color" content="#000000">
+<link rel="canonical" href="https://multisix.net/docs/example-servers">
+<meta property="og:title" content="Example servers · multiSIX Docs">
+<meta property="og:description" content="Base 6M and Base RP — two ready-made multiSIX servers to start from.">
+<link rel="icon" href="/assets/logo/multisix-monograma.svg" type="image/svg+xml">
+<link rel="preload" href="/assets/fonts/Archivo.woff" as="font" type="font/woff" crossorigin>
+<link rel="stylesheet" href="/assets/css/docs.css">
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="top">
+  <button class="sb-toggle" type="button" aria-expanded="false" aria-controls="sidebar" aria-label="Open navigation"><i></i><i></i><i></i></button>
+  <a class="top-logo" href="/" aria-label="multiSIX home"><img src="/assets/logo/multisix-logo-flat.svg" alt="multiSIX" width="110" height="40"></a>
+  <a class="top-docs" href="/docs">Docs</a>
+  <div class="search" role="search">
+    <label class="sr" for="q">Search the docs</label>
+    <input id="q" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-controls="results" aria-expanded="false">
+    <kbd>/</kbd>
+    <div class="results" id="results" role="listbox" hidden></div>
+  </div>
+  <nav class="top-links" aria-label="Site">
+    <a href="/">Home</a>
+    <a href="https://discord.gg/T4jbvQJPBG" target="_blank" rel="noopener">Discord</a>
+    <span class="soon" title="The launcher is not released yet">Download · <em>Soon</em></span>
+  </nav>
+</header>
+<div class="wrap">
+  <aside class="sidebar" id="sidebar" aria-label="Documentation">
+    <div class="sb-group"><p class="sb-title">Introduction</p><ul>
+<li><a href="/docs">What is multiSIX</a></li>
+<li><a href="/docs/coming-from-fivem">Coming from FiveM</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Players</p><ul>
+<li><a href="/docs/getting-started">Getting started</a></li>
+<li><a href="/docs/launcher">The launcher</a></li>
+<li><a href="/docs/voice-chat">Voice chat</a></li>
+<li><a href="/docs/troubleshooting">Troubleshooting</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Server owners</p><ul>
+<li><a href="/docs/server-setup">Server setup</a></li>
+<li><a href="/docs/server-json">server.json reference</a></li>
+<li><a href="/docs/server-cfg">server.cfg (FiveM style)</a></li>
+<li><a href="/docs/administration">Administration</a></li>
+<li><a href="/docs/loading-screens">Loading screens</a></li>
+<li><a href="/docs/example-servers" aria-current="page">Example servers</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Scripting</p><ul>
+<li><a href="/docs/scripting">Your first resource</a></li>
+<li><a href="/docs/resources">Resources &amp; manifest</a></li>
+<li><a href="/docs/events">Events</a></li>
+<li><a href="/docs/nui">NUI (HTML pages)</a></li>
+<li><a href="/docs/in-game-ui">SetUi screens</a></li>
+<li><a href="/docs/maps-and-streaming">Maps &amp; streamed files</a></li>
+<li><a href="/docs/state-and-storage">State, storage &amp; buckets</a></li>
+<li><a href="/docs/localization">Languages in resources</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Reference</p><ul>
+<li><a href="/docs/server-functions">Server functions</a></li>
+<li><a href="/docs/client-functions">Client functions</a></li>
+<li><a href="/docs/event-reference">Built-in events</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Project</p><ul>
+<li><a href="/docs/faq">FAQ</a></li>
+<li><a href="/docs/contributing">Contributing</a></li>
+</ul></div>
+  </aside>
+  <main class="main" id="content">
+    <article class="prose">
+      <p class="crumb">Server owners</p>
+      <h1 id="example-servers">Example servers</h1>
+<p>Two complete servers come with multiSIX. Start one, play on it, then change it into your own.</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>Base 6M</th>
+<th>Base RP</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Style</td>
+<td>Light roleplay, command based (like a vRP base)</td>
+<td>Full roleplay with its own screens</td>
+</tr>
+<tr>
+<td>Characters</td>
+<td>Created with a command</td>
+<td>Selection and creation screen, up to 3 per account</td>
+</tr>
+<tr>
+<td>Screens</td>
+<td>Loading screen and notices (<code>ouro-ui</code>)</td>
+<td>Loading screen, HUD, inventory, bank, character selection</td>
+</tr>
+<tr>
+<td>Whitelist</td>
+<td>Off</td>
+<td>On</td>
+</tr>
+<tr>
+<td>Data</td>
+<td>JSON files in the resource folder</td>
+<td>JSON files in the resource folder</td>
+</tr>
+</tbody>
+</table>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>Command names in both bases are in Portuguese, the language they were first written in. Messages follow each player's language where a translation exists.</p>
+</div>
+<h2 id="base-6m">Base 6M</h2>
+<p>Folder: <code>server-data/base-6m</code>. Start it with <code>LIGAR-SERVIDOR.bat</code> (Windows) or run the server from that folder. Make yourself admin by putting your player name in <code>"admins"</code> in <code>server.json</code>.</p>
+<p><strong>Player commands</strong></p>
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>/registrar First Last Age</code></td>
+<td>Create your character (first time only).</td>
+</tr>
+<tr>
+<td><code>/rg</code></td>
+<td>Your id, name, age, ID number, phone and job.</td>
+</tr>
+<tr>
+<td><code>/saldo</code></td>
+<td>Wallet and bank.</td>
+</tr>
+<tr>
+<td><code>/depositar 100</code>, <code>/sacar 100</code></td>
+<td>Wallet ⇄ bank.</td>
+</tr>
+<tr>
+<td><code>/pix &lt;id&gt; 100</code></td>
+<td>Bank transfer to another character.</td>
+</tr>
+<tr>
+<td><code>/emprego</code></td>
+<td>Your job.</td>
+</tr>
+<tr>
+<td><code>/inv</code>, <code>/usar agua</code>, <code>/daritem &lt;id&gt; agua 1</code></td>
+<td>Inventory.</td>
+</tr>
+<tr>
+<td><code>/garagem</code>, <code>/retirar 1</code>, <code>/guardar</code></td>
+<td>Your vehicles.</td>
+</tr>
+<tr>
+<td><code>/me</code>, <code>/do</code></td>
+<td>Roleplay text, seen by players nearby.</td>
+</tr>
+<tr>
+<td><code>/ooc</code></td>
+<td>Out-of-character chat, seen by everyone.</td>
+</tr>
+<tr>
+<td><code>/multar &lt;id&gt; 100</code></td>
+<td>Police only: fine a player.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Admin commands:</strong> <code>/tp x y z</code> or <code>/tp &lt;player&gt;</code>, <code>/car &lt;model&gt;</code>, <code>/money &lt;player&gt; 500 [banco]</code>, <code>/group &lt;player&gt; policia</code>, <code>/item &lt;player&gt; agua 2</code>, <code>/kick &lt;player&gt; &lt;reason&gt;</code>, <code>/salvar</code>.</p>
+<p><strong>Configuration:</strong> everything is in <code>resources/[base]/base-6m/config.lua</code> — starting money, salaries, jobs, items, backpack weight, chat distance, and the spawn point.</p>
+<div class="admonition warning">
+<p class="admonition-title">Set a spawn point</p>
+<p><code>Config.spawn</code> is empty on purpose. Measure a good position in the game (<code>/pos</code> or <code>/coords</code>), paste it into <code>config.lua</code> as <code>{ x = …, y = …, z = …, heading = … }</code>, and restart.</p>
+</div>
+<p><strong>Accounts:</strong> characters are keyed by the player's license (<code>license:&lt;sha256&gt;</code>), falling back to the name for players without one. <code>Config.migrarPorNome = true</code> moves an old name-based character to the license the first time its owner joins with the launcher. <code>Config.exigirLicenca = true</code> refuses players without a license.</p>
+<p><strong>Hooks for your resources</strong> (server events):</p>
+<table>
+<thead>
+<tr>
+<th>Event</th>
+<th>When</th>
+<th>Arguments</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>base6m:personagemCriado</code></td>
+<td>New character</td>
+<td><code>src, character</code></td>
+</tr>
+<tr>
+<td><code>base6m:nasceu</code></td>
+<td>Player spawned</td>
+<td><code>src, character</code></td>
+</tr>
+<tr>
+<td><code>base6m:grupoMudou</code></td>
+<td>Job changed</td>
+<td><code>src, group</code></td>
+</tr>
+<tr>
+<td><code>base6m:usouItem</code></td>
+<td>Item used</td>
+<td><code>src, item</code></td>
+</tr>
+<tr>
+<td><code>base6m:veiculoRetirado</code></td>
+<td>Vehicle taken out</td>
+<td><code>src, entity, {modelo, placa}</code></td>
+</tr>
+<tr>
+<td><code>base6m:chatRP</code></td>
+<td><code>/me</code>, <code>/do</code>, <code>/ooc</code></td>
+<td><code>src, type, text, playersNearby</code></td>
+</tr>
+<tr>
+<td><code>base6m:salvarTabela</code></td>
+<td>Every save</td>
+<td><code>name, jsonText</code></td>
+</tr>
+</tbody>
+</table>
+<p>Convars: <code>base6m_chat_externo = "1"</code> lets another resource draw the RP chat; <code>base6m_db_externo = "1"</code> lets another resource store the data (listen to <code>base6m:salvarTabela</code>).</p>
+<p>Notices from any resource: <code>TriggerClientEvent('ouro:aviso', src, { titulo = 'Bank', texto = 'Deposit done', tipo = 'ok' })</code>.</p>
+<h2 id="base-rp">Base RP</h2>
+<p>Folder: <code>server-data/base-rp</code>. Resources: <code>rp-base</code>, <code>rp-personagens</code>, <code>rp-emotes</code>, <code>rp-roupas</code>, <code>rp-exemplo</code>.</p>
+<ul>
+<li><strong>Whitelist</strong> is on. New players are refused with a request number. Approve the first one in the server console with <code>aprovar 1</code>; after that, staff use <code>/aprovar &lt;n&gt;</code> in game. Turn it off with <code>Config.whitelist = false</code> in <code>rp-base/config.lua</code>.</li>
+<li><strong>Characters</strong>: choose or create (name, surname, age, sex), up to 3 per account. You spawn where you left.</li>
+<li><strong>HUD</strong>: health, armour, hunger, thirst, wallet, bank, time and voice.</li>
+<li><strong>Hunger and thirst</strong> drop over time; at zero they cost health.</li>
+<li><strong>Inventory</strong> (<code>I</code>): use, drop, pick up, give; items have weight; drag items to the quick slots (<code>1</code>–<code>5</code>).</li>
+<li><strong>Bank</strong> (<code>E</code> near a bank): deposit, withdraw, transfer, statement.</li>
+<li><strong>Chat</strong>: <code>/me</code>, <code>/do</code>, <code>/ooc</code>.</li>
+</ul>
+<p><strong>Admin commands:</strong> <code>/pendentes</code>, <code>/aprovar</code>, <code>/reprovar</code>, <code>/expulsar</code>, <code>/banir &lt;id&gt; &lt;hours&gt; &lt;reason&gt;</code>, <code>/desbanir</code>, <code>/banidos</code>, <code>/daritem</code>, <code>/dardinheiro</code>, <code>/grupo</code>, <code>/tp</code>, <code>/tpaqui</code>, <code>/car</code>, <code>/dv</code>, <code>/curar</code>, <code>/reviver</code>, <code>/anunciar</code>, <code>/a</code> (staff chat), <code>/coords</code>, <code>/salvarbase</code>.</p>
+<div class="admonition experimental">
+<p class="admonition-title">Tested with test clients</p>
+<p>Both bases are tested end to end with the real server and test players. Parts that depend on game functions still being measured — such as applying clothes from the clothing shop — are marked in their config files.</p>
+</div>
+    </article>
+    <nav class="pager" aria-label="Previous and next page"><a class="prev" href="/docs/loading-screens"><small>Previous</small><span>Loading screens</span></a><a class="next" href="/docs/scripting"><small>Next</small><span>Your first resource</span></a></nav>
+    <footer class="dfoot">
+      <p>multiSIX is an independent project, not affiliated with Rockstar Games or Take-Two Interactive.</p>
+      <p><a href="https://discord.gg/T4jbvQJPBG" target="_blank" rel="noopener">Found a mistake? Tell us on Discord.</a></p>
+    </footer>
+  </main>
+  <aside class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li><a href="#base-6m">Base 6M</a></li><li><a href="#base-rp">Base RP</a></li></ul></aside>
+</div>
+<script src="/assets/js/docs.js" defer></script>
+</body>
+</html>

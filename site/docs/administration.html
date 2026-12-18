@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Administration · multiSIX Docs</title>
+<meta name="description" content="Groups and permissions, bans, whitelist, server password, staff logins and the audit log.">
+<meta name="theme-color" content="#000000">
+<link rel="canonical" href="https://multisix.net/docs/administration">
+<meta property="og:title" content="Administration · multiSIX Docs">
+<meta property="og:description" content="Groups and permissions, bans, whitelist, server password, staff logins and the audit log.">
+<link rel="icon" href="/assets/logo/multisix-monograma.svg" type="image/svg+xml">
+<link rel="preload" href="/assets/fonts/Archivo.woff" as="font" type="font/woff" crossorigin>
+<link rel="stylesheet" href="/assets/css/docs.css">
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="top">
+  <button class="sb-toggle" type="button" aria-expanded="false" aria-controls="sidebar" aria-label="Open navigation"><i></i><i></i><i></i></button>
+  <a class="top-logo" href="/" aria-label="multiSIX home"><img src="/assets/logo/multisix-logo-flat.svg" alt="multiSIX" width="110" height="40"></a>
+  <a class="top-docs" href="/docs">Docs</a>
+  <div class="search" role="search">
+    <label class="sr" for="q">Search the docs</label>
+    <input id="q" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-controls="results" aria-expanded="false">
+    <kbd>/</kbd>
+    <div class="results" id="results" role="listbox" hidden></div>
+  </div>
+  <nav class="top-links" aria-label="Site">
+    <a href="/">Home</a>
+    <a href="https://discord.gg/T4jbvQJPBG" target="_blank" rel="noopener">Discord</a>
+    <span class="soon" title="The launcher is not released yet">Download · <em>Soon</em></span>
+  </nav>
+</header>
+<div class="wrap">
+  <aside class="sidebar" id="sidebar" aria-label="Documentation">
+    <div class="sb-group"><p class="sb-title">Introduction</p><ul>
+<li><a href="/docs">What is multiSIX</a></li>
+<li><a href="/docs/coming-from-fivem">Coming from FiveM</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Players</p><ul>
+<li><a href="/docs/getting-started">Getting started</a></li>
+<li><a href="/docs/launcher">The launcher</a></li>
+<li><a href="/docs/voice-chat">Voice chat</a></li>
+<li><a href="/docs/troubleshooting">Troubleshooting</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Server owners</p><ul>
+<li><a href="/docs/server-setup">Server setup</a></li>
+<li><a href="/docs/server-json">server.json reference</a></li>
+<li><a href="/docs/server-cfg">server.cfg (FiveM style)</a></li>
+<li><a href="/docs/administration" aria-current="page">Administration</a></li>
+<li><a href="/docs/loading-screens">Loading screens</a></li>
+<li><a href="/docs/example-servers">Example servers</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Scripting</p><ul>
+<li><a href="/docs/scripting">Your first resource</a></li>
+<li><a href="/docs/resources">Resources &amp; manifest</a></li>
+<li><a href="/docs/events">Events</a></li>
+<li><a href="/docs/nui">NUI (HTML pages)</a></li>
+<li><a href="/docs/in-game-ui">SetUi screens</a></li>
+<li><a href="/docs/maps-and-streaming">Maps &amp; streamed files</a></li>
+<li><a href="/docs/state-and-storage">State, storage &amp; buckets</a></li>
+<li><a href="/docs/localization">Languages in resources</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Reference</p><ul>
+<li><a href="/docs/server-functions">Server functions</a></li>
+<li><a href="/docs/client-functions">Client functions</a></li>
+<li><a href="/docs/event-reference">Built-in events</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Project</p><ul>
+<li><a href="/docs/faq">FAQ</a></li>
+<li><a href="/docs/contributing">Contributing</a></li>
+</ul></div>
+  </aside>
+  <main class="main" id="content">
+    <article class="prose">
+      <p class="crumb">Server owners</p>
+      <h1 id="administration">Administration</h1>
+<p>Access control is part of the server. Everything is configured in <code>server.json</code> (or with ACE lines in <a href="/docs/server-cfg">server.cfg</a>), and every admin action is written to an audit log.</p>
+<h2 id="identifiers">Identifiers</h2>
+<p>Every player has identifiers. Use them in principals, bans and the whitelist.</p>
+<table>
+<thead>
+<tr>
+<th>Identifier</th>
+<th>Example</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>license:</code></td>
+<td><code>license:3f9a…</code></td>
+<td>From the player's launcher license key. Tied to the PC, not the name. <strong>Use this to grant power.</strong></td>
+</tr>
+<tr>
+<td><code>ip:</code></td>
+<td><code>ip:26.10.20.30</code></td>
+<td>Where the player connected from.</td>
+</tr>
+<tr>
+<td><code>name:</code></td>
+<td><code>name:Ana</code></td>
+<td>Anyone can type any name. Fine for bans and whitelists, <strong>never</strong> for admin rights.</td>
+</tr>
+</tbody>
+</table>
+<p><code>GetPlayerIdentifiers(src)</code> returns them in that order, license first.</p>
+<h2 id="groups-and-permissions">Groups and permissions</h2>
+<div class="hl"><pre><span></span><code><span class="nt">"admin"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="nt">"groups"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="nt">"user"</span><span class="p">:</span><span class="w">      </span><span class="p">{</span><span class="w"> </span><span class="nt">"inherits"</span><span class="p">:</span><span class="w"> </span><span class="p">[],</span><span class="w"> </span><span class="nt">"permissions"</span><span class="p">:</span><span class="w"> </span><span class="p">[]</span><span class="w"> </span><span class="p">},</span>
+<span class="w">    </span><span class="nt">"moderator"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"inherits"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"user"</span><span class="p">],</span><span class="w"> </span><span class="nt">"permissions"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"command.kick"</span><span class="p">,</span><span class="w"> </span><span class="s2">"command.ban"</span><span class="p">,</span><span class="w"> </span><span class="s2">"command.unban"</span><span class="p">,</span><span class="w"> </span><span class="s2">"command.bans"</span><span class="p">,</span><span class="w"> </span><span class="s2">"command.players"</span><span class="p">,</span><span class="w"> </span><span class="s2">"command.say"</span><span class="p">,</span><span class="w"> </span><span class="s2">"command.perms"</span><span class="p">]</span><span class="w"> </span><span class="p">},</span>
+<span class="w">    </span><span class="nt">"admin"</span><span class="p">:</span><span class="w">     </span><span class="p">{</span><span class="w"> </span><span class="nt">"inherits"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"moderator"</span><span class="p">],</span><span class="w"> </span><span class="nt">"permissions"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"*"</span><span class="p">]</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="p">},</span>
+<span class="w">  </span><span class="nt">"principals"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"license:3f9a…"</span><span class="p">:</span><span class="w"> </span><span class="s2">"admin"</span><span class="p">,</span><span class="w"> </span><span class="nt">"ip:26.10.20.30"</span><span class="p">:</span><span class="w"> </span><span class="s2">"moderator"</span><span class="w"> </span><span class="p">},</span>
+<span class="w">  </span><span class="nt">"logins"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"group"</span><span class="p">:</span><span class="w"> </span><span class="s2">"admin"</span><span class="p">,</span><span class="w"> </span><span class="nt">"secretSha256"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;sha256 of the secret&gt;"</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="p">],</span>
+<span class="w">  </span><span class="nt">"bansFile"</span><span class="p">:</span><span class="w"> </span><span class="s2">"bans.json"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"auditFile"</span><span class="p">:</span><span class="w"> </span><span class="s2">"audit.log"</span>
+<span class="p">}</span>
+</code></pre></div>
+
+<ul>
+<li>Permissions are <code>command.&lt;name&gt;</code> for each command — the built-in admin commands and any <code>RegisterCommand(..., true)</code>.</li>
+<li><code>*</code> grants everything, <code>command.*</code> grants a prefix, and <code>-command.ban</code> denies (a deny always wins).</li>
+<li>Everyone is in <code>user</code>. <code>admin.immune</code> protects a player from kicks and bans by anyone but the console (the <code>admin</code> group has it through <code>*</code>).</li>
+<li><strong>Staff logins</strong>: a staff member types <code>/login &lt;secret&gt;</code> in chat and gets the group until they leave. Generate the hash with <code>printf '%s' 'my secret' | sha256sum</code>. Five wrong secrets in a row kick the player.</li>
+<li>In scripts: <code>IsPlayerAceAllowed(src, 'command.fix')</code>.</li>
+</ul>
+<h2 id="commands">Commands</h2>
+<p>Run them in the console, or in chat with <code>/</code> if you have the permission.</p>
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>players</code></td>
+<td>Ids, names and identifiers.</td>
+</tr>
+<tr>
+<td><code>kick &lt;id&gt; [reason]</code></td>
+<td>Remove a player.</td>
+</tr>
+<tr>
+<td><code>ban &lt;id\|ip:…\|name:…\|license:…&gt; &lt;30m\|2h\|7d\|1w\|perm&gt; [reason]</code></td>
+<td>Ban. By id it bans the player's identifiers; offline players by identifier.</td>
+</tr>
+<tr>
+<td><code>unban &lt;#n\|identifier&gt;</code></td>
+<td>Remove a ban.</td>
+</tr>
+<tr>
+<td><code>bans</code></td>
+<td>Active bans (saved in <code>bansFile</code>).</td>
+</tr>
+<tr>
+<td><code>whitelist on\|off\|add &lt;id&gt;\|remove &lt;id&gt;\|list</code></td>
+<td>Whitelist (changes last until restart; edit the JSON to keep them).</td>
+</tr>
+<tr>
+<td><code>password &lt;new&gt;\|off</code></td>
+<td>Change or remove the password until restart.</td>
+</tr>
+<tr>
+<td><code>setgroup &lt;identifier&gt; &lt;group\|none&gt;</code></td>
+<td>Give a group until restart. Nobody can give a group with more power than their own.</td>
+</tr>
+<tr>
+<td><code>perms [id]</code></td>
+<td>A player's groups.</td>
+</tr>
+<tr>
+<td><code>audit [n]</code></td>
+<td>Last admin actions.</td>
+</tr>
+<tr>
+<td><code>say &lt;message&gt;</code></td>
+<td>Server announcement.</td>
+</tr>
+<tr>
+<td><code>login &lt;secret&gt;</code> / <code>logout</code></td>
+<td>Chat only.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="password-and-whitelist">Password and whitelist</h2>
+<div class="hl"><pre><span></span><code><span class="nt">"password"</span><span class="p">:</span><span class="w"> </span><span class="s2">""</span><span class="p">,</span>
+<span class="nt">"whitelist"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"enabled"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span><span class="w"> </span><span class="nt">"identifiers"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"license:3f9a…"</span><span class="p">,</span><span class="w"> </span><span class="s2">"ip:26.10.20.30"</span><span class="p">]</span><span class="w"> </span><span class="p">}</span>
+</code></pre></div>
+
+<p>The launcher asks players for the password when a server has one. Five wrong passwords from the same IP within a minute block that IP for a minute.</p>
+<h2 id="fivem-style-ace">FiveM-style ACE</h2>
+<p>With <code>"platform": true</code> or a <code>server.cfg</code>, <code>add_ace</code>, <code>remove_ace</code>, <code>add_principal</code> and <code>remove_principal</code> work from the console, from <code>server.cfg</code> and from <code>ExecuteCommand</code>:</p>
+<div class="hl"><pre><span></span><code>add_ace<span class="w"> </span>group.admin<span class="w"> </span><span class="nb">command</span><span class="w"> </span>allow
+add_principal<span class="w"> </span>identifier.license:3f9a…<span class="w"> </span>group.admin
+</code></pre></div>
+
+<h2 id="audit-log">Audit log</h2>
+<p>Every admin action — and every denied attempt — goes to <code>audit.log</code> with date, who, action and details. Passwords and secrets are never written.</p>
+    </article>
+    <nav class="pager" aria-label="Previous and next page"><a class="prev" href="/docs/server-cfg"><small>Previous</small><span>server.cfg (FiveM style)</span></a><a class="next" href="/docs/loading-screens"><small>Next</small><span>Loading screens</span></a></nav>
+    <footer class="dfoot">
+      <p>multiSIX is an independent project, not affiliated with Rockstar Games or Take-Two Interactive.</p>
+      <p><a href="https://discord.gg/T4jbvQJPBG" target="_blank" rel="noopener">Found a mistake? Tell us on Discord.</a></p>
+    </footer>
+  </main>
+  <aside class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li><a href="#identifiers">Identifiers</a></li><li><a href="#groups-and-permissions">Groups and permissions</a></li><li><a href="#commands">Commands</a></li><li><a href="#password-and-whitelist">Password and whitelist</a></li><li><a href="#fivem-style-ace">FiveM-style ACE</a></li><li><a href="#audit-log">Audit log</a></li></ul></aside>
+</div>
+<script src="/assets/js/docs.js" defer></script>
+</body>
+</html>

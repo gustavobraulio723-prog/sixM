@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{TITLE}} · multiSIX Docs</title>
+<meta name="description" content="{{DESC}}">
+<meta name="theme-color" content="#000000">
+<link rel="canonical" href="{{CANON}}">
+<meta property="og:title" content="{{TITLE}} · multiSIX Docs">
+<meta property="og:description" content="{{DESC}}">
+<link rel="icon" href="/assets/logo/multisix-monograma.svg" type="image/svg+xml">
+<link rel="preload" href="/assets/fonts/Archivo.woff" as="font" type="font/woff" crossorigin>
+<link rel="stylesheet" href="/assets/css/docs.css">
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="top">
+  <button class="sb-toggle" type="button" aria-expanded="false" aria-controls="sidebar" aria-label="Open navigation"><i></i><i></i><i></i></button>
+  <a class="top-logo" href="/" aria-label="multiSIX home"><img src="/assets/logo/multisix-logo-flat.svg" alt="multiSIX" width="110" height="40"></a>
+  <a class="top-docs" href="/docs">Docs</a>
+  <div class="search" role="search">
+    <label class="sr" for="q">Search the docs</label>
+    <input id="q" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-controls="results" aria-expanded="false">
+    <kbd>/</kbd>
+    <div class="results" id="results" role="listbox" hidden></div>
+  </div>
+  <nav class="top-links" aria-label="Site">
+    <a href="/">Home</a>
+    <a href="https://discord.gg/T4jbvQJPBG" target="_blank" rel="noopener">Discord</a>
+    <span class="soon" title="The launcher is not released yet">Download · <em>Soon</em></span>
+  </nav>
+</header>
+<div class="wrap">
+  <aside class="sidebar" id="sidebar" aria-label="Documentation">
+    {{SIDEBAR}}
+  </aside>
+  <main class="main" id="content">
+    <article class="prose">
+      <p class="crumb">{{GROUP}}</p>
+      {{BODY}}
+    </article>
+    {{PAGER}}
+    <footer class="dfoot">
+      <p>multiSIX is an independent project, not affiliated with Rockstar Games or Take-Two Interactive.</p>
+      <p><a href="https://discord.gg/T4jbvQJPBG" target="_blank" rel="noopener">Found a mistake? Tell us on Discord.</a></p>
+    </footer>
+  </main>
+  <aside class="toc" aria-label="On this page">{{TOC}}</aside>
+</div>
+<script src="/assets/js/docs.js" defer></script>
+</body>
+</html>

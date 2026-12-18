@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Resources &amp; manifest · multiSIX Docs</title>
+<meta name="description" content="The fxmanifest.lua format, resource lifecycle, exports between resources and the script sandbox.">
+<meta name="theme-color" content="#000000">
+<link rel="canonical" href="https://multisix.net/docs/resources">
+<meta property="og:title" content="Resources &amp; manifest · multiSIX Docs">
+<meta property="og:description" content="The fxmanifest.lua format, resource lifecycle, exports between resources and the script sandbox.">
+<link rel="icon" href="/assets/logo/multisix-monograma.svg" type="image/svg+xml">
+<link rel="preload" href="/assets/fonts/Archivo.woff" as="font" type="font/woff" crossorigin>
+<link rel="stylesheet" href="/assets/css/docs.css">
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="top">
+  <button class="sb-toggle" type="button" aria-expanded="false" aria-controls="sidebar" aria-label="Open navigation"><i></i><i></i><i></i></button>
+  <a class="top-logo" href="/" aria-label="multiSIX home"><img src="/assets/logo/multisix-logo-flat.svg" alt="multiSIX" width="110" height="40"></a>
+  <a class="top-docs" href="/docs">Docs</a>
+  <div class="search" role="search">
+    <label class="sr" for="q">Search the docs</label>
+    <input id="q" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-controls="results" aria-expanded="false">
+    <kbd>/</kbd>
+    <div class="results" id="results" role="listbox" hidden></div>
+  </div>
+  <nav class="top-links" aria-label="Site">
+    <a href="/">Home</a>
+    <a href="https://discord.gg/T4jbvQJPBG" target="_blank" rel="noopener">Discord</a>
+    <span class="soon" title="The launcher is not released yet">Download · <em>Soon</em></span>
+  </nav>
+</header>
+<div class="wrap">
+  <aside class="sidebar" id="sidebar" aria-label="Documentation">
+    <div class="sb-group"><p class="sb-title">Introduction</p><ul>
+<li><a href="/docs">What is multiSIX</a></li>
+<li><a href="/docs/coming-from-fivem">Coming from FiveM</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Players</p><ul>
+<li><a href="/docs/getting-started">Getting started</a></li>
+<li><a href="/docs/launcher">The launcher</a></li>
+<li><a href="/docs/voice-chat">Voice chat</a></li>
+<li><a href="/docs/troubleshooting">Troubleshooting</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Server owners</p><ul>
+<li><a href="/docs/server-setup">Server setup</a></li>
+<li><a href="/docs/server-json">server.json reference</a></li>
+<li><a href="/docs/server-cfg">server.cfg (FiveM style)</a></li>
+<li><a href="/docs/administration">Administration</a></li>
+<li><a href="/docs/loading-screens">Loading screens</a></li>
+<li><a href="/docs/example-servers">Example servers</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Scripting</p><ul>
+<li><a href="/docs/scripting">Your first resource</a></li>
+<li><a href="/docs/resources" aria-current="page">Resources &amp; manifest</a></li>
+<li><a href="/docs/events">Events</a></li>
+<li><a href="/docs/nui">NUI (HTML pages)</a></li>
+<li><a href="/docs/in-game-ui">SetUi screens</a></li>
+<li><a href="/docs/maps-and-streaming">Maps &amp; streamed files</a></li>
+<li><a href="/docs/state-and-storage">State, storage &amp; buckets</a></li>
+<li><a href="/docs/localization">Languages in resources</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Reference</p><ul>
+<li><a href="/docs/server-functions">Server functions</a></li>
+<li><a href="/docs/client-functions">Client functions</a></li>
+<li><a href="/docs/event-reference">Built-in events</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Project</p><ul>
+<li><a href="/docs/faq">FAQ</a></li>
+<li><a href="/docs/contributing">Contributing</a></li>
+</ul></div>
+  </aside>
+  <main class="main" id="content">
+    <article class="prose">
+      <p class="crumb">Scripting</p>
+      <h1 id="resources-manifest">Resources &amp; manifest</h1>
+<p>Every folder inside <code>resources/</code> that contains an <code>fxmanifest.lua</code> (or the older <code>__resource.lua</code>) is a resource. Folders in <code>[brackets]</code> are only categories and can be nested.</p>
+<h2 id="fxmanifest-lua">fxmanifest.lua</h2>
+<div class="hl"><pre><span></span><code><span class="nv">fx_version</span><span class="w"> </span><span class="s1">'cerulean'</span>
+<span class="nv">game</span><span class="w"> </span><span class="s1">'leonida'</span><span class="w">                  </span><span class="c1">-- any value is accepted</span>
+
+<span class="nv">author</span><span class="w"> </span><span class="s1">'you'</span>
+<span class="nv">description</span><span class="w"> </span><span class="s1">'What the resource does'</span>
+<span class="nv">version</span><span class="w"> </span><span class="s1">'1.0.0'</span>
+
+<span class="nv">shared_script</span><span class="w"> </span><span class="s1">'config.lua'</span><span class="w">                </span><span class="c1">-- runs on the server and on clients, before the others</span>
+<span class="nv">server_scripts</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="s1">'server/*.lua'</span><span class="w"> </span><span class="p">}</span><span class="w">         </span><span class="c1">-- server only, never sent to players</span>
+<span class="nv">client_scripts</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="s1">'client/main.lua'</span><span class="w"> </span><span class="p">}</span><span class="w">      </span><span class="c1">-- downloaded and run by every player</span>
+
+<span class="nv">files</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="s1">'html/**'</span><span class="p">,</span><span class="w"> </span><span class="s1">'data/*.meta'</span><span class="w"> </span><span class="p">}</span><span class="w">        </span><span class="c1">-- extra files players download</span>
+<span class="nv">ui_page</span><span class="w"> </span><span class="s1">'html/index.html'</span><span class="w">                 </span><span class="c1">-- NUI page (see NUI)</span>
+<span class="nv">loadscreen</span><span class="w"> </span><span class="s1">'html/loading.html'</span><span class="w">            </span><span class="c1">-- loading screen (see Loading screens)</span>
+<span class="nv">dependency</span><span class="w"> </span><span class="s1">'other-resource'</span><span class="w">               </span><span class="c1">-- start that one first</span>
+
+<span class="nv">map</span><span class="w"> </span><span class="s1">'map.json'</span><span class="w">                            </span><span class="c1">-- JSON map (see Maps)</span>
+<span class="nv">server_export</span><span class="w"> </span><span class="s1">'GetBalance'</span><span class="w">                </span><span class="c1">-- a global function exported to other resources</span>
+</code></pre></div>
+
+<table>
+<thead>
+<tr>
+<th>Directive</th>
+<th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>server_script(s)</code></td>
+<td>Runs only on the server. Never sent to clients, even if a <code>files</code> glob matches it.</td>
+</tr>
+<tr>
+<td><code>client_script(s)</code></td>
+<td>Sent to and run by every player.</td>
+</tr>
+<tr>
+<td><code>shared_script(s)</code></td>
+<td>Runs on both sides, before the other scripts.</td>
+</tr>
+<tr>
+<td><code>file(s)</code></td>
+<td>Published for download.</td>
+</tr>
+<tr>
+<td><code>ui_page</code></td>
+<td>The resource's <a href="/docs/nui">NUI</a> page. Included in the download automatically.</td>
+</tr>
+<tr>
+<td><code>loadscreen</code>, <code>loadscreen_manual_shutdown</code></td>
+<td>The server's <a href="/docs/loading-screens">loading screen</a>.</td>
+</tr>
+<tr>
+<td><code>stream/</code> folder</td>
+<td>Everything inside is sent to players automatically.</td>
+</tr>
+<tr>
+<td><code>map</code></td>
+<td>A <a href="/docs/maps-and-streaming">JSON map</a> with props, vehicles, peds and spawn points.</td>
+</tr>
+<tr>
+<td><code>dependency</code> / <code>dependencies</code></td>
+<td>Start these first. A circular dependency is an error.</td>
+</tr>
+<tr>
+<td><code>server_export 'Name'</code></td>
+<td>The server global function <code>Name</code> becomes an export.</td>
+</tr>
+<tr>
+<td><code>export 'Name'</code> / <code>client_export 'Name'</code></td>
+<td>Same on the client.</td>
+</tr>
+<tr>
+<td><code>version</code>, <code>description</code>, <code>author</code>, …</td>
+<td>Metadata, readable with <code>GetResourceMetadata</code>.</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>Globs: <code>*</code> matches names in one folder, <code>**</code> matches anything including subfolders.</li>
+<li>Paths with <code>..</code> or absolute paths are refused.</li>
+<li>Directives the server does not use (for example <code>lua54</code>, <code>data_file</code>) are accepted and kept as metadata.</li>
+<li>The manifest is read again on every <code>start</code> / <code>restart</code>.</li>
+</ul>
+<h2 id="lifecycle">Lifecycle</h2>
+<div class="hl"><pre><span></span><code>start shop     -&gt; starts bank (dependency), then shop
+stop bank      -&gt; onResourceStop, removes bank's commands and entities, closes its Lua
+restart bank   -&gt; stop + start (in-memory state starts over)
+ensure x       -&gt; starts it, or restarts it if it is running
+refresh        -&gt; looks for new resources
+resources      -&gt; lists them, running or stopped
+</code></pre></div>
+
+<p>On start: a new isolated Lua → <code>shared_script</code> → <code>server_script</code> → manifest exports → maps → event <code>onResourceStart(name)</code> for <strong>every</strong> resource → clients receive the new file index and download only what changed.</p>
+<p>On stop: <code>onResourceStop(name)</code> → the resource's commands and entities are removed → its Lua is closed.</p>
+<p><code>StartResource</code> / <code>StopResource</code> called from a script take effect on the next tick, never in the middle of the calling script.</p>
+<h2 id="exports">Exports</h2>
+<div class="hl"><pre><span></span><code><span class="c1">-- in resource "bank" (server.lua)</span>
+<span class="nf">exports</span><span class="p">(</span><span class="s1">'AddBalance'</span><span class="p">,</span><span class="w"> </span><span class="kr">function</span><span class="p">(</span><span class="nv">player</span><span class="p">,</span><span class="w"> </span><span class="nv">amount</span><span class="p">)</span><span class="w"> </span><span class="p">...</span><span class="w"> </span><span class="kr">return</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span><span class="w"> </span><span class="nv">newBalance</span><span class="w"> </span><span class="kr">end</span><span class="p">)</span>
+<span class="nv">exports</span><span class="p">.</span><span class="py">RemoveBalance</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kr">function</span><span class="p">(</span><span class="nv">player</span><span class="p">,</span><span class="w"> </span><span class="nv">amount</span><span class="p">)</span><span class="w"> </span><span class="p">...</span><span class="w"> </span><span class="kr">end</span><span class="w">    </span><span class="c1">-- same thing</span>
+<span class="kr">function</span><span class="w"> </span><span class="nf">GetBalance</span><span class="p">(</span><span class="nv">player</span><span class="p">)</span><span class="w"> </span><span class="kr">return</span><span class="w"> </span><span class="p">...</span><span class="w"> </span><span class="kr">end</span><span class="w">                  </span><span class="c1">-- plus server_export 'GetBalance' in the manifest</span>
+
+<span class="c1">-- in any other resource</span>
+<span class="kd">local</span><span class="w"> </span><span class="nv">ok</span><span class="p">,</span><span class="w"> </span><span class="nv">balance</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nv">exports</span><span class="p">.</span><span class="py">bank</span><span class="p">:</span><span class="nf">AddBalance</span><span class="p">(</span><span class="nv">source</span><span class="p">,</span><span class="w"> </span><span class="mi">100</span><span class="p">)</span>
+<span class="kd">local</span><span class="w"> </span><span class="nv">b</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nv">exports</span><span class="p">[</span><span class="s1">'bank'</span><span class="p">].</span><span class="nf">GetBalance</span><span class="p">(</span><span class="nv">source</span><span class="p">)</span>
+</code></pre></div>
+
+<ul>
+<li>Calls are <strong>synchronous</strong> and can return several values. Each side only sees the resources of its own side.</li>
+<li>Arguments and results are copied as JSON: tables and <code>vector3</code> pass, <strong>functions become <code>nil</code></strong>.</li>
+<li>An error inside the export, a missing export or a stopped resource becomes a Lua error in the caller. Wrap calls in <code>pcall</code> when the other resource may be down.</li>
+<li>You cannot <code>Wait</code> inside an export. If you need to wait, use an event.</li>
+<li>Chained exports stop at 16 levels with an error instead of hanging.</li>
+</ul>
+<h2 id="sandbox-and-errors">Sandbox and errors</h2>
+<ul>
+<li>Each resource has its own Lua 5.4 with no <code>io</code>, <code>require</code>, <code>dofile</code>, <code>os.execute</code> or bytecode loading.</li>
+<li>Memory is limited per resource (256 MB on the server; less on clients).</li>
+<li>A loop without <code>Wait</code> is interrupted ("ran too long without pausing"); only that coroutine dies.</li>
+<li>Every error (script, event, command, export, timeout) is logged with file and line and <strong>does not stop the server or the resource</strong>: other handlers keep running.</li>
+<li>A syntax error in <code>fxmanifest.lua</code> stops the resource from starting, and <code>start</code> prints why.</li>
+</ul>
+<h2 id="files-from-scripts">Files from scripts</h2>
+<div class="hl"><pre><span></span><code><span class="kd">local</span><span class="w"> </span><span class="nv">text</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nf">LoadResourceFile</span><span class="p">(</span><span class="nf">GetCurrentResourceName</span><span class="p">(),</span><span class="w"> </span><span class="s1">'data/prices.json'</span><span class="p">)</span>
+<span class="nf">SaveResourceFile</span><span class="p">(</span><span class="nf">GetCurrentResourceName</span><span class="p">(),</span><span class="w"> </span><span class="s1">'data/prices.json'</span><span class="p">,</span><span class="w"> </span><span class="nv">json</span><span class="p">.</span><span class="nf">encode</span><span class="p">(</span><span class="nv">prices</span><span class="p">))</span><span class="w">  </span><span class="c1">-- server, inside the resource folder</span>
+</code></pre></div>
+
+<p>For small per-key values, <a href="/docs/state-and-storage#kvp">KVP</a> is simpler.</p>
+    </article>
+    <nav class="pager" aria-label="Previous and next page"><a class="prev" href="/docs/scripting"><small>Previous</small><span>Your first resource</span></a><a class="next" href="/docs/events"><small>Next</small><span>Events</span></a></nav>
+    <footer class="dfoot">
+      <p>multiSIX is an independent project, not affiliated with Rockstar Games or Take-Two Interactive.</p>
+      <p><a href="https://discord.gg/T4jbvQJPBG" target="_blank" rel="noopener">Found a mistake? Tell us on Discord.</a></p>
+    </footer>
+  </main>
+  <aside class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li><a href="#fxmanifest-lua">fxmanifest.lua</a></li><li><a href="#lifecycle">Lifecycle</a></li><li><a href="#exports">Exports</a></li><li><a href="#sandbox-and-errors">Sandbox and errors</a></li><li><a href="#files-from-scripts">Files from scripts</a></li></ul></aside>
+</div>
+<script src="/assets/js/docs.js" defer></script>
+</body>
+</html>

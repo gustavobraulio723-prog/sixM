@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The launcher · multiSIX Docs</title>
+<meta name="description" content="Screens, settings and files of the multiSIX launcher (6M.exe) and its installer (6M-Setup.exe).">
+<meta name="theme-color" content="#000000">
+<link rel="canonical" href="https://multisix.net/docs/launcher">
+<meta property="og:title" content="The launcher · multiSIX Docs">
+<meta property="og:description" content="Screens, settings and files of the multiSIX launcher (6M.exe) and its installer (6M-Setup.exe).">
+<link rel="icon" href="/assets/logo/multisix-monograma.svg" type="image/svg+xml">
+<link rel="preload" href="/assets/fonts/Archivo.woff" as="font" type="font/woff" crossorigin>
+<link rel="stylesheet" href="/assets/css/docs.css">
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="top">
+  <button class="sb-toggle" type="button" aria-expanded="false" aria-controls="sidebar" aria-label="Open navigation"><i></i><i></i><i></i></button>
+  <a class="top-logo" href="/" aria-label="multiSIX home"><img src="/assets/logo/multisix-logo-flat.svg" alt="multiSIX" width="110" height="40"></a>
+  <a class="top-docs" href="/docs">Docs</a>
+  <div class="search" role="search">
+    <label class="sr" for="q">Search the docs</label>
+    <input id="q" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-controls="results" aria-expanded="false">
+    <kbd>/</kbd>
+    <div class="results" id="results" role="listbox" hidden></div>
+  </div>
+  <nav class="top-links" aria-label="Site">
+    <a href="/">Home</a>
+    <a href="https://discord.gg/T4jbvQJPBG" target="_blank" rel="noopener">Discord</a>
+    <span class="soon" title="The launcher is not released yet">Download · <em>Soon</em></span>
+  </nav>
+</header>
+<div class="wrap">
+  <aside class="sidebar" id="sidebar" aria-label="Documentation">
+    <div class="sb-group"><p class="sb-title">Introduction</p><ul>
+<li><a href="/docs">What is multiSIX</a></li>
+<li><a href="/docs/coming-from-fivem">Coming from FiveM</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Players</p><ul>
+<li><a href="/docs/getting-started">Getting started</a></li>
+<li><a href="/docs/launcher" aria-current="page">The launcher</a></li>
+<li><a href="/docs/voice-chat">Voice chat</a></li>
+<li><a href="/docs/troubleshooting">Troubleshooting</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Server owners</p><ul>
+<li><a href="/docs/server-setup">Server setup</a></li>
+<li><a href="/docs/server-json">server.json reference</a></li>
+<li><a href="/docs/server-cfg">server.cfg (FiveM style)</a></li>
+<li><a href="/docs/administration">Administration</a></li>
+<li><a href="/docs/loading-screens">Loading screens</a></li>
+<li><a href="/docs/example-servers">Example servers</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Scripting</p><ul>
+<li><a href="/docs/scripting">Your first resource</a></li>
+<li><a href="/docs/resources">Resources &amp; manifest</a></li>
+<li><a href="/docs/events">Events</a></li>
+<li><a href="/docs/nui">NUI (HTML pages)</a></li>
+<li><a href="/docs/in-game-ui">SetUi screens</a></li>
+<li><a href="/docs/maps-and-streaming">Maps &amp; streamed files</a></li>
+<li><a href="/docs/state-and-storage">State, storage &amp; buckets</a></li>
+<li><a href="/docs/localization">Languages in resources</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Reference</p><ul>
+<li><a href="/docs/server-functions">Server functions</a></li>
+<li><a href="/docs/client-functions">Client functions</a></li>
+<li><a href="/docs/event-reference">Built-in events</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Project</p><ul>
+<li><a href="/docs/faq">FAQ</a></li>
+<li><a href="/docs/contributing">Contributing</a></li>
+</ul></div>
+  </aside>
+  <main class="main" id="content">
+    <article class="prose">
+      <p class="crumb">Players</p>
+      <h1 id="the-launcher">The launcher</h1>
+<p>The launcher (<code>6M.exe</code>) is where players find servers and where multiSIX keeps itself up to date. It is a single window with a few screens.</p>
+<h2 id="screens">Screens</h2>
+<h3 id="home">Home</h3>
+<p>A featured server with a large <strong>Play</strong> button, your last server, a rail of servers you can filter by mode (Roleplay, Racing, Freeroam, PVP) and the news feed.</p>
+<h3 id="servers">Servers</h3>
+<p>The full list. Each row shows the name, tags, players (with how full the server is) and ping. You can:</p>
+<ul>
+<li>search by name, IP or <code>#tag</code>;</li>
+<li>filter and sort;</li>
+<li>open a server's details: description, who is playing now, and <strong>Connect</strong>;</li>
+<li>connect directly with <strong>Connect by IP</strong> (<code>host:port</code>).</li>
+</ul>
+<p>The launcher refreshes each server's status every 15 seconds.</p>
+<h3 id="favorites-and-history">Favorites and History</h3>
+<p>Servers you starred, and servers you joined.</p>
+<h3 id="settings">Settings</h3>
+<table>
+<thead>
+<tr>
+<th>Section</th>
+<th>What is there</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Account</td>
+<td>Player name, your characters on the selected server, and whether Discord shows what you are playing.</td>
+</tr>
+<tr>
+<td>Game</td>
+<td>GTA VI folder, the multiSIX client folder and version, <strong>Repair files</strong> (checks every client file and downloads anything missing or modified).</td>
+</tr>
+<tr>
+<td>Audio &amp; voice</td>
+<td>Voice on/off, push-to-talk or automatic, microphone and output device, volumes, sensitivity.</td>
+</tr>
+<tr>
+<td>Keys</td>
+<td>Talk, change range, mute microphone, starting range.</td>
+</tr>
+<tr>
+<td>Graphics</td>
+<td>Launcher animations, moving background, film grain. The game's own graphics are set in GTA VI.</td>
+</tr>
+<tr>
+<td>Language</td>
+<td>English (default), Português, Français. Applies to the launcher immediately and to the game the next time you join.</td>
+</tr>
+<tr>
+<td>About</td>
+<td>Versions, refresh the server list, run a server on this PC.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="joining-a-server">Joining a server</h2>
+<p>When you press <strong>Play</strong>, the launcher runs these steps and shows each one:</p>
+<ol>
+<li><strong>Checking the game</strong> — quick check of the GTA VI files.</li>
+<li><strong>Server version</strong> — if the server requires a different client build, the launcher downloads it (resumable, every file checked with SHA-256, three retries).</li>
+<li><strong>Opening GTA VI</strong>.</li>
+<li><strong>Connecting to the server</strong> and <strong>Joining</strong>.</li>
+</ol>
+<p>If anything fails, the launcher tells you why and offers <strong>Try again</strong>.</p>
+<h2 id="discord-presence">Discord presence</h2>
+<p>With Discord's desktop app open, your profile can show <em>Playing multiSIX</em> with the server name, players (for example <em>15 of 64</em>), time played, and buttons to the server's website and Discord. While you are in the launcher it shows that you are choosing a server. Turn it off in <strong>Settings → Account → Show on Discord</strong>.</p>
+<h2 id="files-on-your-pc">Files on your PC</h2>
+<table>
+<thead>
+<tr>
+<th>Path</th>
+<th>What it is</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>launcher.config.json</code> (next to <code>6M.exe</code>)</td>
+<td>Launcher configuration: server list URL, game path, client manifest.</td>
+</tr>
+<tr>
+<td><code>%APPDATA%\LeonidaVIOnline\settings.json</code></td>
+<td>Your preferences, including <code>"language"</code>.</td>
+</tr>
+<tr>
+<td><code>%APPDATA%\LeonidaVIOnline\license.key</code></td>
+<td>Your PC's license key. <strong>Keep it private</strong> — it is how servers recognise you.</td>
+</tr>
+<tr>
+<td><code>%APPDATA%\LeonidaVIOnline\cache\loading</code></td>
+<td>Cached server loading screens (refreshed after 1 day, deleted after 30).</td>
+</tr>
+<tr>
+<td><code>%LOCALAPPDATA%\LeonidaVI\voice.json</code></td>
+<td>Voice settings.</td>
+</tr>
+<tr>
+<td><code>%LOCALAPPDATA%\LeonidaVI\cache\servers\&lt;ip_port&gt;\</code></td>
+<td>Files downloaded from each server's resources.</td>
+</tr>
+</tbody>
+</table>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>Some folder names still use the project's earlier working name (<em>Leonida VI Online</em>). They are correct as written.</p>
+</div>
+    </article>
+    <nav class="pager" aria-label="Previous and next page"><a class="prev" href="/docs/getting-started"><small>Previous</small><span>Getting started</span></a><a class="next" href="/docs/voice-chat"><small>Next</small><span>Voice chat</span></a></nav>
+    <footer class="dfoot">
+      <p>multiSIX is an independent project, not affiliated with Rockstar Games or Take-Two Interactive.</p>
+      <p><a href="https://discord.gg/T4jbvQJPBG" target="_blank" rel="noopener">Found a mistake? Tell us on Discord.</a></p>
+    </footer>
+  </main>
+  <aside class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li><a href="#screens">Screens</a></li><li class="l3"><a href="#home">Home</a></li><li class="l3"><a href="#servers">Servers</a></li><li class="l3"><a href="#favorites-and-history">Favorites and History</a></li><li class="l3"><a href="#settings">Settings</a></li><li><a href="#joining-a-server">Joining a server</a></li><li><a href="#discord-presence">Discord presence</a></li><li><a href="#files-on-your-pc">Files on your PC</a></li></ul></aside>
+</div>
+<script src="/assets/js/docs.js" defer></script>
+</body>
+</html>

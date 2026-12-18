@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Maps &amp; streamed files · multiSIX Docs</title>
+<meta name="description" content="Place props, vehicles, peds and spawn points with a JSON map, and send files to players with stream/ and files.">
+<meta name="theme-color" content="#000000">
+<link rel="canonical" href="https://multisix.net/docs/maps-and-streaming">
+<meta property="og:title" content="Maps &amp; streamed files · multiSIX Docs">
+<meta property="og:description" content="Place props, vehicles, peds and spawn points with a JSON map, and send files to players with stream/ and files.">
+<link rel="icon" href="/assets/logo/multisix-monograma.svg" type="image/svg+xml">
+<link rel="preload" href="/assets/fonts/Archivo.woff" as="font" type="font/woff" crossorigin>
+<link rel="stylesheet" href="/assets/css/docs.css">
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="top">
+  <button class="sb-toggle" type="button" aria-expanded="false" aria-controls="sidebar" aria-label="Open navigation"><i></i><i></i><i></i></button>
+  <a class="top-logo" href="/" aria-label="multiSIX home"><img src="/assets/logo/multisix-logo-flat.svg" alt="multiSIX" width="110" height="40"></a>
+  <a class="top-docs" href="/docs">Docs</a>
+  <div class="search" role="search">
+    <label class="sr" for="q">Search the docs</label>
+    <input id="q" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-controls="results" aria-expanded="false">
+    <kbd>/</kbd>
+    <div class="results" id="results" role="listbox" hidden></div>
+  </div>
+  <nav class="top-links" aria-label="Site">
+    <a href="/">Home</a>
+    <a href="https://discord.gg/T4jbvQJPBG" target="_blank" rel="noopener">Discord</a>
+    <span class="soon" title="The launcher is not released yet">Download · <em>Soon</em></span>
+  </nav>
+</header>
+<div class="wrap">
+  <aside class="sidebar" id="sidebar" aria-label="Documentation">
+    <div class="sb-group"><p class="sb-title">Introduction</p><ul>
+<li><a href="/docs">What is multiSIX</a></li>
+<li><a href="/docs/coming-from-fivem">Coming from FiveM</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Players</p><ul>
+<li><a href="/docs/getting-started">Getting started</a></li>
+<li><a href="/docs/launcher">The launcher</a></li>
+<li><a href="/docs/voice-chat">Voice chat</a></li>
+<li><a href="/docs/troubleshooting">Troubleshooting</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Server owners</p><ul>
+<li><a href="/docs/server-setup">Server setup</a></li>
+<li><a href="/docs/server-json">server.json reference</a></li>
+<li><a href="/docs/server-cfg">server.cfg (FiveM style)</a></li>
+<li><a href="/docs/administration">Administration</a></li>
+<li><a href="/docs/loading-screens">Loading screens</a></li>
+<li><a href="/docs/example-servers">Example servers</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Scripting</p><ul>
+<li><a href="/docs/scripting">Your first resource</a></li>
+<li><a href="/docs/resources">Resources &amp; manifest</a></li>
+<li><a href="/docs/events">Events</a></li>
+<li><a href="/docs/nui">NUI (HTML pages)</a></li>
+<li><a href="/docs/in-game-ui">SetUi screens</a></li>
+<li><a href="/docs/maps-and-streaming" aria-current="page">Maps &amp; streamed files</a></li>
+<li><a href="/docs/state-and-storage">State, storage &amp; buckets</a></li>
+<li><a href="/docs/localization">Languages in resources</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Reference</p><ul>
+<li><a href="/docs/server-functions">Server functions</a></li>
+<li><a href="/docs/client-functions">Client functions</a></li>
+<li><a href="/docs/event-reference">Built-in events</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Project</p><ul>
+<li><a href="/docs/faq">FAQ</a></li>
+<li><a href="/docs/contributing">Contributing</a></li>
+</ul></div>
+  </aside>
+  <main class="main" id="content">
+    <article class="prose">
+      <p class="crumb">Scripting</p>
+      <h1 id="maps-streamed-files">Maps &amp; streamed files</h1>
+<h2 id="json-maps">JSON maps</h2>
+<p>Add <code>map 'map.json'</code> to a resource's manifest. The file accepts <code>//</code> comments.</p>
+<div class="hl"><pre><span></span><code><span class="p">{</span>
+<span class="w">  </span><span class="nt">"spawnpoints"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"x"</span><span class="p">:</span><span class="w"> </span><span class="mi">-10</span><span class="p">,</span><span class="w"> </span><span class="nt">"y"</span><span class="p">:</span><span class="w"> </span><span class="mi">30</span><span class="p">,</span><span class="w"> </span><span class="nt">"z"</span><span class="p">:</span><span class="w"> </span><span class="mf">7.5</span><span class="p">,</span><span class="w"> </span><span class="nt">"heading"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="p">],</span>
+<span class="w">  </span><span class="nt">"objects"</span><span class="p">:</span><span class="w">  </span><span class="p">[</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"model"</span><span class="p">:</span><span class="w"> </span><span class="s2">"prop_beach_parasol_01"</span><span class="p">,</span><span class="w"> </span><span class="nt">"x"</span><span class="p">:</span><span class="w"> </span><span class="mi">-60</span><span class="p">,</span><span class="w"> </span><span class="nt">"y"</span><span class="p">:</span><span class="w"> </span><span class="mi">70</span><span class="p">,</span><span class="w"> </span><span class="nt">"z"</span><span class="p">:</span><span class="w"> </span><span class="mf">6.5</span><span class="p">,</span><span class="w"> </span><span class="nt">"heading"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="nt">"pitch"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="nt">"roll"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="p">],</span>
+<span class="w">  </span><span class="nt">"vehicles"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"model"</span><span class="p">:</span><span class="w"> </span><span class="s2">"my_car"</span><span class="p">,</span><span class="w"> </span><span class="nt">"x"</span><span class="p">:</span><span class="w"> </span><span class="mi">-40</span><span class="p">,</span><span class="w"> </span><span class="nt">"y"</span><span class="p">:</span><span class="w"> </span><span class="mi">20</span><span class="p">,</span><span class="w"> </span><span class="nt">"z"</span><span class="p">:</span><span class="w"> </span><span class="mf">7.2</span><span class="p">,</span><span class="w"> </span><span class="nt">"heading"</span><span class="p">:</span><span class="w"> </span><span class="mi">90</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="p">],</span>
+<span class="w">  </span><span class="nt">"peds"</span><span class="p">:</span><span class="w">     </span><span class="p">[</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"model"</span><span class="p">:</span><span class="w"> </span><span class="s2">"a_f_y_beach_01"</span><span class="p">,</span><span class="w"> </span><span class="nt">"x"</span><span class="p">:</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="nt">"y"</span><span class="p">:</span><span class="w"> </span><span class="mi">88</span><span class="p">,</span><span class="w"> </span><span class="nt">"z"</span><span class="p">:</span><span class="w"> </span><span class="mf">6.8</span><span class="p">,</span><span class="w"> </span><span class="nt">"heading"</span><span class="p">:</span><span class="w"> </span><span class="mi">180</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="p">]</span>
+<span class="p">}</span>
+</code></pre></div>
+
+<ul>
+<li>Coordinates are in metres, heading in degrees (0 = north). Use a <code>/pos</code> or <code>/coords</code> command (both example servers have one) to read where you are.</li>
+<li>Players who join spawn at a random spawn point among the running maps.</li>
+<li><code>restart &lt;resource&gt;</code> recreates everything; <code>stop &lt;resource&gt;</code> removes it for everyone.</li>
+<li>Map entities belong to the server and sync to players within the sync radius, like entities created by scripts.</li>
+</ul>
+<div class="admonition note">
+<p class="admonition-title">Model names</p>
+<p>Use model names you have confirmed in GTA VI. The names above are placeholders.</p>
+</div>
+<h2 id="entities-from-scripts">Entities from scripts</h2>
+<div class="hl"><pre><span></span><code><span class="kd">local</span><span class="w"> </span><span class="nv">car</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nf">CreateVehicle</span><span class="p">(</span><span class="s1">'my_car'</span><span class="p">,</span><span class="w"> </span><span class="nv">x</span><span class="p">,</span><span class="w"> </span><span class="nv">y</span><span class="p">,</span><span class="w"> </span><span class="nv">z</span><span class="p">,</span><span class="w"> </span><span class="nv">heading</span><span class="p">)</span>
+<span class="kd">local</span><span class="w"> </span><span class="nv">cone</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nf">CreateObject</span><span class="p">(</span><span class="s1">'prop_cone'</span><span class="p">,</span><span class="w"> </span><span class="nv">x</span><span class="p">,</span><span class="w"> </span><span class="nv">y</span><span class="p">,</span><span class="w"> </span><span class="nv">z</span><span class="p">)</span>
+<span class="kd">local</span><span class="w"> </span><span class="nv">ped</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nf">CreatePed</span><span class="p">(</span><span class="mi">4</span><span class="p">,</span><span class="w"> </span><span class="s1">'a_m_y_example'</span><span class="p">,</span><span class="w"> </span><span class="nv">x</span><span class="p">,</span><span class="w"> </span><span class="nv">y</span><span class="p">,</span><span class="w"> </span><span class="nv">z</span><span class="p">,</span><span class="w"> </span><span class="nv">heading</span><span class="p">)</span>
+<span class="nf">SetEntityHeading</span><span class="p">(</span><span class="nv">car</span><span class="p">,</span><span class="w"> </span><span class="mf">90.0</span><span class="p">)</span>
+<span class="nf">DeleteEntity</span><span class="p">(</span><span class="nv">cone</span><span class="p">)</span>
+</code></pre></div>
+
+<p>Entities created by a resource disappear when that resource stops. See <a href="/docs/server-functions#entities">Server functions → Entities</a>.</p>
+<h2 id="sending-files-to-players">Sending files to players</h2>
+<ul>
+<li>Everything inside a resource's <code>stream/</code> folder is sent to players automatically.</li>
+<li>Anything matched by <code>files { … }</code> in the manifest is published too (scripts in <code>server_script</code> never are).</li>
+<li>Players download into <code>%LOCALAPPDATA%\LeonidaVI\cache\servers\&lt;ip_port&gt;\&lt;resource&gt;\</code>, every file checked with <strong>SHA-256</strong>. Next time, only changed files are downloaded.</li>
+<li>The server only serves files that a manifest published.</li>
+</ul>
+<div class="hl"><pre><span></span><code>my-car/
+├─ fxmanifest.lua     files { 'data/vehicles.meta' }
+├─ data/vehicles.meta
+├─ stream/            model files
+└─ server.lua         CreateVehicle('my_car', ...)
+</code></pre></div>
+
+<div class="admonition experimental">
+<p class="admonition-title">Custom models</p>
+<p>Downloading and verifying streamed files works. Loading custom models inside GTA VI depends on game formats that are not public yet.</p>
+</div>
+    </article>
+    <nav class="pager" aria-label="Previous and next page"><a class="prev" href="/docs/in-game-ui"><small>Previous</small><span>SetUi screens</span></a><a class="next" href="/docs/state-and-storage"><small>Next</small><span>State, storage &amp; buckets</span></a></nav>
+    <footer class="dfoot">
+      <p>multiSIX is an independent project, not affiliated with Rockstar Games or Take-Two Interactive.</p>
+      <p><a href="https://discord.gg/T4jbvQJPBG" target="_blank" rel="noopener">Found a mistake? Tell us on Discord.</a></p>
+    </footer>
+  </main>
+  <aside class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li><a href="#json-maps">JSON maps</a></li><li><a href="#entities-from-scripts">Entities from scripts</a></li><li><a href="#sending-files-to-players">Sending files to players</a></li></ul></aside>
+</div>
+<script src="/assets/js/docs.js" defer></script>
+</body>
+</html>

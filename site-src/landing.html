@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>multiSIX — the multiplayer platform for GTA VI</title>
+<meta name="description" content="multiSIX is a multiplayer platform for GTA VI: a launcher with a server browser, dedicated servers for Windows and Linux, and Lua resources in the format FiveM developers already know. Launcher coming soon.">
+<meta name="theme-color" content="#000000">
+<meta property="og:title" content="multiSIX — the multiplayer platform for GTA VI">
+<meta property="og:description" content="Dedicated servers, Lua resources, in-game UI and proximity voice. Launcher coming soon.">
+<meta property="og:image" content="https://multisix.net/assets/img/capital-1600.webp">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://multisix.net/">
+<link rel="icon" href="/assets/logo/multisix-monograma.svg" type="image/svg+xml">
+<link rel="preload" href="/assets/fonts/Archivo-Italic.woff" as="font" type="font/woff" crossorigin>
+<link rel="preload" href="/assets/fonts/Archivo.woff" as="font" type="font/woff" crossorigin>
+<link rel="stylesheet" href="/assets/css/site.css">
+<script>document.documentElement.classList.add('js')</script>
+</head>
+<body>
+<a class="skip" href="#manifesto">Skip to content</a>
+<div class="progress" aria-hidden="true"><i></i></div>
+
+<header class="nav" id="nav">
+  <a class="nav-logo" href="/" aria-label="multiSIX home"><img src="/assets/logo/multisix-logo-flat.svg" alt="multiSIX" width="150" height="54"></a>
+  <nav class="nav-links" aria-label="Main">
+    <a href="#features">Features</a>
+    <a href="#how">How it works</a>
+    <a href="#host">Hosting</a>
+    <a href="#developers">Developers</a>
+    <a href="/docs">Docs</a>
+    <a href="#faq">FAQ</a>
+  </nav>
+  <div class="nav-right">
+    <a class="nav-discord" href="https://discord.gg/T4jbvQJPBG" target="_blank" rel="noopener">Discord</a>
+    <button class="btn btn-soon btn-sm" type="button" disabled aria-disabled="true" title="The launcher is not released yet">Download <em>Soon</em></button>
+    <button class="burger" type="button" aria-expanded="false" aria-controls="menu" aria-label="Open menu"><i></i><i></i></button>
+  </div>
+</header>
+<div class="menu" id="menu" hidden>
+  <a href="#features">Features</a>
+  <a href="#how">How it works</a>
+  <a href="#host">Hosting</a>
+  <a href="#developers">Developers</a>
+  <a href="/docs">Docs</a>
+  <a href="#faq">FAQ</a>
+  <a href="https://discord.gg/T4jbvQJPBG" target="_blank" rel="noopener">Discord</a>
+</div>
+
+<canvas class="gl" id="gl" aria-hidden="true"></canvas>
+
+<main>
+<!-- ============================ HERO ============================ -->
+<section class="hero" id="top">
+  <div class="hero-haze" aria-hidden="true"></div>
+  <div class="hero-in">
+    <h1 class="hero-logo">
+      <span class="sr">multiSIX</span>
+      <svg viewBox="-37.7 -195.5 760.5 272.4" aria-hidden="true" focusable="false">
+        <defs>
+          <linearGradient id="h-ouro" x1="0" y1="0" x2=".55" y2="1">
+            <stop offset="0" stop-color="#a8792a"/><stop offset=".22" stop-color="#e8c47a"/><stop offset=".36" stop-color="#fbeac0"/>
+            <stop offset=".5" stop-color="#d6a54a"/><stop offset=".68" stop-color="#9a6a22"/><stop offset=".84" stop-color="#c89740"/>
+            <stop offset="1" stop-color="#e2b866"/>
+          </linearGradient>
+          <linearGradient id="h-branco" gradientUnits="userSpaceOnUse" x1="0" y1="-159" x2="0" y2="40">
+            <stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#e9e2d4"/>
+          </linearGradient>
+          <linearGradient id="h-faixa" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0" stop-color="#fff8e6" stop-opacity="0"/><stop offset=".5" stop-color="#fff8e6" stop-opacity=".85"/><stop offset="1" stop-color="#fff8e6" stop-opacity="0"/>
+          </linearGradient>
+          <clipPath id="h-sixclip"><path d="{{SIX_D}}"/></clipPath>
+          <clipPath id="h-wipe"><rect class="wipe" x="400" y="-200" width="330" height="290"/></clipPath>
+        </defs>
+        <path class="lg-multi-fill" d="{{MULTI_D}}" fill="url(#h-branco)"/>
+        <path class="lg-multi-line" d="{{MULTI_D}}" fill="none" stroke="#e2b95f" stroke-width="1.6" stroke-linejoin="round"/>
+        <g clip-path="url(#h-wipe)">
+          <path class="lg-six" d="{{SIX_D}}" fill="url(#h-ouro)"/>
+          <g clip-path="url(#h-sixclip)"><rect class="lg-sheen" x="-305" y="-196" width="167" height="272" fill="url(#h-faixa)" transform="skewX(-20)"/></g>
+        </g>
+      </svg>
+    </h1>
+    <p class="hero-kicker rv">The multiplayer platform for GTA VI</p>
+    <p class="hero-lede rv">Your own server, your own rules. A launcher with a server browser, dedicated servers for Windows and Linux, and Lua resources in the format FiveM developers already know.</p>
+    <div class="hero-cta rv">
+      <button class="btn btn-soon" type="button" disabled aria-disabled="true"><span>Download for Windows</span><em>Coming soon</em></button>
+      <a class="btn btn-ghost" href="/docs">Read the docs <span aria-hidden="true">→</span></a>
+    </div>
+  </div>
+  <div class="hero-foot rv" aria-hidden="true">
+    <span class="scrollcue"><i></i>Scroll</span>
+    <span>Windows 10 · 11 &nbsp;/&nbsp; EN · PT · FR</span>
+  </div>
+</section>
+
+<!-- ============================ MANIFESTO ============================ -->
+<section class="manifesto" id="manifesto">
+  <p class="mf" data-words>Run it from your own PC or a VPS. <b>Script it in Lua.</b> Draw your own screens. Let up to <b>64 players</b> into the same Leonida — and decide every rule they play by.</p>
+</section>
+
+<!-- ============================ MODES (horizontal) ============================ -->
+<section class="modes" id="modes" aria-label="What you can build">
+  <div class="modes-track">
+    <article class="mode">
+      <div class="mode-img"><img src="/assets/img/capital-1600.webp" srcset="/assets/img/capital-800.webp 800w, /assets/img/capital-1600.webp 1600w" sizes="100vw" alt="Leonida skyline at night" loading="lazy" decoding="async"></div>
+      <div class="mode-tx"><span class="mode-n">01</span><h2>Roleplay</h2><p>Characters, jobs, money, inventory and a whitelist. The Base RP example server ships with all of it, so you start from a working city.</p></div>
+    </article>
+    <article class="mode">
+      <div class="mode-img"><img src="/assets/img/drift-1600.webp" srcset="/assets/img/drift-800.webp 800w, /assets/img/drift-1600.webp 1600w" sizes="100vw" alt="A car sliding through a corner at night" loading="lazy" decoding="async"></div>
+      <div class="mode-tx"><span class="mode-n">02</span><h2>Racing</h2><p>Spawn vehicles from the server, place props with a JSON map and keep score in Lua. Entities sync to everyone within range.</p></div>
+    </article>
+    <article class="mode">
+      <div class="mode-img"><img src="/assets/img/palmas-1600.webp" srcset="/assets/img/palmas-800.webp 800w, /assets/img/palmas-1600.webp 1600w" sizes="100vw" alt="Palm trees against a gold sunset" loading="lazy" decoding="async"></div>
+      <div class="mode-tx"><span class="mode-n">03</span><h2>Free roam</h2><p>Drop straight into the map with your friends. No story, no cutscenes — the server decides where you spawn.</p></div>
+    </article>
+    <article class="mode">
+      <div class="mode-img"><img src="/assets/img/porto-1600.webp" srcset="/assets/img/porto-800.webp 800w, /assets/img/porto-1600.webp 1600w" sizes="100vw" alt="A muscle car with its lights on in a garage" loading="lazy" decoding="async"></div>
+      <div class="mode-tx"><span class="mode-n">04</span><h2>Crews</h2><p>Groups and permissions, routing buckets to split the world into instances, and state bags to share data between players.</p></div>
+    </article>
+    <article class="mode">
+      <div class="mode-img"><img src="/assets/img/trilhas-1600.webp" srcset="/assets/img/trilhas-800.webp 800w, /assets/img/trilhas-1600.webp 1600w" sizes="100vw" alt="Light trails on a city street" loading="lazy" decoding="async"></div>
+      <div class="mode-tx"><span class="mode-n">05</span><h2>Your mode</h2><p>Every game mode is just a resource: a folder with a manifest and some Lua. Write one, <code>ensure</code> it, and it is live.</p></div>
+    </article>
+  </div>
+</section>
+
+<!-- ============================ NUMBERS ============================ -->
+<section class="numbers" aria-label="multiSIX in numbers">
+  <div class="num"><b data-count="64">64</b><span>players per server<br>by default</span></div>
+  <div class="num"><b data-count="30">30</b><span>snapshots per second<br>to every player</span></div>
+  <div class="num"><b data-count="424">424</b><small>m</small><span>sync radius<br>around each player</span></div>
+  <div class="num"><b data-count="3">3</b><span>languages: English,<br>Português, Français</span></div>
+  <div class="num"><b data-count="0">0</b><span>GPUs needed<br>on the server</span></div>
+</section>
+
+<div class="band" aria-hidden="true"><div class="band-in">
+  <span>Roleplay</span><i></i><span>Racing</span><i></i><span>Free roam</span><i></i><span>Crews</span><i></i><span>Lua 5.4</span><i></i><span>Proximity voice</span><i></i><span>In-game UI</span><i></i>
+  <span>Roleplay</span><i></i><span>Racing</span><i></i><span>Free roam</span><i></i><span>Crews</span><i></i><span>Lua 5.4</span><i></i><span>Proximity voice</span><i></i><span>In-game UI</span><i></i>
+</div></div>
+
+<!-- ============================ FEATURES ============================ -->
+<section class="features" id="features">
+  <header class="sec-head">
+    <p class="eyebrow">Features</p>
+    <h2 class="display" data-lines><span>Everything a</span><span>server needs.</span></h2>
+    <p class="sec-lede">The pieces you expect from a mature multiplayer platform, rebuilt for GTA VI.</p>
+  </header>
+  <div class="cards">
+    <article class="card"><span class="card-n">01</span><h3>Server-authoritative sync</h3><p>The server owns positions, health and entities. Players only receive what is near them, at a rate that adapts to the crowd.</p></article>
+    <article class="card"><span class="card-n">02</span><h3>Lua 5.4 resources</h3><p>Folders with an <code>fxmanifest.lua</code>, server and client scripts, events, commands and exports. Edit, <code>restart</code>, done.</p></article>
+    <article class="card"><span class="card-n">03</span><h3>In-game UI</h3><p>HTML pages over the game with <code>SendNUIMessage</code> and callbacks, or lightweight screens described as a Lua table with <code>SetUi</code>.</p></article>
+    <article class="card"><span class="card-n">04</span><h3>Proximity voice</h3><p>3D voice with whisper, normal and shout ranges. The server only forwards your voice to players close enough to hear it.</p></article>
+    <article class="card"><span class="card-n">05</span><h3>Admin built in</h3><p>Groups and permissions, bans with expiry, whitelist, server password, staff logins and an audit log of every admin action.</p></article>
+    <article class="card"><span class="card-n">06</span><h3>Your loading screen</h3><p>Image, title, rules and music per server — or a full HTML page from a resource while the world loads.</p></article>
+    <article class="card"><span class="card-n">07</span><h3>Player identity</h3><p>Each PC gets its own license key, so bans and saved characters follow the person, not the name they typed.</p></article>
+    <article class="card"><span class="card-n">08</span><h3>Three languages</h3><p>English first, with Português and Français. The launcher, the game screens and your resources all follow the player's choice.</p></article>
+  </div>
+</section>
+
+<!-- ============================ HOW IT WORKS ============================ -->
+<section class="how" id="how">
+  <div class="how-in">
+    <div class="how-left">
+      <p class="eyebrow">How it works</p>
+      <h2 class="display"><span>Three steps</span><span>to Leonida.</span></h2>
+      <ol class="steps">
+        <li class="step is-on" data-step="0"><span class="step-n">1</span><div><h3>Install the launcher</h3><p>It finds your copy of GTA VI, checks the files and keeps itself up to date.</p></div></li>
+        <li class="step" data-step="1"><span class="step-n">2</span><div><h3>Pick a server</h3><p>Browse by name or tag, see who is online and the ping, or paste an address.</p></div></li>
+        <li class="step" data-step="2"><span class="step-n">3</span><div><h3>Play</h3><p>The server's files download, its loading screen shows, and you are in.</p></div></li>
+      </ol>
+      <div class="how-bar" aria-hidden="true"><i></i></div>
+    </div>
+    <div class="how-right" aria-hidden="true">
+      <div class="mock">
+        <div class="mock-top"><img src="/assets/logo/multisix-logo-flat.svg" alt="" width="92" height="33"><span class="mock-tab on">Home</span><span class="mock-tab">Servers</span><span class="mock-tab">Settings</span><span class="mock-chip">EN</span></div>
+        <div class="screen s0 on">
+          <img class="screen-bg" src="/assets/img/costa-800.webp" alt="" loading="lazy">
+          <div class="screen-in">
+            <p class="m-kick">Launcher</p>
+            <p class="m-title">Getting ready</p>
+            <ul class="m-checks"><li><i></i>GTA VI found</li><li><i></i>Game files verified</li><li class="wait"><i></i>Downloading client</li></ul>
+            <div class="m-bar"><i></i></div>
+            <p class="m-small"><span class="m-pct">0</span>% · resumes if your connection drops</p>
+          </div>
+        </div>
+        <div class="screen s1">
+          <div class="screen-in">
+            <p class="m-kick">Servers</p>
+            <div class="m-search">Search name, IP or #tag</div>
+            <div class="m-rows">
+              <div class="m-row"><b>Vice Bay RP</b><span>#roleplay #whitelist</span><em>52/64</em><small>23 ms</small></div>
+              <div class="m-row sel"><b>Leonida Life</b><span>#roleplay #economy</span><em>30/64</em><small>41 ms</small></div>
+              <div class="m-row"><b>Port Gellhorn Racing</b><span>#racing</span><em>12/32</em><small>58 ms</small></div>
+              <div class="m-row"><b>Keys Free Roam</b><span>#freeroam #en</span><em>8/64</em><small>77 ms</small></div>
+            </div>
+            <div class="m-play">Connect</div>
+          </div>
+        </div>
+        <div class="screen s2">
+          <img class="screen-bg" src="/assets/img/por-do-sol-800.webp" alt="" loading="lazy">
+          <div class="screen-in">
+            <p class="m-kick">Leonida Life</p>
+            <p class="m-title">Welcome to the city</p>
+            <ul class="m-rules"><li>Respect other players</li><li>Stay in character</li><li>No cheats</li></ul>
+            <div class="m-bar m-bar2"><i></i></div>
+            <p class="m-small">Loading world</p>
+          </div>
+        </div>
+      </div>
+      <p class="mock-note">Launcher preview — in development</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============================ HOST ============================ -->
+<section class="host" id="host">
+  <div class="host-photo" aria-hidden="true"><img src="/assets/img/distrito-1600.webp" srcset="/assets/img/distrito-800.webp 800w, /assets/img/distrito-1600.webp 1600w" sizes="100vw" alt="" loading="lazy" decoding="async"></div>
+  <div class="host-in">
+    <div class="host-tx">
+      <p class="eyebrow">For server owners</p>
+      <h2 class="display" data-lines><span>Host it at home.</span><span>Or anywhere.</span></h2>
+      <p class="sec-lede">The dedicated server runs without the game and without a graphics card. Start it, open one port, send your friends the address.</p>
+      <ul class="ticks">
+        <li>Builds for Windows and Linux, with a systemd unit for 24/7 servers</li>
+        <li>One port: <code>30120</code>, UDP for the game and TCP for the server browser</li>
+        <li>Configure with <code>server.json</code>, or a FiveM-style <code>server.cfg</code></li>
+        <li>Two example servers to start from: Base 6M and Base RP</li>
+      </ul>
+      <a class="btn btn-ghost" href="/docs/server-setup">Server setup guide <span aria-hidden="true">→</span></a>
+    </div>
+    <div class="term" aria-label="Example server console session">
+      <div class="term-top"><i></i><i></i><i></i><span>server console</span></div>
+      <pre class="term-body"><code data-type>$ ./leonida-server
+> ensure base-rp
+> status
+> say Restart in 5 minutes
+> ban 7 2h griefing
+> restart rp-base</code></pre>
+    </div>
+  </div>
+</section>
+
+<!-- ============================ DEVELOPERS ============================ -->
+<section class="dev" id="developers">
+  <div class="dev-in">
+    <div class="dev-tx">
+      <p class="eyebrow">For developers</p>
+      <h2 class="display" data-lines><span>If you wrote</span><span>for FiveM,</span><span>you already know it.</span></h2>
+      <p class="sec-lede">Same manifest, same events, same habits. Commands, net events, threads, exports, state bags, KVP and NUI work the way you expect. The game functions are new — and documented.</p>
+      <div class="apis" aria-label="API highlights">
+        <span>RegisterCommand</span><span>TriggerClientEvent</span><span>RegisterNetEvent</span><span>CreateVehicle</span><span>exports</span><span>SendNUIMessage</span><span>SetUi</span><span>GlobalState</span><span>SetResourceKvp</span><span>SetPlayerRoutingBucket</span>
+      </div>
+      <a class="btn btn-ghost" href="/docs/scripting">Start scripting <span aria-hidden="true">→</span></a>
+    </div>
+    <div class="editor">
+      <div class="editor-tabs" role="tablist">
+        <button role="tab" aria-selected="true" data-tab="0">fxmanifest.lua</button>
+        <button role="tab" aria-selected="false" data-tab="1">server.lua</button>
+        <button role="tab" aria-selected="false" data-tab="2">client.lua</button>
+      </div>
+<pre class="code on" data-lang="lua"><code>fx_version 'cerulean'
+game 'leonida'
+
+author 'you'
+description 'Repair shop'
+version '1.0.0'
+
+shared_script 'config.lua'
+server_script 'server.lua'
+client_script 'client.lua'</code></pre>
+<pre class="code" data-lang="lua"><code>-- only staff can use /fix (permission command.fix)
+RegisterCommand('fix', function(source, args)
+  local ped = GetPlayerPed(source)
+  SetEntityHealth(ped, 200)
+  TriggerClientEvent('shop:fixed', source)
+end, true)
+
+AddEventHandler('playerJoining', function()
+  local name = GetPlayerName(source)
+  TriggerClientEvent('chat:addMessage', -1, {
+    args = { 'Server', name .. ' arrived in Leonida' }
+  })
+end)</code></pre>
+<pre class="code" data-lang="lua"><code>RegisterNetEvent('shop:fixed', function()
+  ShowNotification('Back to full health')
+end)
+
+-- F5 runs /fix; the server checks the permission
+RegisterKeyMapping('fix', 'Repair', 'keyboard', 'F5')
+
+CreateThread(function()
+  while true do
+    Wait(1000)
+    local pos = GetEntityCoords(PlayerPedId())
+  end
+end)</code></pre>
+    </div>
+  </div>
+</section>
+
+<!-- ============================ COMMUNITY ============================ -->
+<section class="community" id="community">
+  <div class="community-img" aria-hidden="true"><img src="/assets/img/morro-1600.webp" srcset="/assets/img/morro-800.webp 800w, /assets/img/morro-1600.webp 1600w" sizes="100vw" alt="" loading="lazy" decoding="async"></div>
+  <div class="community-in">
+    <p class="eyebrow">Community</p>
+    <h2 class="display huge" data-lines><span>Build it</span><span>with us.</span></h2>
+    <p class="sec-lede">Follow development, get test builds first, and talk to other server owners and script writers.</p>
+    <a class="btn btn-gold" href="https://discord.gg/T4jbvQJPBG" target="_blank" rel="noopener"><span>Join the Discord</span><em aria-hidden="true">→</em></a>
+  </div>
+</section>
+
+<!-- ============================ FAQ ============================ -->
+<section class="faq" id="faq">
+  <header class="sec-head">
+    <p class="eyebrow">FAQ</p>
+    <h2 class="display" data-lines><span>Before you</span><span>jump in.</span></h2>
+  </header>
+  <div class="faq-list">
+    <details><summary>When can I download multiSIX?</summary><p>Not yet. The launcher is still in testing and the download opens when it is ready. Join the <a href="https://discord.gg/T4jbvQJPBG" target="_blank" rel="noopener">Discord</a> to hear first.</p></details>
+    <details><summary>Do I need my own copy of GTA VI?</summary><p>Yes. multiSIX does not include the game. The launcher uses the copy installed on your PC, checks that its files are intact, and does not change them.</p></details>
+    <details><summary>How much does it cost?</summary><p>Playing and hosting are free.</p></details>
+    <details><summary>Can I use my FiveM scripts?</summary><p>The structure is the same — <code>fxmanifest.lua</code>, events, commands, exports, NUI — so most server logic carries over. Game functions (natives) are different in GTA VI, so client code that touches the game needs changes. See <a href="/docs/coming-from-fivem">Coming from FiveM</a>.</p></details>
+    <details><summary>What do I need to host a server?</summary><p>A Windows or Linux machine — your PC or a VPS — and port 30120 open for UDP and TCP. The server does not run the game and does not need a graphics card.</p></details>
+    <details><summary>How many players fit on a server?</summary><p>multiSIX is built for servers of 32 to 64 players; <code>maxPlayers</code> defaults to 64. Each player receives the people and vehicles around them, so the world does not have to be sent to everyone.</p></details>
+    <details><summary>Which languages are supported?</summary><p>English is the default. Players can switch to Português or Français in the launcher, and resources can translate their own messages per player.</p></details>
+    <details><summary>Is multiSIX made by Rockstar Games?</summary><p>No. multiSIX is an independent project and is not affiliated with or endorsed by Rockstar Games or Take-Two Interactive.</p></details>
+  </div>
+</section>
+
+<!-- ============================ SIGNATURE (logo draws as you scroll) ============================ -->
+<section class="sign" id="sign" aria-label="multiSIX">
+  <div class="sign-in">
+    <svg class="sign-logo" viewBox="-37.7 -195.5 760.5 272.4" aria-hidden="true" focusable="false">
+      <defs>
+        <clipPath id="s-wipe"><rect class="s-wipe" x="400" y="-200" width="330" height="290"/></clipPath>
+      </defs>
+      <path class="s-multi-fill" d="{{MULTI_D}}" fill="url(#h-branco)"/>
+      <path class="s-multi-line" d="{{MULTI_D}}" fill="none" stroke="#e2b95f" stroke-width="1.2" stroke-linejoin="round"/>
+      <g clip-path="url(#s-wipe)"><path d="{{SIX_D}}" fill="url(#h-ouro)"/></g>
+    </svg>
+    <p class="sign-tx">Made for Leonida. <span>Built with the people who will play it.</span></p>
+  </div>
+</section>
+
+<!-- ============================ DOWNLOAD ============================ -->
+<section class="download" id="download">
+  <div class="download-in">
+    <p class="eyebrow">Download</p>
+    <h2 class="display huge"><span class="gold">Coming</span> <span>soon.</span></h2>
+    <p class="sec-lede">The launcher is in its final round of testing. When it opens, this is where you will get it.</p>
+    <div class="download-cta">
+      <button class="btn btn-soon btn-lg" type="button" disabled aria-disabled="true"><span>Download for Windows</span><em>Not available yet</em></button>
+      <a class="btn btn-ghost btn-lg" href="https://discord.gg/T4jbvQJPBG" target="_blank" rel="noopener">Get notified on Discord <span aria-hidden="true">→</span></a>
+    </div>
+    <p class="download-req">Windows 10 or 11 (64-bit) · your own copy of GTA VI · internet connection</p>
+  </div>
+</section>
+</main>
+
+<footer class="foot">
+  <div class="foot-top">
+    <a href="/" class="foot-logo" aria-label="multiSIX home"><img src="/assets/logo/multisix-logo-flat.svg" alt="multiSIX" width="200" height="72" loading="lazy"></a>
+    <nav class="foot-cols" aria-label="Footer">
+      <div><h4>Platform</h4><a href="#features">Features</a><a href="#how">How it works</a><a href="#host">Hosting</a><a href="#download">Download</a></div>
+      <div><h4>Docs</h4><a href="/docs/getting-started">Getting started</a><a href="/docs/server-setup">Server setup</a><a href="/docs/scripting">Scripting</a><a href="/docs/server-functions">API reference</a></div>
+      <div><h4>Community</h4><a href="https://discord.gg/T4jbvQJPBG" target="_blank" rel="noopener">Discord</a><a href="/docs/faq">FAQ</a><a href="/docs/contributing">Contributing</a></div>
+    </nav>
+  </div>
+  <div class="foot-legal">
+    <p>multiSIX is an independent project. It is not affiliated with, endorsed or sponsored by Rockstar Games or Take-Two Interactive. Grand Theft Auto and GTA VI are trademarks of Take-Two Interactive Software, Inc. multiSIX does not distribute any game files.</p>
+    <p>© 2026 multiSIX</p>
+  </div>
+</footer>
+
+<script src="/assets/vendor/gsap.min.js" defer></script>
+<script src="/assets/vendor/ScrollTrigger.min.js" defer></script>
+<script src="/assets/vendor/lenis.min.js" defer></script>
+<script src="/assets/js/landing.js" defer></script>
+</body>
+</html>

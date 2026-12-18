@@ -1,0 +1,6 @@
+{
+  "buildCommand": "rm -rf out && mkdir -p out/design out/hosting && cp -r site/. out/ && cp -r design/ouro out/design/ && cp hosting/6M-Setup.exe out/hosting/",
+  "outputDirectory": "out",
+  "cleanUrls": true,
+  "trailingSlash": false
+}

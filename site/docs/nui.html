@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NUI (HTML pages) · multiSIX Docs</title>
+<meta name="description" content="Draw menus, HUDs and phones over the game with HTML, CSS and JavaScript, like FiveM&#x27;s NUI.">
+<meta name="theme-color" content="#000000">
+<link rel="canonical" href="https://multisix.net/docs/nui">
+<meta property="og:title" content="NUI (HTML pages) · multiSIX Docs">
+<meta property="og:description" content="Draw menus, HUDs and phones over the game with HTML, CSS and JavaScript, like FiveM&#x27;s NUI.">
+<link rel="icon" href="/assets/logo/multisix-monograma.svg" type="image/svg+xml">
+<link rel="preload" href="/assets/fonts/Archivo.woff" as="font" type="font/woff" crossorigin>
+<link rel="stylesheet" href="/assets/css/docs.css">
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="top">
+  <button class="sb-toggle" type="button" aria-expanded="false" aria-controls="sidebar" aria-label="Open navigation"><i></i><i></i><i></i></button>
+  <a class="top-logo" href="/" aria-label="multiSIX home"><img src="/assets/logo/multisix-logo-flat.svg" alt="multiSIX" width="110" height="40"></a>
+  <a class="top-docs" href="/docs">Docs</a>
+  <div class="search" role="search">
+    <label class="sr" for="q">Search the docs</label>
+    <input id="q" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-controls="results" aria-expanded="false">
+    <kbd>/</kbd>
+    <div class="results" id="results" role="listbox" hidden></div>
+  </div>
+  <nav class="top-links" aria-label="Site">
+    <a href="/">Home</a>
+    <a href="https://discord.gg/T4jbvQJPBG" target="_blank" rel="noopener">Discord</a>
+    <span class="soon" title="The launcher is not released yet">Download · <em>Soon</em></span>
+  </nav>
+</header>
+<div class="wrap">
+  <aside class="sidebar" id="sidebar" aria-label="Documentation">
+    <div class="sb-group"><p class="sb-title">Introduction</p><ul>
+<li><a href="/docs">What is multiSIX</a></li>
+<li><a href="/docs/coming-from-fivem">Coming from FiveM</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Players</p><ul>
+<li><a href="/docs/getting-started">Getting started</a></li>
+<li><a href="/docs/launcher">The launcher</a></li>
+<li><a href="/docs/voice-chat">Voice chat</a></li>
+<li><a href="/docs/troubleshooting">Troubleshooting</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Server owners</p><ul>
+<li><a href="/docs/server-setup">Server setup</a></li>
+<li><a href="/docs/server-json">server.json reference</a></li>
+<li><a href="/docs/server-cfg">server.cfg (FiveM style)</a></li>
+<li><a href="/docs/administration">Administration</a></li>
+<li><a href="/docs/loading-screens">Loading screens</a></li>
+<li><a href="/docs/example-servers">Example servers</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Scripting</p><ul>
+<li><a href="/docs/scripting">Your first resource</a></li>
+<li><a href="/docs/resources">Resources &amp; manifest</a></li>
+<li><a href="/docs/events">Events</a></li>
+<li><a href="/docs/nui" aria-current="page">NUI (HTML pages)</a></li>
+<li><a href="/docs/in-game-ui">SetUi screens</a></li>
+<li><a href="/docs/maps-and-streaming">Maps &amp; streamed files</a></li>
+<li><a href="/docs/state-and-storage">State, storage &amp; buckets</a></li>
+<li><a href="/docs/localization">Languages in resources</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Reference</p><ul>
+<li><a href="/docs/server-functions">Server functions</a></li>
+<li><a href="/docs/client-functions">Client functions</a></li>
+<li><a href="/docs/event-reference">Built-in events</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Project</p><ul>
+<li><a href="/docs/faq">FAQ</a></li>
+<li><a href="/docs/contributing">Contributing</a></li>
+</ul></div>
+  </aside>
+  <main class="main" id="content">
+    <article class="prose">
+      <p class="crumb">Scripting</p>
+      <h1 id="nui-html-pages">NUI (HTML pages)</h1>
+<p>A resource can have a web page drawn over the game with a transparent background — menus, HUDs, phones, inventories, shops. It works like FiveM's NUI.</p>
+<div class="admonition note">
+<p class="admonition-title">Two ways to draw screens</p>
+<p>NUI is full HTML/CSS/JS. For simple menus and HUDs without a browser, see <a href="/docs/in-game-ui">SetUi screens</a>. The two can be mixed.</p>
+</div>
+<h2 id="manifest">Manifest</h2>
+<div class="hl"><pre><span></span><code><span class="nv">fx_version</span><span class="w"> </span><span class="s1">'cerulean'</span>
+<span class="nv">game</span><span class="w"> </span><span class="s1">'leonida'</span>
+
+<span class="nv">ui_page</span><span class="w"> </span><span class="s1">'html/index.html'</span><span class="w">          </span><span class="c1">-- included in the download automatically</span>
+<span class="nv">files</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="s1">'html/style.css'</span><span class="p">,</span>
+<span class="w">  </span><span class="s1">'html/app.js'</span><span class="p">,</span>
+<span class="w">  </span><span class="s1">'html/img/*.png'</span><span class="p">,</span>
+<span class="p">}</span>
+<span class="nv">client_script</span><span class="w"> </span><span class="s1">'client.lua'</span>
+</code></pre></div>
+
+<h2 id="lua-page">Lua ↔ page</h2>
+<table>
+<thead>
+<tr>
+<th>Lua (client script)</th>
+<th>Page (JavaScript)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>SendNUIMessage({ action = 'open', cars = list })</code></td>
+<td><code>window.addEventListener('message', (e) =&gt; e.data.action)</code></td>
+</tr>
+<tr>
+<td><code>RegisterNUICallback('spawn', function(data, cb) ... cb({ ok = true }) end)</code></td>
+<td><code>fetch(`https://${GetParentResourceName()}/spawn`, { method: 'POST', body: JSON.stringify({ model: 'x' }) })</code></td>
+</tr>
+<tr>
+<td><code>SetNuiFocus(true, true)</code></td>
+<td>The page gets keyboard and mouse (cursor visible).</td>
+</tr>
+<tr>
+<td><code>SetNuiFocus(false, false)</code></td>
+<td>Control goes back to the game. The page stays visible (good for a HUD).</td>
+</tr>
+<tr>
+<td><code>IsNuiFocused()</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>GetParentResourceName()</code></td>
+<td>Also available in the page.</td>
+</tr>
+</tbody>
+</table>
+<p><code>RegisterNuiCallback</code> (lower-case <em>ui</em>) is the same function.</p>
+<h2 id="example-a-garage-menu">Example: a garage menu</h2>
+<div class="hl"><pre><span></span><code><span class="c1">-- client.lua</span>
+<span class="nf">RegisterCommand</span><span class="p">(</span><span class="s1">'garage'</span><span class="p">,</span><span class="w"> </span><span class="kr">function</span><span class="p">()</span>
+<span class="w">  </span><span class="nf">SendNUIMessage</span><span class="p">({</span><span class="w"> </span><span class="nv">action</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">'open'</span><span class="p">,</span><span class="w"> </span><span class="nv">cars</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="s1">'car_a'</span><span class="p">,</span><span class="w"> </span><span class="s1">'car_b'</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="p">})</span>
+<span class="w">  </span><span class="nf">SetNuiFocus</span><span class="p">(</span><span class="kc">true</span><span class="p">,</span><span class="w"> </span><span class="kc">true</span><span class="p">)</span>
+<span class="kr">end</span><span class="p">)</span>
+
+<span class="nf">RegisterNUICallback</span><span class="p">(</span><span class="s1">'choose'</span><span class="p">,</span><span class="w"> </span><span class="kr">function</span><span class="p">(</span><span class="nv">data</span><span class="p">,</span><span class="w"> </span><span class="nv">cb</span><span class="p">)</span>
+<span class="w">  </span><span class="nf">TriggerServerEvent</span><span class="p">(</span><span class="s1">'garage:spawn'</span><span class="p">,</span><span class="w"> </span><span class="nv">data</span><span class="p">.</span><span class="py">model</span><span class="p">)</span><span class="w">  </span><span class="c1">-- the server checks the model</span>
+<span class="w">  </span><span class="nf">SetNuiFocus</span><span class="p">(</span><span class="kc">false</span><span class="p">,</span><span class="w"> </span><span class="kc">false</span><span class="p">)</span>
+<span class="w">  </span><span class="nf">cb</span><span class="p">({</span><span class="w"> </span><span class="nv">ok</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span><span class="w"> </span><span class="p">})</span>
+<span class="kr">end</span><span class="p">)</span>
+
+<span class="nf">RegisterNUICallback</span><span class="p">(</span><span class="s1">'close'</span><span class="p">,</span><span class="w"> </span><span class="kr">function</span><span class="p">(</span><span class="nv">_</span><span class="p">,</span><span class="w"> </span><span class="nv">cb</span><span class="p">)</span>
+<span class="w">  </span><span class="nf">SetNuiFocus</span><span class="p">(</span><span class="kc">false</span><span class="p">,</span><span class="w"> </span><span class="kc">false</span><span class="p">)</span>
+<span class="w">  </span><span class="nf">cb</span><span class="p">({})</span>
+<span class="kr">end</span><span class="p">)</span>
+</code></pre></div>
+
+<div class="hl"><pre><span></span><code><span class="cm">&lt;!-- html/index.html --&gt;</span>
+<span class="p">&lt;</span><span class="nt">div</span> <span class="na">id</span><span class="o">=</span><span class="s">"menu"</span> <span class="na">hidden</span><span class="p">&gt;&lt;/</span><span class="nt">div</span><span class="p">&gt;</span>
+<span class="p">&lt;</span><span class="nt">script</span><span class="p">&gt;</span>
+<span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="nx">res</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">GetParentResourceName</span><span class="p">();</span>
+<span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="nx">post</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">(</span><span class="nx">name</span><span class="p">,</span><span class="w"> </span><span class="nx">body</span><span class="p">)</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="nx">fetch</span><span class="p">(</span><span class="sb">`https://</span><span class="si">${</span><span class="nx">res</span><span class="si">}</span><span class="sb">/</span><span class="si">${</span><span class="nx">name</span><span class="si">}</span><span class="sb">`</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">method</span><span class="o">:</span><span class="w"> </span><span class="s1">'POST'</span><span class="p">,</span><span class="w"> </span><span class="nx">body</span><span class="o">:</span><span class="w"> </span><span class="nb">JSON</span><span class="p">.</span><span class="nx">stringify</span><span class="p">(</span><span class="nx">body</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="p">{})</span><span class="w"> </span><span class="p">}).</span><span class="nx">then</span><span class="p">(</span><span class="nx">r</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="nx">r</span><span class="p">.</span><span class="nx">json</span><span class="p">());</span>
+
+<span class="w">  </span><span class="nx">addEventListener</span><span class="p">(</span><span class="s1">'message'</span><span class="p">,</span><span class="w"> </span><span class="p">(</span><span class="nx">e</span><span class="p">)</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="nx">e</span><span class="p">.</span><span class="nx">data</span><span class="p">.</span><span class="nx">action</span><span class="w"> </span><span class="o">!==</span><span class="w"> </span><span class="s1">'open'</span><span class="p">)</span><span class="w"> </span><span class="k">return</span><span class="p">;</span>
+<span class="w">    </span><span class="kd">const</span><span class="w"> </span><span class="nx">menu</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">document</span><span class="p">.</span><span class="nx">getElementById</span><span class="p">(</span><span class="s1">'menu'</span><span class="p">);</span>
+<span class="w">    </span><span class="nx">menu</span><span class="p">.</span><span class="nx">innerHTML</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">e</span><span class="p">.</span><span class="nx">data</span><span class="p">.</span><span class="nx">cars</span><span class="p">.</span><span class="nx">map</span><span class="p">(</span><span class="nx">c</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="sb">`&lt;button data-c="</span><span class="si">${</span><span class="nx">c</span><span class="si">}</span><span class="sb">"&gt;</span><span class="si">${</span><span class="nx">c</span><span class="si">}</span><span class="sb">&lt;/button&gt;`</span><span class="p">).</span><span class="nx">join</span><span class="p">(</span><span class="s1">''</span><span class="p">);</span>
+<span class="w">    </span><span class="nx">menu</span><span class="p">.</span><span class="nx">hidden</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">false</span><span class="p">;</span>
+<span class="w">  </span><span class="p">});</span>
+<span class="w">  </span><span class="nb">document</span><span class="p">.</span><span class="nx">addEventListener</span><span class="p">(</span><span class="s1">'click'</span><span class="p">,</span><span class="w"> </span><span class="p">(</span><span class="nx">e</span><span class="p">)</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="kd">const</span><span class="w"> </span><span class="nx">c</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">e</span><span class="p">.</span><span class="nx">target</span><span class="p">.</span><span class="nx">dataset</span><span class="p">.</span><span class="nx">c</span><span class="p">;</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="nx">c</span><span class="p">)</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">post</span><span class="p">(</span><span class="s1">'choose'</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">model</span><span class="o">:</span><span class="w"> </span><span class="nx">c</span><span class="w"> </span><span class="p">});</span><span class="w"> </span><span class="nb">document</span><span class="p">.</span><span class="nx">getElementById</span><span class="p">(</span><span class="s1">'menu'</span><span class="p">).</span><span class="nx">hidden</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+<span class="w">  </span><span class="p">});</span>
+<span class="w">  </span><span class="nx">addEventListener</span><span class="p">(</span><span class="s1">'keydown'</span><span class="p">,</span><span class="w"> </span><span class="p">(</span><span class="nx">e</span><span class="p">)</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="nx">e</span><span class="p">.</span><span class="nx">key</span><span class="w"> </span><span class="o">===</span><span class="w"> </span><span class="s1">'Escape'</span><span class="p">)</span><span class="w"> </span><span class="nx">post</span><span class="p">(</span><span class="s1">'close'</span><span class="p">);</span><span class="w"> </span><span class="p">});</span>
+<span class="p">&lt;/</span><span class="nt">script</span><span class="p">&gt;</span>
+</code></pre></div>
+
+<h2 id="details">Details</h2>
+<ul>
+<li>The callback's <code>data</code> arrives as a Lua table (the JSON body). What you pass to <code>cb(...)</code> returns to the page as JSON. Callbacks may use <code>Wait</code>.</li>
+<li>jQuery's <code>$.post</code> (XMLHttpRequest) works too.</li>
+<li>You can load libraries from a CDN, use Vue or React, web fonts, and so on.</li>
+<li><code>F8</code> always gives control back to the game, even if a script forgot to release focus.</li>
+<li>Resources started later are drawn above earlier ones.</li>
+<li>Pages run in Microsoft Edge WebView2, which ships with Windows 10 and 11.</li>
+<li><code>SendNuiMessage(jsonText)</code> sends an already-encoded JSON string.</li>
+</ul>
+<div class="admonition experimental">
+<p class="admonition-title">Not yet available</p>
+<p><code>SetNuiFocusKeepInput</code> and <code>nui://</code> URLs are not implemented.</p>
+</div>
+    </article>
+    <nav class="pager" aria-label="Previous and next page"><a class="prev" href="/docs/events"><small>Previous</small><span>Events</span></a><a class="next" href="/docs/in-game-ui"><small>Next</small><span>SetUi screens</span></a></nav>
+    <footer class="dfoot">
+      <p>multiSIX is an independent project, not affiliated with Rockstar Games or Take-Two Interactive.</p>
+      <p><a href="https://discord.gg/T4jbvQJPBG" target="_blank" rel="noopener">Found a mistake? Tell us on Discord.</a></p>
+    </footer>
+  </main>
+  <aside class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li><a href="#manifest">Manifest</a></li><li><a href="#lua-page">Lua ↔ page</a></li><li><a href="#example-a-garage-menu">Example: a garage menu</a></li><li><a href="#details">Details</a></li></ul></aside>
+</div>
+<script src="/assets/js/docs.js" defer></script>
+</body>
+</html>

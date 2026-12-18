@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Server functions · multiSIX Docs</title>
+<meta name="description" content="Reference of every Lua function available to multiSIX server scripts.">
+<meta name="theme-color" content="#000000">
+<link rel="canonical" href="https://multisix.net/docs/server-functions">
+<meta property="og:title" content="Server functions · multiSIX Docs">
+<meta property="og:description" content="Reference of every Lua function available to multiSIX server scripts.">
+<link rel="icon" href="/assets/logo/multisix-monograma.svg" type="image/svg+xml">
+<link rel="preload" href="/assets/fonts/Archivo.woff" as="font" type="font/woff" crossorigin>
+<link rel="stylesheet" href="/assets/css/docs.css">
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="top">
+  <button class="sb-toggle" type="button" aria-expanded="false" aria-controls="sidebar" aria-label="Open navigation"><i></i><i></i><i></i></button>
+  <a class="top-logo" href="/" aria-label="multiSIX home"><img src="/assets/logo/multisix-logo-flat.svg" alt="multiSIX" width="110" height="40"></a>
+  <a class="top-docs" href="/docs">Docs</a>
+  <div class="search" role="search">
+    <label class="sr" for="q">Search the docs</label>
+    <input id="q" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-controls="results" aria-expanded="false">
+    <kbd>/</kbd>
+    <div class="results" id="results" role="listbox" hidden></div>
+  </div>
+  <nav class="top-links" aria-label="Site">
+    <a href="/">Home</a>
+    <a href="https://discord.gg/T4jbvQJPBG" target="_blank" rel="noopener">Discord</a>
+    <span class="soon" title="The launcher is not released yet">Download · <em>Soon</em></span>
+  </nav>
+</header>
+<div class="wrap">
+  <aside class="sidebar" id="sidebar" aria-label="Documentation">
+    <div class="sb-group"><p class="sb-title">Introduction</p><ul>
+<li><a href="/docs">What is multiSIX</a></li>
+<li><a href="/docs/coming-from-fivem">Coming from FiveM</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Players</p><ul>
+<li><a href="/docs/getting-started">Getting started</a></li>
+<li><a href="/docs/launcher">The launcher</a></li>
+<li><a href="/docs/voice-chat">Voice chat</a></li>
+<li><a href="/docs/troubleshooting">Troubleshooting</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Server owners</p><ul>
+<li><a href="/docs/server-setup">Server setup</a></li>
+<li><a href="/docs/server-json">server.json reference</a></li>
+<li><a href="/docs/server-cfg">server.cfg (FiveM style)</a></li>
+<li><a href="/docs/administration">Administration</a></li>
+<li><a href="/docs/loading-screens">Loading screens</a></li>
+<li><a href="/docs/example-servers">Example servers</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Scripting</p><ul>
+<li><a href="/docs/scripting">Your first resource</a></li>
+<li><a href="/docs/resources">Resources &amp; manifest</a></li>
+<li><a href="/docs/events">Events</a></li>
+<li><a href="/docs/nui">NUI (HTML pages)</a></li>
+<li><a href="/docs/in-game-ui">SetUi screens</a></li>
+<li><a href="/docs/maps-and-streaming">Maps &amp; streamed files</a></li>
+<li><a href="/docs/state-and-storage">State, storage &amp; buckets</a></li>
+<li><a href="/docs/localization">Languages in resources</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Reference</p><ul>
+<li><a href="/docs/server-functions" aria-current="page">Server functions</a></li>
+<li><a href="/docs/client-functions">Client functions</a></li>
+<li><a href="/docs/event-reference">Built-in events</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Project</p><ul>
+<li><a href="/docs/faq">FAQ</a></li>
+<li><a href="/docs/contributing">Contributing</a></li>
+</ul></div>
+  </aside>
+  <main class="main" id="content">
+    <article class="prose">
+      <p class="crumb">Reference</p>
+      <h1 id="server-functions">Server functions</h1>
+<p>Functions available in <code>server_script</code> and <code>shared_script</code> on the server. Ids are numbers; <code>GetPlayers()</code> returns them as strings, like FiveM.</p>
+<h2 id="basics">Basics</h2>
+<p>These also exist on the client.</p>
+<table>
+<thead>
+<tr>
+<th>Function</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>print(...)</code></td>
+<td>Console, as <code>[resource] …</code>.</td>
+</tr>
+<tr>
+<td><code>CreateThread(fn)</code> / <code>Citizen.CreateThread(fn)</code></td>
+<td>Runs <code>fn</code> in a coroutine.</td>
+</tr>
+<tr>
+<td><code>Wait(ms)</code> / <code>Citizen.Wait(ms)</code></td>
+<td>Pauses the coroutine. Event handlers and commands can wait too.</td>
+</tr>
+<tr>
+<td><code>SetTimeout(ms, fn)</code></td>
+<td>Calls <code>fn</code> later.</td>
+</tr>
+<tr>
+<td><code>GetGameTimer()</code></td>
+<td>Milliseconds since start.</td>
+</tr>
+<tr>
+<td><code>GetCurrentResourceName()</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>vector3(x, y, z)</code></td>
+<td>Supports <code>+</code>, <code>-</code>, <code>*</code>, <code>#(a - b)</code> for distance, <code>tostring</code>.</td>
+</tr>
+<tr>
+<td><code>json.encode(t)</code> / <code>json.decode(s)</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>exports(name, fn)</code>, <code>exports.res:Name(...)</code></td>
+<td>See <a href="/docs/resources#exports">Exports</a>.</td>
+</tr>
+</tbody>
+</table>
+<p>The global <code>source</code> holds the player id that caused the current event or command (<code>0</code> for the console).</p>
+<h2 id="events-and-commands">Events and commands</h2>
+<table>
+<thead>
+<tr>
+<th>Function</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>AddEventHandler(name, fn)</code> → id</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>RemoveEventHandler(id)</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>RegisterNetEvent(name [, fn])</code> / <code>RegisterServerEvent</code></td>
+<td>Allows the event to come from players.</td>
+</tr>
+<tr>
+<td><code>TriggerEvent(name, ...)</code></td>
+<td>Local, to every server resource.</td>
+</tr>
+<tr>
+<td><code>TriggerClientEvent(name, target, ...)</code></td>
+<td><code>target</code> = player id or <code>-1</code>.</td>
+</tr>
+<tr>
+<td><code>CancelEvent()</code>, <code>WasEventCanceled()</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>RegisterCommand(name, fn(source, args, raw) [, restricted])</code></td>
+<td><code>restricted = true</code>: console and players with <code>command.&lt;name&gt;</code> only.</td>
+</tr>
+<tr>
+<td><code>ExecuteCommand(line)</code></td>
+<td>Runs a console command, for example <code>'restart mymap'</code>.</td>
+</tr>
+</tbody>
+</table>
+<p><code>TriggerClientEvent('chat:addMessage', target, { color = {r, g, b}, args = { 'Author', 'text' } })</code> writes in chat. Chat lines are limited to 200 bytes and a flood limit applies.</p>
+<h2 id="players">Players</h2>
+<table>
+<thead>
+<tr>
+<th>Function</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>GetPlayers()</code></td>
+<td>List of ids (strings).</td>
+</tr>
+<tr>
+<td><code>GetNumPlayerIndices()</code></td>
+<td>How many players are online.</td>
+</tr>
+<tr>
+<td><code>GetPlayerName(id)</code></td>
+<td>Also works inside <code>playerDropped</code> and during <code>playerConnecting</code>.</td>
+</tr>
+<tr>
+<td><code>GetPlayerPing(id)</code>, <code>GetPlayerEndpoint(id)</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>GetPlayerIdentifiers(id)</code></td>
+<td><code>{ 'license:…', 'name:…', 'ip:…' }</code> — license first when the player has one.</td>
+</tr>
+<tr>
+<td><code>GetNumPlayerIdentifiers(id)</code>, <code>GetPlayerIdentifier(id, i)</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>GetPlayerIdentifierByType(id, 'license')</code></td>
+<td><code>nil</code> if the player has none of that type.</td>
+</tr>
+<tr>
+<td><code>GetPlayerPed(id)</code></td>
+<td>The player's ped (same number as the id).</td>
+</tr>
+<tr>
+<td><code>DropPlayer(id, reason)</code></td>
+<td>Kick.</td>
+</tr>
+<tr>
+<td><code>IsPlayerAceAllowed(id, permission)</code></td>
+<td><code>true</code> if the player's groups grant it.</td>
+</tr>
+<tr>
+<td><code>IsPrincipalAceAllowed(principal, ace)</code></td>
+<td>With the platform API.</td>
+</tr>
+<tr>
+<td><code>SetPlayerVoiceMuted(id, bool)</code> / <code>MumbleSetPlayerMuted</code></td>
+<td>Nobody hears that player.</td>
+</tr>
+<tr>
+<td><code>IsPlayerTalking(id)</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>SetPlayerRoutingBucket(id, n)</code>, <code>GetPlayerRoutingBucket(id)</code></td>
+<td>With the platform API.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="entities">Entities</h2>
+<p>Server entities sync to every player within the sync radius and disappear when the resource that created them stops.</p>
+<table>
+<thead>
+<tr>
+<th>Function</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>CreateVehicle(model, x, y, z, heading, ...)</code> → entity</td>
+<td><code>model</code> is a name or a hash.</td>
+</tr>
+<tr>
+<td><code>CreateObject(model, x, y, z, ...)</code>, <code>CreateObjectNoOffset(...)</code></td>
+<td>Props.</td>
+</tr>
+<tr>
+<td><code>CreatePed(type, model, x, y, z, heading, ...)</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>DeleteEntity(e)</code>, <code>DoesEntityExist(e)</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>GetEntityCoords(e)</code> → vector3, <code>SetEntityCoords(e, x, y, z)</code></td>
+<td>On a player, teleports them.</td>
+</tr>
+<tr>
+<td><code>GetEntityHeading(e)</code>, <code>SetEntityHeading(e, h)</code></td>
+<td>Degrees, 0 = north.</td>
+</tr>
+<tr>
+<td><code>GetEntityRotation(e)</code>, <code>SetEntityRotation(e, pitch, roll, yaw)</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>GetEntityForwardVector(e)</code> → vector3</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>GetEntityModel(e)</code>, <code>GetEntityType(e)</code></td>
+<td>Type: 1 ped, 2 vehicle, 3 object.</td>
+</tr>
+<tr>
+<td><code>GetAllVehicles()</code>, <code>GetAllObjects()</code>, <code>GetAllPeds()</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>GetVehiclePedIsIn(ped)</code>, <code>GetPedInVehicleSeat(vehicle, seat)</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>SetEntityRoutingBucket(e, n)</code>, <code>GetEntityRoutingBucket(e)</code></td>
+<td>With the platform API.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="health-and-combat">Health and combat</h2>
+<p>The server owns health and armour. See <code>combat</code> in <a href="/docs/server-json#combat">server.json</a>.</p>
+<table>
+<thead>
+<tr>
+<th>Function</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>GetEntityHealth(ped)</code>, <code>GetEntityMaxHealth(ped)</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>SetEntityHealth(ped, value)</code></td>
+<td>Heal or damage; <code>0</code> kills.</td>
+</tr>
+<tr>
+<td><code>GetPedArmour(ped)</code>, <code>SetPedArmour(ped, value)</code></td>
+<td>Armour absorbs damage before health.</td>
+</tr>
+<tr>
+<td><code>ApplyDamageToPed(ped, damage [, attacker])</code></td>
+<td>Scripted damage.</td>
+</tr>
+<tr>
+<td><code>IsEntityDead(ped)</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>GetSelectedPedWeapon(ped)</code></td>
+<td>Hash in hand; <code>4294967295</code> while the client cannot read it yet.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="resources-and-config">Resources and config</h2>
+<table>
+<thead>
+<tr>
+<th>Function</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>GetConvar(name, default)</code>, <code>GetConvarInt</code>, <code>GetConvarFloat</code>, <code>GetConvarBool</code></td>
+<td>From <code>"convars"</code> or <code>server.cfg</code>.</td>
+</tr>
+<tr>
+<td><code>SetConvar(name, value)</code>, <code>SetConvarReplicated(name, value)</code>, <code>SetConvarServerInfo(name, value)</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>GetResourceState(name)</code></td>
+<td><code>'started'</code>, <code>'stopped'</code>, …</td>
+</tr>
+<tr>
+<td><code>GetNumResources()</code>, <code>GetResourceByFindIndex(i)</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>GetResourceMetadata(resource, key, i)</code></td>
+<td>Values from the manifest.</td>
+</tr>
+<tr>
+<td><code>LoadResourceFile(resource, path)</code></td>
+<td>Read a file from a resource.</td>
+</tr>
+<tr>
+<td><code>SaveResourceFile(resource, path, text)</code></td>
+<td>Write inside the resource folder; returns <code>true</code> / <code>false</code>.</td>
+</tr>
+<tr>
+<td><code>StartResource(name)</code>, <code>StopResource(name)</code></td>
+<td>Applied on the next tick.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="platform-api">Platform API</h2>
+<p>With <code>"platform": true</code> (see <a href="/docs/state-and-storage">State, storage &amp; buckets</a>):</p>
+<table>
+<thead>
+<tr>
+<th>Group</th>
+<th>Functions</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>State bags</td>
+<td><code>GlobalState</code>, <code>Player(id).state</code>, <code>Entity(e).state</code>, <code>GetStateBagValue</code>, <code>SetStateBagValue</code>, <code>AddStateBagChangeHandler</code>, <code>RemoveStateBagChangeHandler</code>, <code>GetPlayerFromStateBagName</code>, <code>GetEntityFromStateBagName</code></td>
+</tr>
+<tr>
+<td>KVP</td>
+<td><code>SetResourceKvp</code>, <code>SetResourceKvpInt</code>, <code>SetResourceKvpFloat</code> (+ <code>…NoSync</code>), <code>GetResourceKvpString</code>, <code>GetResourceKvpInt</code>, <code>GetResourceKvpFloat</code>, <code>DeleteResourceKvp</code>, <code>StartFindKvp</code>, <code>FindKvp</code>, <code>EndFindKvp</code></td>
+</tr>
+<tr>
+<td>HTTP</td>
+<td><code>PerformHttpRequest</code>, <code>SetHttpHandler</code></td>
+</tr>
+<tr>
+<td>Deferrals</td>
+<td><code>AddEventHandler('playerConnecting', function(name, setKickReason, deferrals) … end)</code></td>
+</tr>
+</tbody>
+</table>
+    </article>
+    <nav class="pager" aria-label="Previous and next page"><a class="prev" href="/docs/localization"><small>Previous</small><span>Languages in resources</span></a><a class="next" href="/docs/client-functions"><small>Next</small><span>Client functions</span></a></nav>
+    <footer class="dfoot">
+      <p>multiSIX is an independent project, not affiliated with Rockstar Games or Take-Two Interactive.</p>
+      <p><a href="https://discord.gg/T4jbvQJPBG" target="_blank" rel="noopener">Found a mistake? Tell us on Discord.</a></p>
+    </footer>
+  </main>
+  <aside class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li><a href="#basics">Basics</a></li><li><a href="#events-and-commands">Events and commands</a></li><li><a href="#players">Players</a></li><li><a href="#entities">Entities</a></li><li><a href="#health-and-combat">Health and combat</a></li><li><a href="#resources-and-config">Resources and config</a></li><li><a href="#platform-api">Platform API</a></li></ul></aside>
+</div>
+<script src="/assets/js/docs.js" defer></script>
+</body>
+</html>

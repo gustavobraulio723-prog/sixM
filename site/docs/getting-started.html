@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Getting started · multiSIX Docs</title>
+<meta name="description" content="Install the multiSIX launcher, point it at GTA VI, pick a server and join.">
+<meta name="theme-color" content="#000000">
+<link rel="canonical" href="https://multisix.net/docs/getting-started">
+<meta property="og:title" content="Getting started · multiSIX Docs">
+<meta property="og:description" content="Install the multiSIX launcher, point it at GTA VI, pick a server and join.">
+<link rel="icon" href="/assets/logo/multisix-monograma.svg" type="image/svg+xml">
+<link rel="preload" href="/assets/fonts/Archivo.woff" as="font" type="font/woff" crossorigin>
+<link rel="stylesheet" href="/assets/css/docs.css">
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="top">
+  <button class="sb-toggle" type="button" aria-expanded="false" aria-controls="sidebar" aria-label="Open navigation"><i></i><i></i><i></i></button>
+  <a class="top-logo" href="/" aria-label="multiSIX home"><img src="/assets/logo/multisix-logo-flat.svg" alt="multiSIX" width="110" height="40"></a>
+  <a class="top-docs" href="/docs">Docs</a>
+  <div class="search" role="search">
+    <label class="sr" for="q">Search the docs</label>
+    <input id="q" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-controls="results" aria-expanded="false">
+    <kbd>/</kbd>
+    <div class="results" id="results" role="listbox" hidden></div>
+  </div>
+  <nav class="top-links" aria-label="Site">
+    <a href="/">Home</a>
+    <a href="https://discord.gg/T4jbvQJPBG" target="_blank" rel="noopener">Discord</a>
+    <span class="soon" title="The launcher is not released yet">Download · <em>Soon</em></span>
+  </nav>
+</header>
+<div class="wrap">
+  <aside class="sidebar" id="sidebar" aria-label="Documentation">
+    <div class="sb-group"><p class="sb-title">Introduction</p><ul>
+<li><a href="/docs">What is multiSIX</a></li>
+<li><a href="/docs/coming-from-fivem">Coming from FiveM</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Players</p><ul>
+<li><a href="/docs/getting-started" aria-current="page">Getting started</a></li>
+<li><a href="/docs/launcher">The launcher</a></li>
+<li><a href="/docs/voice-chat">Voice chat</a></li>
+<li><a href="/docs/troubleshooting">Troubleshooting</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Server owners</p><ul>
+<li><a href="/docs/server-setup">Server setup</a></li>
+<li><a href="/docs/server-json">server.json reference</a></li>
+<li><a href="/docs/server-cfg">server.cfg (FiveM style)</a></li>
+<li><a href="/docs/administration">Administration</a></li>
+<li><a href="/docs/loading-screens">Loading screens</a></li>
+<li><a href="/docs/example-servers">Example servers</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Scripting</p><ul>
+<li><a href="/docs/scripting">Your first resource</a></li>
+<li><a href="/docs/resources">Resources &amp; manifest</a></li>
+<li><a href="/docs/events">Events</a></li>
+<li><a href="/docs/nui">NUI (HTML pages)</a></li>
+<li><a href="/docs/in-game-ui">SetUi screens</a></li>
+<li><a href="/docs/maps-and-streaming">Maps &amp; streamed files</a></li>
+<li><a href="/docs/state-and-storage">State, storage &amp; buckets</a></li>
+<li><a href="/docs/localization">Languages in resources</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Reference</p><ul>
+<li><a href="/docs/server-functions">Server functions</a></li>
+<li><a href="/docs/client-functions">Client functions</a></li>
+<li><a href="/docs/event-reference">Built-in events</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Project</p><ul>
+<li><a href="/docs/faq">FAQ</a></li>
+<li><a href="/docs/contributing">Contributing</a></li>
+</ul></div>
+  </aside>
+  <main class="main" id="content">
+    <article class="prose">
+      <p class="crumb">Players</p>
+      <h1 id="getting-started">Getting started</h1>
+<p>Everything a player needs goes through the launcher: it checks your game, keeps the multiSIX client up to date and connects you to servers.</p>
+<div class="admonition note">
+<p class="admonition-title">The launcher is not released yet</p>
+<p>The download opens on <a href="/">multisix.net</a> when testing is finished. The steps below describe the launcher as it works today, so you know what to expect.</p>
+</div>
+<h2 id="requirements">Requirements</h2>
+<ul>
+<li>Windows 10 or 11, 64-bit.</li>
+<li>Your own copy of <strong>GTA VI</strong>, installed and intact. multiSIX does not include the game and does not change its files.</li>
+<li>An internet connection. Servers use UDP and TCP on the port the owner chose (usually <code>30120</code>).</li>
+</ul>
+<h2 id="1--install">1. Install</h2>
+<p>Run <code>6M-Setup.exe</code>. It installs the launcher (<code>6M.exe</code>) and, every time you open it, checks for updates and downloads only the files that changed. Updates are signed: a tampered file is not installed.</p>
+<h2 id="2--tell-it-where-gta-vi-is">2. Tell it where GTA VI is</h2>
+<p>On first start the launcher looks for the game by itself. If it cannot find it, it asks <strong>"Where is GTA VI?"</strong> — choose the game folder. You can change it later in <strong>Settings → Game</strong>.</p>
+<p>The launcher then checks the game files. If something is missing or modified, it tells you which files and blocks online play until they are repaired (verify the game files in your store, then press <strong>Check</strong>). The full check only runs again when the folder changes or you ask for it; before each start there is a quick check.</p>
+<h2 id="3--choose-a-name">3. Choose a name</h2>
+<p>Click the player chip at the top, or go to <strong>Settings → Account</strong>. Names have 3 to 20 characters: letters, numbers, space, <code>-</code> and <code>_</code>. If the name is taken on a server, you join as <code>Name (2)</code>.</p>
+<p>You do not need an account or a password. The launcher creates a private <strong>license key</strong> for your PC; servers use it to recognise you, keep your characters and apply bans to the person rather than the name.</p>
+<h2 id="4--pick-a-server-and-play">4. Pick a server and play</h2>
+<ul>
+<li><strong>Home</strong> shows a featured server, your last server and the latest news.</li>
+<li><strong>Servers</strong> lists every server with players, ping and tags. Search by name, IP or <code>#tag</code>, filter, sort, and star favourites. <strong>History</strong> keeps the servers you joined.</li>
+<li>Select a server to see its description and who is online, then press <strong>Play</strong> (or double-click).</li>
+<li>To join a server that is not listed, type its address in <strong>Connect by IP</strong> — for example <code>203.0.113.10:30120</code>.</li>
+</ul>
+<p>If the server has a password, the launcher asks for it. It is only kept in memory.</p>
+<p>The launcher then checks the game, makes sure your client matches the server version, opens GTA VI and connects. You see the server's loading screen while its files download.</p>
+<h2 id="in-the-game">In the game</h2>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Action</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>T</code> or <code>Enter</code></td>
+<td>Open the chat. Commands start with <code>/</code>.</td>
+</tr>
+<tr>
+<td><code>F8</code></td>
+<td>Console. <code>connect ip:port</code>, <code>disconnect</code>, <code>quit</code>, and the server's commands without the <code>/</code>.</td>
+</tr>
+<tr>
+<td><code>N</code> (hold)</td>
+<td>Push to talk, if voice is set to push-to-talk.</td>
+</tr>
+<tr>
+<td><code>F11</code></td>
+<td>Change voice range: whisper, normal, shout.</td>
+</tr>
+</tbody>
+</table>
+<p>Servers can bind their own keys (for example <code>F2</code> for a menu or <code>I</code> for an inventory). Their keys only work while no screen has focus and the chat is closed.</p>
+<h2 id="next">Next</h2>
+<ul>
+<li><a href="/docs/launcher">The launcher</a> — every screen and setting.</li>
+<li><a href="/docs/voice-chat">Voice chat</a> — microphone, ranges and keys.</li>
+<li><a href="/docs/troubleshooting">Troubleshooting</a> — when something does not work.</li>
+</ul>
+    </article>
+    <nav class="pager" aria-label="Previous and next page"><a class="prev" href="/docs/coming-from-fivem"><small>Previous</small><span>Coming from FiveM</span></a><a class="next" href="/docs/launcher"><small>Next</small><span>The launcher</span></a></nav>
+    <footer class="dfoot">
+      <p>multiSIX is an independent project, not affiliated with Rockstar Games or Take-Two Interactive.</p>
+      <p><a href="https://discord.gg/T4jbvQJPBG" target="_blank" rel="noopener">Found a mistake? Tell us on Discord.</a></p>
+    </footer>
+  </main>
+  <aside class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li><a href="#requirements">Requirements</a></li><li><a href="#1--install">1. Install</a></li><li><a href="#2--tell-it-where-gta-vi-is">2. Tell it where GTA VI is</a></li><li><a href="#3--choose-a-name">3. Choose a name</a></li><li><a href="#4--pick-a-server-and-play">4. Pick a server and play</a></li><li><a href="#in-the-game">In the game</a></li><li><a href="#next">Next</a></li></ul></aside>
+</div>
+<script src="/assets/js/docs.js" defer></script>
+</body>
+</html>

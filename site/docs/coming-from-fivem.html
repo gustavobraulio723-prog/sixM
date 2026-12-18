@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Coming from FiveM · multiSIX Docs</title>
+<meta name="description" content="What carries over from FiveM to multiSIX, and what is different.">
+<meta name="theme-color" content="#000000">
+<link rel="canonical" href="https://multisix.net/docs/coming-from-fivem">
+<meta property="og:title" content="Coming from FiveM · multiSIX Docs">
+<meta property="og:description" content="What carries over from FiveM to multiSIX, and what is different.">
+<link rel="icon" href="/assets/logo/multisix-monograma.svg" type="image/svg+xml">
+<link rel="preload" href="/assets/fonts/Archivo.woff" as="font" type="font/woff" crossorigin>
+<link rel="stylesheet" href="/assets/css/docs.css">
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="top">
+  <button class="sb-toggle" type="button" aria-expanded="false" aria-controls="sidebar" aria-label="Open navigation"><i></i><i></i><i></i></button>
+  <a class="top-logo" href="/" aria-label="multiSIX home"><img src="/assets/logo/multisix-logo-flat.svg" alt="multiSIX" width="110" height="40"></a>
+  <a class="top-docs" href="/docs">Docs</a>
+  <div class="search" role="search">
+    <label class="sr" for="q">Search the docs</label>
+    <input id="q" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-controls="results" aria-expanded="false">
+    <kbd>/</kbd>
+    <div class="results" id="results" role="listbox" hidden></div>
+  </div>
+  <nav class="top-links" aria-label="Site">
+    <a href="/">Home</a>
+    <a href="https://discord.gg/T4jbvQJPBG" target="_blank" rel="noopener">Discord</a>
+    <span class="soon" title="The launcher is not released yet">Download · <em>Soon</em></span>
+  </nav>
+</header>
+<div class="wrap">
+  <aside class="sidebar" id="sidebar" aria-label="Documentation">
+    <div class="sb-group"><p class="sb-title">Introduction</p><ul>
+<li><a href="/docs">What is multiSIX</a></li>
+<li><a href="/docs/coming-from-fivem" aria-current="page">Coming from FiveM</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Players</p><ul>
+<li><a href="/docs/getting-started">Getting started</a></li>
+<li><a href="/docs/launcher">The launcher</a></li>
+<li><a href="/docs/voice-chat">Voice chat</a></li>
+<li><a href="/docs/troubleshooting">Troubleshooting</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Server owners</p><ul>
+<li><a href="/docs/server-setup">Server setup</a></li>
+<li><a href="/docs/server-json">server.json reference</a></li>
+<li><a href="/docs/server-cfg">server.cfg (FiveM style)</a></li>
+<li><a href="/docs/administration">Administration</a></li>
+<li><a href="/docs/loading-screens">Loading screens</a></li>
+<li><a href="/docs/example-servers">Example servers</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Scripting</p><ul>
+<li><a href="/docs/scripting">Your first resource</a></li>
+<li><a href="/docs/resources">Resources &amp; manifest</a></li>
+<li><a href="/docs/events">Events</a></li>
+<li><a href="/docs/nui">NUI (HTML pages)</a></li>
+<li><a href="/docs/in-game-ui">SetUi screens</a></li>
+<li><a href="/docs/maps-and-streaming">Maps &amp; streamed files</a></li>
+<li><a href="/docs/state-and-storage">State, storage &amp; buckets</a></li>
+<li><a href="/docs/localization">Languages in resources</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Reference</p><ul>
+<li><a href="/docs/server-functions">Server functions</a></li>
+<li><a href="/docs/client-functions">Client functions</a></li>
+<li><a href="/docs/event-reference">Built-in events</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Project</p><ul>
+<li><a href="/docs/faq">FAQ</a></li>
+<li><a href="/docs/contributing">Contributing</a></li>
+</ul></div>
+  </aside>
+  <main class="main" id="content">
+    <article class="prose">
+      <p class="crumb">Introduction</p>
+      <h1 id="coming-from-fivem">Coming from FiveM</h1>
+<p>If you have written resources or run a server on FiveM, you already know most of multiSIX. The resource format, the event model and the console commands were designed to feel the same. The game underneath is different, so anything that calls game natives is where the work is.</p>
+<h2 id="what-works-the-same">What works the same</h2>
+<ul>
+<li><strong>Resources</strong>: a folder with <code>fxmanifest.lua</code> inside <code>resources/</code>. <code>[bracket]</code> folders are just categories. <code>fx_version</code>, <code>game</code>, <code>client_script(s)</code>, <code>server_script(s)</code>, <code>shared_script(s)</code>, <code>files</code>, <code>ui_page</code>, <code>dependency</code>, <code>stream/</code> all work.</li>
+<li><strong>Console</strong>: <code>ensure</code>, <code>start</code>, <code>stop</code>, <code>restart</code>, <code>refresh</code>, plus your own <code>RegisterCommand</code> commands.</li>
+<li><strong>Events</strong>: <code>AddEventHandler</code>, <code>RegisterNetEvent</code>, <code>TriggerEvent</code>, <code>TriggerServerEvent</code>, <code>TriggerClientEvent</code> (with <code>-1</code> for everyone), <code>CancelEvent</code>, the global <code>source</code>.</li>
+<li><strong>Threads</strong>: <code>CreateThread</code> / <code>Citizen.CreateThread</code>, <code>Wait</code>, <code>SetTimeout</code>.</li>
+<li><strong>Exports</strong>: <code>exports('Name', fn)</code> and <code>exports.resource:Name(...)</code>.</li>
+<li><strong>Platform features</strong> (with <code>"platform": true</code>): state bags (<code>GlobalState</code>, <code>Player(src).state</code>, <code>Entity(id).state</code>), KVP, <code>SetConvarReplicated</code>, ACE (<code>add_ace</code>, <code>add_principal</code>), deferrals on <code>playerConnecting</code>, routing buckets.</li>
+<li><strong>NUI</strong>: <code>ui_page</code>, <code>SendNUIMessage</code>, <code>RegisterNUICallback</code>, <code>SetNuiFocus</code>, and <code>fetch('https://&lt;resource&gt;/&lt;callback&gt;')</code> from the page.</li>
+<li><strong>Identifiers</strong>: <code>GetPlayerIdentifiers</code> returns <code>license:</code>, <code>name:</code> and <code>ip:</code> entries — license first, like FiveM.</li>
+<li><strong>server.cfg</strong>: you can configure the server with a FiveM-style <code>server.cfg</code> instead of <code>server.json</code>. See <a href="/docs/server-cfg">server.cfg</a>.</li>
+</ul>
+<h2 id="what-is-different">What is different</h2>
+<table>
+<thead>
+<tr>
+<th>Topic</th>
+<th>FiveM</th>
+<th>multiSIX</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Game</td>
+<td>GTA V</td>
+<td>GTA VI. Game natives are different and mostly not exposed to scripts yet.</td>
+</tr>
+<tr>
+<td>Config</td>
+<td><code>server.cfg</code></td>
+<td><code>server.json</code> by default; <code>server.cfg</code> also accepted.</td>
+</tr>
+<tr>
+<td><code>game</code> in the manifest</td>
+<td><code>'gta5'</code></td>
+<td>Any value is accepted. Use <code>'leonida'</code>.</td>
+</tr>
+<tr>
+<td>Maps</td>
+<td><code>.ymap</code> or Lua</td>
+<td>A JSON file declared with <code>map 'map.json'</code>. See <a href="/docs/maps-and-streaming">Maps &amp; streamed files</a>.</td>
+</tr>
+<tr>
+<td>Native calls</td>
+<td><code>Citizen.InvokeNative</code>, thousands of natives</td>
+<td><code>Citizen.InvokeNative</code> is <code>nil</code>. Game features are exposed through a curated set of functions — many start with <code>Sixm</code>. See <a href="/docs/client-functions">Client functions</a>.</td>
+</tr>
+<tr>
+<td>Script languages</td>
+<td>Lua, C#, JavaScript</td>
+<td>Lua 5.4.</td>
+</tr>
+<tr>
+<td>Simple screens</td>
+<td>NUI only</td>
+<td>NUI, or <a href="/docs/in-game-ui">SetUi</a>: a screen described as a Lua table, drawn by the client without a browser.</td>
+</tr>
+<tr>
+<td>Notifications / text</td>
+<td><code>SetTextFont</code> + <code>DrawText</code>, or NUI</td>
+<td><code>ShowNotification(text)</code> and NUI.</td>
+</tr>
+<tr>
+<td>Lua sandbox</td>
+<td><code>io</code>, <code>os</code> available on the server</td>
+<td>No <code>io</code>, <code>require</code>, <code>dofile</code>, <code>os.execute</code> or bytecode, on either side. Use <code>LoadResourceFile</code> / <code>SaveResourceFile</code> and KVP for files.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="porting-a-resource">Porting a resource</h2>
+<ol>
+<li>Copy the folder into <code>resources/</code> and set <code>game 'leonida'</code> in the manifest.</li>
+<li>Keep server logic as it is: events, commands, exports and permissions usually work unchanged.</li>
+<li>Replace client code that calls game natives with the multiSIX equivalents, or move it into a NUI page.</li>
+<li>Replace <code>.ymap</code> maps with a <code>map.json</code>.</li>
+<li><code>ensure</code> it and read the console: errors show the file and line.</li>
+</ol>
+<div class="admonition tip">
+<p class="admonition-title">Tip</p>
+<p>Never trust the client. Server events from players only arrive if you called <code>RegisterNetEvent</code> for them, arguments are limited to 4 KB of JSON, and each player can send at most 60 events per second. Still: check money, permissions and positions on the server.</p>
+</div>
+    </article>
+    <nav class="pager" aria-label="Previous and next page"><a class="prev" href="/docs"><small>Previous</small><span>What is multiSIX</span></a><a class="next" href="/docs/getting-started"><small>Next</small><span>Getting started</span></a></nav>
+    <footer class="dfoot">
+      <p>multiSIX is an independent project, not affiliated with Rockstar Games or Take-Two Interactive.</p>
+      <p><a href="https://discord.gg/T4jbvQJPBG" target="_blank" rel="noopener">Found a mistake? Tell us on Discord.</a></p>
+    </footer>
+  </main>
+  <aside class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li><a href="#what-works-the-same">What works the same</a></li><li><a href="#what-is-different">What is different</a></li><li><a href="#porting-a-resource">Porting a resource</a></li></ul></aside>
+</div>
+<script src="/assets/js/docs.js" defer></script>
+</body>
+</html>

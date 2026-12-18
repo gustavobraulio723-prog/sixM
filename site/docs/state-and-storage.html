@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>State, storage &amp; buckets · multiSIX Docs</title>
+<meta name="description" content="State bags, KVP storage, convars, ACE, HTTP, connection deferrals and routing buckets in multiSIX.">
+<meta name="theme-color" content="#000000">
+<link rel="canonical" href="https://multisix.net/docs/state-and-storage">
+<meta property="og:title" content="State, storage &amp; buckets · multiSIX Docs">
+<meta property="og:description" content="State bags, KVP storage, convars, ACE, HTTP, connection deferrals and routing buckets in multiSIX.">
+<link rel="icon" href="/assets/logo/multisix-monograma.svg" type="image/svg+xml">
+<link rel="preload" href="/assets/fonts/Archivo.woff" as="font" type="font/woff" crossorigin>
+<link rel="stylesheet" href="/assets/css/docs.css">
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="top">
+  <button class="sb-toggle" type="button" aria-expanded="false" aria-controls="sidebar" aria-label="Open navigation"><i></i><i></i><i></i></button>
+  <a class="top-logo" href="/" aria-label="multiSIX home"><img src="/assets/logo/multisix-logo-flat.svg" alt="multiSIX" width="110" height="40"></a>
+  <a class="top-docs" href="/docs">Docs</a>
+  <div class="search" role="search">
+    <label class="sr" for="q">Search the docs</label>
+    <input id="q" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-controls="results" aria-expanded="false">
+    <kbd>/</kbd>
+    <div class="results" id="results" role="listbox" hidden></div>
+  </div>
+  <nav class="top-links" aria-label="Site">
+    <a href="/">Home</a>
+    <a href="https://discord.gg/T4jbvQJPBG" target="_blank" rel="noopener">Discord</a>
+    <span class="soon" title="The launcher is not released yet">Download · <em>Soon</em></span>
+  </nav>
+</header>
+<div class="wrap">
+  <aside class="sidebar" id="sidebar" aria-label="Documentation">
+    <div class="sb-group"><p class="sb-title">Introduction</p><ul>
+<li><a href="/docs">What is multiSIX</a></li>
+<li><a href="/docs/coming-from-fivem">Coming from FiveM</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Players</p><ul>
+<li><a href="/docs/getting-started">Getting started</a></li>
+<li><a href="/docs/launcher">The launcher</a></li>
+<li><a href="/docs/voice-chat">Voice chat</a></li>
+<li><a href="/docs/troubleshooting">Troubleshooting</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Server owners</p><ul>
+<li><a href="/docs/server-setup">Server setup</a></li>
+<li><a href="/docs/server-json">server.json reference</a></li>
+<li><a href="/docs/server-cfg">server.cfg (FiveM style)</a></li>
+<li><a href="/docs/administration">Administration</a></li>
+<li><a href="/docs/loading-screens">Loading screens</a></li>
+<li><a href="/docs/example-servers">Example servers</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Scripting</p><ul>
+<li><a href="/docs/scripting">Your first resource</a></li>
+<li><a href="/docs/resources">Resources &amp; manifest</a></li>
+<li><a href="/docs/events">Events</a></li>
+<li><a href="/docs/nui">NUI (HTML pages)</a></li>
+<li><a href="/docs/in-game-ui">SetUi screens</a></li>
+<li><a href="/docs/maps-and-streaming">Maps &amp; streamed files</a></li>
+<li><a href="/docs/state-and-storage" aria-current="page">State, storage &amp; buckets</a></li>
+<li><a href="/docs/localization">Languages in resources</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Reference</p><ul>
+<li><a href="/docs/server-functions">Server functions</a></li>
+<li><a href="/docs/client-functions">Client functions</a></li>
+<li><a href="/docs/event-reference">Built-in events</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Project</p><ul>
+<li><a href="/docs/faq">FAQ</a></li>
+<li><a href="/docs/contributing">Contributing</a></li>
+</ul></div>
+  </aside>
+  <main class="main" id="content">
+    <article class="prose">
+      <p class="crumb">Scripting</p>
+      <h1 id="state-storage-buckets">State, storage &amp; buckets</h1>
+<p>These FiveM-style platform features are turned on with <code>"platform": true</code> in <code>server.json</code>, or automatically when the server runs from a <a href="/docs/server-cfg">server.cfg</a>. None of them is gameplay; they are the building blocks server owners use.</p>
+<h2 id="state-bags">State bags</h2>
+<p>Shared key/value data attached to the server, a player or an entity.</p>
+<div class="hl"><pre><span></span><code><span class="c1">-- server</span>
+<span class="nv">GlobalState</span><span class="p">.</span><span class="py">weather</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">'rain'</span>
+<span class="nf">Player</span><span class="p">(</span><span class="nv">src</span><span class="p">).</span><span class="nv">state</span><span class="p">.</span><span class="py">job</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">'police'</span>
+<span class="nf">Entity</span><span class="p">(</span><span class="nv">vehicle</span><span class="p">).</span><span class="nv">state</span><span class="p">.</span><span class="py">fuel</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">0.8</span>
+
+<span class="c1">-- client</span>
+<span class="nb">print</span><span class="p">(</span><span class="nv">GlobalState</span><span class="p">.</span><span class="py">weather</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="nv">LocalPlayer</span><span class="p">.</span><span class="py">state</span><span class="p">.</span><span class="py">job</span><span class="p">)</span>
+
+<span class="nf">AddStateBagChangeHandler</span><span class="p">(</span><span class="s1">'job'</span><span class="p">,</span><span class="w"> </span><span class="kc">nil</span><span class="p">,</span><span class="w"> </span><span class="kr">function</span><span class="p">(</span><span class="nv">bagName</span><span class="p">,</span><span class="w"> </span><span class="nv">key</span><span class="p">,</span><span class="w"> </span><span class="nv">value</span><span class="p">)</span>
+<span class="w">  </span><span class="kd">local</span><span class="w"> </span><span class="nv">player</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nf">GetPlayerFromStateBagName</span><span class="p">(</span><span class="nv">bagName</span><span class="p">)</span><span class="w">   </span><span class="c1">-- 0 if the bag is not a player</span>
+<span class="w">  </span><span class="nb">print</span><span class="p">((</span><span class="s1">'player %d is now %s'</span><span class="p">):</span><span class="nf">format</span><span class="p">(</span><span class="nv">player</span><span class="p">,</span><span class="w"> </span><span class="nv">value</span><span class="p">))</span>
+<span class="kr">end</span><span class="p">)</span>
+</code></pre></div>
+
+<ul>
+<li>Bag names: <code>global</code>, <code>player:&lt;id&gt;</code>, <code>entity:&lt;id&gt;</code>. Helpers: <code>GetPlayerFromStateBagName</code>, <code>GetEntityFromStateBagName</code>.</li>
+<li><code>AddStateBagChangeHandler(key, bagName, fn)</code> — <code>nil</code> or <code>''</code> for key or bag means "any". Returns an id for <code>RemoveStateBagChangeHandler</code>.</li>
+<li>Values are JSON, up to 16 KB per key and 256 keys per bag.</li>
+<li>Server: <code>GetStateBagValue(bag, key)</code> and <code>SetStateBagValue(bag, key, value, replicated)</code> also exist.</li>
+</ul>
+<h2 id="kvp">KVP</h2>
+<p>Per-resource key/value storage, saved to <code>&lt;kvpDir&gt;/&lt;resource&gt;.json</code> on the server (default folder <code>kvp</code>). On the client, KVP is local to the player's PC.</p>
+<div class="hl"><pre><span></span><code><span class="nf">SetResourceKvp</span><span class="p">(</span><span class="s1">'motd'</span><span class="p">,</span><span class="w"> </span><span class="s1">'Welcome back'</span><span class="p">)</span>
+<span class="nf">SetResourceKvpInt</span><span class="p">(</span><span class="s1">'visits'</span><span class="p">,</span><span class="w"> </span><span class="nf">GetResourceKvpInt</span><span class="p">(</span><span class="s1">'visits'</span><span class="p">)</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="p">)</span>
+<span class="nf">SetResourceKvpFloat</span><span class="p">(</span><span class="s1">'tax'</span><span class="p">,</span><span class="w"> </span><span class="mf">0.12</span><span class="p">)</span>
+
+<span class="nb">print</span><span class="p">(</span><span class="nf">GetResourceKvpString</span><span class="p">(</span><span class="s1">'motd'</span><span class="p">),</span><span class="w"> </span><span class="nf">GetResourceKvpInt</span><span class="p">(</span><span class="s1">'visits'</span><span class="p">),</span><span class="w"> </span><span class="nf">GetResourceKvpFloat</span><span class="p">(</span><span class="s1">'tax'</span><span class="p">))</span>
+<span class="nf">DeleteResourceKvp</span><span class="p">(</span><span class="s1">'motd'</span><span class="p">)</span>
+
+<span class="kd">local</span><span class="w"> </span><span class="nv">h</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nf">StartFindKvp</span><span class="p">(</span><span class="s1">'player:'</span><span class="p">)</span>
+<span class="kr">while</span><span class="w"> </span><span class="kc">true</span><span class="w"> </span><span class="kr">do</span>
+<span class="w">  </span><span class="kd">local</span><span class="w"> </span><span class="nv">key</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nf">FindKvp</span><span class="p">(</span><span class="nv">h</span><span class="p">)</span>
+<span class="w">  </span><span class="kr">if</span><span class="w"> </span><span class="ow">not</span><span class="w"> </span><span class="nv">key</span><span class="w"> </span><span class="kr">then</span><span class="w"> </span><span class="kr">break</span><span class="w"> </span><span class="kr">end</span>
+<span class="w">  </span><span class="nb">print</span><span class="p">(</span><span class="nv">key</span><span class="p">)</span>
+<span class="kr">end</span>
+<span class="nf">EndFindKvp</span><span class="p">(</span><span class="nv">h</span><span class="p">)</span>
+</code></pre></div>
+
+<p>Values are limited to 64 KB each. The <code>…NoSync</code> variants exist for compatibility.</p>
+<h2 id="convars">Convars</h2>
+<div class="hl"><pre><span></span><code><span class="kd">local</span><span class="w"> </span><span class="nv">lang</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nf">GetConvar</span><span class="p">(</span><span class="s1">'idioma'</span><span class="p">,</span><span class="w"> </span><span class="s1">'en'</span><span class="p">)</span>
+<span class="kd">local</span><span class="w"> </span><span class="nv">max</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nf">GetConvarInt</span><span class="p">(</span><span class="s1">'my_max'</span><span class="p">,</span><span class="w"> </span><span class="mi">10</span><span class="p">)</span>
+<span class="kd">local</span><span class="w"> </span><span class="nv">rate</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nf">GetConvarFloat</span><span class="p">(</span><span class="s1">'my_rate'</span><span class="p">,</span><span class="w"> </span><span class="mf">1.5</span><span class="p">)</span>
+<span class="kd">local</span><span class="w"> </span><span class="nv">on</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nf">GetConvarBool</span><span class="p">(</span><span class="s1">'my_flag'</span><span class="p">,</span><span class="w"> </span><span class="kc">false</span><span class="p">)</span><span class="w">     </span><span class="c1">-- server</span>
+<span class="nf">SetConvar</span><span class="p">(</span><span class="s1">'my_flag'</span><span class="p">,</span><span class="w"> </span><span class="s1">'true'</span><span class="p">)</span><span class="w">                   </span><span class="c1">-- server only</span>
+<span class="nf">SetConvarReplicated</span><span class="p">(</span><span class="s1">'server_language'</span><span class="p">,</span><span class="w"> </span><span class="s1">'en'</span><span class="p">)</span><span class="w">   </span><span class="c1">-- also sent to clients</span>
+</code></pre></div>
+
+<p>Convars come from <code>"convars"</code> in <code>server.json</code>, or <code>set</code> / <code>setr</code> in <code>server.cfg</code>.</p>
+<h2 id="ace-permissions">ACE permissions</h2>
+<p><code>add_ace</code>, <code>remove_ace</code>, <code>add_principal</code> and <code>remove_principal</code> work in the console, in <code>server.cfg</code> and through <code>ExecuteCommand</code>. Check with <code>IsPlayerAceAllowed(src, 'command.x')</code> or <code>IsPrincipalAceAllowed(principal, ace)</code>. See <a href="/docs/administration">Administration</a>.</p>
+<h2 id="connection-deferrals">Connection deferrals</h2>
+<p>Hold a player at the door while you check something:</p>
+<div class="hl"><pre><span></span><code><span class="nf">AddEventHandler</span><span class="p">(</span><span class="s1">'playerConnecting'</span><span class="p">,</span><span class="w"> </span><span class="kr">function</span><span class="p">(</span><span class="nv">name</span><span class="p">,</span><span class="w"> </span><span class="nv">setKickReason</span><span class="p">,</span><span class="w"> </span><span class="nv">deferrals</span><span class="p">)</span>
+<span class="w">  </span><span class="kd">local</span><span class="w"> </span><span class="nv">src</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nv">source</span>
+<span class="w">  </span><span class="nv">deferrals</span><span class="p">.</span><span class="nf">defer</span><span class="p">()</span>
+<span class="w">  </span><span class="nv">deferrals</span><span class="p">.</span><span class="nf">update</span><span class="p">(</span><span class="s1">'Checking your whitelist…'</span><span class="p">)</span>
+<span class="w">  </span><span class="kd">local</span><span class="w"> </span><span class="nv">ids</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nf">GetPlayerIdentifiers</span><span class="p">(</span><span class="nv">src</span><span class="p">)</span>
+<span class="w">  </span><span class="kr">if</span><span class="w"> </span><span class="ow">not</span><span class="w"> </span><span class="nf">IsAllowed</span><span class="p">(</span><span class="nv">ids</span><span class="p">)</span><span class="w"> </span><span class="kr">then</span>
+<span class="w">    </span><span class="nv">deferrals</span><span class="p">.</span><span class="nf">done</span><span class="p">(</span><span class="s1">'You are not on the whitelist.'</span><span class="p">)</span>
+<span class="w">  </span><span class="kr">else</span>
+<span class="w">    </span><span class="nv">deferrals</span><span class="p">.</span><span class="nf">done</span><span class="p">()</span>
+<span class="w">  </span><span class="kr">end</span>
+<span class="kr">end</span><span class="p">)</span>
+</code></pre></div>
+
+<p>The launcher shows <code>update</code> messages while the player waits. Deferrals time out after two minutes. <code>presentCard</code> is accepted but shows a placeholder.</p>
+<h2 id="http">HTTP</h2>
+<div class="hl"><pre><span></span><code><span class="c1">-- outgoing (http:// only)</span>
+<span class="nf">PerformHttpRequest</span><span class="p">(</span><span class="s1">'http://127.0.0.1:8080/score'</span><span class="p">,</span><span class="w"> </span><span class="kr">function</span><span class="p">(</span><span class="nv">status</span><span class="p">,</span><span class="w"> </span><span class="nv">body</span><span class="p">,</span><span class="w"> </span><span class="nv">headers</span><span class="p">,</span><span class="w"> </span><span class="nv">err</span><span class="p">)</span>
+<span class="w">  </span><span class="nb">print</span><span class="p">(</span><span class="nv">status</span><span class="p">,</span><span class="w"> </span><span class="nv">body</span><span class="p">)</span>
+<span class="kr">end</span><span class="p">,</span><span class="w"> </span><span class="s1">'POST'</span><span class="p">,</span><span class="w"> </span><span class="nv">json</span><span class="p">.</span><span class="nf">encode</span><span class="p">({</span><span class="w"> </span><span class="nv">id</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span><span class="w"> </span><span class="p">}),</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="p">[</span><span class="s1">'Content-Type'</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">'application/json'</span><span class="w"> </span><span class="p">})</span>
+
+<span class="c1">-- incoming: http://&lt;server-ip&gt;:&lt;port&gt;/&lt;resource&gt;/...</span>
+<span class="nf">SetHttpHandler</span><span class="p">(</span><span class="kr">function</span><span class="p">(</span><span class="nv">req</span><span class="p">,</span><span class="w"> </span><span class="nv">res</span><span class="p">)</span>
+<span class="w">  </span><span class="nv">res</span><span class="p">.</span><span class="nf">writeHead</span><span class="p">(</span><span class="mi">200</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="p">[</span><span class="s1">'Content-Type'</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">'text/plain'</span><span class="w"> </span><span class="p">})</span>
+<span class="w">  </span><span class="nv">res</span><span class="p">.</span><span class="nf">send</span><span class="p">(</span><span class="s1">'ok'</span><span class="p">)</span>
+<span class="kr">end</span><span class="p">)</span>
+</code></pre></div>
+
+<p>Outgoing requests: up to 16 at the same time, responses up to 4 MB.</p>
+<h2 id="routing-buckets">Routing buckets</h2>
+<p>Split the world into separate instances. Players and entities only see others in the same bucket.</p>
+<div class="hl"><pre><span></span><code><span class="nf">SetPlayerRoutingBucket</span><span class="p">(</span><span class="nv">src</span><span class="p">,</span><span class="w"> </span><span class="mi">5</span><span class="p">)</span><span class="w">          </span><span class="c1">-- put the player in bucket 5</span>
+<span class="nf">SetEntityRoutingBucket</span><span class="p">(</span><span class="nv">vehicle</span><span class="p">,</span><span class="w"> </span><span class="mi">5</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="nf">GetPlayerRoutingBucket</span><span class="p">(</span><span class="nv">src</span><span class="p">),</span><span class="w"> </span><span class="nf">GetEntityRoutingBucket</span><span class="p">(</span><span class="nv">vehicle</span><span class="p">))</span>
+</code></pre></div>
+
+<p>Bucket <code>0</code> is the default world. Use buckets for interiors, races, character creation or tutorials.</p>
+    </article>
+    <nav class="pager" aria-label="Previous and next page"><a class="prev" href="/docs/maps-and-streaming"><small>Previous</small><span>Maps &amp; streamed files</span></a><a class="next" href="/docs/localization"><small>Next</small><span>Languages in resources</span></a></nav>
+    <footer class="dfoot">
+      <p>multiSIX is an independent project, not affiliated with Rockstar Games or Take-Two Interactive.</p>
+      <p><a href="https://discord.gg/T4jbvQJPBG" target="_blank" rel="noopener">Found a mistake? Tell us on Discord.</a></p>
+    </footer>
+  </main>
+  <aside class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li><a href="#state-bags">State bags</a></li><li><a href="#kvp">KVP</a></li><li><a href="#convars">Convars</a></li><li><a href="#ace-permissions">ACE permissions</a></li><li><a href="#connection-deferrals">Connection deferrals</a></li><li><a href="#http">HTTP</a></li><li><a href="#routing-buckets">Routing buckets</a></li></ul></aside>
+</div>
+<script src="/assets/js/docs.js" defer></script>
+</body>
+</html>

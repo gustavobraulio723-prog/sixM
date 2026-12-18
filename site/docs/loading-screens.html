@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Loading screens · multiSIX Docs</title>
+<meta name="description" content="Show your own loading screen while players join — a simple JSON card or a full HTML page from a resource.">
+<meta name="theme-color" content="#000000">
+<link rel="canonical" href="https://multisix.net/docs/loading-screens">
+<meta property="og:title" content="Loading screens · multiSIX Docs">
+<meta property="og:description" content="Show your own loading screen while players join — a simple JSON card or a full HTML page from a resource.">
+<link rel="icon" href="/assets/logo/multisix-monograma.svg" type="image/svg+xml">
+<link rel="preload" href="/assets/fonts/Archivo.woff" as="font" type="font/woff" crossorigin>
+<link rel="stylesheet" href="/assets/css/docs.css">
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="top">
+  <button class="sb-toggle" type="button" aria-expanded="false" aria-controls="sidebar" aria-label="Open navigation"><i></i><i></i><i></i></button>
+  <a class="top-logo" href="/" aria-label="multiSIX home"><img src="/assets/logo/multisix-logo-flat.svg" alt="multiSIX" width="110" height="40"></a>
+  <a class="top-docs" href="/docs">Docs</a>
+  <div class="search" role="search">
+    <label class="sr" for="q">Search the docs</label>
+    <input id="q" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-controls="results" aria-expanded="false">
+    <kbd>/</kbd>
+    <div class="results" id="results" role="listbox" hidden></div>
+  </div>
+  <nav class="top-links" aria-label="Site">
+    <a href="/">Home</a>
+    <a href="https://discord.gg/T4jbvQJPBG" target="_blank" rel="noopener">Discord</a>
+    <span class="soon" title="The launcher is not released yet">Download · <em>Soon</em></span>
+  </nav>
+</header>
+<div class="wrap">
+  <aside class="sidebar" id="sidebar" aria-label="Documentation">
+    <div class="sb-group"><p class="sb-title">Introduction</p><ul>
+<li><a href="/docs">What is multiSIX</a></li>
+<li><a href="/docs/coming-from-fivem">Coming from FiveM</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Players</p><ul>
+<li><a href="/docs/getting-started">Getting started</a></li>
+<li><a href="/docs/launcher">The launcher</a></li>
+<li><a href="/docs/voice-chat">Voice chat</a></li>
+<li><a href="/docs/troubleshooting">Troubleshooting</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Server owners</p><ul>
+<li><a href="/docs/server-setup">Server setup</a></li>
+<li><a href="/docs/server-json">server.json reference</a></li>
+<li><a href="/docs/server-cfg">server.cfg (FiveM style)</a></li>
+<li><a href="/docs/administration">Administration</a></li>
+<li><a href="/docs/loading-screens" aria-current="page">Loading screens</a></li>
+<li><a href="/docs/example-servers">Example servers</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Scripting</p><ul>
+<li><a href="/docs/scripting">Your first resource</a></li>
+<li><a href="/docs/resources">Resources &amp; manifest</a></li>
+<li><a href="/docs/events">Events</a></li>
+<li><a href="/docs/nui">NUI (HTML pages)</a></li>
+<li><a href="/docs/in-game-ui">SetUi screens</a></li>
+<li><a href="/docs/maps-and-streaming">Maps &amp; streamed files</a></li>
+<li><a href="/docs/state-and-storage">State, storage &amp; buckets</a></li>
+<li><a href="/docs/localization">Languages in resources</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Reference</p><ul>
+<li><a href="/docs/server-functions">Server functions</a></li>
+<li><a href="/docs/client-functions">Client functions</a></li>
+<li><a href="/docs/event-reference">Built-in events</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Project</p><ul>
+<li><a href="/docs/faq">FAQ</a></li>
+<li><a href="/docs/contributing">Contributing</a></li>
+</ul></div>
+  </aside>
+  <main class="main" id="content">
+    <article class="prose">
+      <p class="crumb">Server owners</p>
+      <h1 id="loading-screens">Loading screens</h1>
+<p>Players see your loading screen while they join: in the launcher, and in the game while the server's files download and the world loads. There are two ways to make one.</p>
+<h2 id="1--a-resource-with-an-html-page-recommended">1. A resource with an HTML page (recommended)</h2>
+<p>Declare the page in a resource's manifest with <code>loadscreen</code>. The page is a normal web page shown over the game while the player joins.</p>
+<div class="hl"><pre><span></span><code><span class="c1">-- fxmanifest.lua</span>
+<span class="nv">fx_version</span><span class="w"> </span><span class="s1">'cerulean'</span>
+<span class="nv">game</span><span class="w"> </span><span class="s1">'leonida'</span>
+
+<span class="nv">loadscreen</span><span class="w"> </span><span class="s1">'html/loading.html'</span>
+<span class="nv">files</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="s1">'html/loading.html'</span><span class="p">,</span>
+<span class="w">  </span><span class="s1">'html/style.css'</span><span class="p">,</span>
+<span class="w">  </span><span class="s1">'html/background.jpg'</span><span class="p">,</span>
+<span class="p">}</span>
+</code></pre></div>
+
+<p>Start the resource first in <code>server.json</code> (<code>"resources": ["my-loadscreen", …]</code>).</p>
+<p>The client sends load progress to the page as a message:</p>
+<div class="hl"><pre><span></span><code><span class="nb">window</span><span class="p">.</span><span class="nx">addEventListener</span><span class="p">(</span><span class="s1">'message'</span><span class="p">,</span><span class="w"> </span><span class="p">(</span><span class="nx">e</span><span class="p">)</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="nx">m</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">e</span><span class="p">.</span><span class="nx">data</span><span class="p">;</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="nx">m</span><span class="p">.</span><span class="nx">eventName</span><span class="w"> </span><span class="o">===</span><span class="w"> </span><span class="s1">'loadProgress'</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="nx">setBar</span><span class="p">(</span><span class="nx">m</span><span class="p">.</span><span class="nx">loadFraction</span><span class="p">);</span><span class="w"> </span><span class="c1">// 0..1</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="p">});</span>
+</code></pre></div>
+
+<p>By default the screen closes when the player has spawned. To close it yourself — for example after a character selection — add <code>loadscreen_manual_shutdown 'yes'</code> to the manifest and call <code>ShutdownLoadingScreenNui()</code> from a client script. <code>SixmLoadingScreenActive()</code> tells you whether it is still on screen.</p>
+<p>Without any <code>loadscreen</code> resource, the client draws nothing of its own while the world loads.</p>
+<div class="admonition tip">
+<p class="admonition-title">Tip</p>
+<p>Both example servers include one: <code>ouro-ui</code> in Base 6M and <code>rp-base</code> in Base RP. Copy one and change the image and text.</p>
+</div>
+<h2 id="2--a-card-in-server-json">2. A card in server.json</h2>
+<p>For a quick card without a resource, set <code>loadingScreen</code> in <code>server.json</code>. It is sent in the server's <code>info.json</code>, so the launcher can show it before the game opens.</p>
+<div class="hl"><pre><span></span><code><span class="nt">"loadingScreen"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="nt">"image"</span><span class="p">:</span><span class="w"> </span><span class="s2">"https://example.com/background.jpg"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"title"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Leonida Life"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"text"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Serious roleplay. Read the rules before you start."</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"color"</span><span class="p">:</span><span class="w"> </span><span class="s2">"#e2b95f"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"rules"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"Respect other players"</span><span class="p">,</span><span class="w"> </span><span class="s2">"Stay in character"</span><span class="p">,</span><span class="w"> </span><span class="s2">"No cheats"</span><span class="p">],</span>
+<span class="w">  </span><span class="nt">"music"</span><span class="p">:</span><span class="w"> </span><span class="s2">"https://example.com/theme.mp3"</span>
+<span class="p">}</span>
+</code></pre></div>
+
+<p>Instead of the object you can give an <code>https://</code> URL that returns it.</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Limit</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>image</code></td>
+<td>PNG or JPEG, up to 8 MB and 4096 px per side.</td>
+</tr>
+<tr>
+<td><code>music</code></td>
+<td>MP3 or WAV, up to 12 MB.</td>
+</tr>
+<tr>
+<td><code>title</code></td>
+<td>80 characters.</td>
+</tr>
+<tr>
+<td><code>text</code></td>
+<td>1200 characters.</td>
+</tr>
+<tr>
+<td><code>rules</code></td>
+<td>Up to 12 rules of 200 characters.</td>
+</tr>
+<tr>
+<td><code>color</code></td>
+<td><code>#rrggbb</code> only.</td>
+</tr>
+</tbody>
+</table>
+<p>Every field is optional. Missing or invalid fields fall back to the default look. Players' launchers cache the files for a day.</p>
+    </article>
+    <nav class="pager" aria-label="Previous and next page"><a class="prev" href="/docs/administration"><small>Previous</small><span>Administration</span></a><a class="next" href="/docs/example-servers"><small>Next</small><span>Example servers</span></a></nav>
+    <footer class="dfoot">
+      <p>multiSIX is an independent project, not affiliated with Rockstar Games or Take-Two Interactive.</p>
+      <p><a href="https://discord.gg/T4jbvQJPBG" target="_blank" rel="noopener">Found a mistake? Tell us on Discord.</a></p>
+    </footer>
+  </main>
+  <aside class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li><a href="#1--a-resource-with-an-html-page-recommended">1. A resource with an HTML page (recommended)</a></li><li><a href="#2--a-card-in-server-json">2. A card in server.json</a></li></ul></aside>
+</div>
+<script src="/assets/js/docs.js" defer></script>
+</body>
+</html>

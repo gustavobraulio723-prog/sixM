@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Contributing · multiSIX Docs</title>
+<meta name="description" content="How to help multiSIX — bug reports, testing, resources and documentation.">
+<meta name="theme-color" content="#000000">
+<link rel="canonical" href="https://multisix.net/docs/contributing">
+<meta property="og:title" content="Contributing · multiSIX Docs">
+<meta property="og:description" content="How to help multiSIX — bug reports, testing, resources and documentation.">
+<link rel="icon" href="/assets/logo/multisix-monograma.svg" type="image/svg+xml">
+<link rel="preload" href="/assets/fonts/Archivo.woff" as="font" type="font/woff" crossorigin>
+<link rel="stylesheet" href="/assets/css/docs.css">
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="top">
+  <button class="sb-toggle" type="button" aria-expanded="false" aria-controls="sidebar" aria-label="Open navigation"><i></i><i></i><i></i></button>
+  <a class="top-logo" href="/" aria-label="multiSIX home"><img src="/assets/logo/multisix-logo-flat.svg" alt="multiSIX" width="110" height="40"></a>
+  <a class="top-docs" href="/docs">Docs</a>
+  <div class="search" role="search">
+    <label class="sr" for="q">Search the docs</label>
+    <input id="q" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-controls="results" aria-expanded="false">
+    <kbd>/</kbd>
+    <div class="results" id="results" role="listbox" hidden></div>
+  </div>
+  <nav class="top-links" aria-label="Site">
+    <a href="/">Home</a>
+    <a href="https://discord.gg/T4jbvQJPBG" target="_blank" rel="noopener">Discord</a>
+    <span class="soon" title="The launcher is not released yet">Download · <em>Soon</em></span>
+  </nav>
+</header>
+<div class="wrap">
+  <aside class="sidebar" id="sidebar" aria-label="Documentation">
+    <div class="sb-group"><p class="sb-title">Introduction</p><ul>
+<li><a href="/docs">What is multiSIX</a></li>
+<li><a href="/docs/coming-from-fivem">Coming from FiveM</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Players</p><ul>
+<li><a href="/docs/getting-started">Getting started</a></li>
+<li><a href="/docs/launcher">The launcher</a></li>
+<li><a href="/docs/voice-chat">Voice chat</a></li>
+<li><a href="/docs/troubleshooting">Troubleshooting</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Server owners</p><ul>
+<li><a href="/docs/server-setup">Server setup</a></li>
+<li><a href="/docs/server-json">server.json reference</a></li>
+<li><a href="/docs/server-cfg">server.cfg (FiveM style)</a></li>
+<li><a href="/docs/administration">Administration</a></li>
+<li><a href="/docs/loading-screens">Loading screens</a></li>
+<li><a href="/docs/example-servers">Example servers</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Scripting</p><ul>
+<li><a href="/docs/scripting">Your first resource</a></li>
+<li><a href="/docs/resources">Resources &amp; manifest</a></li>
+<li><a href="/docs/events">Events</a></li>
+<li><a href="/docs/nui">NUI (HTML pages)</a></li>
+<li><a href="/docs/in-game-ui">SetUi screens</a></li>
+<li><a href="/docs/maps-and-streaming">Maps &amp; streamed files</a></li>
+<li><a href="/docs/state-and-storage">State, storage &amp; buckets</a></li>
+<li><a href="/docs/localization">Languages in resources</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Reference</p><ul>
+<li><a href="/docs/server-functions">Server functions</a></li>
+<li><a href="/docs/client-functions">Client functions</a></li>
+<li><a href="/docs/event-reference">Built-in events</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Project</p><ul>
+<li><a href="/docs/faq">FAQ</a></li>
+<li><a href="/docs/contributing" aria-current="page">Contributing</a></li>
+</ul></div>
+  </aside>
+  <main class="main" id="content">
+    <article class="prose">
+      <p class="crumb">Project</p>
+      <h1 id="contributing">Contributing</h1>
+<p>multiSIX is built with the people who will play on it and run servers with it. Here is how to help.</p>
+<h2 id="report-a-bug">Report a bug</h2>
+<p>Post it in the <a href="https://discord.gg/T4jbvQJPBG">Discord</a>. A good report has:</p>
+<ol>
+<li><strong>What you did</strong> — the steps, from opening the launcher.</li>
+<li><strong>What you expected</strong>, and <strong>what happened</strong> instead.</li>
+<li><strong>Versions</strong> — launcher and client, from <strong>Settings → About</strong>.</li>
+<li><strong>Logs</strong> — the lines around the problem from the server console or the client log.</li>
+<li>A screenshot or short video if it is visual.</li>
+</ol>
+<p>One problem per report makes it much easier to fix.</p>
+<h2 id="test-builds">Test builds</h2>
+<p>Test builds go to the community before each release. Testers who can reproduce problems and describe them clearly are the most valuable contributors right now.</p>
+<h2 id="share-resources">Share resources</h2>
+<p>Built a game mode, a HUD or a job? Share it with other server owners. Keep resources self-contained: one folder, a clear <code>fxmanifest.lua</code>, an English <code>README</code>, and translations in <code>locales/</code> if you can (see <a href="/docs/localization">Languages in resources</a>).</p>
+<h2 id="improve-these-docs">Improve these docs</h2>
+<p>Found something wrong, missing or unclear? Tell us on Discord with the page link. Docs only describe what really exists today — if something you need is not here, it may not exist yet, and that is useful to know too.</p>
+<h2 id="code-of-conduct">Code of conduct</h2>
+<p>Be respectful. No harassment, no cheats, no piracy, and no content that breaks the law or the terms of the games and services you use.</p>
+    </article>
+    <nav class="pager" aria-label="Previous and next page"><a class="prev" href="/docs/faq"><small>Previous</small><span>FAQ</span></a><span></span></nav>
+    <footer class="dfoot">
+      <p>multiSIX is an independent project, not affiliated with Rockstar Games or Take-Two Interactive.</p>
+      <p><a href="https://discord.gg/T4jbvQJPBG" target="_blank" rel="noopener">Found a mistake? Tell us on Discord.</a></p>
+    </footer>
+  </main>
+  <aside class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li><a href="#report-a-bug">Report a bug</a></li><li><a href="#test-builds">Test builds</a></li><li><a href="#share-resources">Share resources</a></li><li><a href="#improve-these-docs">Improve these docs</a></li><li><a href="#code-of-conduct">Code of conduct</a></li></ul></aside>
+</div>
+<script src="/assets/js/docs.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Server setup · multiSIX Docs</title>
+<meta name="description" content="Run a multiSIX server on Windows or Linux, open the port, and manage it from the console.">
+<meta name="theme-color" content="#000000">
+<link rel="canonical" href="https://multisix.net/docs/server-setup">
+<meta property="og:title" content="Server setup · multiSIX Docs">
+<meta property="og:description" content="Run a multiSIX server on Windows or Linux, open the port, and manage it from the console.">
+<link rel="icon" href="/assets/logo/multisix-monograma.svg" type="image/svg+xml">
+<link rel="preload" href="/assets/fonts/Archivo.woff" as="font" type="font/woff" crossorigin>
+<link rel="stylesheet" href="/assets/css/docs.css">
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="top">
+  <button class="sb-toggle" type="button" aria-expanded="false" aria-controls="sidebar" aria-label="Open navigation"><i></i><i></i><i></i></button>
+  <a class="top-logo" href="/" aria-label="multiSIX home"><img src="/assets/logo/multisix-logo-flat.svg" alt="multiSIX" width="110" height="40"></a>
+  <a class="top-docs" href="/docs">Docs</a>
+  <div class="search" role="search">
+    <label class="sr" for="q">Search the docs</label>
+    <input id="q" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-controls="results" aria-expanded="false">
+    <kbd>/</kbd>
+    <div class="results" id="results" role="listbox" hidden></div>
+  </div>
+  <nav class="top-links" aria-label="Site">
+    <a href="/">Home</a>
+    <a href="https://discord.gg/T4jbvQJPBG" target="_blank" rel="noopener">Discord</a>
+    <span class="soon" title="The launcher is not released yet">Download · <em>Soon</em></span>
+  </nav>
+</header>
+<div class="wrap">
+  <aside class="sidebar" id="sidebar" aria-label="Documentation">
+    <div class="sb-group"><p class="sb-title">Introduction</p><ul>
+<li><a href="/docs">What is multiSIX</a></li>
+<li><a href="/docs/coming-from-fivem">Coming from FiveM</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Players</p><ul>
+<li><a href="/docs/getting-started">Getting started</a></li>
+<li><a href="/docs/launcher">The launcher</a></li>
+<li><a href="/docs/voice-chat">Voice chat</a></li>
+<li><a href="/docs/troubleshooting">Troubleshooting</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Server owners</p><ul>
+<li><a href="/docs/server-setup" aria-current="page">Server setup</a></li>
+<li><a href="/docs/server-json">server.json reference</a></li>
+<li><a href="/docs/server-cfg">server.cfg (FiveM style)</a></li>
+<li><a href="/docs/administration">Administration</a></li>
+<li><a href="/docs/loading-screens">Loading screens</a></li>
+<li><a href="/docs/example-servers">Example servers</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Scripting</p><ul>
+<li><a href="/docs/scripting">Your first resource</a></li>
+<li><a href="/docs/resources">Resources &amp; manifest</a></li>
+<li><a href="/docs/events">Events</a></li>
+<li><a href="/docs/nui">NUI (HTML pages)</a></li>
+<li><a href="/docs/in-game-ui">SetUi screens</a></li>
+<li><a href="/docs/maps-and-streaming">Maps &amp; streamed files</a></li>
+<li><a href="/docs/state-and-storage">State, storage &amp; buckets</a></li>
+<li><a href="/docs/localization">Languages in resources</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Reference</p><ul>
+<li><a href="/docs/server-functions">Server functions</a></li>
+<li><a href="/docs/client-functions">Client functions</a></li>
+<li><a href="/docs/event-reference">Built-in events</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Project</p><ul>
+<li><a href="/docs/faq">FAQ</a></li>
+<li><a href="/docs/contributing">Contributing</a></li>
+</ul></div>
+  </aside>
+  <main class="main" id="content">
+    <article class="prose">
+      <p class="crumb">Server owners</p>
+      <h1 id="server-setup">Server setup</h1>
+<p>The multiSIX server (<code>leonida-server</code>) is a single program. It does not run the game and does not need a graphics card, so a small VPS or the PC you play on is enough.</p>
+<div class="admonition note">
+<p class="admonition-title">Getting the server</p>
+<p>Server builds are not published yet. The <a href="/docs/example-servers">example servers</a> include a ready-to-run Windows build; ask on <a href="https://discord.gg/T4jbvQJPBG">Discord</a> for access during testing. The launcher's <strong>Settings → About → My server</strong> also starts a server on your PC.</p>
+</div>
+<h2 id="folder-layout">Folder layout</h2>
+<div class="hl"><pre><span></span><code>my-server/
+├─ leonida-server.exe        (leonida-server on Linux)
+├─ server.json               created with defaults on first start
+└─ resources/
+   ├─ [base]/                [brackets] = just a category
+   │  └─ my-gamemode/
+   │     └─ fxmanifest.lua
+   └─ my-script/
+</code></pre></div>
+
+<h2 id="windows">Windows</h2>
+<ol>
+<li>Put <code>leonida-server.exe</code> and <code>server.json</code> in a folder, for example <code>C:\multisix-server</code>.</li>
+<li>Open a command prompt in that folder and run:</li>
+</ol>
+<div class="hl"><pre><span></span><code>leonida-server.exe
+</code></pre></div>
+
+<ol start="3">
+<li>When the console says the server is listening on port 30120, it is up. Keep the window open.</li>
+</ol>
+<p>The example servers include a <code>.bat</code> file that does this with a double-click.</p>
+<h2 id="linux-vps">Linux (VPS)</h2>
+<div class="hl"><pre><span></span><code><span class="c1"># copy leonida-server and server.json to /opt/leonida, then:</span>
+chmod<span class="w"> </span>+x<span class="w"> </span>/opt/leonida/leonida-server
+<span class="nb">cd</span><span class="w"> </span>/opt/leonida<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>./leonida-server
+</code></pre></div>
+
+<p>To keep it running 24/7 and start it after a reboot, use the systemd unit shipped with the server (<code>leonida-server.service</code>):</p>
+<div class="hl"><pre><span></span><code>sudo<span class="w"> </span>useradd<span class="w"> </span>-r<span class="w"> </span>-s<span class="w"> </span>/usr/sbin/nologin<span class="w"> </span>leonida<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>sudo<span class="w"> </span>chown<span class="w"> </span>-R<span class="w"> </span>leonida<span class="w"> </span>/opt/leonida
+sudo<span class="w"> </span>cp<span class="w"> </span>/opt/leonida/leonida-server.service<span class="w"> </span>/etc/systemd/system/
+sudo<span class="w"> </span>systemctl<span class="w"> </span>daemon-reload<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>sudo<span class="w"> </span>systemctl<span class="w"> </span><span class="nb">enable</span><span class="w"> </span>--now<span class="w"> </span>leonida-server
+journalctl<span class="w"> </span>-u<span class="w"> </span>leonida-server<span class="w"> </span>-f<span class="w">      </span><span class="c1"># live log: joins, leaves, chat</span>
+</code></pre></div>
+
+<p>The unit expects the server in <code>/opt/leonida</code>, running as the user <code>leonida</code>, with <code>--config /opt/leonida/server.json</code>. Edit those lines if you use another folder.</p>
+<h2 id="open-the-port">Open the port</h2>
+<p>The game uses <strong>UDP</strong> and the launcher's server browser uses <strong>TCP</strong>, both on the same port (<code>30120</code> by default).</p>
+<div class="hl"><pre><span></span><code><span class="p">:</span><span class="c1">: Windows, command prompt as administrator</span>
+netsh advfirewall firewall add rule name=<span class="s2">"multiSIX UDP"</span> dir=in action=allow protocol=UDP localport=30120
+netsh advfirewall firewall add rule name=<span class="s2">"multiSIX TCP"</span> dir=in action=allow protocol=TCP localport=30120
+</code></pre></div>
+
+<div class="hl"><pre><span></span><code><span class="c1"># Linux with ufw</span>
+sudo<span class="w"> </span>ufw<span class="w"> </span>allow<span class="w"> </span><span class="m">30120</span>/udp<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>sudo<span class="w"> </span>ufw<span class="w"> </span>allow<span class="w"> </span><span class="m">30120</span>/tcp
+</code></pre></div>
+
+<p>On a VPS, also allow the port in the provider's firewall panel. At home, forward port 30120 (UDP and TCP) on your router to the PC running the server.</p>
+<p><strong>Quick test:</strong> open <code>http://YOUR-IP:30120/info.json</code> in a browser. If you see your server's name, TCP is open. <code>/players.json</code> lists who is online.</p>
+<h2 id="playing-with-friends-over-a-vpn">Playing with friends over a VPN</h2>
+<p>If you cannot open ports, a virtual LAN such as Radmin VPN works: everyone joins the same network, the host starts the server, and friends connect to the host's VPN address (for example <code>26.x.x.x:30120</code>) with <strong>Connect by IP</strong>.</p>
+<div class="admonition warning">
+<p class="admonition-title">Warning</p>
+<p>Do not give admin rights to <code>ip:127.0.0.1</code> if your server sits behind a tunnel or proxy (playit, ngrok…). Every player would arrive with that address.</p>
+</div>
+<h2 id="console-commands">Console commands</h2>
+<p>Type these in the server window.</p>
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>status</code></td>
+<td>Players online with ping and position.</td>
+</tr>
+<tr>
+<td><code>say &lt;text&gt;</code></td>
+<td>Message to everyone.</td>
+</tr>
+<tr>
+<td><code>players</code></td>
+<td>Ids, names and identifiers.</td>
+</tr>
+<tr>
+<td><code>kick &lt;id&gt; [reason]</code></td>
+<td>Remove a player.</td>
+</tr>
+<tr>
+<td><code>ban …</code>, <code>unban …</code>, <code>bans</code></td>
+<td>Bans. See <a href="/docs/administration">Administration</a>.</td>
+</tr>
+<tr>
+<td><code>resources</code></td>
+<td>Resources found and whether they are running.</td>
+</tr>
+<tr>
+<td><code>ensure &lt;name&gt;</code></td>
+<td>Start, or restart if already running.</td>
+</tr>
+<tr>
+<td><code>start</code> / <code>stop</code> / <code>restart &lt;name&gt;</code></td>
+<td>Resource control.</td>
+</tr>
+<tr>
+<td><code>refresh</code></td>
+<td>Look for new or changed resources.</td>
+</tr>
+<tr>
+<td><code>entities</code></td>
+<td>How many vehicles, props and peds exist.</td>
+</tr>
+<tr>
+<td><code>save</code></td>
+<td>Save accounts and positions now.</td>
+</tr>
+<tr>
+<td><code>help</code>, <code>adminhelp</code></td>
+<td>Lists of commands.</td>
+</tr>
+<tr>
+<td><code>quit</code></td>
+<td>Shut down, telling players first.</td>
+</tr>
+</tbody>
+</table>
+<p>Any command a resource registers with <code>RegisterCommand</code> also works here, without the <code>/</code>, with <code>source = 0</code>.</p>
+<h2 id="updating-resources-live">Updating resources live</h2>
+<p>Edit a script, save, and run <code>restart &lt;name&gt;</code>. Connected players download the new version automatically — only the files that changed.</p>
+<h2 id="load-testing">Load testing</h2>
+<p><code>leonida-bots</code> connects fake players to see how the server behaves before you invite people:</p>
+<div class="hl"><pre><span></span><code>leonida-bots<span class="w"> </span>--host<span class="w"> </span>YOUR-IP<span class="w"> </span>--port<span class="w"> </span><span class="m">30120</span><span class="w"> </span>--count<span class="w"> </span><span class="m">20</span>
+</code></pre></div>
+
+<p>Every two seconds it prints how many are connected, how many each one sees, ping and bandwidth.</p>
+<h2 id="next">Next</h2>
+<ul>
+<li><a href="/docs/server-json">server.json reference</a> — every setting.</li>
+<li><a href="/docs/administration">Administration</a> — groups, bans, whitelist.</li>
+<li><a href="/docs/scripting">Your first resource</a>.</li>
+</ul>
+    </article>
+    <nav class="pager" aria-label="Previous and next page"><a class="prev" href="/docs/troubleshooting"><small>Previous</small><span>Troubleshooting</span></a><a class="next" href="/docs/server-json"><small>Next</small><span>server.json reference</span></a></nav>
+    <footer class="dfoot">
+      <p>multiSIX is an independent project, not affiliated with Rockstar Games or Take-Two Interactive.</p>
+      <p><a href="https://discord.gg/T4jbvQJPBG" target="_blank" rel="noopener">Found a mistake? Tell us on Discord.</a></p>
+    </footer>
+  </main>
+  <aside class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li><a href="#folder-layout">Folder layout</a></li><li><a href="#windows">Windows</a></li><li><a href="#linux-vps">Linux (VPS)</a></li><li><a href="#open-the-port">Open the port</a></li><li><a href="#playing-with-friends-over-a-vpn">Playing with friends over a VPN</a></li><li><a href="#console-commands">Console commands</a></li><li><a href="#updating-resources-live">Updating resources live</a></li><li><a href="#load-testing">Load testing</a></li><li><a href="#next">Next</a></li></ul></aside>
+</div>
+<script src="/assets/js/docs.js" defer></script>
+</body>
+</html>

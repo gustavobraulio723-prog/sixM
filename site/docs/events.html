@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Events · multiSIX Docs</title>
+<meta name="description" content="How server and client scripts talk in multiSIX — local events, net events, limits and patterns.">
+<meta name="theme-color" content="#000000">
+<link rel="canonical" href="https://multisix.net/docs/events">
+<meta property="og:title" content="Events · multiSIX Docs">
+<meta property="og:description" content="How server and client scripts talk in multiSIX — local events, net events, limits and patterns.">
+<link rel="icon" href="/assets/logo/multisix-monograma.svg" type="image/svg+xml">
+<link rel="preload" href="/assets/fonts/Archivo.woff" as="font" type="font/woff" crossorigin>
+<link rel="stylesheet" href="/assets/css/docs.css">
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="top">
+  <button class="sb-toggle" type="button" aria-expanded="false" aria-controls="sidebar" aria-label="Open navigation"><i></i><i></i><i></i></button>
+  <a class="top-logo" href="/" aria-label="multiSIX home"><img src="/assets/logo/multisix-logo-flat.svg" alt="multiSIX" width="110" height="40"></a>
+  <a class="top-docs" href="/docs">Docs</a>
+  <div class="search" role="search">
+    <label class="sr" for="q">Search the docs</label>
+    <input id="q" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-controls="results" aria-expanded="false">
+    <kbd>/</kbd>
+    <div class="results" id="results" role="listbox" hidden></div>
+  </div>
+  <nav class="top-links" aria-label="Site">
+    <a href="/">Home</a>
+    <a href="https://discord.gg/T4jbvQJPBG" target="_blank" rel="noopener">Discord</a>
+    <span class="soon" title="The launcher is not released yet">Download · <em>Soon</em></span>
+  </nav>
+</header>
+<div class="wrap">
+  <aside class="sidebar" id="sidebar" aria-label="Documentation">
+    <div class="sb-group"><p class="sb-title">Introduction</p><ul>
+<li><a href="/docs">What is multiSIX</a></li>
+<li><a href="/docs/coming-from-fivem">Coming from FiveM</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Players</p><ul>
+<li><a href="/docs/getting-started">Getting started</a></li>
+<li><a href="/docs/launcher">The launcher</a></li>
+<li><a href="/docs/voice-chat">Voice chat</a></li>
+<li><a href="/docs/troubleshooting">Troubleshooting</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Server owners</p><ul>
+<li><a href="/docs/server-setup">Server setup</a></li>
+<li><a href="/docs/server-json">server.json reference</a></li>
+<li><a href="/docs/server-cfg">server.cfg (FiveM style)</a></li>
+<li><a href="/docs/administration">Administration</a></li>
+<li><a href="/docs/loading-screens">Loading screens</a></li>
+<li><a href="/docs/example-servers">Example servers</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Scripting</p><ul>
+<li><a href="/docs/scripting">Your first resource</a></li>
+<li><a href="/docs/resources">Resources &amp; manifest</a></li>
+<li><a href="/docs/events" aria-current="page">Events</a></li>
+<li><a href="/docs/nui">NUI (HTML pages)</a></li>
+<li><a href="/docs/in-game-ui">SetUi screens</a></li>
+<li><a href="/docs/maps-and-streaming">Maps &amp; streamed files</a></li>
+<li><a href="/docs/state-and-storage">State, storage &amp; buckets</a></li>
+<li><a href="/docs/localization">Languages in resources</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Reference</p><ul>
+<li><a href="/docs/server-functions">Server functions</a></li>
+<li><a href="/docs/client-functions">Client functions</a></li>
+<li><a href="/docs/event-reference">Built-in events</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Project</p><ul>
+<li><a href="/docs/faq">FAQ</a></li>
+<li><a href="/docs/contributing">Contributing</a></li>
+</ul></div>
+  </aside>
+  <main class="main" id="content">
+    <article class="prose">
+      <p class="crumb">Scripting</p>
+      <h1 id="events">Events</h1>
+<p>Events are how resources talk: to each other on the same side, and between the server and players.</p>
+<h2 id="the-four-directions">The four directions</h2>
+<table>
+<thead>
+<tr>
+<th>From → to</th>
+<th>Sender</th>
+<th>Receiver</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>server → server</td>
+<td><code>TriggerEvent(name, ...)</code></td>
+<td><code>AddEventHandler(name, fn)</code> in any server resource</td>
+</tr>
+<tr>
+<td>client → server</td>
+<td><code>TriggerServerEvent(name, ...)</code></td>
+<td>Only if the server called <code>RegisterNetEvent(name)</code>. <code>source</code> = the player's id.</td>
+</tr>
+<tr>
+<td>server → client</td>
+<td><code>TriggerClientEvent(name, target, ...)</code> — target is a player id, or <code>-1</code> for everyone</td>
+<td><code>RegisterNetEvent(name, fn)</code> on the client</td>
+</tr>
+<tr>
+<td>client → client (same player)</td>
+<td><code>TriggerEvent(name, ...)</code></td>
+<td><code>AddEventHandler(name, fn)</code></td>
+</tr>
+</tbody>
+</table>
+<div class="hl"><pre><span></span><code><span class="c1">-- server</span>
+<span class="nf">RegisterNetEvent</span><span class="p">(</span><span class="s1">'shop:buy'</span><span class="p">,</span><span class="w"> </span><span class="kr">function</span><span class="p">(</span><span class="nv">item</span><span class="p">)</span>
+<span class="w">  </span><span class="kd">local</span><span class="w"> </span><span class="nv">src</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nv">source</span><span class="w">                       </span><span class="c1">-- save it before any Wait</span>
+<span class="w">  </span><span class="kr">if</span><span class="w"> </span><span class="ow">not</span><span class="w"> </span><span class="nv">Prices</span><span class="p">[</span><span class="nv">item</span><span class="p">]</span><span class="w"> </span><span class="kr">then</span><span class="w"> </span><span class="kr">return</span><span class="w"> </span><span class="kr">end</span><span class="w">      </span><span class="c1">-- never trust the client</span>
+<span class="w">  </span><span class="kr">if</span><span class="w"> </span><span class="nv">exports</span><span class="p">.</span><span class="py">bank</span><span class="p">:</span><span class="nf">RemoveBalance</span><span class="p">(</span><span class="nv">src</span><span class="p">,</span><span class="w"> </span><span class="nv">Prices</span><span class="p">[</span><span class="nv">item</span><span class="p">])</span><span class="w"> </span><span class="kr">then</span>
+<span class="w">    </span><span class="nf">TriggerClientEvent</span><span class="p">(</span><span class="s1">'shop:bought'</span><span class="p">,</span><span class="w"> </span><span class="nv">src</span><span class="p">,</span><span class="w"> </span><span class="nv">item</span><span class="p">)</span>
+<span class="w">  </span><span class="kr">end</span>
+<span class="kr">end</span><span class="p">)</span>
+
+<span class="c1">-- client</span>
+<span class="nf">RegisterNetEvent</span><span class="p">(</span><span class="s1">'shop:bought'</span><span class="p">,</span><span class="w"> </span><span class="kr">function</span><span class="p">(</span><span class="nv">item</span><span class="p">)</span>
+<span class="w">  </span><span class="nf">ShowNotification</span><span class="p">(</span><span class="s1">'You bought '</span><span class="w"> </span><span class="o">..</span><span class="w"> </span><span class="nv">item</span><span class="p">)</span>
+<span class="kr">end</span><span class="p">)</span>
+
+<span class="nf">RegisterCommand</span><span class="p">(</span><span class="s1">'buy'</span><span class="p">,</span><span class="w"> </span><span class="kr">function</span><span class="p">(</span><span class="nv">_</span><span class="p">,</span><span class="w"> </span><span class="nv">args</span><span class="p">)</span>
+<span class="w">  </span><span class="nf">TriggerServerEvent</span><span class="p">(</span><span class="s1">'shop:buy'</span><span class="p">,</span><span class="w"> </span><span class="nv">args</span><span class="p">[</span><span class="mi">1</span><span class="p">])</span>
+<span class="kr">end</span><span class="p">)</span>
+</code></pre></div>
+
+<h2 id="arguments-and-limits">Arguments and limits</h2>
+<ul>
+<li>Arguments travel as JSON. Tables, strings, numbers and booleans pass; <code>vector3</code> becomes <code>{x, y, z}</code> and comes back as a <code>vector3</code>; functions do not cross.</li>
+<li>Net events from players are limited in size (a few KB of JSON) and to <strong>60 per second per player</strong>.</li>
+<li>Client events with no <code>RegisterNetEvent</code> on the server are ignored and logged.</li>
+</ul>
+<h2 id="cancelling">Cancelling</h2>
+<p>Handlers run in registration order. <code>CancelEvent()</code> marks the event as cancelled and <code>WasEventCanceled()</code> lets the sender check it — for example, cancelling <code>chatMessage</code> blocks a chat line.</p>
+<div class="hl"><pre><span></span><code><span class="nf">AddEventHandler</span><span class="p">(</span><span class="s1">'chatMessage'</span><span class="p">,</span><span class="w"> </span><span class="kr">function</span><span class="p">(</span><span class="nv">src</span><span class="p">,</span><span class="w"> </span><span class="nv">author</span><span class="p">,</span><span class="w"> </span><span class="nv">text</span><span class="p">)</span>
+<span class="w">  </span><span class="kr">if</span><span class="w"> </span><span class="nv">text</span><span class="p">:</span><span class="nf">find</span><span class="p">(</span><span class="s1">'badword'</span><span class="p">)</span><span class="w"> </span><span class="kr">then</span><span class="w"> </span><span class="nf">CancelEvent</span><span class="p">()</span><span class="w"> </span><span class="kr">end</span>
+<span class="kr">end</span><span class="p">)</span>
+</code></pre></div>
+
+<h2 id="removing-handlers">Removing handlers</h2>
+<p><code>AddEventHandler</code> returns an id. Pass it to <code>RemoveEventHandler(id)</code>.</p>
+<h2 id="request-response">Request / response</h2>
+<p>There is no built-in server callback (like <code>lib.callback</code>). Use a pair of events with a request id:</p>
+<div class="hl"><pre><span></span><code><span class="c1">-- client: ask and wait (call it from a thread, a command or an event handler)</span>
+<span class="kd">local</span><span class="w"> </span><span class="nv">answers</span><span class="p">,</span><span class="w"> </span><span class="nv">nextId</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{},</span><span class="w"> </span><span class="mi">0</span>
+<span class="nf">RegisterNetEvent</span><span class="p">(</span><span class="s1">'bank:balanceAnswer'</span><span class="p">,</span><span class="w"> </span><span class="kr">function</span><span class="p">(</span><span class="nv">id</span><span class="p">,</span><span class="w"> </span><span class="nv">value</span><span class="p">)</span><span class="w"> </span><span class="nv">answers</span><span class="p">[</span><span class="nv">id</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nv">value</span><span class="w"> </span><span class="kr">end</span><span class="p">)</span>
+
+<span class="kr">function</span><span class="w"> </span><span class="nf">GetMyBalance</span><span class="p">()</span>
+<span class="w">  </span><span class="nv">nextId</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nv">nextId</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span>
+<span class="w">  </span><span class="kd">local</span><span class="w"> </span><span class="nv">id</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nv">nextId</span>
+<span class="w">  </span><span class="nf">TriggerServerEvent</span><span class="p">(</span><span class="s1">'bank:balanceAsk'</span><span class="p">,</span><span class="w"> </span><span class="nv">id</span><span class="p">)</span>
+<span class="w">  </span><span class="kd">local</span><span class="w"> </span><span class="nv">waited</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span>
+<span class="w">  </span><span class="kr">while</span><span class="w"> </span><span class="nv">answers</span><span class="p">[</span><span class="nv">id</span><span class="p">]</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="kc">nil</span><span class="w"> </span><span class="ow">and</span><span class="w"> </span><span class="nv">waited</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="mi">5000</span><span class="w"> </span><span class="kr">do</span><span class="w"> </span><span class="nf">Wait</span><span class="p">(</span><span class="mi">50</span><span class="p">);</span><span class="w"> </span><span class="nv">waited</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nv">waited</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">50</span><span class="w"> </span><span class="kr">end</span>
+<span class="w">  </span><span class="kd">local</span><span class="w"> </span><span class="nv">v</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nv">answers</span><span class="p">[</span><span class="nv">id</span><span class="p">];</span><span class="w"> </span><span class="nv">answers</span><span class="p">[</span><span class="nv">id</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">nil</span>
+<span class="w">  </span><span class="kr">return</span><span class="w"> </span><span class="nv">v</span>
+<span class="kr">end</span>
+
+<span class="c1">-- server</span>
+<span class="nf">RegisterNetEvent</span><span class="p">(</span><span class="s1">'bank:balanceAsk'</span><span class="p">,</span><span class="w"> </span><span class="kr">function</span><span class="p">(</span><span class="nv">id</span><span class="p">)</span>
+<span class="w">  </span><span class="kd">local</span><span class="w"> </span><span class="nv">src</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nv">source</span>
+<span class="w">  </span><span class="nf">TriggerClientEvent</span><span class="p">(</span><span class="s1">'bank:balanceAnswer'</span><span class="p">,</span><span class="w"> </span><span class="nv">src</span><span class="p">,</span><span class="w"> </span><span class="nv">id</span><span class="p">,</span><span class="w"> </span><span class="nv">Balances</span><span class="p">[</span><span class="nv">src</span><span class="p">]</span><span class="w"> </span><span class="ow">or</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span>
+<span class="kr">end</span><span class="p">)</span>
+</code></pre></div>
+
+<h2 id="built-in-events">Built-in events</h2>
+<p>See <a href="/docs/event-reference">Built-in events</a> for everything the server and client raise by themselves: <code>playerConnecting</code>, <code>playerJoining</code>, <code>playerDropped</code>, <code>chatMessage</code>, <code>onResourceStart</code>, combat and vehicle events, and more.</p>
+    </article>
+    <nav class="pager" aria-label="Previous and next page"><a class="prev" href="/docs/resources"><small>Previous</small><span>Resources &amp; manifest</span></a><a class="next" href="/docs/nui"><small>Next</small><span>NUI (HTML pages)</span></a></nav>
+    <footer class="dfoot">
+      <p>multiSIX is an independent project, not affiliated with Rockstar Games or Take-Two Interactive.</p>
+      <p><a href="https://discord.gg/T4jbvQJPBG" target="_blank" rel="noopener">Found a mistake? Tell us on Discord.</a></p>
+    </footer>
+  </main>
+  <aside class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li><a href="#the-four-directions">The four directions</a></li><li><a href="#arguments-and-limits">Arguments and limits</a></li><li><a href="#cancelling">Cancelling</a></li><li><a href="#removing-handlers">Removing handlers</a></li><li><a href="#request-response">Request / response</a></li><li><a href="#built-in-events">Built-in events</a></li></ul></aside>
+</div>
+<script src="/assets/js/docs.js" defer></script>
+</body>
+</html>

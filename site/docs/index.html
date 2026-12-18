@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What is multiSIX · multiSIX Docs</title>
+<meta name="description" content="multiSIX is a multiplayer platform for GTA VI — launcher, dedicated server and Lua resources. Start here.">
+<meta name="theme-color" content="#000000">
+<link rel="canonical" href="https://multisix.net/docs">
+<meta property="og:title" content="What is multiSIX · multiSIX Docs">
+<meta property="og:description" content="multiSIX is a multiplayer platform for GTA VI — launcher, dedicated server and Lua resources. Start here.">
+<link rel="icon" href="/assets/logo/multisix-monograma.svg" type="image/svg+xml">
+<link rel="preload" href="/assets/fonts/Archivo.woff" as="font" type="font/woff" crossorigin>
+<link rel="stylesheet" href="/assets/css/docs.css">
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="top">
+  <button class="sb-toggle" type="button" aria-expanded="false" aria-controls="sidebar" aria-label="Open navigation"><i></i><i></i><i></i></button>
+  <a class="top-logo" href="/" aria-label="multiSIX home"><img src="/assets/logo/multisix-logo-flat.svg" alt="multiSIX" width="110" height="40"></a>
+  <a class="top-docs" href="/docs">Docs</a>
+  <div class="search" role="search">
+    <label class="sr" for="q">Search the docs</label>
+    <input id="q" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-controls="results" aria-expanded="false">
+    <kbd>/</kbd>
+    <div class="results" id="results" role="listbox" hidden></div>
+  </div>
+  <nav class="top-links" aria-label="Site">
+    <a href="/">Home</a>
+    <a href="https://discord.gg/T4jbvQJPBG" target="_blank" rel="noopener">Discord</a>
+    <span class="soon" title="The launcher is not released yet">Download · <em>Soon</em></span>
+  </nav>
+</header>
+<div class="wrap">
+  <aside class="sidebar" id="sidebar" aria-label="Documentation">
+    <div class="sb-group"><p class="sb-title">Introduction</p><ul>
+<li><a href="/docs" aria-current="page">What is multiSIX</a></li>
+<li><a href="/docs/coming-from-fivem">Coming from FiveM</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Players</p><ul>
+<li><a href="/docs/getting-started">Getting started</a></li>
+<li><a href="/docs/launcher">The launcher</a></li>
+<li><a href="/docs/voice-chat">Voice chat</a></li>
+<li><a href="/docs/troubleshooting">Troubleshooting</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Server owners</p><ul>
+<li><a href="/docs/server-setup">Server setup</a></li>
+<li><a href="/docs/server-json">server.json reference</a></li>
+<li><a href="/docs/server-cfg">server.cfg (FiveM style)</a></li>
+<li><a href="/docs/administration">Administration</a></li>
+<li><a href="/docs/loading-screens">Loading screens</a></li>
+<li><a href="/docs/example-servers">Example servers</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Scripting</p><ul>
+<li><a href="/docs/scripting">Your first resource</a></li>
+<li><a href="/docs/resources">Resources &amp; manifest</a></li>
+<li><a href="/docs/events">Events</a></li>
+<li><a href="/docs/nui">NUI (HTML pages)</a></li>
+<li><a href="/docs/in-game-ui">SetUi screens</a></li>
+<li><a href="/docs/maps-and-streaming">Maps &amp; streamed files</a></li>
+<li><a href="/docs/state-and-storage">State, storage &amp; buckets</a></li>
+<li><a href="/docs/localization">Languages in resources</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Reference</p><ul>
+<li><a href="/docs/server-functions">Server functions</a></li>
+<li><a href="/docs/client-functions">Client functions</a></li>
+<li><a href="/docs/event-reference">Built-in events</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Project</p><ul>
+<li><a href="/docs/faq">FAQ</a></li>
+<li><a href="/docs/contributing">Contributing</a></li>
+</ul></div>
+  </aside>
+  <main class="main" id="content">
+    <article class="prose">
+      <p class="crumb">Introduction</p>
+      <h1 id="what-is-multisix">What is multiSIX</h1>
+<p>multiSIX is a multiplayer platform for GTA VI. Players use the <strong>launcher</strong> to find a server and join it. Server owners run the <strong>dedicated server</strong> on their own PC or a VPS. Developers write <strong>resources</strong> in Lua — game modes, jobs, menus, HUDs — in the same format FiveM uses.</p>
+<div class="admonition note">
+<p class="admonition-title">Status</p>
+<p>multiSIX is in active development and the launcher is <strong>not public yet</strong>. These docs describe what exists today and mark experimental parts as such. Join the <a href="https://discord.gg/T4jbvQJPBG">Discord</a> to follow releases.</p>
+</div>
+<div class="cardgrid">
+<a href="/docs/getting-started"><b>Play</b><span>Install the launcher, pick a server and join.</span></a>
+<a href="/docs/server-setup"><b>Host</b><span>Run a server on Windows or Linux and open it to your friends.</span></a>
+<a href="/docs/scripting"><b>Script</b><span>Write your first resource in Lua in five minutes.</span></a>
+<a href="/docs/server-functions"><b>Reference</b><span>Every server and client function, and the built-in events.</span></a>
+</div>
+
+<h2 id="the-pieces">The pieces</h2>
+<table>
+<thead>
+<tr>
+<th>Piece</th>
+<th>Runs on</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Launcher</strong> (<code>6M.exe</code>)</td>
+<td>The player's PC</td>
+<td>Finds and verifies GTA VI, keeps the multiSIX client up to date, lists servers, and starts the game connected to the one you chose. Installed and updated by <code>6M-Setup.exe</code>.</td>
+</tr>
+<tr>
+<td><strong>Game client</strong></td>
+<td>The player's PC, inside the game</td>
+<td>Talks to the server, shows other players, runs the server's client scripts and draws its screens.</td>
+</tr>
+<tr>
+<td><strong>Server</strong> (<code>leonida-server</code>)</td>
+<td>Your PC or a VPS, Windows or Linux</td>
+<td>Accepts players, syncs them, runs your resources, and answers the launcher's server browser. Does not need the game or a graphics card.</td>
+</tr>
+<tr>
+<td><strong>Resources</strong></td>
+<td>The server (and the players, for client scripts)</td>
+<td>Folders with an <code>fxmanifest.lua</code> and Lua scripts. Everything a server does on top of the base sync is a resource.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="how-a-session-works">How a session works</h2>
+<ol>
+<li>The player opens the launcher. It checks the game files and the client version.</li>
+<li>The launcher asks each server for <code>/info.json</code> (name, players, tags) and pings it.</li>
+<li>The player picks a server. The launcher starts GTA VI with the server address.</li>
+<li>The client connects over UDP, downloads the server's client scripts and files (checked with SHA-256), shows the loading screen, and spawns the player.</li>
+<li>From here, the server is in charge: it syncs players and entities within range and runs your resources.</li>
+</ol>
+<h2 id="where-to-go-next">Where to go next</h2>
+<ul>
+<li>New player? <a href="/docs/getting-started">Getting started</a>.</li>
+<li>Coming from FiveM? Read <a href="/docs/coming-from-fivem">Coming from FiveM</a> first — most of what you know applies.</li>
+<li>Want a working server in ten minutes? Start from one of the <a href="/docs/example-servers">example servers</a>.</li>
+</ul>
+    </article>
+    <nav class="pager" aria-label="Previous and next page"><span></span><a class="next" href="/docs/coming-from-fivem"><small>Next</small><span>Coming from FiveM</span></a></nav>
+    <footer class="dfoot">
+      <p>multiSIX is an independent project, not affiliated with Rockstar Games or Take-Two Interactive.</p>
+      <p><a href="https://discord.gg/T4jbvQJPBG" target="_blank" rel="noopener">Found a mistake? Tell us on Discord.</a></p>
+    </footer>
+  </main>
+  <aside class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li><a href="#the-pieces">The pieces</a></li><li><a href="#how-a-session-works">How a session works</a></li><li><a href="#where-to-go-next">Where to go next</a></li></ul></aside>
+</div>
+<script src="/assets/js/docs.js" defer></script>
+</body>
+</html>

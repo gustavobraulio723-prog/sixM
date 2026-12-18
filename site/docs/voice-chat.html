@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voice chat · multiSIX Docs</title>
+<meta name="description" content="Proximity voice in multiSIX — ranges, push-to-talk, devices, and the server settings.">
+<meta name="theme-color" content="#000000">
+<link rel="canonical" href="https://multisix.net/docs/voice-chat">
+<meta property="og:title" content="Voice chat · multiSIX Docs">
+<meta property="og:description" content="Proximity voice in multiSIX — ranges, push-to-talk, devices, and the server settings.">
+<link rel="icon" href="/assets/logo/multisix-monograma.svg" type="image/svg+xml">
+<link rel="preload" href="/assets/fonts/Archivo.woff" as="font" type="font/woff" crossorigin>
+<link rel="stylesheet" href="/assets/css/docs.css">
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="top">
+  <button class="sb-toggle" type="button" aria-expanded="false" aria-controls="sidebar" aria-label="Open navigation"><i></i><i></i><i></i></button>
+  <a class="top-logo" href="/" aria-label="multiSIX home"><img src="/assets/logo/multisix-logo-flat.svg" alt="multiSIX" width="110" height="40"></a>
+  <a class="top-docs" href="/docs">Docs</a>
+  <div class="search" role="search">
+    <label class="sr" for="q">Search the docs</label>
+    <input id="q" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-controls="results" aria-expanded="false">
+    <kbd>/</kbd>
+    <div class="results" id="results" role="listbox" hidden></div>
+  </div>
+  <nav class="top-links" aria-label="Site">
+    <a href="/">Home</a>
+    <a href="https://discord.gg/T4jbvQJPBG" target="_blank" rel="noopener">Discord</a>
+    <span class="soon" title="The launcher is not released yet">Download · <em>Soon</em></span>
+  </nav>
+</header>
+<div class="wrap">
+  <aside class="sidebar" id="sidebar" aria-label="Documentation">
+    <div class="sb-group"><p class="sb-title">Introduction</p><ul>
+<li><a href="/docs">What is multiSIX</a></li>
+<li><a href="/docs/coming-from-fivem">Coming from FiveM</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Players</p><ul>
+<li><a href="/docs/getting-started">Getting started</a></li>
+<li><a href="/docs/launcher">The launcher</a></li>
+<li><a href="/docs/voice-chat" aria-current="page">Voice chat</a></li>
+<li><a href="/docs/troubleshooting">Troubleshooting</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Server owners</p><ul>
+<li><a href="/docs/server-setup">Server setup</a></li>
+<li><a href="/docs/server-json">server.json reference</a></li>
+<li><a href="/docs/server-cfg">server.cfg (FiveM style)</a></li>
+<li><a href="/docs/administration">Administration</a></li>
+<li><a href="/docs/loading-screens">Loading screens</a></li>
+<li><a href="/docs/example-servers">Example servers</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Scripting</p><ul>
+<li><a href="/docs/scripting">Your first resource</a></li>
+<li><a href="/docs/resources">Resources &amp; manifest</a></li>
+<li><a href="/docs/events">Events</a></li>
+<li><a href="/docs/nui">NUI (HTML pages)</a></li>
+<li><a href="/docs/in-game-ui">SetUi screens</a></li>
+<li><a href="/docs/maps-and-streaming">Maps &amp; streamed files</a></li>
+<li><a href="/docs/state-and-storage">State, storage &amp; buckets</a></li>
+<li><a href="/docs/localization">Languages in resources</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Reference</p><ul>
+<li><a href="/docs/server-functions">Server functions</a></li>
+<li><a href="/docs/client-functions">Client functions</a></li>
+<li><a href="/docs/event-reference">Built-in events</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Project</p><ul>
+<li><a href="/docs/faq">FAQ</a></li>
+<li><a href="/docs/contributing">Contributing</a></li>
+</ul></div>
+  </aside>
+  <main class="main" id="content">
+    <article class="prose">
+      <p class="crumb">Players</p>
+      <h1 id="voice-chat">Voice chat</h1>
+<p>multiSIX has 3D proximity voice built in. You hear players near you, louder the closer they are and from the side they are on. The server decides who receives your voice and never sends it to anyone out of range.</p>
+<h2 id="for-players">For players</h2>
+<p>Open <strong>Settings → Audio &amp; voice</strong> and <strong>Keys</strong> in the launcher. Changes apply immediately, even with the game open.</p>
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Voice chat</td>
+<td>Turns your microphone and other players' voices on or off.</td>
+</tr>
+<tr>
+<td>Push to talk / Automatic</td>
+<td>Hold a key to talk, or let the microphone open when you speak above the sensitivity.</td>
+</tr>
+<tr>
+<td>Talk</td>
+<td>Push-to-talk key. Default <strong>N</strong>.</td>
+</tr>
+<tr>
+<td>Change range</td>
+<td>Cycles <strong>Whisper (3 m)</strong>, <strong>Normal (8 m)</strong> and <strong>Shout (20 m)</strong>. Default <strong>F11</strong>.</td>
+</tr>
+<tr>
+<td>Mute microphone</td>
+<td>Optional key to mute and unmute.</td>
+</tr>
+<tr>
+<td>Microphone / Output</td>
+<td>Which device to use, or the Windows default.</td>
+</tr>
+<tr>
+<td>Microphone volume / Voice volume</td>
+<td>0 to 200%.</td>
+</tr>
+<tr>
+<td>Sensitivity</td>
+<td>In automatic mode, drag the marker: above it the microphone opens. A live meter shows your level.</td>
+</tr>
+<tr>
+<td>Test microphone</td>
+<td>Hear yourself on the selected output. Use headphones.</td>
+</tr>
+</tbody>
+</table>
+<p>In the game, a bar at the bottom of the screen shows your range and key and lights up when you talk. Type <code>voz</code> in the <code>F8</code> console to see the voice state.</p>
+<h2 id="for-server-owners">For server owners</h2>
+<p>In <code>server.json</code>:</p>
+<div class="hl"><pre><span></span><code><span class="nt">"voiceEnabled"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+<span class="nt">"voiceRanges"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="mi">3</span><span class="p">,</span><span class="w"> </span><span class="mi">8</span><span class="p">,</span><span class="w"> </span><span class="mi">20</span><span class="p">]</span>
+</code></pre></div>
+
+<p><code>voiceRanges</code> are whisper, normal and shout, in metres, for everyone on the server. Each person talking uses about 25 kbps (Opus, 20 ms packets), and only towards players in range.</p>
+<h2 id="for-scripts">For scripts</h2>
+<table>
+<thead>
+<tr>
+<th>Side</th>
+<th>Function</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Server</td>
+<td><code>SetPlayerVoiceMuted(id, true)</code> (also <code>MumbleSetPlayerMuted</code>) — nobody hears that player.</td>
+</tr>
+<tr>
+<td>Server</td>
+<td><code>IsPlayerTalking(id)</code> — <code>true</code> while the player is talking.</td>
+</tr>
+<tr>
+<td>Client</td>
+<td>Local event <code>'6m:voz'</code> with range, name, talking and muted — use it to draw your own voice HUD.</td>
+</tr>
+</tbody>
+</table>
+    </article>
+    <nav class="pager" aria-label="Previous and next page"><a class="prev" href="/docs/launcher"><small>Previous</small><span>The launcher</span></a><a class="next" href="/docs/troubleshooting"><small>Next</small><span>Troubleshooting</span></a></nav>
+    <footer class="dfoot">
+      <p>multiSIX is an independent project, not affiliated with Rockstar Games or Take-Two Interactive.</p>
+      <p><a href="https://discord.gg/T4jbvQJPBG" target="_blank" rel="noopener">Found a mistake? Tell us on Discord.</a></p>
+    </footer>
+  </main>
+  <aside class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li><a href="#for-players">For players</a></li><li><a href="#for-server-owners">For server owners</a></li><li><a href="#for-scripts">For scripts</a></li></ul></aside>
+</div>
+<script src="/assets/js/docs.js" defer></script>
+</body>
+</html>

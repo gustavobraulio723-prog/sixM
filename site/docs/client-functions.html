@@ -1,0 +1,448 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Client functions · multiSIX Docs</title>
+<meta name="description" content="Reference of the Lua functions available to multiSIX client scripts inside the game, including the Sixm game functions.">
+<meta name="theme-color" content="#000000">
+<link rel="canonical" href="https://multisix.net/docs/client-functions">
+<meta property="og:title" content="Client functions · multiSIX Docs">
+<meta property="og:description" content="Reference of the Lua functions available to multiSIX client scripts inside the game, including the Sixm game functions.">
+<link rel="icon" href="/assets/logo/multisix-monograma.svg" type="image/svg+xml">
+<link rel="preload" href="/assets/fonts/Archivo.woff" as="font" type="font/woff" crossorigin>
+<link rel="stylesheet" href="/assets/css/docs.css">
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="top">
+  <button class="sb-toggle" type="button" aria-expanded="false" aria-controls="sidebar" aria-label="Open navigation"><i></i><i></i><i></i></button>
+  <a class="top-logo" href="/" aria-label="multiSIX home"><img src="/assets/logo/multisix-logo-flat.svg" alt="multiSIX" width="110" height="40"></a>
+  <a class="top-docs" href="/docs">Docs</a>
+  <div class="search" role="search">
+    <label class="sr" for="q">Search the docs</label>
+    <input id="q" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-controls="results" aria-expanded="false">
+    <kbd>/</kbd>
+    <div class="results" id="results" role="listbox" hidden></div>
+  </div>
+  <nav class="top-links" aria-label="Site">
+    <a href="/">Home</a>
+    <a href="https://discord.gg/T4jbvQJPBG" target="_blank" rel="noopener">Discord</a>
+    <span class="soon" title="The launcher is not released yet">Download · <em>Soon</em></span>
+  </nav>
+</header>
+<div class="wrap">
+  <aside class="sidebar" id="sidebar" aria-label="Documentation">
+    <div class="sb-group"><p class="sb-title">Introduction</p><ul>
+<li><a href="/docs">What is multiSIX</a></li>
+<li><a href="/docs/coming-from-fivem">Coming from FiveM</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Players</p><ul>
+<li><a href="/docs/getting-started">Getting started</a></li>
+<li><a href="/docs/launcher">The launcher</a></li>
+<li><a href="/docs/voice-chat">Voice chat</a></li>
+<li><a href="/docs/troubleshooting">Troubleshooting</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Server owners</p><ul>
+<li><a href="/docs/server-setup">Server setup</a></li>
+<li><a href="/docs/server-json">server.json reference</a></li>
+<li><a href="/docs/server-cfg">server.cfg (FiveM style)</a></li>
+<li><a href="/docs/administration">Administration</a></li>
+<li><a href="/docs/loading-screens">Loading screens</a></li>
+<li><a href="/docs/example-servers">Example servers</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Scripting</p><ul>
+<li><a href="/docs/scripting">Your first resource</a></li>
+<li><a href="/docs/resources">Resources &amp; manifest</a></li>
+<li><a href="/docs/events">Events</a></li>
+<li><a href="/docs/nui">NUI (HTML pages)</a></li>
+<li><a href="/docs/in-game-ui">SetUi screens</a></li>
+<li><a href="/docs/maps-and-streaming">Maps &amp; streamed files</a></li>
+<li><a href="/docs/state-and-storage">State, storage &amp; buckets</a></li>
+<li><a href="/docs/localization">Languages in resources</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Reference</p><ul>
+<li><a href="/docs/server-functions">Server functions</a></li>
+<li><a href="/docs/client-functions" aria-current="page">Client functions</a></li>
+<li><a href="/docs/event-reference">Built-in events</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Project</p><ul>
+<li><a href="/docs/faq">FAQ</a></li>
+<li><a href="/docs/contributing">Contributing</a></li>
+</ul></div>
+  </aside>
+  <main class="main" id="content">
+    <article class="prose">
+      <p class="crumb">Reference</p>
+      <h1 id="client-functions">Client functions</h1>
+<p>Functions available in <code>client_script</code> (and <code>shared_script</code> on the client). Every resource runs in its own Lua with a memory limit; a script that does not yield for 2 seconds is stopped.</p>
+<div class="admonition note">
+<p class="admonition-title">Game natives</p>
+<p><code>Citizen.InvokeNative</code> is <code>nil</code>: scripts cannot call arbitrary GTA VI natives. Game features are exposed through the functions on this page. The ones starting with <code>Sixm</code> are multiSIX's own; many of them are new and marked <strong>experimental</strong>.</p>
+</div>
+<h2 id="basics">Basics</h2>
+<table>
+<thead>
+<tr>
+<th>Function</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>print(...)</code></td>
+<td>Written to the client log.</td>
+</tr>
+<tr>
+<td><code>CreateThread(fn)</code>, <code>Wait(ms)</code>, <code>SetTimeout(ms, fn)</code></td>
+<td>Also under <code>Citizen.</code></td>
+</tr>
+<tr>
+<td><code>GetGameTimer()</code>, <code>GetCurrentResourceName()</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>vector3(x, y, z)</code>, <code>json.encode</code>, <code>json.decode</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>exports(name, fn)</code>, <code>exports.res:Name(...)</code></td>
+<td>Client-side exports.</td>
+</tr>
+<tr>
+<td><code>GetConvar(name, default)</code>, <code>GetConvarInt</code>, <code>GetConvarFloat</code></td>
+<td>Replicated convars (<code>setr</code> / <code>SetConvarReplicated</code>).</td>
+</tr>
+</tbody>
+</table>
+<h2 id="events-and-commands">Events and commands</h2>
+<table>
+<thead>
+<tr>
+<th>Function</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>AddEventHandler(name, fn)</code> → id, <code>RemoveEventHandler(id)</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>RegisterNetEvent(name [, fn])</code></td>
+<td>Required to receive an event from the server.</td>
+</tr>
+<tr>
+<td><code>TriggerEvent(name, ...)</code></td>
+<td>Local event. <code>TriggerEvent('chat:addMessage', { args = { 'Author', 'text' } })</code> writes in chat.</td>
+</tr>
+<tr>
+<td><code>TriggerServerEvent(name, ...)</code></td>
+<td>The server must have <code>RegisterNetEvent(name)</code>.</td>
+</tr>
+<tr>
+<td><code>TriggerLatentServerEvent(name, bps, ...)</code></td>
+<td>Same as <code>TriggerServerEvent</code> (the rate is ignored).</td>
+</tr>
+<tr>
+<td><code>RegisterCommand(name, fn)</code></td>
+<td>Local command: <code>/name</code> in chat runs here before going to the server.</td>
+</tr>
+<tr>
+<td><code>ExecuteCommand(line)</code></td>
+<td>Runs a local command, or the server's if there is no local one.</td>
+</tr>
+<tr>
+<td><code>RegisterKeyMapping(command, description, 'keyboard', key)</code></td>
+<td>A key runs the command (for example <code>'F2'</code>, <code>'E'</code>). Only while no screen has focus and the chat is closed.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="players">Players</h2>
+<table>
+<thead>
+<tr>
+<th>Function</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>PlayerId()</code>, <code>PlayerPedId()</code>, <code>GetPlayerPed(-1)</code></td>
+<td>You.</td>
+</tr>
+<tr>
+<td><code>GetPlayerServerId(id)</code>, <code>GetPlayerFromServerId(id)</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>GetActivePlayers()</code></td>
+<td>You and the players near you.</td>
+</tr>
+<tr>
+<td><code>GetPlayerName(id)</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>GetEntityCoords(e)</code>, <code>GetEntityHeading(e)</code>, <code>DoesEntityExist(e)</code></td>
+<td>For you and players in range, from the sync data.</td>
+</tr>
+<tr>
+<td><code>ShowNotification(text)</code></td>
+<td>A notice in chat.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="screens">Screens</h2>
+<table>
+<thead>
+<tr>
+<th>Function</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>SetUi(name, screen)</code>, <code>RemoveUi(name)</code></td>
+<td><a href="/docs/in-game-ui">SetUi screens</a>.</td>
+</tr>
+<tr>
+<td><code>SendNUIMessage(table)</code>, <code>SendNuiMessage(json)</code></td>
+<td>To the resource's <a href="/docs/nui">NUI</a> page.</td>
+</tr>
+<tr>
+<td><code>RegisterNUICallback(name, fn)</code> / <code>RegisterNuiCallback</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>AddNuiMessageHandler(fn)</code></td>
+<td>Receive your own <code>SendNUIMessage</code> calls in Lua (for SetUi screens).</td>
+</tr>
+<tr>
+<td><code>SetNuiFocus(keyboard, mouse)</code>, <code>IsNuiFocused()</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>ShutdownLoadingScreenNui()</code> / <code>ShutdownLoadingScreen()</code></td>
+<td>Close the loading screen (with <code>loadscreen_manual_shutdown 'yes'</code>).</td>
+</tr>
+<tr>
+<td><code>SetCharacterSelect(on)</code></td>
+<td><code>true</code> keeps a dark background behind your character screen until you call <code>false</code>.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="state-and-storage">State and storage</h2>
+<table>
+<thead>
+<tr>
+<th>Function</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>GlobalState</code>, <code>LocalPlayer.state</code>, <code>Player(id).state</code>, <code>Entity(e).state</code></td>
+<td>Read state bags.</td>
+</tr>
+<tr>
+<td><code>AddStateBagChangeHandler</code>, <code>RemoveStateBagChangeHandler</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>GetPlayerFromStateBagName</code>, <code>GetEntityFromStateBagName</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>SetResourceKvp…</code>, <code>GetResourceKvp…</code>, <code>DeleteResourceKvp</code>, <code>StartFindKvp</code>, <code>FindKvp</code>, <code>EndFindKvp</code></td>
+<td>Stored on the player's PC, per resource.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="game-functions-sixm">Game functions (Sixm)</h2>
+<div class="admonition experimental">
+<p class="admonition-title">Experimental</p>
+<p>These functions talk to GTA VI directly. They return <code>nil</code> (or <code>false</code>) when the game value has not been read yet or the feature is not available; check before use. Details of every call are written to the client log.</p>
+</div>
+<h3 id="player-and-hud">Player and HUD</h3>
+<table>
+<thead>
+<tr>
+<th>Function</th>
+<th>Returns</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>SixmGetHealth()</code></td>
+<td>Health on a 0–200 scale and whether you are dead; <code>nil</code> before the first reading.</td>
+</tr>
+<tr>
+<td><code>SixmDamage(n)</code></td>
+<td>Damage (positive) or heal (negative) on the 0–200 scale.</td>
+</tr>
+<tr>
+<td><code>SixmGetHudInfo()</code></td>
+<td><code>{ carro, kmh, motor, porta, oxigenio, submerso }</code> — in a vehicle, speed, engine, door, breath 0–1, underwater.</td>
+</tr>
+<tr>
+<td><code>SixmGetProtagonist()</code></td>
+<td>The protagonist the game is using: <code>'jason'</code>, <code>'lucia'</code> or a hash.</td>
+</tr>
+<tr>
+<td><code>SixmSetProtagonist(v)</code></td>
+<td>Ask for <code>'jason'</code>/<code>'M'</code> or <code>'lucia'</code>/<code>'F'</code>.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="vehicles">Vehicles</h3>
+<table>
+<thead>
+<tr>
+<th>Function</th>
+<th>Returns</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>SixmGetVehicleFuel()</code></td>
+<td>Fuel fraction 0–1 and tank capacity of your vehicle; <code>nil</code> outside one.</td>
+</tr>
+<tr>
+<td><code>SixmSetVehicleFuel(f)</code></td>
+<td>Fill the tank to fraction <code>f</code> (a fuel station).</td>
+</tr>
+<tr>
+<td><code>SixmSetVehicleMinFuel(f)</code></td>
+<td>Minimum level: <code>1.0</code> = infinite fuel, <code>0</code> = normal.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="weapons">Weapons</h3>
+<table>
+<thead>
+<tr>
+<th>Function</th>
+<th>Returns</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>SixmWeaponCatalog()</code></td>
+<td>Weapons the game knows: ids, names, hashes.</td>
+</tr>
+<tr>
+<td><code>SixmGiveWeapon(name, ammo)</code></td>
+<td>Give a weapon by catalogue id, name or <code>'0x…'</code> hash. Equipped only if there is room on the body.</td>
+</tr>
+<tr>
+<td><code>SixmSetWeaponAmmo(name, n)</code>, <code>SixmRemoveAllWeapons()</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>SixmGetWeapons()</code></td>
+<td><code>{ {id, nome, hash, tipo, noCorpo, naMao, balas}, … }</code></td>
+</tr>
+<tr>
+<td><code>GiveWeaponToPed(ped, weapon, ammo)</code>, <code>SetPedAmmo</code>, <code>RemoveAllPedWeapons</code></td>
+<td>FiveM names; act on your own character.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="appearance-and-characters">Appearance and characters</h3>
+<table>
+<thead>
+<tr>
+<th>Function</th>
+<th>Returns</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>SixmWearItem(hash, sex)</code></td>
+<td>Put on a clothing item by item hash (<code>'0x…'</code>). Take the old one off first.</td>
+</tr>
+<tr>
+<td><code>SixmRemoveItem(hash)</code>, <code>SixmGetWornItems()</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>SixmPedCatalog()</code></td>
+<td>Ordinary peds you can play as: <code>{ {id, label, sexo, hash, foto}, … }</code>.</td>
+</tr>
+<tr>
+<td><code>SixmStagePed(id)</code>, <code>SixmStagePedStatus(id)</code></td>
+<td>Preview a ped on the character stage: <code>'ready'</code>, <code>'loading'</code> or <code>'failed'</code>.</td>
+</tr>
+<tr>
+<td><code>SixmSetPlayerModel(id)</code>, <code>SixmGetPlayerModel()</code></td>
+<td>Become that ped / which one you are.</td>
+</tr>
+<tr>
+<td><code>SixmPedPhoto(id)</code>, <code>SixmPedPhotoStatus(id)</code>, <code>SixmPedPhotoAvailable()</code></td>
+<td>Take a face photo of a catalogue ped, for <code>imagem = 'rosto:&lt;id&gt;'</code> in SetUi.</td>
+</tr>
+<tr>
+<td><code>SixmStage(x, y, z, heading)</code>, <code>SixmStageRelease(x, y, z, heading)</code></td>
+<td>Hold your character still for a character screen, then release it (optionally at a spawn point).</td>
+</tr>
+</tbody>
+</table>
+<h3 id="camera-and-scenes">Camera and scenes</h3>
+<table>
+<thead>
+<tr>
+<th>Function</th>
+<th>Returns</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>SixmCameraAvailable()</code>, <code>SixmCameraOnScreen()</code></td>
+<td>Whether the scripted camera can run / is on screen.</td>
+</tr>
+<tr>
+<td><code>SixmCameraCinematic(x, y, z, { raio, altura, fov, giro, angulo })</code></td>
+<td>Slow orbit around a point.</td>
+</tr>
+<tr>
+<td><code>SixmCameraSwitchDown(x, y, z, opts)</code></td>
+<td>Camera coming down from the sky to a point.</td>
+</tr>
+<tr>
+<td><code>SixmCameraStop(ms)</code></td>
+<td>Back to the normal camera, optionally blending.</td>
+</tr>
+<tr>
+<td><code>SixmPlayScenario(...)</code></td>
+<td>Play the first animation scenario the game accepts (number or <code>'0x…'</code>).</td>
+</tr>
+<tr>
+<td><code>SixmStopScenario()</code>, <code>SixmScenarioPlaying()</code>, <code>SixmScenarioAvailable()</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>SixmLoadingScreenActive()</code></td>
+<td>The loading screen is still on top.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="map-blips">Map blips</h3>
+<div class="admonition experimental">
+<p class="admonition-title">In progress</p>
+<p>Map blips and GPS waypoints (<code>AddBlipForCoord</code>, <code>SetBlipSprite</code>, <code>RemoveBlip</code>, <code>SetNewWaypoint</code>…) are being wired into the game client and are off by default. Do not rely on them yet.</p>
+</div>
+<h2 id="not-available">Not available</h2>
+<p><code>Citizen.InvokeNative</code>, <code>DrawText2D</code> (use SetUi), <code>io</code>, <code>os.execute</code>, <code>require</code>, file access.</p>
+    </article>
+    <nav class="pager" aria-label="Previous and next page"><a class="prev" href="/docs/server-functions"><small>Previous</small><span>Server functions</span></a><a class="next" href="/docs/event-reference"><small>Next</small><span>Built-in events</span></a></nav>
+    <footer class="dfoot">
+      <p>multiSIX is an independent project, not affiliated with Rockstar Games or Take-Two Interactive.</p>
+      <p><a href="https://discord.gg/T4jbvQJPBG" target="_blank" rel="noopener">Found a mistake? Tell us on Discord.</a></p>
+    </footer>
+  </main>
+  <aside class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li><a href="#basics">Basics</a></li><li><a href="#events-and-commands">Events and commands</a></li><li><a href="#players">Players</a></li><li><a href="#screens">Screens</a></li><li><a href="#state-and-storage">State and storage</a></li><li><a href="#game-functions-sixm">Game functions (Sixm)</a></li><li class="l3"><a href="#player-and-hud">Player and HUD</a></li><li class="l3"><a href="#vehicles">Vehicles</a></li><li class="l3"><a href="#weapons">Weapons</a></li><li class="l3"><a href="#appearance-and-characters">Appearance and characters</a></li><li class="l3"><a href="#camera-and-scenes">Camera and scenes</a></li><li class="l3"><a href="#map-blips">Map blips</a></li><li><a href="#not-available">Not available</a></li></ul></aside>
+</div>
+<script src="/assets/js/docs.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SetUi screens · multiSIX Docs</title>
+<meta name="description" content="Describe a screen as a Lua table and let the multiSIX client draw it inside the game — no browser needed.">
+<meta name="theme-color" content="#000000">
+<link rel="canonical" href="https://multisix.net/docs/in-game-ui">
+<meta property="og:title" content="SetUi screens · multiSIX Docs">
+<meta property="og:description" content="Describe a screen as a Lua table and let the multiSIX client draw it inside the game — no browser needed.">
+<link rel="icon" href="/assets/logo/multisix-monograma.svg" type="image/svg+xml">
+<link rel="preload" href="/assets/fonts/Archivo.woff" as="font" type="font/woff" crossorigin>
+<link rel="stylesheet" href="/assets/css/docs.css">
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="top">
+  <button class="sb-toggle" type="button" aria-expanded="false" aria-controls="sidebar" aria-label="Open navigation"><i></i><i></i><i></i></button>
+  <a class="top-logo" href="/" aria-label="multiSIX home"><img src="/assets/logo/multisix-logo-flat.svg" alt="multiSIX" width="110" height="40"></a>
+  <a class="top-docs" href="/docs">Docs</a>
+  <div class="search" role="search">
+    <label class="sr" for="q">Search the docs</label>
+    <input id="q" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-controls="results" aria-expanded="false">
+    <kbd>/</kbd>
+    <div class="results" id="results" role="listbox" hidden></div>
+  </div>
+  <nav class="top-links" aria-label="Site">
+    <a href="/">Home</a>
+    <a href="https://discord.gg/T4jbvQJPBG" target="_blank" rel="noopener">Discord</a>
+    <span class="soon" title="The launcher is not released yet">Download · <em>Soon</em></span>
+  </nav>
+</header>
+<div class="wrap">
+  <aside class="sidebar" id="sidebar" aria-label="Documentation">
+    <div class="sb-group"><p class="sb-title">Introduction</p><ul>
+<li><a href="/docs">What is multiSIX</a></li>
+<li><a href="/docs/coming-from-fivem">Coming from FiveM</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Players</p><ul>
+<li><a href="/docs/getting-started">Getting started</a></li>
+<li><a href="/docs/launcher">The launcher</a></li>
+<li><a href="/docs/voice-chat">Voice chat</a></li>
+<li><a href="/docs/troubleshooting">Troubleshooting</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Server owners</p><ul>
+<li><a href="/docs/server-setup">Server setup</a></li>
+<li><a href="/docs/server-json">server.json reference</a></li>
+<li><a href="/docs/server-cfg">server.cfg (FiveM style)</a></li>
+<li><a href="/docs/administration">Administration</a></li>
+<li><a href="/docs/loading-screens">Loading screens</a></li>
+<li><a href="/docs/example-servers">Example servers</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Scripting</p><ul>
+<li><a href="/docs/scripting">Your first resource</a></li>
+<li><a href="/docs/resources">Resources &amp; manifest</a></li>
+<li><a href="/docs/events">Events</a></li>
+<li><a href="/docs/nui">NUI (HTML pages)</a></li>
+<li><a href="/docs/in-game-ui" aria-current="page">SetUi screens</a></li>
+<li><a href="/docs/maps-and-streaming">Maps &amp; streamed files</a></li>
+<li><a href="/docs/state-and-storage">State, storage &amp; buckets</a></li>
+<li><a href="/docs/localization">Languages in resources</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Reference</p><ul>
+<li><a href="/docs/server-functions">Server functions</a></li>
+<li><a href="/docs/client-functions">Client functions</a></li>
+<li><a href="/docs/event-reference">Built-in events</a></li>
+</ul></div>
+<div class="sb-group"><p class="sb-title">Project</p><ul>
+<li><a href="/docs/faq">FAQ</a></li>
+<li><a href="/docs/contributing">Contributing</a></li>
+</ul></div>
+  </aside>
+  <main class="main" id="content">
+    <article class="prose">
+      <p class="crumb">Scripting</p>
+      <h1 id="setui-screens">SetUi screens</h1>
+<p><code>SetUi</code> draws a screen <strong>inside the game</strong> from a Lua table: columns, rows, text, buttons, inputs, lists, icons and images. There is no HTML and no browser, so it is light and starts instantly. The example servers use it for HUDs, the inventory, the bank and the character screen.</p>
+<div class="admonition experimental">
+<p class="admonition-title">API draft</p>
+<p>Fields may be added. Names documented here will not change. Field names are in Portuguese (<code>tipo</code>, <code>texto</code>, <code>botao</code>…), the language the API was first written in.</p>
+</div>
+<h2 id="minimal-example">Minimal example</h2>
+<div class="hl"><pre><span></span><code><span class="c1">-- client.lua</span>
+<span class="nf">RegisterCommand</span><span class="p">(</span><span class="s1">'menu'</span><span class="p">,</span><span class="w"> </span><span class="kr">function</span><span class="p">()</span>
+<span class="w">  </span><span class="nf">SetUi</span><span class="p">(</span><span class="s1">'mymenu'</span><span class="p">,</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="nv">tipo</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">'coluna'</span><span class="p">,</span><span class="w"> </span><span class="nv">posicao</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">'centro'</span><span class="p">,</span><span class="w"> </span><span class="nv">largura</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">420</span><span class="p">,</span><span class="w"> </span><span class="nv">padding</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">20</span><span class="p">,</span><span class="w"> </span><span class="nv">espaco</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">10</span><span class="p">,</span>
+<span class="w">    </span><span class="nv">fundo</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">'#000000e6'</span><span class="p">,</span><span class="w"> </span><span class="nv">esc</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">'close'</span><span class="p">,</span>
+<span class="w">    </span><span class="p">{</span><span class="w"> </span><span class="nv">tipo</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">'texto'</span><span class="p">,</span><span class="w"> </span><span class="nv">texto</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">'MY MENU'</span><span class="p">,</span><span class="w"> </span><span class="nv">fonte</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">'titulo'</span><span class="p">,</span><span class="w"> </span><span class="nv">tamanho</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">34</span><span class="w"> </span><span class="p">},</span>
+<span class="w">    </span><span class="p">{</span><span class="w"> </span><span class="nv">tipo</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">'entrada'</span><span class="p">,</span><span class="w"> </span><span class="nv">id</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">'name'</span><span class="p">,</span><span class="w"> </span><span class="nv">dica</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">'Your name'</span><span class="w"> </span><span class="p">},</span>
+<span class="w">    </span><span class="p">{</span><span class="w"> </span><span class="nv">tipo</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">'botao'</span><span class="p">,</span><span class="w"> </span><span class="nv">texto</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">'Send'</span><span class="p">,</span><span class="w"> </span><span class="nv">acao</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">'send'</span><span class="w"> </span><span class="p">},</span>
+<span class="w">    </span><span class="p">{</span><span class="w"> </span><span class="nv">tipo</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">'botao'</span><span class="p">,</span><span class="w"> </span><span class="nv">texto</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">'Close'</span><span class="p">,</span><span class="w"> </span><span class="nv">acao</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">'close'</span><span class="w"> </span><span class="p">},</span>
+<span class="w">  </span><span class="p">})</span>
+<span class="w">  </span><span class="nf">SetNuiFocus</span><span class="p">(</span><span class="kc">true</span><span class="p">,</span><span class="w"> </span><span class="kc">true</span><span class="p">)</span><span class="w">    </span><span class="c1">-- keyboard and mouse go to the screen</span>
+<span class="kr">end</span><span class="p">)</span>
+<span class="nf">RegisterKeyMapping</span><span class="p">(</span><span class="s1">'menu'</span><span class="p">,</span><span class="w"> </span><span class="s1">'Open my menu'</span><span class="p">,</span><span class="w"> </span><span class="s1">'keyboard'</span><span class="p">,</span><span class="w"> </span><span class="s1">'F2'</span><span class="p">)</span>
+
+<span class="nf">RegisterNuiCallback</span><span class="p">(</span><span class="s1">'send'</span><span class="p">,</span><span class="w"> </span><span class="kr">function</span><span class="p">(</span><span class="nv">d</span><span class="p">)</span>
+<span class="w">  </span><span class="nf">TriggerServerEvent</span><span class="p">(</span><span class="s1">'myresource:name'</span><span class="p">,</span><span class="w"> </span><span class="nv">d</span><span class="p">.</span><span class="py">valores</span><span class="p">.</span><span class="py">name</span><span class="p">)</span>
+<span class="kr">end</span><span class="p">)</span>
+
+<span class="nf">RegisterNuiCallback</span><span class="p">(</span><span class="s1">'close'</span><span class="p">,</span><span class="w"> </span><span class="kr">function</span><span class="p">()</span>
+<span class="w">  </span><span class="nf">RemoveUi</span><span class="p">(</span><span class="s1">'mymenu'</span><span class="p">)</span>
+<span class="w">  </span><span class="nf">SetNuiFocus</span><span class="p">(</span><span class="kc">false</span><span class="p">,</span><span class="w"> </span><span class="kc">false</span><span class="p">)</span>
+<span class="kr">end</span><span class="p">)</span>
+</code></pre></div>
+
+<h2 id="functions">Functions</h2>
+<table>
+<thead>
+<tr>
+<th>Function</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>SetUi(name, screen)</code></td>
+<td>Shows (or replaces) this resource's screen <code>name</code>. Call again with a new table to update it.</td>
+</tr>
+<tr>
+<td><code>RemoveUi(name)</code></td>
+<td>Removes the screen.</td>
+</tr>
+<tr>
+<td><code>SetNuiFocus(keyboard, mouse)</code></td>
+<td><code>true</code> sends keyboard and mouse to the screens (free cursor, game input paused). <code>false</code> returns them to the game.</td>
+</tr>
+<tr>
+<td><code>IsNuiFocused()</code></td>
+<td>Whether screens have focus.</td>
+</tr>
+<tr>
+<td><code>RegisterNuiCallback(action, fn)</code></td>
+<td>Called when a button or list item with that <code>acao</code> is clicked, or Enter is pressed in an input.</td>
+</tr>
+</tbody>
+</table>
+<p>The callback receives <code>d</code> with <code>d.acao</code> (action), <code>d.dados</code> (the button's or item's data), <code>d.indice</code> (list index) and <code>d.valores</code> (the text of <strong>every</strong> input on the same screen, by <code>id</code>).</p>
+<h2 id="the-screen-table">The screen table</h2>
+<p>Sizes are in pixels of a <strong>1920 × 1080</strong> screen; the client scales them. The outer table is the root; children go in the array part: <code>{ ..., {child1}, {child2} }</code>.</p>
+<p><strong>Any element:</strong> <code>largura</code> (width), <code>altura</code> (height), <code>fundo</code> (background <code>'#rrggbb'</code> or <code>'#rrggbbaa'</code>), <code>raio</code> (corner radius), <code>padding</code>, <code>visivel</code> (<code>false</code> hides), <code>borda</code>, <code>borda_foco</code>, <code>borda_largura</code>, <code>brilho</code> (halo in px, up to 16), <code>fundo_fim</code> + <code>gradiente = 'vertical'</code> (gradient).</p>
+<p><strong>Root only:</strong> <code>posicao</code> = <code>'centro'</code> (default), <code>'esquerda'</code>, <code>'direita'</code>, <code>'topo'</code>, <code>'baixo'</code>, <code>'topo-esquerda'</code>, <code>'topo-direita'</code>, <code>'baixo-esquerda'</code>, <code>'baixo-direita'</code>; <code>x</code>, <code>y</code> (offset in px); <code>esc = 'action'</code> (Esc calls it).</p>
+<table>
+<thead>
+<tr>
+<th><code>tipo</code></th>
+<th>Meaning</th>
+<th>Fields</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>'coluna'</code></td>
+<td>Column</td>
+<td>Children stacked; <code>espaco</code> (gap); <code>alinhar = 'esquerda' / 'centro' / 'direita'</code>.</td>
+</tr>
+<tr>
+<td><code>'linha'</code></td>
+<td>Row</td>
+<td>Children side by side; <code>espaco</code>.</td>
+</tr>
+<tr>
+<td><code>'texto'</code></td>
+<td>Text</td>
+<td><code>texto</code>, <code>tamanho</code> (20), <code>cor</code>, <code>fonte = 'normal' / 'titulo'</code>, <code>alinhar</code>, <code>espacamento</code>, <code>contorno</code>. Wraps by itself.</td>
+</tr>
+<tr>
+<td><code>'botao'</code></td>
+<td>Button</td>
+<td><code>texto</code>, <code>acao</code>, <code>dados</code> (any table, returned in the callback), <code>cor</code>, <code>fundo</code>, <code>desligado</code> (disabled).</td>
+</tr>
+<tr>
+<td><code>'entrada'</code></td>
+<td>Text input</td>
+<td><code>id</code>, <code>valor</code>, <code>dica</code> (placeholder), <code>max</code> (characters), <code>acao</code> (Enter), <code>rotulo</code> (small label).</td>
+</tr>
+<tr>
+<td><code>'lista'</code></td>
+<td>List</td>
+<td><code>itens = { {texto = '…', dados = …}, … }</code>, <code>acao</code>, <code>selecionado</code>, <code>linhas</code> (visible rows; scrolls).</td>
+</tr>
+<tr>
+<td><code>'rolagem'</code></td>
+<td>Scroll area</td>
+<td>Fixed <code>altura</code>, scrolls with the wheel or by dragging the bar; <code>id</code>; <code>acao</code> is called near the end (load more).</td>
+</tr>
+<tr>
+<td><code>'camada'</code></td>
+<td>Layers</td>
+<td>Children on top of each other, each with its own <code>posicao</code>, <code>x</code>, <code>y</code>.</td>
+</tr>
+<tr>
+<td><code>'arco'</code></td>
+<td>Gauge</td>
+<td>Speedometer: <code>largura</code> (diameter), <code>valor</code>, <code>maximo</code> (200), <code>marcas</code>, <code>inicio</code> / <code>fim</code> (degrees), <code>cor</code>.</td>
+</tr>
+<tr>
+<td><code>'icone'</code></td>
+<td>Icon</td>
+<td><code>icone = 'coracao' / 'escudo' / 'mic' / 'seta' / 'comida' / 'bebida' / 'estresse' / 'oxigenio' / 'farol' / 'motor' / 'porta'</code>, <code>largura</code>, <code>cor</code>.</td>
+</tr>
+<tr>
+<td><code>'imagem'</code></td>
+<td>Image</td>
+<td><code>imagem = 'logo'</code> (multiSIX logo) or <code>'rosto:&lt;id&gt;'</code> (face photo of a catalogue ped); <code>largura</code> and/or <code>altura</code>.</td>
+</tr>
+<tr>
+<td><code>'diagonal'</code></td>
+<td>Line</td>
+<td>Diagonal stroke across the box; <code>cor</code>, <code>grossura</code>.</td>
+</tr>
+<tr>
+<td><code>'espaco'</code></td>
+<td>Spacer</td>
+<td>Only takes <code>largura</code> / <code>altura</code>.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="keyboard-with-focus">Keyboard with focus</h2>
+<p>Tab moves between inputs; Enter in an input calls its <code>acao</code>; ↑ / ↓ change the selected list item; Enter on the list calls its <code>acao</code>; Esc calls the root's <code>esc</code>.</p>
+<h2 id="data-for-huds">Data for HUDs</h2>
+<ul>
+<li><code>SixmGetHudInfo()</code> — <code>{ carro, kmh, motor, porta, oxigenio, submerso }</code>: in a vehicle, speed, engine, door, breath (0–1), underwater. <code>nil</code> before the first reading.</li>
+<li>The local event <code>'6m:voz'</code> — voice range, name, talking and muted.</li>
+<li><code>SixmLoadingScreenActive()</code> — whether the loading screen is still on top.</li>
+</ul>
+<h2 id="limits">Limits</h2>
+<p>No game natives directly from scripts (<code>Citizen.InvokeNative</code> is <code>nil</code>), no <code>io</code>, <code>os.execute</code>, <code>require</code> or file access. A script stuck in a loop is stopped after 2 seconds of CPU time.</p>
+    </article>
+    <nav class="pager" aria-label="Previous and next page"><a class="prev" href="/docs/nui"><small>Previous</small><span>NUI (HTML pages)</span></a><a class="next" href="/docs/maps-and-streaming"><small>Next</small><span>Maps &amp; streamed files</span></a></nav>
+    <footer class="dfoot">
+      <p>multiSIX is an independent project, not affiliated with Rockstar Games or Take-Two Interactive.</p>
+      <p><a href="https://discord.gg/T4jbvQJPBG" target="_blank" rel="noopener">Found a mistake? Tell us on Discord.</a></p>
+    </footer>
+  </main>
+  <aside class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li><a href="#minimal-example">Minimal example</a></li><li><a href="#functions">Functions</a></li><li><a href="#the-screen-table">The screen table</a></li><li><a href="#keyboard-with-focus">Keyboard with focus</a></li><li><a href="#data-for-huds">Data for HUDs</a></li><li><a href="#limits">Limits</a></li></ul></aside>
+</div>
+<script src="/assets/js/docs.js" defer></script>
+</body>
+</html>
