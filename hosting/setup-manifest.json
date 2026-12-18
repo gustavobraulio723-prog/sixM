@@ -1,17 +1,17 @@
 {
   "manifestVersion": 2,
   "channel": "stable",
-  "version": "2026.12.18.0406",
+  "version": "2026.12.18.0408",
   "baseUrl": "https://raw.githubusercontent.com/gustavobraulio723-prog/sixM/main/hosting/setup/",
   "launcher": "6M-launcher/6M.exe",
   "bootstrapper": "6M-Setup.exe",
   "gameExecutable": "game_scarlett_master.exe",
-  "clientBuild": "9b51d99295d8",
+  "clientBuild": "2d82ae98a51d",
   "files": [
     {
       "path": "6M-Setup.exe",
       "size": 2654720,
-      "sha256": "16371cabf2c3b7f668748d5f3eb29deb94fbeb53be61f816a7b5b153b4945575"
+      "sha256": "b6303785474b3a98e9062f71fa542f046e4f6c7df858872321b329c52459c904"
     },
     {
       "path": "LEIA-ME-6M.txt",
@@ -41,7 +41,7 @@
     {
       "path": "6M-launcher/6M.exe",
       "size": 4188160,
-      "sha256": "37159b5df097821f8def57bac873080d0ec361137d5fa49310ee24f18d2fd7f1"
+      "sha256": "9129cff731e6bc272bbe98eb3deb2fcb86eba1fd58062fc7a59ae640c07bda2f"
     },
     {
       "path": "6M-launcher/WebView2Loader.dll",
@@ -306,13 +306,18 @@
     },
     {
       "path": "mods/multisix-nui.exe",
-      "size": 1162752,
-      "sha256": "dfd53669d0d66120d1cfc43efafbed4af2e83044ed9f5739231044fcacb15868"
+      "size": 1186304,
+      "sha256": "35079465c38f36bc816d85b4ba5ed0d00d08e129cb46a419cbe739f5640398a9"
+    },
+    {
+      "path": "mods/multisix_nuicap.dll",
+      "size": 6040576,
+      "sha256": "aff43cc7ff31219143cd9651b9df903ebed3caa7cb6d254e2fcda54e08376a26"
     },
     {
       "path": "mods/sixm-core.bin",
-      "size": 40944640,
-      "sha256": "9b51d99295d8b4ef0620bb97e21151f47c3de4af1484fe6af04f9cf554c99891"
+      "size": 40712704,
+      "sha256": "2d82ae98a51dac495e08d69316e70f18747e05ee360a5224abdb52a8b57f024d"
     },
     {
       "path": "mods/sixm.ini",
@@ -328,7 +333,7 @@
     {
       "path": "mods/sixm_voice.dll",
       "size": 1778176,
-      "sha256": "64c0c13ef0d28292340ba8fe7c261dd293a486d6348c613543fe0c7ec4bd34e8"
+      "sha256": "6e72dd085c42b75f4c47467e55f1e72797cac384e789159c06ea0bbcddf37eb8"
     }
   ]
 }
