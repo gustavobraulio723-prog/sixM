@@ -135,6 +135,9 @@ pub struct Host {
     /// A imagem não tem nenhum pixel visível (nenhuma página mostrando nada).
     vazia: bool,
     pub ready: bool,
+    /// v140: o exe anunciou o mesmo protocolo (só então a memória tem a troca tripla).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    proto_bom: bool,
 }
 
 impl Host {
@@ -169,6 +172,10 @@ impl Host {
         if view.is_null() {
             return Err("MapViewOfFile falhou".into());
         }
+        // v140: a memória pode ser a de um multisix-nui.exe anterior (reaberto): sem magic até o novo arrumar a troca
+        // tripla (senão pegaríamos uma imagem do meio velho e as duas pontas discordariam de quem é dono de qual)
+        // SAFETY: dentro da vista recém-mapeada.
+        unsafe { std::ptr::write_volatile(view as *mut u32, 0) };
         let data = dir.join("sixm-cache").join("nui-dados");
         let mut child = std::process::Command::new(&exe)
             .arg(&name)
@@ -194,7 +201,7 @@ impl Host {
                 }
             }
         });
-        Ok(Host { child, stdin, view, events: rx, leitor: crate::tripla::Leitor::default(), img: None, vazia: true, ready: false })
+        Ok(Host { child, stdin, view, events: rx, leitor: crate::tripla::Leitor::default(), img: None, vazia: true, ready: false, proto_bom: false })
     }
 
     /// Manda um comando (`{"op": ...}`).
@@ -215,6 +222,7 @@ impl Host {
         while let Ok(v) = self.events.try_recv() {
             if v.get("ev").and_then(Value::as_str) == Some("ready") {
                 self.ready = true;
+                self.proto_bom = proto_ok(&v, None);
             }
             out.push(v);
         }
@@ -230,6 +238,9 @@ impl Host {
     pub fn poll_frame(&mut self) -> Option<crate::tripla::Rect> {
         #[cfg(windows)]
         {
+            if !self.proto_bom {
+                return None;
+            }
             let mem = unsafe { std::slice::from_raw_parts(self.view, SIZE) };
             if u32::from_le_bytes([mem[0], mem[1], mem[2], mem[3]]) != MAGIC {
                 return None;

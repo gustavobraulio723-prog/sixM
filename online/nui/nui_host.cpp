@@ -101,7 +101,7 @@ struct Host {
     ULONGLONG activeUntil = 0, lastCapture = 0;
     void touch() { activeUntil = GetTickCount64() + 1500; }
     void tick() {
-        if (wgc) return watchWgc(); // WGC entrega sozinho quando a janela muda
+        if (wgc) return flushVazia(), watchWgc(); // WGC entrega sozinho quando a janela muda
         ULONGLONG now = GetTickCount64();
         if (now >= activeUntil && now - lastCapture < 66) return;
         lastCapture = now;
@@ -156,7 +156,7 @@ struct Host {
 
     // `cur` (w x h, RGBA pré-multiplicado) é a imagem nova: entrega o que mudou.
     void publishCur(uint32_t w, uint32_t h) {
-        if (!shm || !w || !h || w > kMaxW || h > kMaxH) return;
+        if (!shm || !w || !h || w > kMaxW || h > kMaxH || cur.size() != (size_t)w * h * 4) return;
         auto* hd = (volatile uint32_t*)shm;
         R mudou;
         if (w != pw || h != ph || prev.size() != cur.size()) {
@@ -246,7 +246,26 @@ struct Host {
         size_t total = (size_t)W * H;
         self->wgcTransparent = (uint32_t)((zero + (total - (size_t)cw * ch)) * 1000 / std::max<size_t>(total, 1));
         self->wgcFrames++;
+        // Uma imagem toda vazia logo depois de uma com página (a v113c via isso com a captura pela placa: piscava)
+        // só vale se continuar vazia por kVazioMs (tick() entrega); uma imagem nova antes disso cancela.
+        bool vazia = zero == (size_t)cw * ch;
+        if (vazia && self->temPagina) {
+            if (!self->vaziaDesde) self->vaziaDesde = GetTickCount64();
+            return;
+        }
+        self->vaziaDesde = 0;
+        self->temPagina = !vazia;
         self->publishCur(W, H);
+    }
+    static constexpr ULONGLONG kVazioMs = 150;
+    bool temPagina = false;     // a última imagem entregue pelo WGC tinha página
+    ULONGLONG vaziaDesde = 0;   // imagem vazia segurada desde (0 = nenhuma)
+    void flushVazia() {
+        std::lock_guard lk(pub);
+        if (!vaziaDesde || GetTickCount64() - vaziaDesde < kVazioMs) return;
+        vaziaDesde = 0;
+        temPagina = false;
+        publishCur((uint32_t)w, (uint32_t)h); // `cur` ainda é a imagem vazia
     }
 
     void startWgc() {
@@ -468,6 +487,7 @@ int wmain(int argc, wchar_t** argv) {
     }
     {
         auto* hd = (volatile uint32_t*)host.shm;
+        hd[0] = 0; // o cliente só lê com o magic: arruma o resto antes
         hd[11] = kProto;
         hd[1] = 1; // meio: imagem 1 (0 é daqui, 2 do cliente)
         hd[2] = 0;
