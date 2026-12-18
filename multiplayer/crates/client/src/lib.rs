@@ -61,6 +61,7 @@ pub mod nui_html;
 pub mod spawn;
 pub mod sync2;
 pub mod tela;
+pub mod tripla;
 pub mod carregando;
 pub mod carro;
 pub mod vehicle;

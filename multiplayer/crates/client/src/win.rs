@@ -902,6 +902,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     let mut ui_rapida = false;
     let mut opcoes_proximo = Instant::now();
     let mut posicao_enviada = Instant::now();
+    let mut tela_modo_log = "";
     let mut tela_publicada: Vec<u8> = Vec::new(); // v136: a última imagem entregue inteira (telas com página HTML)
     let mut carregando_antes: Vec<u8> = Vec::new(); // a última imagem da tela de carregamento entregue (para mandar só o que mudou)
     loop {
@@ -910,7 +911,12 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
         // v131: com o flash da câmera na tela o laço anda a ~100/s para a curva do branco sair suave
         // v136: com qualquer tela nossa na frente (carregamento, telas de script, chat, flash) o laço anda a ~60/s (antes 20/s:
         // passar o mouse num botão e a tela de carregamento andavam a 20 e 10 quadros por segundo). Sem tela, 20/s como antes.
-        std::thread::sleep(if flash_desenhando { Duration::from_millis(8) } else if ui_rapida { Duration::from_millis(12) } else { TICK });
+        // v140: com tela nossa na frente o laço anda junto com os quadros do jogo (espera o present do VODKA, no máximo
+        // 20 ms) em vez de num relógio próprio; sem tela, 20/s como antes.
+        match tela_layer.as_mut() {
+            Some(l) if flash_desenhando || ui_rapida => l.esperar_quadro(Duration::from_millis(20)),
+            _ => std::thread::sleep(if flash_desenhando { Duration::from_millis(8) } else if ui_rapida { Duration::from_millis(12) } else { TICK }),
+        }
         let now = Instant::now();
         {
             let work = t_loop.duration_since(perf_prev).as_secs_f64() * 1000.0;
@@ -959,7 +965,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                     "tela: o VODKA nao leu a imagem em 60 s (VODKA sem a camada do 6M?); o chat nao aparece na tela".to_string()
                 } else {
                     let (w, h) = layer.output();
-                    format!("tela: VODKA desenha a camada do 6M ({w}x{h})")
+                    format!("tela: VODKA desenha a camada do 6M ({w}x{h}), entrega {}", layer.modo())
                 });
             }
             for line in chat.since(tela_seen) {
@@ -1461,6 +1467,20 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 }
                 tela_ui_area = ui_area;
                 tela_tags_area = area;
+            }
+            // v140: o ritmo da imagem única (VODKA antigo) segurou uma entrega: vai agora, com a imagem como está
+            if layer.pendente() {
+                if let Some(cv) = tela_canvas.as_ref() {
+                    layer.reenviar(cv);
+                }
+            }
+            let modo = layer.modo();
+            if layer.presents() > 0 && tela_modo_log != modo {
+                tela_modo_log = modo;
+                log.line(&match modo {
+                    "v2" => "tela: entrega v2 (troca tripla): o VODKA pega sempre a imagem inteira, sem piscar".to_string(),
+                    m => format!("tela: entrega {m} (VODKA sem a troca tripla): no maximo uma escrita por quadro do jogo"),
+                });
             }
         }
 

@@ -596,6 +596,71 @@ pub fn union(a: Option<(u32, u32, u32, u32)>, b: Option<(u32, u32, u32, u32)>) -
     }
 }
 
+// ---------------------------------------------------------------- entrega ao VODKA (v140)
+
+/// v140: troca tripla (`tripla.rs`) depois da parte do v1, na mesma memória compartilhada. O VODKA do 6M com o
+/// patch novo (`port/patches/0002-6m-mod-overlay.patch`, modlayer v2) escreve `V2_LEITOR` a cada present e lê daqui;
+/// um VODKA antigo nem vê esta parte e continua lendo a imagem única do v1 (com o ritmo de `RitmoV1`).
+///   V2_OFF +0 magic u32 "6MS2"  +4 versão u32 = 1  +8 u64 presents vistos pelo leitor v2 (escrito pelo VODKA)
+///          +16 meio u32 (tripla.rs)  +20 imagem de quem escreve u32 (só o cliente; sobrevive ao reload)
+///          +24 entregas u32  +64 + i*32: imagem i: largura, altura, x, y, w, h (o que mudou desde a imagem do leitor)
+///   V2_OFF + V2_HEADER + i * SLOT_BYTES: imagem i (RGBA pré-multiplicado, linhas de `largura` pixels)
+pub const V2_OFF: usize = SIZE.next_multiple_of(4096);
+pub const V2_MAGIC: u32 = 0x3253_4D36; // "6MS2"
+pub const V2_VERSION: u32 = 1;
+pub const V2_HEADER: usize = 4096;
+pub const V2_LEITOR: usize = 8;
+pub const V2_MEIO: usize = 16;
+pub const V2_BACK: usize = 20;
+pub const V2_ENTREGAS: usize = 24;
+pub const V2_META: usize = 64;
+pub const SLOT_BYTES: usize = MAX_PIXELS * 4;
+pub const SIZE_V2: usize = V2_OFF + V2_HEADER + crate::tripla::SLOTS * SLOT_BYTES;
+
+/// v140: espera depois de ver um present novo antes de escrever na imagem única do v1 (o VODKA antigo copia a imagem
+/// logo no começo do present; escrever enquanto ele copia fazia ele pular o quadro inteiro: a camada piscava).
+pub const ESPERA_V1: Duration = Duration::from_millis(4);
+
+/// v140: ritmo de escrita na imagem única (VODKA sem a troca tripla). No máximo uma escrita por present, nunca no
+/// começo de um present (quando o VODKA antigo copia), e uma imagem grande (cópia demorada) só depois de dois presents.
+/// Assim o VODKA antigo nunca pega a escrita pela metade (pulava o quadro: piscava) e sempre pega cada escrita
+/// (com duas escritas entre presents ele subia a imagem inteira de 20 MB: travava).
+#[derive(Debug, Default, Clone)]
+pub struct RitmoV1 {
+    fim: Option<u64>,
+    grande: bool,
+    visto: Option<(u64, Instant)>,
+}
+
+impl RitmoV1 {
+    /// Anota quando o contador de presents mudou.
+    pub fn ver(&mut self, p: u64, now: Instant) {
+        if self.visto.map(|v| v.0) != Some(p) {
+            self.visto = Some((p, now));
+        }
+    }
+
+    /// Pode escrever agora? `p` = presents que o VODKA já viu.
+    pub fn pode(&mut self, p: u64, now: Instant) -> bool {
+        self.ver(p, now);
+        if p == 0 {
+            return true; // ninguém lendo ainda
+        }
+        match self.fim {
+            None => true,
+            Some(f) => {
+                p >= f + 2 || (p == f + 1 && !self.grande && self.visto.is_some_and(|(q, t)| q == p && now.duration_since(t) >= ESPERA_V1))
+            }
+        }
+    }
+
+    /// Acabou de escrever (`p` = presents no fim da escrita; `grande` = mais de 1/4 da imagem).
+    pub fn escreveu(&mut self, p: u64, grande: bool) {
+        self.fim = Some(p);
+        self.grande = grande;
+    }
+}
+
 // ---------------------------------------------------------------- Windows
 
 /// v126: com o menu de pausa (mapa) aberto, Tab (0x09) e Q (0x51) trocam as abas do mapa (JASON & LUCIA / MAP / BRIEF / PROGRESS,
@@ -648,9 +713,17 @@ pub mod win {
     pub struct Layer {
         base: usize,
         seq: u64,
-        /// v137: o último retângulo entregue e quantos presents o VODKA tinha visto. Se entregamos de novo antes do
-        /// VODKA desenhar um quadro, o retângulo novo inclui o anterior (senão a mudança anterior se perdia: piscava).
+        /// v137: o último retângulo entregue e quantos presents o VODKA tinha visto (só v1).
         ult: Option<((u32, u32, u32, u32), u64)>,
+        /// v140: a troca tripla (None = memória antiga, só v1: o core de antes do v140 criou ela menor e o reload a reusa).
+        v2: Option<crate::tripla::Escritor>,
+        /// v140: já entregou pela troca tripla nesta abertura (o VODKA novo leu a parte v2).
+        usando_v2: bool,
+        /// v140: tamanho da última entrega v2 (outro tamanho = tudo de novo nas três imagens).
+        v2_tam: (u32, u32),
+        /// v140: ritmo da imagem única (VODKA antigo) e o pedaço que ficou para depois por causa dele.
+        ritmo: RitmoV1,
+        atraso: Option<((u32, u32, u32, u32), bool)>,
     }
 
     impl Layer {
@@ -661,11 +734,15 @@ pub mod win {
                 .collect();
             // SAFETY: chamadas simples do Win32; a vista fica mapeada pela vida do processo.
             unsafe {
-                let map = CreateFileMappingW(-1, std::ptr::null(), PAGE_READWRITE, (SIZE as u64 >> 32) as u32, SIZE as u32, name.as_ptr());
+                let map = CreateFileMappingW(-1, std::ptr::null(), PAGE_READWRITE, (SIZE_V2 as u64 >> 32) as u32, SIZE_V2 as u32, name.as_ptr());
                 if map == 0 {
                     return Err("CreateFileMappingW falhou".into());
                 }
-                let view = MapViewOfFile(map, FILE_MAP_ALL_ACCESS, 0, 0, SIZE);
+                // Já existia menor (criada por um core antigo antes do reload): só a parte v1.
+                let (view, v2) = match MapViewOfFile(map, FILE_MAP_ALL_ACCESS, 0, 0, SIZE_V2) {
+                    v if !v.is_null() => (v, true),
+                    _ => (MapViewOfFile(map, FILE_MAP_ALL_ACCESS, 0, 0, SIZE), false),
+                };
                 if view.is_null() {
                     return Err("MapViewOfFile falhou".into());
                 }
@@ -673,7 +750,20 @@ pub mod win {
                 std::ptr::write_volatile((base + 4) as *mut u32, VERSION);
                 std::ptr::write_volatile(base as *mut u32, MAGIC);
                 let seq = std::ptr::read_volatile((base + 8) as *const u64) & !1;
-                Ok(Layer { base, seq, ult: None })
+                let v2 = v2.then(|| {
+                    let h = base + V2_OFF;
+                    let back = if std::ptr::read_volatile(h as *const u32) == V2_MAGIC {
+                        std::ptr::read_volatile((h + V2_BACK) as *const u32) % 3 // reload: a nossa imagem continua a mesma
+                    } else {
+                        std::ptr::write_volatile((h + V2_MEIO) as *mut u32, crate::tripla::MEIO_INICIAL);
+                        std::ptr::write_volatile((h + V2_BACK) as *mut u32, 0);
+                        std::ptr::write_volatile((h + 4) as *mut u32, V2_VERSION);
+                        std::ptr::write_volatile(h as *mut u32, V2_MAGIC);
+                        0
+                    };
+                    crate::tripla::Escritor::new(back)
+                });
+                Ok(Layer { base, seq, ult: None, v2, usando_v2: false, v2_tam: (0, 0), ritmo: RitmoV1::default(), atraso: None })
             }
         }
 
@@ -698,50 +788,179 @@ pub mod win {
             unsafe { std::ptr::read_volatile((self.base + 40) as *const u64) }
         }
 
+        /// v140: o VODKA lê pela troca tripla (patch modlayer v2 escreve o contador dele).
+        pub fn leitor_v2(&self) -> bool {
+            // SAFETY: dentro da vista (só com a parte v2 mapeada); alinhado.
+            self.v2.is_some() && unsafe { std::ptr::read_volatile((self.base + V2_OFF + V2_LEITOR) as *const u64) } > 0
+        }
+
+        /// v140: "v2" (troca tripla), "v1" (imagem única, VODKA antigo) ou "v1 (memoria antiga)".
+        pub fn modo(&self) -> &'static str {
+            if self.leitor_v2() {
+                "v2"
+            } else if self.v2.is_some() {
+                "v1"
+            } else {
+                "v1 (memoria antiga)"
+            }
+        }
+
+        /// v140: espera o próximo quadro do jogo (no máximo `max`): o laço das telas anda junto com os presents em vez
+        /// de num relógio próprio (12 ms contra 16,7 ms do jogo: às vezes duas entregas num quadro, às vezes nenhuma).
+        /// Na imagem única (VODKA antigo) espera mais `ESPERA_V1` depois do present, para não escrever enquanto ele copia.
+        pub fn esperar_quadro(&mut self, max: Duration) {
+            let t0 = Instant::now();
+            let p0 = self.presents();
+            if p0 == 0 {
+                std::thread::sleep(max);
+                return;
+            }
+            self.ritmo.ver(p0, t0);
+            loop {
+                std::thread::sleep(Duration::from_millis(1));
+                let now = Instant::now();
+                let p = self.presents();
+                if p != p0 {
+                    self.ritmo.ver(p, now);
+                    if !self.leitor_v2() {
+                        std::thread::sleep(ESPERA_V1);
+                    }
+                    return;
+                }
+                if now.duration_since(t0) >= max {
+                    return;
+                }
+            }
+        }
+
+        /// v140: ficou um pedaço para entregar (o ritmo da imagem única segurou)?
+        pub fn pendente(&self) -> bool {
+            self.atraso.is_some()
+        }
+
+        /// v140: entrega o que ficou para depois (`cv` = a mesma imagem, talvez mudada e entregue de novo depois).
+        pub fn reenviar(&mut self, cv: &Canvas) {
+            if let Some((r, input)) = self.atraso.take() {
+                self.publish(Some(cv), input, Some(r));
+            }
+        }
+
         /// Entrega a imagem (ou some com ela, `visible = false`).
         /// `part` = (x, y, w, h) que mudou desde a entrega anterior (None = tudo).
         pub fn publish(&mut self, cv: Option<&Canvas>, input: bool, part: Option<(u32, u32, u32, u32)>) {
             match cv {
-                Some(cv) if (cv.w as usize) * (cv.h as usize) <= MAX_PIXELS => {
-                    // tamanho novo: tudo
-                    let same = self.u32_at(16) == cv.w && self.u32_at(20) == cv.h;
-                    let (x, y, w, h) = part.filter(|_| same).unwrap_or((0, 0, cv.w, cv.h));
-                    let vistos = self.presents();
-                    let (x, y, w, h) = match self.ult {
-                        Some((r, p)) if same && p == vistos => crate::tela::union(Some((x, y, w, h)), Some(r)).unwrap_or((x, y, w, h)),
-                        _ => (x, y, w, h),
-                    };
-                    self.ult = Some(((x, y, w, h), vistos));
-                    let (x, y) = (x.min(cv.w), y.min(cv.h));
-                    let (w, h) = (w.min(cv.w - x), h.min(cv.h - y));
-                    self.seq += 1; // ímpar: escrevendo
-                    // SAFETY: dentro da vista; o tamanho foi conferido acima.
-                    unsafe {
-                        std::ptr::write_volatile((self.base + 8) as *mut u64, self.seq);
-                        self.put_u32(16, cv.w);
-                        self.put_u32(20, cv.h);
-                        let row = cv.w as usize * 4;
-                        for j in y as usize..(y + h) as usize {
-                            let at = j * row + x as usize * 4;
-                            let n = w as usize * 4;
-                            std::ptr::copy_nonoverlapping(cv.px.as_ptr().add(at), (self.base + HEADER + at) as *mut u8, n);
-                        }
-                        self.put_u32(48, x);
-                        self.put_u32(52, y);
-                        self.put_u32(56, w);
-                        self.put_u32(60, h);
-                        self.seq += 1;
-                        std::ptr::write_volatile((self.base + 8) as *mut u64, self.seq);
+                Some(cv) if (cv.w as usize) * (cv.h as usize) <= MAX_PIXELS && cv.w > 0 && cv.h > 0 => {
+                    let tudo = (0, 0, cv.w, cv.h);
+                    let r = part.map(|(x, y, w, h)| {
+                        let (x, y) = (x.min(cv.w), y.min(cv.h));
+                        (x, y, w.min(cv.w - x), h.min(cv.h - y))
+                    });
+                    if self.leitor_v2() {
+                        self.publish_v2(cv, input, r.unwrap_or(tudo));
+                    } else {
+                        self.publish_v1(cv, input, r);
                     }
-                    self.put_u32(28, u32::from(input));
-                    self.put_u32(24, 1);
                 }
                 _ => {
                     self.ult = None;
+                    self.atraso = None;
                     self.put_u32(28, 0);
                     self.put_u32(24, 0);
                 }
             }
+        }
+
+        /// v140: troca tripla. Copia para a imagem nossa só o que falta nela, entrega e pronto: o VODKA pega a imagem
+        /// inteira e certa no present seguinte, sem nunca esperar nem pular quadro.
+        fn publish_v2(&mut self, cv: &Canvas, input: bool, r: (u32, u32, u32, u32)) {
+            let Some(esc) = self.v2.as_mut() else { return };
+            if !self.usando_v2 || self.v2_tam != (cv.w, cv.h) {
+                self.usando_v2 = true;
+                self.v2_tam = (cv.w, cv.h);
+                self.ult = None;
+                self.atraso = None;
+                esc.reiniciar(cv.w, cv.h);
+            }
+            esc.marcar(r);
+            let h = self.base + V2_OFF;
+            let back = esc.back as usize;
+            if let Some((x, y, w, hh)) = esc.a_copiar() {
+                let row = cv.w as usize * 4;
+                let slot = h + V2_HEADER + back * SLOT_BYTES;
+                for j in y as usize..(y + hh) as usize {
+                    let at = j * row + x as usize * 4;
+                    // SAFETY: dentro da imagem `back` (o tamanho foi conferido); só nós mexemos nela agora.
+                    unsafe { std::ptr::copy_nonoverlapping(cv.px.as_ptr().add(at), (slot + at) as *mut u8, w as usize * 4) };
+                }
+            }
+            // SAFETY: o u32 do meio está alinhado dentro da vista e só é mexido com operações atômicas dos dois lados.
+            let meio = unsafe { &*((h + V2_MEIO) as *const std::sync::atomic::AtomicU32) };
+            let (cw, ch) = (cv.w, cv.h);
+            let base = self.base;
+            esc.entregar(meio, cw, ch, r, |s, rr| {
+                let m = base + V2_OFF + V2_META + s as usize * 32;
+                // SAFETY: dentro da vista; a imagem `s` ainda é nossa (vai para o meio logo depois).
+                unsafe {
+                    for (i, v) in [cw, ch, rr.0, rr.1, rr.2, rr.3].into_iter().enumerate() {
+                        std::ptr::write_volatile((m + i * 4) as *mut u32, v);
+                    }
+                }
+            });
+            let back = esc.back;
+            self.put_u32(V2_OFF + V2_BACK, back);
+            self.put_u32(V2_OFF + V2_ENTREGAS, self.u32_at(V2_OFF + V2_ENTREGAS).wrapping_add(1));
+            self.put_u32(28, u32::from(input));
+            self.put_u32(24, 1);
+        }
+
+        /// Imagem única (VODKA sem a troca tripla), no ritmo de `RitmoV1`.
+        fn publish_v1(&mut self, cv: &Canvas, input: bool, part: Option<(u32, u32, u32, u32)>) {
+            // tamanho novo: tudo
+            let same = self.u32_at(16) == cv.w && self.u32_at(20) == cv.h;
+            let (x, y, w, h) = part.filter(|_| same).unwrap_or((0, 0, cv.w, cv.h));
+            let (x, y, w, h) = match self.atraso.take() {
+                Some((r, _)) if same => crate::tela::union(Some((x, y, w, h)), Some(r)).unwrap_or((x, y, w, h)),
+                Some(_) => (0, 0, cv.w, cv.h),
+                None => (x, y, w, h),
+            };
+            let now = Instant::now();
+            if !self.ritmo.pode(self.presents(), now) {
+                // fica para o próximo quadro (o laço chama `reenviar`); o teclado muda já
+                self.atraso = Some(((x, y, w, h), input));
+                self.put_u32(28, u32::from(input && self.u32_at(24) != 0));
+                return;
+            }
+            let vistos = self.presents();
+            let (x, y, w, h) = match self.ult {
+                Some((r, p)) if same && p == vistos => crate::tela::union(Some((x, y, w, h)), Some(r)).unwrap_or((x, y, w, h)),
+                _ => (x, y, w, h),
+            };
+            self.ult = Some(((x, y, w, h), vistos));
+            let (x, y) = (x.min(cv.w), y.min(cv.h));
+            let (w, h) = (w.min(cv.w - x), h.min(cv.h - y));
+            self.seq += 1; // ímpar: escrevendo
+            // SAFETY: dentro da vista; o tamanho foi conferido acima.
+            unsafe {
+                std::ptr::write_volatile((self.base + 8) as *mut u64, self.seq);
+                self.put_u32(16, cv.w);
+                self.put_u32(20, cv.h);
+                let row = cv.w as usize * 4;
+                for j in y as usize..(y + h) as usize {
+                    let at = j * row + x as usize * 4;
+                    let n = w as usize * 4;
+                    std::ptr::copy_nonoverlapping(cv.px.as_ptr().add(at), (self.base + HEADER + at) as *mut u8, n);
+                }
+                self.put_u32(48, x);
+                self.put_u32(52, y);
+                self.put_u32(56, w);
+                self.put_u32(60, h);
+                self.seq += 1;
+                std::ptr::write_volatile((self.base + 8) as *mut u64, self.seq);
+            }
+            let grande = (w as u64) * (h as u64) * 4 > (cv.w as u64) * (cv.h as u64);
+            self.ritmo.escreveu(self.presents(), grande);
+            self.put_u32(28, u32::from(input));
+            self.put_u32(24, 1);
         }
     }
 
@@ -1226,5 +1445,34 @@ mod tag_tests {
         assert_eq!(draw_tags(&mut Canvas::new(100, 100), &mut fonts, &[]), None);
         assert_eq!(union(Some((0, 0, 10, 10)), Some((20, 5, 10, 10))), Some((0, 0, 30, 15)));
         assert_eq!(union(None, Some((1, 2, 3, 4))), Some((1, 2, 3, 4)));
+    }
+}
+
+#[cfg(test)]
+mod tests_ritmo {
+    use super::*;
+
+    #[test]
+    fn uma_escrita_por_quadro_e_nunca_no_comeco_dele() {
+        let t = Instant::now();
+        let ms = |n: u64| t + Duration::from_millis(n);
+        let mut r = RitmoV1::default();
+        assert!(r.pode(0, t), "VODKA ainda não leu nada");
+        assert!(r.pode(10, t), "primeira escrita");
+        r.escreveu(10, false);
+        assert!(!r.pode(10, ms(1)), "mesmo present: ele pode estar copiando a escrita agora");
+        assert!(!r.pode(11, ms(2)), "present novo acabou de começar: ele copia agora");
+        assert!(!r.pode(11, ms(5)), "ainda 3 ms depois de ver o present");
+        assert!(r.pode(11, ms(6)), "4 ms depois do present começar: a cópia (pequena) acabou");
+        r.escreveu(11, true);
+        assert!(!r.pode(12, ms(30)), "imagem grande: a cópia pode demorar, espera mais um present");
+        assert!(r.pode(13, ms(31)));
+    }
+
+    #[test]
+    fn camadas_v2_depois_da_v1() {
+        assert!(V2_OFF >= SIZE && V2_OFF % 4096 == 0);
+        assert_eq!(SIZE_V2, V2_OFF + V2_HEADER + 3 * MAX_PIXELS * 4);
+        assert!(V2_META + 3 * 32 <= V2_HEADER);
     }
 }
