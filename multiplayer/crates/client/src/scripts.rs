@@ -512,6 +512,8 @@ function SixmScenarioPlaying() return __cena_tocando() end
 function SixmScenarioAvailable() return __cena_ok() end
 -- v130: true so com a NOSSA camera conferida na tela (a ultima conferencia, a cada 1 s, viu a camera de cinema)
 function SixmCameraOnScreen() return __cam_tela() end
+-- v158b: true enquanto a tela de carregamento do 6M está na frente do jogo
+function SixmLoadingScreenActive() return __carregando_tela() end
 -- v137: 'M'/'jason' ou 'F'/'lucia' (o sexo do personagem); true se o pedido foi aceito
 -- v139: a vida do jogo (0..200, como o FiveM) e se esta morto; nil antes da primeira leitura
 function SixmGetHealth() return __vida_ler() end
@@ -1172,6 +1174,7 @@ impl Runtime {
                 None => Ok(LuaValue::Nil),
             })?,
         )?;
+        g.set("__carregando_tela", lua.create_function(|_, ()| Ok(crate::carregando::NA_TELA.load(std::sync::atomic::Ordering::Acquire)))?)?;
         g.set("__cam_tela", lua.create_function(|_, ()| Ok(crate::camera::NA_TELA.load(std::sync::atomic::Ordering::Acquire)))?)?;
         self.guarded(|lua| lua.load(PLATFORM_PRELUDE).set_name("=multisix-platform").exec())?;
         shared.borrow_mut().luas.insert(self.name.clone(), self.lua.clone());
@@ -1644,6 +1647,13 @@ impl Scripts {
 
     /// Uma tecla/clique que chegou da janela do jogo. Devolve true se ficou com
     /// os scripts (o chat não deve ver). Com o chat aberto, tudo vai para o chat.
+    /// v158b: ações que as rolagens pediram (chegou perto do fim de uma lista que carrega aos poucos).
+    fn pendentes(&mut self) {
+        for hit in self.screens.tomar_pendentes() {
+            self.action(Some(hit));
+        }
+    }
+
     pub fn input(&mut self, key: &crate::tela::Key, chat_open: bool, vw: f32, f: &mut crate::tela::Fonts) -> bool {
         use crate::tela::Key;
         use nui::UiKey;
@@ -1672,7 +1682,11 @@ impl Scripts {
                     self.ui_click(x, y, vw, f);
                 }
             }
-            Key::Wheel(n) => self.screens.wheel(n, vw, f),
+            Key::Wheel(n) => {
+                self.screens.wheel(n, vw, f);
+                self.pendentes();
+            }
+            Key::MouseUp => self.screens.mouse_up(),
             Key::Open | Key::Vk(_) => {}
         }
         true
@@ -1685,6 +1699,7 @@ impl Scripts {
 
     /// Um passo (a cada volta do laço do cliente): timers, Wait, download.
     pub fn poll(&mut self) -> Out {
+        self.pendentes();
         if let Some(rx) = &self.download {
             match rx.try_recv() {
                 Ok(Ok((loaded, notes, pages))) => {
@@ -1830,7 +1845,7 @@ mod tests {
         assert!(out.logs.iter().all(|l| !l.contains("rro")), "{:?}", out.logs);
         assert!(s.screens.focused());
         assert_eq!(s.screens.names().last().unwrap().1, "rp_roupas");
-        s.runtimes[rt].nui("roupas_pagina", &json!({"dados": {"d": 1}})).unwrap();
+        assert!(s.runtimes[rt].nui("roupas_mais", &json!({})).unwrap(), "v158b: lista que rola carrega mais (sem páginas)");
         s.runtimes[rt].nui("roupas_cat", &json!({"dados": {"i": 3}})).unwrap();
         s.runtimes[rt].nui("roupas_buscar", &json!({"valores": {"busca": "hoodie"}})).unwrap();
         s.runtimes[rt].nui("roupas_comprar", &json!({"dados": {"h": "5A25A67E"}})).unwrap();
@@ -2384,6 +2399,49 @@ mod tests {
         s.screens.tempo_ms = 1400;
         grava(&mut s, "hud-carro", &mut f, "hud-no-jogo.png");
         crate::painel::TESTE.with(|t| *t.borrow_mut() = None);
+        // v158b: listas que rolam: a grade OTHER (60 peds de mentira, sem foto) e a loja de roupas, roladas com a roda
+        let mut s = Scripts::default();
+        let espia = "function SixmCameraOnScreen() return true end
+            function SixmStage() return true end
+            function SixmStagePed() return true end
+            function SixmStagePedStatus() return 'ready' end
+            function SixmSetPlayerModel() return true end
+            function SixmGetPlayerModel() return nil end
+            function SixmPedPhotoAvailable() return true end
+            function SixmPedCatalog() local t = {} for i = 1, 60 do t[i] = { id = ('a_m_y_ped_%02d'):format(i), label = ('City Person %d'):format(i),
+                sexo = i % 2 == 0 and 'F' or 'M', hash = '0x1', foto = false } end return t end";
+        s.start(vec![Loaded { name: "rp-personagens".into(), scripts: vec![("espia.lua".into(), espia.into()), ("client.lua".into(), rd("rp-personagens/client.lua"))] }]);
+        s.poll();
+        s.server_event("rp:personagens", r#"[{"lista":[],"max":3,"palco":{"personagem":{"x":100.0,"y":200.0,"z":30.0,"heading":0.0}}}]"#);
+        s.poll();
+        s.screens.remove("rp-personagens", "rp_personagens_veu");
+        s.runtimes[0].nui("rpp_outro", &json!({})).unwrap();
+        s.poll();
+        s.screens.cursor = Some((400.0, 500.0));
+        s.input(&Key::Wheel(-3), false, 1920.0, &mut f);
+        s.poll();
+        s.screens.damage(w, h, &mut f);
+        grava(&mut s, "grade-npc-rolando", &mut f, "criacao.png");
+        crate::protagonista::anotar_real(crate::protagonista::JASON);
+        let mut s = Scripts::default();
+        s.start(vec![Loaded {
+            name: "rp-roupas".into(),
+            scripts: vec![
+                ("config.lua".into(), rd("rp-roupas/config.lua")),
+                ("catalogo.lua".into(), rd("rp-roupas/catalogo.lua")),
+                ("shared.lua".into(), rd("rp-roupas/shared.lua")),
+                ("client.lua".into(), rd("rp-roupas/client.lua")),
+            ],
+        }]);
+        s.poll();
+        s.server_event("rp:roupas", r#"[{"sexo":"M","usando":{},"salvas":[{"nome":"Beach","pecas":3}],"carteira":500,"abrir":true}]"#);
+        s.poll();
+        s.screens.cursor = Some((900.0, 600.0));
+        s.input(&Key::Wheel(-4), false, 1920.0, &mut f);
+        s.poll();
+        s.screens.damage(w, h, &mut f);
+        grava(&mut s, "loja-rolando", &mut f, "criacao.png");
+        crate::protagonista::anotar_real(0);
     }
 
     #[test]

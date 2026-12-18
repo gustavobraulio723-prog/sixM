@@ -314,8 +314,12 @@ local function ladrilho(it, acao, dados, escolhido, numero)
     return c
 end
 
-local function grade(lista, n, colunas, fazer)
+-- v158b: grade que rola (roda do mouse / barrinha de ouro) quando passa de `linhasVisiveis` linhas
+local function grade(lista, n, colunas, fazer, id, linhasVisiveis)
     local g = { tipo = 'coluna', espaco = 8 }
+    if id and math.ceil(n / colunas) > (linhasVisiveis or 5) then
+        g = { tipo = 'rolagem', id = id, espaco = 8, largura = colunas * (LADO + 8) + 8, altura = (linhasVisiveis or 5) * (LADO + 8) - 8 }
+    end
     for linha = 0, math.ceil(n / colunas) - 1 do
         local l = { tipo = 'linha', espaco = 8 }
         for c = 1, colunas do l[#l + 1] = fazer(lista[linha * colunas + c], linha * colunas + c) end
@@ -343,7 +347,7 @@ local function telaInventario()
     local esquerda = { tipo = 'coluna', largura = 552, altura = 740, espaco = 12,
         cabecalho('I', 'INVENTORY', 'What you carry', kg(d.peso), (' / %s kg'):format(kg(d.max))),
         barra((tonumber(d.peso) or 0) / math.max(1, tonumber(d.max) or 1), 552, 4, OURO),
-        grade(itens, N_GRADE, 5, function(x) return ladrilho(x, 'inv_sel', x and { item = x.item }, x and inv.sel == x.item) end),
+        grade(itens, math.max(N_GRADE, math.ceil(#itens / 5) * 5), 5, function(x) return ladrilho(x, 'inv_sel', x and { item = x.item }, x and inv.sel == x.item) end, 'inv', 5),
         { tipo = 'espaco', altura = 6 },
         { tipo = 'linha', espaco = 14, txt('QUICK ACCESS', 24, BRANCO, 'display'), txt('keys 1 to 5, inside and outside the backpack', 14, SUAVE) },
         grade({}, 5, 5, function(_, i)
@@ -392,7 +396,7 @@ local function telaInventario()
     end
     direita[#direita + 1] = grade(chao, math.max(N_GRADE, math.ceil(#chao / 5) * 5), 5, function(x)
         return ladrilho(x, 'inv_pegar', x and { id = x.id }, false)
-    end)
+    end, 'chao', 5)
 
     local nome = identidade and ((identidade.nome or '') .. ' ' .. (identidade.sobrenome or '')):upper() or ''
     return {
@@ -451,14 +455,17 @@ local function telaBanco()
         direita[#direita + 1] = { tipo = 'espaco', altura = 18 }
         direita[#direita + 1] = txt('No transactions yet.', 16, SUAVE)
     end
-    for i = 1, math.min(8, #ex) do
+    -- v158b: o extrato inteiro, rolando
+    local extrato = { tipo = 'rolagem', id = 'extrato', largura = 512, altura = 8 * 67 }
+    direita[#direita + 1] = extrato
+    for i = 1, #ex do
         local e = ex[i]
         local v = tonumber(e.valor) or 0
-        direita[#direita + 1] = { tipo = 'linha', largura = 500, altura = 66,
+        extrato[#extrato + 1] = { tipo = 'linha', largura = 500, altura = 66,
             txt(tostring(e.detalhe or ''), 16, BRANCO),
             { tipo = 'espaco', estica = true },
             txt((v > 0 and '+ ' or '- ') .. dinheiro(math.abs(v)), 28, v > 0 and OURO or BRANCO, 'display') }
-        direita[#direita + 1] = { tipo = 'espaco', largura = 500, altura = 1, fundo = '#ffffff1a' }
+        extrato[#extrato + 1] = { tipo = 'espaco', largura = 500, altura = 1, fundo = '#ffffff1a' }
     end
     return {
         tipo = 'coluna', posicao = 'centro', largura = 9000, altura = 1080, padding = 56, fundo = FUNDO_TELA, esc = 'banco_fechar',

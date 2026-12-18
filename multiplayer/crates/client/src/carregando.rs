@@ -11,6 +11,10 @@
 //!
 //! A parte de desenho e de leitura não depende do Windows e tem testes.
 
+/// v158b: a tela de carregamento está na tela (win.rs atualiza a cada volta). Os scripts leem com
+/// `SixmLoadingScreenActive()`: a tela de personagem se prepara por baixo e só revela quando ela sai.
+pub static NA_TELA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 use crate::net::idioma::t;
 use crate::tela::{Canvas, Face, Fonts, Rgba, ACCENT};
 use std::io::{Read, Write};

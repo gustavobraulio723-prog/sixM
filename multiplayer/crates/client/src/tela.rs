@@ -396,6 +396,65 @@ impl Canvas {
         }
     }
 
+    /// v158b: guarda os pixels da faixa (dentro do recorte), para `esmaecer_para` misturar depois.
+    pub fn copiar_faixa(&self, x0: f32, y0: f32, x1: f32, y1: f32) -> ((i32, i32, i32, i32), Vec<u8>) {
+        let (lx0, ly0, lx1, ly1) = self.lim();
+        let (ix0, iy0) = ((x0.floor() as i32).max(lx0), (y0.floor() as i32).max(ly0));
+        let (ix1, iy1) = ((x1.ceil() as i32).min(lx1).max(ix0), (y1.ceil() as i32).min(ly1).max(iy0));
+        let row = self.w as usize * 4;
+        let mut v = Vec::with_capacity(((ix1 - ix0) * (iy1 - iy0) * 4).max(0) as usize);
+        for py in iy0..iy1 {
+            let a = py as usize * row + ix0 as usize * 4;
+            v.extend_from_slice(&self.px[a..a + (ix1 - ix0) as usize * 4]);
+        }
+        ((ix0, iy0, ix1, iy1), v)
+    }
+
+    /// v158b: mistura a faixa guardada (o que havia antes do conteúdo da rolagem) com o que está agora: na beirada fica o
+    /// de antes, e o conteúdo vai aparecendo até o outro lado da faixa. `de_cima`: a beirada é o topo.
+    pub fn esmaecer_para(&mut self, r: (i32, i32, i32, i32), antes: &[u8], y0: f32, y1: f32, de_cima: bool) {
+        let (ix0, iy0, ix1, iy1) = r;
+        let w = (ix1 - ix0).max(0) as usize;
+        if antes.len() < w * (iy1 - iy0).max(0) as usize * 4 {
+            return;
+        }
+        let alto = (y1 - y0).max(1.0);
+        let row = self.w as usize * 4;
+        for (j, py) in (iy0..iy1).enumerate() {
+            let t = ((py as f32 + 0.5 - y0) / alto).clamp(0.0, 1.0);
+            let f = if de_cima { t } else { 1.0 - t };
+            let f = f * f * (3.0 - 2.0 * f);
+            let a = py as usize * row + ix0 as usize * 4;
+            for i in 0..w * 4 {
+                let novo = f32::from(self.px[a + i]);
+                let velho = f32::from(antes[j * w * 4 + i]);
+                self.px[a + i] = (velho + (novo - velho) * f).round() as u8;
+            }
+        }
+    }
+
+    /// v158b: esmaece (multiplica a cor pré-multiplicada) a faixa (x0, y0)-(x1, y1): de 0 na beirada até 1 do outro lado.
+    /// `de_cima`: a beirada é o topo (senão, a base). Para o conteúdo de uma rolagem sumir nas pontas.
+    pub fn esmaecer(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, de_cima: bool) {
+        let (lx0, ly0, lx1, ly1) = self.lim();
+        let (ix0, iy0) = ((x0.floor() as i32).max(lx0), (y0.floor() as i32).max(ly0));
+        let (ix1, iy1) = ((x1.ceil() as i32).min(lx1), (y1.ceil() as i32).min(ly1));
+        let alto = (y1 - y0).max(1.0);
+        let row = self.w as usize * 4;
+        for py in iy0..iy1 {
+            let t = ((py as f32 + 0.5 - y0) / alto).clamp(0.0, 1.0);
+            let f = if de_cima { t } else { 1.0 - t };
+            let f = f * f * (3.0 - 2.0 * f);
+            let linha = py as usize * row;
+            for px in ix0..ix1 {
+                let i = linha + px as usize * 4;
+                for k in 0..4 {
+                    self.px[i + k] = (f32::from(self.px[i + k]) * f).round() as u8;
+                }
+            }
+        }
+    }
+
     /// v156b: cola outra imagem (alfa pré-multiplicado, como esta) com o canto em (x, y) e opacidade `a` ("source over").
     pub fn colar(&mut self, src: &Canvas, x: i32, y: i32, a: f32) {
         let a = a.clamp(0.0, 1.0);
@@ -755,6 +814,8 @@ pub enum Key {
     Vk(u16),
     /// Botão esquerdo do mouse (só com o mouse no foco de uma tela de script).
     MouseLeft,
+    /// v158b: botão esquerdo solto (fim do arrasto da barrinha de uma rolagem).
+    MouseUp,
     /// Roda do mouse, em passos (+ para cima).
     Wheel(i32),
 }
@@ -777,11 +838,13 @@ pub struct Chat {
     /// Precisa desenhar de novo.
     pub dirty: bool,
     shown: bool,
+    /// v158b: linhas de tela roladas para trás no histórico (roda do mouse com o chat aberto); 0 = as últimas
+    pub rolar: usize,
 }
 
 impl Default for Chat {
     fn default() -> Self {
-        Chat { lines: VecDeque::new(), open: false, input: String::new(), sent: Vec::new(), recall: None, last: None, dirty: true, shown: false }
+        Chat { lines: VecDeque::new(), open: false, input: String::new(), sent: Vec::new(), recall: None, last: None, dirty: true, shown: false, rolar: 0 }
     }
 }
 
@@ -812,6 +875,11 @@ impl Chat {
             Key::Open => {
                 self.open = true;
                 self.recall = None;
+                self.rolar = 0;
+            }
+            // v158b: roda com o chat aberto: rola o histórico (para cima = mais antigo)
+            Key::Wheel(n) if self.open => {
+                self.rolar = (self.rolar as i64 + i64::from(n) * 3).clamp(0, KEEP as i64 * 4) as usize;
             }
             Key::Char(c) if self.open && !c.is_control() && self.input.chars().count() < MAX_INPUT => self.input.push(c),
             Key::Backspace if self.open => {
@@ -911,11 +979,17 @@ impl Chat {
             for row in block.into_iter().rev() {
                 rows.push(row);
             }
-            if rows.len() >= rows_max {
+            if rows.len() >= rows_max + if self.open { self.rolar } else { 0 } {
                 break;
             }
         }
-        rows.truncate(rows_max);
+        // v158b: chat aberto e rolado para trás: pula as `rolar` linhas mais novas
+        let pular = if self.open { self.rolar.min(rows.len().saturating_sub(rows_max.min(rows.len()))) } else { 0 };
+        if self.open && pular < self.rolar {
+            self.rolar = pular; // chegou ao começo do histórico
+        }
+        let rows: Vec<_> = rows.into_iter().skip(pular).take(rows_max).collect();
+        let mut rows = rows;
         rows.reverse();
         let area_h = rows.len() as f32 * line_h + if rows.is_empty() { 0.0 } else { pad * 2.0 };
         if self.open {
@@ -1626,7 +1700,16 @@ pub mod win {
                     push(Key::MouseLeft);
                     m.message = 0;
                 }
-                WM_LBUTTONUP if nui_mouse => m.message = 0,
+                WM_LBUTTONUP if nui_mouse => {
+                    push(Key::MouseUp);
+                    m.message = 0;
+                }
+                // v158b: com o chat aberto, a roda rola o histórico
+                WM_MOUSEWHEEL if open && !nui_mouse => {
+                    let delta = ((m.w >> 16) & 0xFFFF) as u16 as i16;
+                    push(Key::Wheel(i32::from(delta) / 120));
+                    m.message = 0;
+                }
                 WM_MOUSEWHEEL if nui_mouse => {
                     let delta = ((m.w >> 16) & 0xFFFF) as u16 as i16;
                     push(Key::Wheel(i32::from(delta) / 120));
