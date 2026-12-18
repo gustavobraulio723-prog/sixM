@@ -1046,7 +1046,11 @@ impl Screen {
                 let sel = self.lists.get(&path).and_then(|l| l.0)?;
                 self.action(&n.action, n.items.get(sel)?.1.clone(), Some(sel))
             }
-            (Kind::Column | Kind::Row, UiKey::Enter) if cartao(&n) => self.action(&n.action, n.data.clone(), None),
+            // v159b: `teclado = true`: Enter (o Lua sabe que não foi um clique solto)
+            (Kind::Column | Kind::Row, UiKey::Enter) if cartao(&n) => self.action(&n.action, n.data.clone(), None).map(|mut a| {
+                a.data["teclado"] = Value::Bool(true);
+                a
+            }),
             (Kind::Column | Kind::Row, UiKey::Up | UiKey::Down) if cartao(&n) => {
                 // setas andam entre os cartões (pulando entradas e listas)
                 let cartoes: Vec<Vec<usize>> = self.focusables().into_iter().filter(|q| node_at(&self.root, q).is_some_and(cartao)).collect();
@@ -1542,6 +1546,12 @@ impl Screens {
         let before = self.list.len();
         self.list.retain(|((r, n), _)| !(r == res && n == name));
         self.dirty |= before != self.list.len();
+    }
+
+    /// Testes: a árvore da tela `name` (Debug), para procurar textos; None = tela fechada.
+    #[cfg(test)]
+    pub fn arvore(&self, name: &str) -> Option<String> {
+        self.list.iter().find(|((_, n), s)| n == name && !matches!(s.mov, Some((_, false)))).map(|(_, s)| format!("{:?}", s.root))
     }
 
     /// v156b: alguma tela animando (quem desenha mantém o laço rápido e redesenha).

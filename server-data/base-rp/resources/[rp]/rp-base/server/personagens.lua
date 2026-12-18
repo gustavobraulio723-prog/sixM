@@ -110,6 +110,13 @@ function Personagens.criar(src, d)
     local v, err = Regras.validarPersonagem(d, Config)
     if not v then return false, err end
     if #listaDa(o.usuario) >= Config.personagensMax then return false, ('Limit of %d characters.'):format(Config.personagensMax) end
+    -- v159b: nome e sobrenome iguais aos de outro personagem do servidor (maiúsculas/minúsculas não contam)
+    local chave = (v.nome .. ' ' .. v.sobrenome):lower()
+    for _, p in pairs(DB.todos('personagens')) do
+        if type(p.nome) == 'string' and type(p.sobrenome) == 'string' and (p.nome .. ' ' .. p.sobrenome):lower() == chave then
+            return false, 'A character with this name already exists.'
+        end
+    end
     local id = DB.proximo('personagem')
     -- v157: modelo = corpo OTHER (ped comum do jogo; nil = Jason/Lucia pelo sexo)
     local p = { id = id, usuario = o.usuario, nome = v.nome, sobrenome = v.sobrenome, idade = v.idade, sexo = v.sexo, modelo = v.modelo,

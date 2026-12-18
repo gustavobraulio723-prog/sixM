@@ -44,10 +44,12 @@ Config.palco = {
     camera = nil,
     olhar = nil,
     fov = 40.0, distancia = 3.2, altura = 0.45, lado = 0.85,
-    -- v157: câmera da foto do rosto dos corpos OTHER (multiSIX tira a foto no jogo, uma vez por modelo): `altura` do rosto
-    -- acima do ponto do personagem (m), `distancia` da câmera ao rosto (m), `fov`. NÃO medido: se a foto sair cortada,
-    -- mexa aqui e apague a foto em mods\sixm-cache\rostos\<modelo>.png para ela ser tirada de novo.
-    rosto = { altura = 0.62, distancia = 0.9, fov = 28.0 },
+    -- v157: câmera da foto do rosto dos corpos OTHER (multiSIX tira a foto no jogo, uma vez por modelo): `distancia` da
+    -- câmera ao rosto (m), `fov`. v159b: a câmera mira a CABEÇA do ped (o multiSIX acha onde ela está) e a foto é recortada
+    -- em volta dela (0,46 m de lado); `altura` (acima do ponto do personagem) só vale se o multiSIX não achar a cabeça.
+    -- A 0,9 m e fov 28 a cabeça enchia a tela e o recorte cortava o rosto; a 1,3 m e fov 30 sobra espaço em volta.
+    -- Fotos velhas: as do v159 (mods\sixm-cache\rostos\*.png) são apagadas e tiradas de novo (rostos\v2).
+    rosto = { altura = 0.62, distancia = 1.3, fov = 30.0 },
 }
 
 -- ---------- Contas e entrada ----------

@@ -148,6 +148,8 @@ end
 local grade = nil -- { mostrar = quantos, filtro ('all' | 'M' | 'F'), sel = id, status = texto, fotos = texto }
 local COLS, LOTE = 5, 30
 local fotografando = false
+local fotosLote = false -- v159b: TAKE MISSING PHOTOS andando (cliques nos peds esperam)
+local fotosCancelar = false -- v159b: BACK / entrar no meio das fotos
 local function filtrados()
     local l = {}
     for _, m in ipairs(catalogo) do
@@ -235,21 +237,24 @@ local function tela()
     local criando = estado.modo == 'criacao'
     local t = { tipo = 'camada', posicao = 'topo-esquerda', largura = 9000, altura = 1080,
         esc = grade and 'rpp_npc_voltar' or (criando and 'rpp_voltar' or nil) }
-    -- fundo: sem a câmera do 6M na tela, escuro; com ela, só a esquerda escurece (o jogo aparece na direita)
+    -- v159b: fundo em degradê que some: escuro atrás da coluna, transparente antes do personagem (ele fica bem visível na
+    -- direita, em qualquer largura de tela: a camada é 9000 de largura e o degradê é medido da esquerda). Sem a câmera do
+    -- 6M na tela (o jogo mostraria outro lugar), tudo escuro como antes.
+    local largo = grade and 900 or 520
     if cinema then
-        t[#t + 1] = { tipo = 'espaco', largura = 1300, altura = 1080, fundo = '#050404f5', fundo_fim = '#05040400' }
+        t[#t + 1] = { tipo = 'espaco', largura = largo, altura = 1080, fundo = '#050404e0' }
+        t[#t + 1] = { tipo = 'espaco', largura = 600, altura = 1080, x = largo, fundo = '#050404e0', fundo_fim = '#05040400' }
     else
         t[#t + 1] = { tipo = 'espaco', largura = 9000, altura = 1080, fundo = '#070605f2' }
     end
-    t[#t + 1] = { tipo = 'espaco', largura = 9000, altura = 420, posicao = 'baixo-esquerda', fundo = '#e2b95f00', fundo_fim = '#e2b95f14', gradiente = 'vertical' }
-    t[#t + 1] = { tipo = 'texto', texto = 'CHARACTER', tamanho = 252, fonte = 'forte', contorno = 2, cor = '#ffffff0e', x = 26, y = -26 }
-    -- traços de ouro na direita
-    t[#t + 1] = { tipo = 'diagonal', largura = 215, altura = 1080, posicao = 'topo-direita', x = -110, cor = '#e2b95f99', grossura = 2 }
-    t[#t + 1] = { tipo = 'diagonal', largura = 190, altura = 1080, posicao = 'topo-direita', x = -30, cor = '#e2b95f73', grossura = 2 }
-    t[#t + 1] = { tipo = 'diagonal', largura = 62, altura = 290, posicao = 'baixo-direita', cor = '#e2b95f80', grossura = 2 }
+    t[#t + 1] = { tipo = 'espaco', largura = largo + 600, altura = 360, posicao = 'baixo-esquerda', fundo = '#e2b95f00', fundo_fim = '#e2b95f12', gradiente = 'vertical' }
+    t[#t + 1] = { tipo = 'texto', texto = 'CHARACTER', tamanho = 252, fonte = 'forte', contorno = 2, cor = '#ffffff0b', x = 26, y = -26 }
+    -- v159b: traços de ouro do lado esquerdo, pequenos e finos (antes: grandes na direita, por cima do personagem)
+    t[#t + 1] = { tipo = 'diagonal', largura = 40, altura = 170, posicao = 'baixo-esquerda', x = 26, y = -40, cor = '#e2b95f8c', grossura = 1 }
+    t[#t + 1] = { tipo = 'diagonal', largura = 28, altura = 118, posicao = 'baixo-esquerda', x = 50, y = -40, cor = '#e2b95f59', grossura = 1 }
     -- faixa de ouro na beirada
     t[#t + 1] = { tipo = 'espaco', largura = 10, altura = 1080, fundo = '#e2b95f55', fundo_fim = OURO, gradiente = 'vertical' }
-    -- logotipo em cima da coluna (o grande, no meio, é o da abertura: o véu)
+    -- logotipo pequeno em cima da coluna (o único: v159b tirou o grande do meio)
     if grade then
         t[#t + 1] = colunaGrade()
     else
@@ -259,20 +264,21 @@ local function tela()
     return t
 end
 
--- v156b: abertura: véu escuro com o logotipo grande no meio por ~1,7 s; depois ele some devagar (0,8 s) e mostra o
--- personagem no palco. (O jogo por trás não é desfocado de verdade: nenhuma nativa de desfoque da tela conferida nesta
--- versão; o véu é nosso, por cima.)
+-- v156b: abertura: véu escuro por ~1,7 s; depois ele some devagar (0,8 s) e mostra o personagem no palco. (O jogo por trás
+-- não é desfocado de verdade: nenhuma nativa de desfoque da tela conferida nesta versão; o véu é nosso, por cima.)
+-- v159b: SEM o logotipo grande no meio (pedido do dono; o v159c deixou o véu preso na tela porque o cliente dizia
+-- "carregando" para sempre: arrumado no multiSIX, e aqui o véu nunca fica mais que VEU_MAX_MS depois da tela pronta).
 local palcoAtivo = false
 local palcoPedido = nil -- v157b: ponto do palco esperando a tela de verdade aparecer (carregamento e abertura acabados)
 local VEU = 'rp_personagens_veu'
-local veuFeito, veuDesde, veuSaiu = false, nil, false
+local veuFeito, veuDesde, veuSaiu, veuPronta = false, nil, false, nil
 local carregandoVisto = false -- v158b: a tela de carregamento do 6M esteve na frente (o véu sai junto com ela)
+local VEU_MAX_MS = 20000 -- v159b: com a tela pronta, o véu sai no máximo nisto, mesmo que "carregando" não desligue
 local function veu()
     if veuFeito then return end
     veuFeito = true
     SetUi(VEU, { tipo = 'camada', posicao = 'topo-esquerda', largura = 9000, altura = 1080, anima = 'sumir', anima_ms = 800,
         { tipo = 'espaco', largura = 9000, altura = 1080, fundo = '#050404f2' },
-        { tipo = 'imagem', imagem = 'logo', largura = 560, posicao = 'centro' },
     })
 end
 -- v157b: o véu conta os 1,7 s só quando a tela aparece de verdade (câmera do 6M na tela, palco ligado): antes ele começava
@@ -286,9 +292,10 @@ CreateThread(function()
             -- que ela sai: nada de espera depois do carregamento. Sem tela de carregamento: o véu fica 1,7 s, como antes.
             local carregando = SixmLoadingScreenActive ~= nil and SixmLoadingScreenActive()
             if carregando then carregandoVisto = true end
+            if pronta then veuPronta = veuPronta or GetGameTimer() end
             if jogando then
                 veuSaiu = true
-            elseif pronta and not carregando then
+            elseif pronta and (not carregando or GetGameTimer() - veuPronta >= VEU_MAX_MS) then
                 veuDesde = veuDesde or GetGameTimer()
                 if carregandoVisto or GetGameTimer() - veuDesde >= 1700 then
                     veuSaiu = true
@@ -392,13 +399,22 @@ local function cameraPalco(log)
         angulo = math.deg(math.atan(ry, rx)), giro = 0.0, fov = tonumber(p.fov) or 40.0 })
 end
 
--- v157: câmera da foto do rosto (Config.palco.rosto): de frente, perto, no meio da tela (rostos.rs recorta o meio)
+-- v157: câmera da foto do rosto (Config.palco.rosto): de frente, perto. v159b: mira a CABEÇA do ped (SixmStagePedHead:
+-- osso da cabeça ou altura medida, multiSIX npc.rs), não uma altura fixa; o multiSIX recorta em volta da cabeça projetada.
 local function cameraRosto()
     local p = palcoCfg
     local a, r = p.personagem, type(p.rosto) == 'table' and p.rosto or {}
     local h = tonumber(a.heading) or 0.0
-    SixmCameraCinematic(a.x, a.y, a.z + (tonumber(r.altura) or 0.62), { raio = tonumber(r.distancia) or 0.9, altura = 0.02,
-        angulo = h, giro = 0.0, fov = tonumber(r.fov) or 28.0 })
+    local cx, cy, cz
+    if SixmStagePedHead then
+        local t0 = GetGameTimer()
+        repeat
+            cx, cy, cz = SixmStagePedHead()
+            if not cx then Wait(100) end
+        until cx or GetGameTimer() - t0 > 1500
+    end
+    if not cx then cx, cy, cz = a.x, a.y, a.z + (tonumber(r.altura) or 0.62) end
+    SixmCameraCinematic(cx, cy, cz, { raio = tonumber(r.distancia) or 0.9, altura = 0.02, angulo = h, giro = 0.0, fov = tonumber(r.fov) or 28.0 })
 end
 
 local function ligarPalco(p)
@@ -470,16 +486,25 @@ previa = function()
         modelo = (grade and grade.sel) or estado.modelo
     end
     if not temOutro then modelo = nil end
-    if modeloMostrado ~= modelo and SixmStagePed then
-        modeloMostrado = modelo
-        SixmStagePed(modelo)
+    -- v159b: sempre (o multiSIX ignora o pedido igual): o v159c só pedia quando a variável mudava e ela ficava errada
+    -- depois das fotos -> o ped da prévia ficava no palco com o jogador invisível
+    if SixmStagePed then SixmStagePed(modelo) end
+    modeloMostrado = modelo
+    if modelo then
+        TriggerEvent('rp:roupas:previa', nil) -- roupa de outro personagem que ainda vai chegar não vale mais
+        return
     end
-    if modelo then return end
     if SixmSetProtagonist and corpoMostrado ~= sexo then
         corpoMostrado = sexo
         SixmSetProtagonist(sexo)
     end
     if id then TriggerEvent('rp:roupas:previa', id) end
+end
+
+-- v159b: tira o ped da prévia e mostra o jogador, sempre (BACK, entrar com Jason/Lucia, erro)
+local function limparNpc()
+    if SixmStagePed then SixmStagePed(nil) end
+    modeloMostrado = nil
 end
 
 RegisterNetEvent('rp:personagens', function(d)
@@ -503,6 +528,8 @@ end)
 RegisterNetEvent('rp:entrou', function(d)
     jogando = true
     grade = nil
+    fotosCancelar = true
+    escolhendo = 0
     d = type(d) == 'table' and d or {}
     fechar()
     -- solta o personagem do palco e leva para onde ele nasce (a descida começa da câmera do palco)
@@ -515,7 +542,7 @@ RegisterNetEvent('rp:entrou', function(d)
         descer(d)
     end
     local function protagonista()
-        if SixmStagePed and modeloMostrado then SixmStagePed(nil) modeloMostrado = nil end
+        limparNpc()
         -- multiSIX v137: masculino = Jason, feminino = Lucia (troca do protagonista do jogo)
         if SixmSetProtagonist then SixmSetProtagonist(d.sexo == 'F' and 'F' or 'M') end
     end
@@ -535,34 +562,77 @@ RegisterNetEvent('rp:entrou', function(d)
                 TriggerEvent('chat:addMessage', { args = { 'Base', ('Could not use the chosen body; playing as %s for now.'):format(d.sexo == 'F' and 'Lucia' or 'Jason') } })
             else
                 print('rp-personagens: corpo OTHER aplicado: ' .. d.modelo)
+                modeloMostrado = nil -- o ped da prévia virou o jogador
             end
             soltarEDescer()
         end)
         return
     end
-    if type(d.modelo) == 'string' then print('rp-personagens: cliente sem corpo OTHER (SixmSetPlayerModel); usando Jason/Lucia') end
+    if type(d.modelo) == 'string' then
+        print('rp-personagens: corpo OTHER nao aplicado (cliente sem SixmSetPlayerModel ou pedido recusado); usando Jason/Lucia')
+        if temOutro then
+            TriggerEvent('chat:addMessage', { args = { 'Base', ('Could not use the chosen body; playing as %s for now.'):format(d.sexo == 'F' and 'Lucia' or 'Jason') } })
+        end
+    end
     protagonista()
     soltarEDescer()
 end)
 
 -- trava: um pedido por vez (até a resposta do servidor ou 8 s)
+local ESPERA_MS = 8000
 local function livre()
-    if escolhendo ~= 0 and GetGameTimer() - escolhendo < 8000 then return false end
+    if escolhendo ~= 0 and GetGameTimer() - escolhendo < ESPERA_MS then return false end
     escolhendo = GetGameTimer()
     return true
 end
+-- v159b: o servidor não respondeu em 8 s: destrava COM aviso (antes destravava calado e o clique parecia não fazer nada)
+CreateThread(function()
+    while true do
+        Wait(500)
+        if escolhendo ~= 0 and not jogando and GetGameTimer() - escolhendo >= ESPERA_MS then
+            escolhendo = 0
+            estado.erro = 'The server did not answer. Please try again.'
+            if aberta then mostrar() end
+        end
+    end
+end)
 
 local function entrar(id)
-    if id and not jogando and livre() then
-        estado.erro = nil
-        TriggerServerEvent('rp:escolherPersonagem', tonumber(id))
+    if jogando then return end
+    if not id then
+        estado.erro = 'Select a character first.'
+        if aberta then mostrar() end
+        return
     end
+    if fotografando or not livre() then return end
+    estado.erro = nil
+    TriggerServerEvent('rp:escolherPersonagem', tonumber(id))
+    if aberta then mostrar() end
+end
+
+-- v159b: o mesmo que o servidor confere (rp-base/shared/regras.lua), na hora, sem esperar a resposta
+local function validarLocal(v)
+    local function limpa(x) return (tostring(x or ''):gsub('^%s+', ''):gsub('%s+$', '')) end
+    local n, s = limpa(v.nome), limpa(v.sobrenome)
+    if n == '' or s == '' then return nil, 'Fill in first and last name.' end
+    if n:find('[%c%p%d%s]') or s:find('[%c%p%d%s]') then return nil, 'First and last name with letters only.' end
+    local ln, ls = #n, #s
+    if utf8 then
+        ln, ls = utf8.len(n), utf8.len(s)
+        if not ln or not ls then return nil, 'Invalid name.' end
+    end
+    if ln < 2 or ls < 2 then return nil, 'First and last name need at least 2 letters.' end
+    if ln > 16 or ls > 16 then return nil, 'First and last name up to 16 letters.' end
+    local idade = tonumber(limpa(v.idade))
+    if not idade or idade ~= math.floor(idade) then return nil, 'Age must be a whole number.' end
+    return { nome = n, sobrenome = s, idade = idade }
 end
 
 -- v157: foto do rosto do ped que está no palco (multiSIX rostos.rs): câmera no rosto, a tela some por um instante
 -- (a foto é do jogo, sem a nossa tela), a câmera volta. true quando a foto ficou pronta.
 local function fotografar(id)
     if not (palcoCfg and SixmPedPhoto and SixmPedPhotoAvailable and SixmPedPhotoAvailable()) then return false, 'photos not available' end
+    if jogando or not palcoAtivo then return false, 'the character screen is closed' end
     fotografando = true
     cameraRosto()
     Wait(1200) -- a câmera chega e o jogo carrega o detalhe do rosto
@@ -577,7 +647,7 @@ local function fotografar(id)
             if st == 'failed' then why = w or 'failed' break end
         end
     end
-    cameraPalco()
+    if not jogando then cameraPalco() end -- v159b: entrou no jogo no meio da foto: a câmera é da descida
     fotografando = false
     if not ok then print(('rp-personagens: foto do rosto de %s falhou: %s'):format(id, tostring(why))) end
     return ok, why
@@ -602,14 +672,17 @@ local function fotosDaPagina()
         if not m.foto and #faltam < COLS * 3 then faltam[#faltam + 1] = m.id end
     end
     local volta = grade.sel
+    fotosCancelar = false
+    fotosLote = true
     for i, id in ipairs(faltam) do
-        if not grade or jogando then break end
+        if not grade or jogando or fotosCancelar then break end
         grade.fotos = ('Taking photos: %d / %d...'):format(i, #faltam)
         mostrar()
         modeloMostrado = id
         SixmStagePed(id)
         local t0, st = GetGameTimer(), nil
         repeat Wait(200); st = SixmStagePedStatus(id) until st ~= 'loading' or GetGameTimer() - t0 > 25000
+        if fotosCancelar or jogando then break end
         if st == 'ready' then
             Wait(400)
             local ok, why = fotografar(id)
@@ -621,13 +694,15 @@ local function fotosDaPagina()
             print(('rp-personagens: %s nao apareceu no palco (%s)'):format(id, tostring(why)))
         end
     end
+    fotosLote, fotosCancelar = false, false
     if grade then
         grade.fotos = grade.fotos and grade.fotos:find('^Photo failed') and grade.fotos or nil
-        modeloMostrado = nil
         grade.sel = volta
-        previa()
-        if aberta then mostrar() end
     end
+    -- v159b: volta a mostrar o que a tela pede (o ped escolhido, o corpo do personagem ou o jogador), com ou sem grade.
+    -- (o v159c zerava a variável sem pedir nada: o último ped das fotos ficava no palco e o jogador invisível)
+    if not jogando then previa() end
+    if aberta then mostrar() end
 end
 
 -- estado do ped escolhido na grade (aparece / falhou) e a foto automática na primeira vez
@@ -652,7 +727,12 @@ CreateThread(function()
             if pronto and m and not m.foto and not tentouFoto[m.id] and SixmPedPhotoAvailable and SixmPedPhotoAvailable() then
                 tentouFoto[m.id] = true
                 Wait(600)
-                if grade and grade.sel == m.id then depoisDaFoto(fotografar(m.id)) end
+                if grade and grade.sel == m.id and not jogando then
+                    local ok, why = fotografar(m.id)
+                    -- v159b: escolheu outro / voltou no meio: a foto foi descartada pelo multiSIX; tenta de novo outra vez
+                    if not ok and not (grade and grade.sel == m.id) then tentouFoto[m.id] = nil
+                    else depoisDaFoto(ok, why) end
+                end
             end
         end
     end
@@ -661,10 +741,18 @@ end)
 if RegisterNuiCallback then
     RegisterNuiCallback('rpp_jogar_cartao', function(d) entrar(d.dados and d.dados.id) end)
     -- escolher um cartão mostra o personagem; escolher o mesmo de novo (2 cliques / Enter de novo) entra
+    -- v159b: entrar pelo cartão só com DOIS cliques rápidos no mesmo cartão ou Enter nele (o v159c entrava com UM clique no
+    -- cartão que já vinha escolhido: o primeiro). Um clique só escolhe e mostra; CONFIRM entra.
+    local ultimoCartao, ultimoCartaoT = nil, 0
     RegisterNuiCallback('rpp_sel', function(d)
         local id = d.dados and tonumber(d.dados.id)
-        if not id then return end
-        if id == estado.sel then entrar(id) return end
+        if not id or jogando then return end
+        local duplo = id == ultimoCartao and GetGameTimer() - ultimoCartaoT < 450
+        ultimoCartao, ultimoCartaoT = id, GetGameTimer()
+        if id == estado.sel then
+            if duplo or d.teclado then entrar(id) end -- Enter no cartão escolhido entra
+            return
+        end
         estado.sel, estado.erro = id, nil
         previa()
         mostrar()
@@ -672,7 +760,7 @@ if RegisterNuiCallback then
     RegisterNuiCallback('rpp_confirmar', function() entrar(estado.sel) end)
     RegisterNuiCallback('rpp_novo', function() estado.modo, estado.erro = 'criacao', nil; previa(); mostrar() end)
     RegisterNuiCallback('rpp_voltar', function()
-        if #estado.lista == 0 then return end
+        if #estado.lista == 0 or jogando then return end
         estado.modo, estado.erro = 'selecao', nil
         previa()
         mostrar()
@@ -680,9 +768,15 @@ if RegisterNuiCallback then
     RegisterNuiCallback('rpp_sexo', function(d) estado.sexo = (d.dados and d.dados.s) or 'M'; estado.modelo = nil; previa(); mostrar() end)
     RegisterNuiCallback('rpp_criar', function(d)
         if jogando or not livre() then return end
-        local v = d.valores or {}
+        local v, err = validarLocal(d.valores or {})
+        if not v then
+            escolhendo = 0
+            estado.erro = err
+            mostrar()
+            return
+        end
         estado.erro = nil
-        TriggerServerEvent('rp:criarPersonagem', { nome = v.nome, sobrenome = v.sobrenome, idade = tonumber(v.idade), sexo = estado.sexo, modelo = estado.modelo })
+        TriggerServerEvent('rp:criarPersonagem', { nome = v.nome, sobrenome = v.sobrenome, idade = v.idade, sexo = estado.sexo, modelo = estado.modelo })
     end)
 
     -- v157: grade OTHER
@@ -700,7 +794,7 @@ if RegisterNuiCallback then
     end)
     RegisterNuiCallback('rpp_npc', function(d)
         local id = d.dados and d.dados.id
-        if not grade or fotografando or type(id) ~= 'string' or not porId[id] then return end
+        if not grade or fotosLote or type(id) ~= 'string' or not porId[id] then return end
         grade.sel, grade.status, grade.pronto, grade.falhou = id, nil, false, false
         previa()
         mostrar()
@@ -727,7 +821,9 @@ if RegisterNuiCallback then
         mostrar()
     end)
     RegisterNuiCallback('rpp_npc_voltar', function()
-        if not grade or fotografando then return end
+        if not grade then return end
+        -- v159b: BACK sempre funciona (também no meio das fotos: elas param e a foto em andamento é descartada)
+        fotosCancelar = fotografando or fotosLote
         grade = nil
         previa()
         mostrar()

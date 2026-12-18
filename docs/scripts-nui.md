@@ -100,6 +100,8 @@ texto/botão: `espacamento = px` entre as letras, `contorno = px` (só o contorn
 `SixmStage(x, y, z, heading)` / `SixmStageRelease(x, y, z)` (palco da tela de personagem), `SixmLoadingScreenActive()`
 (v158b: a tela de carregamento do 6M está na frente) e o evento local `'6m:voz'`
 (alcance, nome, falando, mudo) servem o HUD e a tela de personagem da Base RP.
+v159b: `SixmStagePedHead()` -> x, y, z da cabeça do ped da prévia OTHER (nil sem prévia; a câmera da foto do rosto mira
+nela e o multiSIX recorta a foto em volta dela). Enter num cartão manda `d.teclado = true` (clique não manda).
 
 O callback recebe `d` com: `d.acao`, `d.dados` (do botão ou do item), `d.indice` (item da lista),
 `d.valores` (texto de **todas** as `entrada` da mesma tela, por `id`).

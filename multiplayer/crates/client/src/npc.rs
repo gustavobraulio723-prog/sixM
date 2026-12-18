@@ -39,6 +39,34 @@ pub const REQUEST_MODEL: Nat = Nat { nome: "REQUEST_MODEL", hash: 0x9DB9_03CF_05
 pub const GET_ENTITY_MODEL: Nat = Nat { nome: "GET_ENTITY_MODEL", hash: 0x6DEF_2C9A_2589_560C, rva: 0x03C0_A460 };
 pub const GET_CLOSEST_PED: Nat = Nat { nome: "GET_CLOSEST_PED", hash: 0x5880_7E9B_3CC5_4789, rva: 0x04BC_A8C0 };
 pub const SET_COORDS: Nat = Nat { nome: "_SET_ENTITY_COORDS_NO_OFFSET_DEFERRED", hash: 0x8A3B_B2FC_B350_7760, rva: 0x03CD_7220 };
+/// v159b: onde está a cabeça do ped da prévia (foto do rosto centrada). VISE natives.1.0.2.1 + ViceHook NativeDB
+/// (corroborated): (Entity 2 células, int osso, Vector3 deslocamento 2 células) -> Vector3. Hash conferido em `iniciar`;
+/// sem ele, a foto usa a altura medida (`CABECA_ALTURA`).
+pub const GET_PED_BONE_COORDS: Nat = Nat { nome: "GET_PED_BONE_COORDS", hash: 0xBF17_94B1_E83F_8039, rva: 0x04BC_BF70 };
+/// Osso da cabeça: SKEL_Head do GTA V (31086). NÃO MEDIDO no VI: o resultado só vale se cair onde uma cabeça pode estar
+/// (`cabeca_plausivel`); senão, a altura medida.
+pub const OSSO_CABECA: u64 = 31086;
+/// A cabeça fica tanto acima das coordenadas do ped (a altura que a câmera do rosto usava no v157).
+pub const CABECA_ALTURA: f32 = 0.62;
+/// As nativas da cabeça e da câmera final (para a foto); conferidas à parte: sem elas o corpo OTHER segue.
+/// As mesmas do camera.rs (hash/RVA do VISE; células medidas lá: COORD/ROT devolvem Vector3, FOV f32 na célula 0).
+pub const CAM_COORD: Nat = Nat { nome: "GET_FINAL_RENDERED_CAM_COORD", hash: 0x13D4_BE90_ACAD_1FDA, rva: 0x03CD_2F10 };
+pub const CAM_ROT: Nat = Nat { nome: "GET_FINAL_RENDERED_CAM_ROT", hash: 0x7A22_D935_9FD9_7A42, rva: 0x03CD_3090 };
+pub const CAM_FOV: Nat = Nat { nome: "GET_FINAL_RENDERED_CAM_FOV", hash: 0xE1AF_7095_FB50_8868, rva: 0x03CD_2FD0 };
+pub const CABECA_NATIVAS: [Nat; 4] = [GET_PED_BONE_COORDS, CAM_COORD, CAM_ROT, CAM_FOV];
+
+/// Uma leitura da câmera que está na tela: (relógio ms, posição, rotação em graus (ordem 2), fov vertical em graus).
+pub type Amostra = (u64, [f32; 3], [f32; 3], f32);
+pub const AMOSTRAS: usize = 8;
+
+/// O osso da cabeça (`v`) é de uma cabeça de verdade em relação às coordenadas do ped (`c`)?
+pub fn cabeca_plausivel(c: [f32; 3], v: [f32; 3]) -> bool {
+    v.iter().all(|x| x.is_finite()) && (0.35..=1.1).contains(&(v[2] - c[2])) && ((v[0] - c[0]).powi(2) + (v[1] - c[1]).powi(2)).sqrt() < 0.45
+}
+
+fn vetor(r: [u64; 4]) -> [f32; 3] {
+    [f32::from_bits(r[0] as u32), f32::from_bits((r[0] >> 32) as u32), f32::from_bits(r[1] as u32)]
+}
 
 pub const TODAS: [Nat; 17] = [
     CHANGE_PLAYER_PED,
@@ -192,6 +220,14 @@ pub struct Plano {
     pub terminou_mexendo: bool,
     pub ativo: Option<u64>,
     pub log: Vec<String>,
+    /// v159b: nativas da cabeça/câmera conferidas (foto centrada)
+    pub ler_cabeca: bool,
+    /// v159b: a cabeça do ped da prévia (true = do osso; false = altura medida)
+    pub cabeca: Option<([f32; 3], bool)>,
+    /// v159b: últimas leituras da câmera na tela, com a prévia aparecendo
+    pub camera: Vec<Amostra>,
+    /// v159b: guardar todos os peds da prévia longe (fim do palco)
+    guardar: bool,
 }
 
 impl Plano {
@@ -210,6 +246,27 @@ impl Plano {
         self.troca = Some(m);
         self.troca_fase = None;
         self.pedidos_troca = 0;
+    }
+
+    /// v159b: o palco acabou (soltou, ou nunca ligou): nada de prévia. Esconde e guarda longe os peds da prévia e mostra o
+    /// jogador de novo, mesmo que o Lua não tenha pedido `SixmStagePed(nil)` (v159c: o último ped das fotos ficou no palco
+    /// e o jogador invisível entrou no jogo com ele atrás). Não mexe numa troca em andamento.
+    pub fn sem_palco(&mut self) {
+        if self.troca.is_some() {
+            return;
+        }
+        if self.previa.is_some() || self.mostrado.is_some() || self.jogador_escondido || self.criando.is_some() {
+            self.log.push("npc: palco acabou: previa apagada, jogador visivel".into());
+            self.previa = None;
+            self.criando = None;
+            self.guardar = true;
+        }
+    }
+
+    /// v159b: a cabeça do ped que aparece no palco (para a câmera e o recorte da foto).
+    pub fn cabeca_agora(&self) -> Option<([f32; 3], u64)> {
+        let m = self.mostrado?.0;
+        self.cabeca.map(|c| (c.0, m))
     }
 
     pub fn ocupado(&self) -> bool {
@@ -272,7 +329,7 @@ impl Plano {
     }
 
     pub fn tick(&mut self, agora: u64, j: &mut dyn Jogo) {
-        if self.previa.is_none() && self.troca.is_none() && self.mostrado.is_none() && self.criando.is_none() && !self.jogador_escondido {
+        if self.previa.is_none() && self.troca.is_none() && self.mostrado.is_none() && self.criando.is_none() && !self.jogador_escondido && !self.guardar {
             return;
         }
         if agora < self.ultimo + PASSO_MS && !matches!(self.criando, Some((_, Fase::Criar { .. }))) {
@@ -299,6 +356,8 @@ impl Plano {
             }
             match self.previa {
                 None => {
+                    self.cabeca = None;
+                    self.camera.clear();
                     if self.jogador_escondido {
                         j.chamar(SET_ENTITY_VISIBLE, &[eu[0], eu[1], 1]);
                         self.jogador_escondido = false;
@@ -316,6 +375,14 @@ impl Plano {
                     }
                 }
             }
+        }
+        if std::mem::take(&mut self.guardar) {
+            for (_, p) in self.peds.clone() {
+                mostrar(j, p, false, false);
+                j.mover(p, ESCONDERIJO);
+            }
+            j.chamar(SET_ENTITY_VISIBLE, &[eu[0], eu[1], 1]);
+            self.jogador_escondido = false;
         }
         if let Some((m, _)) = self.criando {
             if let Some(p) = self.tick_criar(agora, j, eu) {
@@ -347,6 +414,35 @@ impl Plano {
                 j.chamar(SET_ENTITY_VISIBLE, &[p[0], p[1], 1]);
                 j.chamar(SET_ENTITY_COLLISION, &[p[0], p[1], 0, 0, 0]);
                 j.chamar(FREEZE_ENTITY_POSITION, &[p[0], p[1], 1]);
+                // v159b: onde a cabeça está (a câmera do rosto mira nela; a foto recorta em volta dela)
+                if let Some(c) = coords(j, p) {
+                    let osso = if self.ler_cabeca { Some(vetor(j.chamar(GET_PED_BONE_COORDS, &[p[0], p[1], OSSO_CABECA, 0, 0]))) } else { None };
+                    let novo = match osso.filter(|v| cabeca_plausivel(c, *v)) {
+                        Some(v) => (v, true),
+                        None => ([c[0], c[1], c[2] + CABECA_ALTURA], false),
+                    };
+                    if self.cabeca.is_none_or(|x| x.1 != novo.1) {
+                        self.log.push(format!(
+                            "npc: cabeca de {} em ({:.2}, {:.2}, {:.2}) {}",
+                            self.mostrado.map_or(String::new(), |x| nome(x.0)),
+                            novo.0[0], novo.0[1], novo.0[2],
+                            if novo.1 { "pelo osso 31086 (SKEL_Head)".to_string() } else { format!("pela altura medida (+{CABECA_ALTURA} m; osso {osso:?} fora do lugar)") }
+                        ));
+                    }
+                    self.cabeca = Some(novo);
+                }
+            }
+        }
+        // v159b: a câmera na tela, a cada passo, com a prévia aparecendo (a foto espera ela parar)
+        if self.ler_cabeca && self.mostrado.is_some() {
+            let pos = vetor(j.chamar(CAM_COORD, &[]));
+            let rot = vetor(j.chamar(CAM_ROT, &[2]));
+            let fov = f32::from_bits(j.chamar(CAM_FOV, &[])[0] as u32);
+            if pos.iter().chain(rot.iter()).all(|x| x.is_finite()) && fov.is_finite() {
+                self.camera.push((agora, pos, rot, fov));
+                if self.camera.len() > AMOSTRAS {
+                    self.camera.remove(0);
+                }
             }
         }
     }
@@ -446,6 +542,11 @@ impl Plano {
                     if self.pedidos_troca >= PEDIDOS_TROCA_MAX {
                         mostrar(j, ped, false, false);
                         j.chamar(SET_ENTITY_VISIBLE, &[eu[0], eu[1], 1]);
+                        // v159b: o Lua vê 'failed' na hora (antes esperava 30 s) e a prévia não volta por cima do jogador
+                        self.falhou = Some((m, "the game did not switch the player to this body".into()));
+                        self.jogador_escondido = false;
+                        self.mostrado = None;
+                        self.previa = None;
                         self.fim_troca(format!("npc: o jogo nao trocou o jogador para {} depois de {} pedido(s); segue o corpo de antes", nome(m), self.pedidos_troca));
                     } else {
                         self.troca_fase = Some(Troca::Preparar);
@@ -469,6 +570,8 @@ impl Plano {
                     let _ = ped;
                     // só agora (o Lua espera isto para soltar o palco: antes, o "devolver" acima brigaria com ele)
                     self.ativo = Some(m);
+                    // v159b: os outros peds da prévia (escondidos no palco) vão para longe
+                    self.guardar = true;
                     self.fim_troca(format!("npc: pronto: o corpo do jogador e {}", nome(m)));
                 }
                 return;
@@ -558,6 +661,12 @@ pub mod vivo {
     static GUARDA: Mutex<Option<(PathBuf, PathBuf)>> = Mutex::new(None);
     static SOLTAR: Mutex<Option<Instant>> = Mutex::new(None);
     static CONFERE: Mutex<Option<Instant>> = Mutex::new(None);
+    /// v159b: (cabeça do ped da prévia, câmeras lidas, modelo que aparece) para a foto do rosto
+    static CABECA: Mutex<Option<([f32; 3], Vec<Amostra>, u64)>> = Mutex::new(None);
+
+    pub fn cabeca() -> Option<([f32; 3], Vec<Amostra>, u64)> {
+        CABECA.lock().ok().and_then(|c| c.clone())
+    }
 
     struct Real {
         base: u64,
@@ -638,8 +747,12 @@ pub mod vivo {
             log.push("npc: PARADO: handler do script ou o segura-tarefa do spawn nao batem".into());
             return log;
         }
+        let ler_cabeca = CABECA_NATIVAS.iter().all(|n| crate::cru::conferir_hash(mem, base, n.rva, n.hash));
+        if !ler_cabeca {
+            log.push("npc: nativas da cabeca/camera final sem o hash esperado; foto do rosto recorta o meio da tela".into());
+        }
         if let Ok(mut e) = ESTADO.lock() {
-            *e = Some((Plano::default(), Instant::now()));
+            *e = Some((Plano { ler_cabeca, ..Plano::default() }, Instant::now()));
         }
         PRONTO.store(true, Ordering::Release);
         log.push(format!("npc: nativas conferidas; corpo OTHER ligado ({} modelos no catalogo; guarda {GUARDA_ARQUIVO})", crate::npc_catalogo::MODELOS.len()));
@@ -697,7 +810,14 @@ pub mod vivo {
         let Some((p, inicio)) = g.as_mut() else { return };
         let agora = inicio.elapsed().as_millis() as u64 + PASSO_MS;
         let mut j = Real { base, thread };
+        // v159b: sem palco, sem prévia (rede de segurança do Lua)
+        if !crate::palco::ativo_agora() {
+            p.sem_palco();
+        }
         p.tick(agora, &mut j);
+        if let Ok(mut c) = CABECA.try_lock() {
+            *c = p.cabeca_agora().map(|(h, m)| (h, p.camera.clone(), m));
+        }
         if p.ativo.is_some() && !p.ocupado() {
             if let Ok(mut c) = CONFERE.try_lock() {
                 if c.is_none_or(|t| t.elapsed() >= Duration::from_secs(2)) {
@@ -741,6 +861,16 @@ pub fn estado(_: u64) -> Estado {
     Estado::Falhou("no game here".into())
 }
 
+/// v159b: a cabeça do ped da prévia e as últimas leituras da câmera (None sem prévia na tela).
+#[cfg(windows)]
+pub fn cabeca() -> Option<([f32; 3], Vec<Amostra>, u64)> {
+    vivo::cabeca()
+}
+#[cfg(not(windows))]
+pub fn cabeca() -> Option<([f32; 3], Vec<Amostra>, u64)> {
+    None
+}
+
 #[cfg(windows)]
 pub fn segura_camera() -> bool {
     vivo::segura_camera()
@@ -772,6 +902,7 @@ mod tests {
         guardas: Vec<String>,
         chamadas: Vec<(&'static str, Vec<u64>)>,
         movidos: Vec<(Ped, [f32; 3])>,
+        osso: Option<[f32; 3]>,
     }
     impl Falso {
         fn novo() -> Falso {
@@ -788,6 +919,7 @@ mod tests {
                 guardas: vec![],
                 chamadas: vec![],
                 movidos: vec![],
+                osso: None,
             }
         }
         fn conta(&self, n: &str) -> usize {
@@ -813,6 +945,10 @@ mod tests {
                 "GET_ENTITY_COORDS" if [c[0], c[1]] == self.jogador => pos(100.0, 200.0, 30.0),
                 "GET_ENTITY_COORDS" => pos(101.5, 200.0, 30.0),
                 "GET_ENTITY_HEADING" => [90.0f32.to_bits() as u64, 0, 0, 0],
+                "GET_PED_BONE_COORDS" => self.osso.map_or([0; 4], |o| pos(o[0], o[1], o[2])),
+                "GET_FINAL_RENDERED_CAM_COORD" => pos(102.0, 200.0, 30.6),
+                "GET_FINAL_RENDERED_CAM_ROT" => pos(0.0, 0.0, 90.0),
+                "GET_FINAL_RENDERED_CAM_FOV" => [28.0f32.to_bits() as u64, 0, 0, 0],
                 "CHANGE_PLAYER_PED" => {
                     assert!(!self.guardas.is_empty(), "guarda antes da troca");
                     assert_eq!(&c[3..], &[0, 1, 0], "argumentos do proprio jogo");
@@ -959,5 +1095,120 @@ mod tests {
         rodar(&mut p, &mut j, 1000, 5000);
         assert!(j.chamadas.is_empty());
         assert!(TODAS.iter().all(|n| n.rva != 0x022D_3120), "nunca PLAYER_ID");
+    }
+
+    fn visivel(j: &Falso, p: Ped) -> Option<bool> {
+        j.chamadas.iter().rev().find(|c| c.0 == "SET_ENTITY_VISIBLE" && c.1[..2] == p[..]).map(|c| c.1[2] == 1)
+    }
+
+    /// v159c: previa OTHER, BACK pelo caminho errado (o Lua não pediu nil) e o palco acabou: o ped sai, o jogador aparece
+    #[test]
+    fn fim_do_palco_apaga_a_previa_e_mostra_o_jogador() {
+        let mut p = Plano::default();
+        let mut j = Falso::novo();
+        p.pedir_previa(Some(m(0)));
+        let t = rodar(&mut p, &mut j, 1000, 4000);
+        assert_eq!(visivel(&j, EU), Some(false), "jogador escondido durante a previa");
+        assert_eq!(visivel(&j, NOVO), Some(true));
+        p.sem_palco();
+        let t = rodar(&mut p, &mut j, t, t + 1000);
+        assert_eq!(visivel(&j, EU), Some(true), "jogador visivel de novo");
+        assert_eq!(visivel(&j, NOVO), Some(false), "ped da previa escondido");
+        assert_eq!(j.movidos.last(), Some(&(NOVO, ESCONDERIJO)), "e guardado longe (nao fica atras do jogador)");
+        assert_eq!(p.estado(m(0)), Estado::Nenhum);
+        assert!(p.cabeca_agora().is_none());
+        // nada mais acontece depois (sem segurar o jogador invisivel)
+        let n = j.chamadas.len();
+        rodar(&mut p, &mut j, t, t + 3000);
+        assert_eq!(j.chamadas.len(), n);
+        // a mesma previa de novo: o ped guardado volta ao lugar do jogador (sem criar outro)
+        p.pedir_previa(Some(m(0)));
+        rodar(&mut p, &mut j, t + 3000, t + 5000);
+        assert_eq!(j.criados.len(), 1);
+        assert_eq!(j.movidos.last(), Some(&(NOVO, [100.0, 200.0, 30.0])));
+        // com troca andando, o fim do palco não mexe (a troca termina sozinha)
+        p.pedir_troca(m(0));
+        p.sem_palco();
+        assert!(p.ocupado());
+    }
+
+    /// v159b: entrar com OTHER: o jogador VIRA o ped (nunca "jogador invisível + ped parado"); os outros peds vão para longe
+    #[test]
+    fn entrar_com_other_vira_o_ped_e_nao_sobra_ninguem() {
+        let mut p = Plano::default();
+        let mut j = Falso::novo();
+        p.pedir_previa(Some(m(1)));
+        let t = rodar(&mut p, &mut j, 1000, 4000);
+        p.pedir_previa(Some(m(0)));
+        let t = rodar(&mut p, &mut j, t, t + 4000);
+        assert_eq!(j.criados.len(), 2);
+        let ped0 = p.peds.iter().find(|x| x.0 == m(0)).unwrap().1;
+        let ped1 = p.peds.iter().find(|x| x.0 == m(1)).unwrap().1;
+        p.pedir_troca(m(0));
+        let t = rodar(&mut p, &mut j, t, t + 8000);
+        assert_eq!(j.jogador, ped0, "o jogador e o ped");
+        assert_eq!(j.mundo.iter().find(|x| x.0 == j.jogador).map(|x| x.1), Some(m(0)), "modelo do jogador = modelo do NPC");
+        assert_eq!(p.ativo, Some(m(0)));
+        assert_eq!(visivel(&j, ped0), Some(true));
+        rodar(&mut p, &mut j, t, t + 1000);
+        assert_eq!(visivel(&j, ped1), Some(false));
+        assert!(j.movidos.contains(&(ped1, ESCONDERIJO)), "o outro ped da previa nao fica no palco");
+        assert!(j.movidos.contains(&(EU, ESCONDERIJO)), "o corpo antigo vai para longe");
+        assert!(p.cabeca_agora().is_none() && p.estado(m(0)) == Estado::Nenhum);
+    }
+
+    /// v159b: a troca falhou: 'failed' na hora para o Lua, o ped some e o jogador aparece (o Lua cai para Jason/Lucia)
+    #[test]
+    fn troca_que_falha_devolve_o_jogador() {
+        let mut p = Plano::default();
+        let mut j = Falso { troca_funciona: false, ..Falso::novo() };
+        p.pedir_previa(Some(m(0)));
+        let t = rodar(&mut p, &mut j, 1000, 4000);
+        p.pedir_troca(m(0));
+        let t = rodar(&mut p, &mut j, t, t + 10_000);
+        assert!(matches!(p.estado(m(0)), Estado::Falhou(w) if w.contains("did not switch")), "{:?}", p.log);
+        rodar(&mut p, &mut j, t, t + 2000);
+        assert_eq!(visivel(&j, EU), Some(true));
+        assert_eq!(visivel(&j, NOVO), Some(false), "a previa nao volta por cima do jogador");
+        assert_eq!(j.jogador, EU);
+    }
+
+    /// v159b: cabeça do ped da prévia: o osso quando cai num lugar de cabeça, senão a altura medida; câmera lida
+    #[test]
+    fn cabeca_da_previa_pelo_osso_ou_pela_altura() {
+        assert!(cabeca_plausivel([0.0, 0.0, 30.0], [0.05, 0.0, 30.65]));
+        assert!(!cabeca_plausivel([0.0, 0.0, 30.0], [0.0, 0.0, 0.0]) && !cabeca_plausivel([0.0, 0.0, 30.0], [1.0, 0.0, 30.6]));
+        assert!(!cabeca_plausivel([0.0, 0.0, 30.0], [0.0, f32::NAN, 30.6]));
+        // sem as nativas conferidas: altura medida, sem câmera
+        let mut p = Plano::default();
+        // (o Falso devolve as coordenadas dos peds em x = 101.5)
+        let mut j = Falso { osso: Some([101.5, 200.0, 30.7]), ..Falso::novo() };
+        p.pedir_previa(Some(m(0)));
+        rodar(&mut p, &mut j, 1000, 4000);
+        assert_eq!(p.cabeca_agora(), Some(([101.5, 200.0, 30.0 + CABECA_ALTURA], m(0))));
+        assert!(p.camera.is_empty() && j.conta("GET_PED_BONE_COORDS") == 0);
+        // conferidas: o osso (no lugar do ped) e a câmera a cada passo
+        let mut p = Plano { ler_cabeca: true, ..Plano::default() };
+        let mut j = Falso { osso: Some([101.5, 200.0, 30.7]), ..Falso::novo() };
+        p.pedir_previa(Some(m(0)));
+        rodar(&mut p, &mut j, 1000, 4000);
+        assert_eq!(p.cabeca_agora(), Some(([101.5, 200.0, 30.7], m(0))));
+        assert!(p.log.iter().any(|l| l.contains("pelo osso")));
+        assert!(p.camera.len() >= 3 && p.camera.len() <= AMOSTRAS);
+        assert_eq!((p.camera[0].1, p.camera[0].3), ([102.0, 200.0, 30.6], 28.0));
+        assert!(crate::rostos::assentada(&p.camera));
+        let c = j.chamadas.iter().find(|c| c.0 == "GET_PED_BONE_COORDS").unwrap();
+        assert_eq!(c.1, vec![NOVO[0], NOVO[1], OSSO_CABECA, 0, 0], "Entity, osso, Vector3 zero (2 celulas)");
+        // osso fora do lugar (id de osso que não existe no VI): altura medida
+        let mut p = Plano { ler_cabeca: true, ..Plano::default() };
+        let mut j = Falso { osso: Some([0.0, 0.0, 0.0]), ..Falso::novo() };
+        p.pedir_previa(Some(m(0)));
+        rodar(&mut p, &mut j, 1000, 4000);
+        assert_eq!(p.cabeca_agora().unwrap().0, [101.5, 200.0, 30.0 + CABECA_ALTURA]);
+        assert!(p.log.iter().any(|l| l.contains("altura medida")));
+        assert!(CABECA_NATIVAS.iter().all(|n| n.rva != 0x022D_3120));
+        for (a, b) in [(CAM_COORD, crate::camera::GET_FINAL_RENDERED_CAM_COORD), (CAM_ROT, crate::camera::GET_FINAL_RENDERED_CAM_ROT), (CAM_FOV, crate::camera::GET_FINAL_RENDERED_CAM_FOV)] {
+            assert_eq!((a.hash, a.rva, a.nome), (b.hash, b.rva, b.nome));
+        }
     }
 }

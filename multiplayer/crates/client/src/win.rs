@@ -1470,6 +1470,9 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             // v140: página HTML na tela (mesmo sem foco) também: ela pode estar animando
             // v156b: relógio das animações das telas (velocímetro entrando/saindo); animando = laço rápido e redesenho
             scripts.screens.tempo_ms = inicio_ui.elapsed().as_millis() as u64;
+            // v159b: a cada volta (antes só dentro do `if carregando.active()`: o último valor guardado era `true`, de antes do
+            // tick que tirou a tela; SixmLoadingScreenActive ficava true para sempre e o véu com o logotipo nunca saía)
+            crate::carregando::NA_TELA.store(carregando.active(), Ordering::Release);
             ui_rapida = carregando.active()
                 || scripts.screens.animando()
                 || scripts.screens.focused()

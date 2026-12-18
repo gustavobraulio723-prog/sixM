@@ -53,6 +53,91 @@ pub fn recorte_centro(w: u32, h: u32, frac: f32) -> Option<[f32; 4]> {
     Some([0.5 - fx, 0.5 - fy, 0.5 + fx, 0.5 + fy])
 }
 
+/// v159b: o rosto ocupa este tanto (m) de lado no recorte: cabeça, cabelo/capacete e um pouco do pescoço.
+pub const LADO_M: f32 = 0.46;
+/// v159b: pasta das fotos (versão): as do v159 (fora do centro) ficam para trás e são tiradas de novo.
+pub const PASTA_VERSAO: &str = "v2";
+
+fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+
+/// v159b: onde o ponto `p` (mundo) aparece no quadro, em frações (0..1, x para a direita, y para baixo), para a câmera em
+/// `cam` com rotação `rot` (graus, como GET_FINAL_RENDERED_CAM_ROT(2): x = inclinação, z = rumo; o rolamento é ignorado),
+/// `fov` vertical (graus) e `aspecto` = largura/altura. Frente da câmera = (-sen z cos x, cos z cos x, sen x), como o GTA.
+/// None = atrás da câmera.
+pub fn projetar(cam: [f32; 3], rot: [f32; 3], fov: f32, aspecto: f32, p: [f32; 3]) -> Option<(f32, f32)> {
+    if !(1.0..=170.0).contains(&fov) || aspecto <= 0.0 {
+        return None;
+    }
+    let (rx, rz) = (rot[0].to_radians(), rot[2].to_radians());
+    let frente = [-rz.sin() * rx.cos(), rz.cos() * rx.cos(), rx.sin()];
+    let direita = [rz.cos(), rz.sin(), 0.0];
+    let cima = cross(direita, frente);
+    let d = sub(p, cam);
+    let z = dot(d, frente);
+    if z <= 0.05 {
+        return None;
+    }
+    let t = (fov.to_radians() / 2.0).tan();
+    let x = dot(d, direita) / (z * t * aspecto);
+    let y = dot(d, cima) / (z * t);
+    let r = (0.5 + x / 2.0, 0.5 - y / 2.0);
+    (r.0.is_finite() && r.1.is_finite()).then_some(r)
+}
+
+/// v159b: recorte quadrado de `frac` da altura com o meio em (`u`, `v`) (frações), empurrado para dentro do quadro.
+pub fn recorte_em(w: u32, h: u32, u: f32, v: f32, frac: f32) -> Option<[f32; 4]> {
+    if w == 0 || h == 0 || !(0.05..=1.0).contains(&frac) || !u.is_finite() || !v.is_finite() {
+        return None;
+    }
+    let lado = (h as f32 * frac).min(w as f32);
+    let (lx, ly) = (lado / w as f32, lado / h as f32);
+    let x0 = (u - lx / 2.0).clamp(0.0, 1.0 - lx);
+    let y0 = (v - ly / 2.0).clamp(0.0, 1.0 - ly);
+    Some([x0, y0, x0 + lx, y0 + ly])
+}
+
+/// v159b: a câmera parou? (as 3 últimas leituras a menos de 1 cm e 0,3 grau uma da outra, fov igual)
+pub fn assentada(am: &[crate::npc::Amostra]) -> bool {
+    if am.len() < 3 {
+        return false;
+    }
+    let u = &am[am.len() - 3..];
+    u.windows(2).all(|w| {
+        let (a, b) = (w[0], w[1]);
+        let d = sub(a.1, b.1);
+        dot(d, d).sqrt() < 0.01 && (0..3).all(|i| (a.2[i] - b.2[i]).abs() < 0.3) && (a.3 - b.3).abs() < 0.2
+    })
+}
+
+/// v159b: o recorte da foto: em volta da cabeça projetada na tela (câmera parada), do tamanho de `LADO_M`; sem cabeça ou
+/// câmera, o meio da tela como antes. Devolve o recorte e como ele foi decidido (para o log).
+pub fn recorte_rosto(w: u32, h: u32, cabeca: Option<[f32; 3]>, am: &[crate::npc::Amostra]) -> Option<([f32; 4], String)> {
+    let meio = || recorte_centro(w, h, RECORTE);
+    let Some(c) = cabeca else { return meio().map(|r| (r, "meio da tela (sem a cabeca do ped)".into())) };
+    if !assentada(am) {
+        return meio().map(|r| (r, "meio da tela (a camera nao parou)".into()));
+    }
+    let (_, pos, rot, fov) = am[am.len() - 1];
+    let Some((u, v)) = projetar(pos, rot, fov, w as f32 / h.max(1) as f32, c) else {
+        return meio().map(|r| (r, "meio da tela (cabeca atras da camera)".into()));
+    };
+    if !(0.1..=0.9).contains(&u) || !(0.1..=0.9).contains(&v) {
+        return meio().map(|r| (r, format!("meio da tela (cabeca projetada fora: {u:.2}, {v:.2})")));
+    }
+    let d = sub(c, pos);
+    let dist = dot(d, d).sqrt().max(0.1);
+    let frac = (LADO_M / (2.0 * dist * (fov.to_radians() / 2.0).tan())).clamp(0.2, 0.95);
+    recorte_em(w, h, u, v, frac).map(|r| (r, format!("cabeca em ({u:.3}, {v:.3}) do quadro, {dist:.2} m, lado {frac:.2} da altura")))
+}
+
 /// Escreve o pedido no bloco (`bloco` = começo do bloco de foto). Devolve o número do pedido.
 ///
 /// # Safety
@@ -168,8 +253,17 @@ fn nossa(p: &Path) -> bool {
 
 /// Liga a pasta das fotos (`<mods>\sixm-cache\rostos`) e limpa os quadros velhos da nossa pasta de captura.
 pub fn iniciar(dir: &Path) -> Vec<String> {
-    let r = dir.join("sixm-cache").join("rostos");
+    let velha = dir.join("sixm-cache").join("rostos");
+    let r = velha.join(PASTA_VERSAO);
     let _ = std::fs::create_dir_all(&r);
+    // v159b: as fotos do v159 (rosto fora do centro) ficam de fora e são tiradas de novo; apaga para não ocupar espaço
+    if let Ok(rd) = std::fs::read_dir(&velha) {
+        for e in rd.flatten() {
+            if e.path().extension().is_some_and(|x| x == "png") {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
     if let Ok(mut p) = PASTA.lock() {
         *p = Some(r);
     }
@@ -288,7 +382,23 @@ fn tirar_vodka(id: &str, base: usize) -> Result<String, String> {
     let destino = caminho(id).ok_or("no photo folder")?;
     // SAFETY: dentro da vista: o tamanho da saída do jogo (cabeçalho v1, escrito pelo VODKA).
     let (w, h) = unsafe { (std::ptr::read_volatile((base + 32) as *const u32), std::ptr::read_volatile((base + 36) as *const u32)) };
-    let recorte = recorte_centro(w, h, RECORTE).ok_or("game output size unknown")?;
+    // v159b: espera a câmera do rosto parar (no máximo 2,5 s) e recorta em volta da cabeça projetada na tela
+    let t_espera = std::time::Instant::now();
+    // v159b: só o ped certo na foto (BACK / outro ped no meio: o palco mostra outra coisa e a foto sairia errada)
+    let alvo = crate::npc_catalogo::achar(id).map(|m| m.1);
+    let no_palco = || crate::npc::cabeca().is_some_and(|c| Some(c.2) == alvo);
+    let (recorte, como) = loop {
+        if !no_palco() {
+            return Err("the person left the stage before the photo".into());
+        }
+        let c = crate::npc::cabeca();
+        let pronta = c.as_ref().is_some_and(|x| assentada(&x.1));
+        if pronta || t_espera.elapsed().as_millis() > 2_500 {
+            let (cab, am) = c.map_or((None, Vec::new()), |x| (Some(x.0), x.1));
+            break recorte_rosto(w, h, cab, &am).ok_or("game output size unknown")?;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(40));
+    };
     let bloco = (base + crate::tela::V2_OFF + FOTO_OFF) as *mut u8;
     let t0 = std::time::Instant::now();
     // SAFETY: bloco dentro da parte v2 (4096 bytes de cabeçalho; FOTO_OFF + 64 < 4096).
@@ -305,6 +415,9 @@ fn tirar_vodka(id: &str, base: usize) -> Result<String, String> {
     if status != 0 {
         return Err(format!("{} (status {status})", status_txt(status)));
     }
+    if !no_palco() {
+        return Err("the person left the stage during the photo".into());
+    }
     let n = (LADO * LADO * 4) as usize;
     let mut px = vec![0u8; n];
     // SAFETY: a área da imagem v1 (sem uso com a troca tripla) tem bem mais que 160x160x4; o VODKA já escreveu.
@@ -314,7 +427,7 @@ fn tirar_vodka(id: &str, base: usize) -> Result<String, String> {
     std::fs::write(&tmp, png).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, &destino).map_err(|e| e.to_string())?;
     esquecer(id);
-    Ok(format!("foto pronta pelo VODKA (pedido {pedido}, saida {w}x{h}) em {} ms", t0.elapsed().as_millis()))
+    Ok(format!("foto pronta pelo VODKA (pedido {pedido}, saida {w}x{h}; recorte {como}) em {} ms", t0.elapsed().as_millis()))
 }
 
 /// v157: pela captura do VODKA em arquivo (LARP_CAPTURE + `now`); só com opt-in (`sixm-captura-vodka.txt`).
@@ -501,6 +614,73 @@ mod tests {
         assert_eq!(unsafe { foto_pedir(p, r, 160, 160) }, 2, "o próximo pedido é outro número");
         assert_eq!(FOTO_OFF + 64 <= crate::tela::V2_HEADER, true);
         assert!((LADO * LADO * 4) as usize <= crate::tela::MAX_PIXELS * 4);
+    }
+
+    /// câmera olhando de `cam` para `alvo`, como GET_FINAL_RENDERED_CAM_ROT(2) devolveria (graus)
+    fn mirar(cam: [f32; 3], alvo: [f32; 3]) -> [f32; 3] {
+        let d = sub(alvo, cam);
+        let h = (d[0] * d[0] + d[1] * d[1]).sqrt();
+        [d[2].atan2(h).to_degrees(), 0.0, (-d[0]).atan2(d[1]).to_degrees()]
+    }
+
+    #[test]
+    fn projecao_da_cabeca_no_quadro() {
+        let perto = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 1e-3 && (a.1 - b.1).abs() < 1e-3;
+        // olhando para +y: o alvo no meio; à direita (+x) fica à direita; acima fica acima
+        let p = |q| projetar([0.0, -1.0, 0.0], [0.0, 0.0, 0.0], 40.0, 16.0 / 9.0, q).unwrap();
+        assert!(perto(p([0.0, 0.0, 0.0]), (0.5, 0.5)));
+        assert!(p([0.1, 0.0, 0.0]).0 > 0.5 && p([0.0, 0.0, 0.1]).1 < 0.5);
+        // em cima da borda de cima: z = d * tan(fov/2)
+        let t = 20f32.to_radians().tan();
+        assert!(perto(p([0.0, 0.0, t]), (0.5, 0.0)));
+        assert!(perto(p([t * 16.0 / 9.0, 0.0, 0.0]), (1.0, 0.5)), "fov vertical, aspecto na horizontal");
+        assert!(projetar([0.0, -1.0, 0.0], [0.0; 3], 40.0, 1.7, [0.0, -2.0, 0.0]).is_none(), "atrás");
+        // rumo 90 (olhando para -x): o norte (+y) fica à direita
+        let q = projetar([1.0, 0.0, 0.0], [0.0, 0.0, 90.0], 40.0, 1.7, [0.0, 0.1, 0.0]).unwrap();
+        assert!(q.0 > 0.5 && (q.1 - 0.5).abs() < 1e-3);
+        // câmera do rosto do palco (rumo 45, 0,9 m, fov 28) mirando a cabeça: a cabeça no meio, de qualquer lado
+        for ang in [0.0f32, 45.0, 135.0, 225.0, 300.0] {
+            let cab = [-1160.3, -2002.8, 8.5];
+            let a = ang.to_radians();
+            let cam = [cab[0] + a.cos() * 0.9, cab[1] + a.sin() * 0.9, cab[2] + 0.02];
+            let rot = mirar(cam, cab);
+            assert!(perto(projetar(cam, rot, 28.0, 2560.0 / 1440.0, cab).unwrap(), (0.5, 0.5)), "angulo {ang}");
+            // o v159 mirava 12 cm abaixo da cabeça: a cabeça aparecia acima do meio (a foto cortava o alto)
+            let rot_baixa = mirar(cam, [cab[0], cab[1], cab[2] - 0.12]);
+            let (u, v) = projetar(cam, rot_baixa, 28.0, 2560.0 / 1440.0, cab).unwrap();
+            assert!((u - 0.5).abs() < 1e-3 && v < 0.4, "cabeça acima: {v}");
+        }
+    }
+
+    #[test]
+    fn recorte_centrado_na_cabeca() {
+        let (w, h) = (2560u32, 1440u32);
+        // quadrado em pixels, centrado, e empurrado para dentro na beirada
+        let r = recorte_em(w, h, 0.3, 0.4, 0.5).unwrap();
+        assert!((((r[0] + r[2]) / 2.0) - 0.3).abs() < 1e-5 && (((r[1] + r[3]) / 2.0) - 0.4).abs() < 1e-5);
+        assert!(((r[2] - r[0]) * w as f32 - (r[3] - r[1]) * h as f32).abs() < 0.01);
+        let b = recorte_em(w, h, 0.02, 0.01, 0.5).unwrap();
+        assert!(b[0] == 0.0 && b[1] == 0.0 && (b[3] - 0.5).abs() < 1e-6);
+        // câmera parada, mirando 8 cm abaixo da cabeça: o recorte sobe até a cabeça (antes: meio da tela)
+        // (a câmera do config: 1,3 m, fov 30)
+        let cab = [10.0, 20.0, 31.6];
+        let cam = [10.0 + 1.3, 20.0, 31.6];
+        let rot = mirar(cam, [cab[0], cab[1], cab[2] - 0.08]);
+        let am: Vec<crate::npc::Amostra> = (0..4).map(|i| (i * 150, cam, rot, 30.0)).collect();
+        let (r, como) = recorte_rosto(w, h, Some(cab), &am).unwrap();
+        let (u, v) = projetar(cam, rot, 30.0, w as f32 / h as f32, cab).unwrap();
+        assert!((((r[0] + r[2]) / 2.0) - u).abs() < 1e-4 && (((r[1] + r[3]) / 2.0) - v).abs() < 1e-4, "{como}");
+        assert!(v < 0.45 && como.starts_with("cabeca"));
+        // lado: LADO_M de mundo na distância da câmera
+        let lado_m = (r[3] - r[1]) * 2.0 * 1.3 * 15f32.to_radians().tan();
+        assert!((lado_m - LADO_M).abs() < 0.03, "{lado_m}");
+        // câmera ainda andando / sem cabeça / cabeça fora: meio da tela
+        let mut andando = am.clone();
+        andando[3].1[0] += 0.05;
+        assert!(recorte_rosto(w, h, Some(cab), &andando).unwrap().1.contains("nao parou"));
+        assert_eq!(recorte_rosto(w, h, None, &am).unwrap().0, recorte_centro(w, h, RECORTE).unwrap());
+        assert!(recorte_rosto(w, h, Some([cab[0], cab[1] + 3.0, cab[2]]), &am).unwrap().1.contains("fora"));
+        assert!(!assentada(&am[..2]));
     }
 
     #[test]

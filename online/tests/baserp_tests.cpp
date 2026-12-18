@@ -270,6 +270,8 @@ int main(int argc, char** argv) {
             CHECK(cmd(chefe, "/aprovar 3", "Whitelist #3 (Zeca) approved"));
             ze.g = Game{};
             join(h, ze, "Zeca");
+            // v159b: nome igual ao de outro personagem (maiúsculas não contam)
+            CHECK(ev(ze, "rp:criarPersonagem", R"([{"nome":"ana","sobrenome":"SILVA","idade":40,"sexo":"M"}])", "A character with this name already exists", {&chefe}));
             CHECK(ev(ze, "rp:criarPersonagem", R"([{"nome":"José","sobrenome":"Souza","idade":40,"sexo":"M"}])", "rp:entrou", {&chefe}));
             CHECK(cmd(ze, "/daritem 1 agua 1", "You do not have permission", {&chefe}));
             CHECK(cmd(ze, "/aprovar 1", "You do not have permission", {&chefe}));

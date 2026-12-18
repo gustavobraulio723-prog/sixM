@@ -252,6 +252,11 @@ local function clicou() ultimoClique = GetGameTimer and GetGameTimer() or nil en
 
 RegisterNetEvent('rp:roupas:aplicar', function(d)
     if type(d) ~= 'table' or not temRoupa then return end
+    -- v159b: roupa da prévia de um personagem que não está mais no palco (trocou de cartão rápido): fica de fora
+    if d.previa ~= nil and tonumber(d.previa) ~= previaId then
+        print(('roupas: previa do personagem #%s chegou atrasada (agora #%s); ignorada'):format(tostring(d.previa), tostring(previaId)))
+        return
+    end
     if d.sexo == 'F' or d.sexo == 'M' then estado.sexo = d.sexo; sexoConhecido = true end
     conferirCorpo()
     if corpoNpc() then print('roupas: NAO vestido: corpo OTHER (ped comum); o catalogo so tem pecas do Jason/Lucia') return end

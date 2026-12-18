@@ -536,6 +536,8 @@ function SixmStagePed(id) return __npc_previa(id and tostring(id) or '') end
 function SixmStagePedStatus(id) return __npc_estado(tostring(id or '')) end
 function SixmSetPlayerModel(id) return __npc_trocar(tostring(id or '')) end
 function SixmGetPlayerModel() return __npc_ativo() end
+-- v159b: onde está a cabeça do ped da prévia (x, y, z) ou nil (sem prévia na tela): a câmera da foto mira nela
+function SixmStagePedHead() return __npc_cabeca() end
 -- v157: foto do rosto (rostos.rs; o Lua mostra o ped e aponta a câmera para o rosto antes): true se começou;
 -- status 'done' | 'busy' | 'failed', motivo | nil. Disponível = captura de quadros do VODKA ligada.
 function SixmPedPhoto(id) return __rosto_pedir(tostring(id or '')) end
@@ -1066,6 +1068,10 @@ impl Runtime {
                 })
             })?,
         )?;
+        g.set(
+            "__npc_cabeca",
+            lua.create_function(|_, ()| Ok(crate::npc::cabeca().map(|c| (c.0[0] as f64, c.0[1] as f64, c.0[2] as f64)).map_or((None, None, None), |v| (Some(v.0), Some(v.1), Some(v.2)))))?,
+        )?;
         g.set("__npc_trocar", lua.create_function(|_, id: String| Ok(crate::npc_catalogo::achar(&id).is_some_and(|m| crate::npc::trocar(m.1))))?)?;
         g.set(
             "__npc_ativo",
@@ -1375,6 +1381,11 @@ impl Scripts {
         if !self.runtimes.is_empty() {
             // a câmera de script nunca fica presa: recurso parado / desconectou = solta
             self.out.camera.push(crate::camera::Pedido::Parar { suave_ms: 0 });
+            // v159b: nem palco nem prévia de NPC presos (recurso reiniciado / desconectou no meio da tela de personagem)
+            crate::npc::previa(None);
+            if crate::palco::ativo_agora() {
+                crate::palco::soltar(None);
+            }
         }
         self.runtimes.clear();
         self.set_pages(Vec::new());
@@ -2248,6 +2259,218 @@ mod tests {
     /// v156: prévia do HUD e das telas de personagem do desenho do Ian, em PNG 1920x1080 por cima de uma cena do jogo
     /// (a foto de referência desfocada) e lado a lado com a referência:
     /// `SIXM_PREVIA_PNG=<pasta> cargo test previa_png_hud_personagem -- --ignored`. Precisa de `.ref/` na raiz do repositório.
+    /// v159b (bug do v159c): ver um corpo OTHER e voltar deixava o ped no palco e o jogador invisível; entrar com Jason
+    /// levava o ped junto. O espião guarda o que aparece no palco (`noPalco`) e se o jogador está visível.
+    #[test]
+    fn other_nunca_sobra_no_palco() {
+        let base = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../server-data/base-rp/resources/[rp]/");
+        let rd = |p: &str| std::fs::read_to_string(format!("{base}{p}")).unwrap();
+        let espia = "chamadas = {}
+            ativo = nil
+            noPalco = nil -- o ped da prévia que aparece (nil = o jogador, visível)
+            fotos = {}
+            function SixmStage() return true end
+            function SixmStageRelease() chamadas[#chamadas + 1] = 'solta'; noPalco = nil return true end
+            function SixmSetProtagonist(v) chamadas[#chamadas + 1] = 'corpo ' .. v return true end
+            function SixmPedCatalog() return { { id = 'a_m_m_myways_00', label = 'Myways', sexo = 'M', hash = '0x1', foto = fotos.a_m_m_myways_00 == true },
+                { id = 'a_f_x_aa_swampfolk_casual_mixed_low_00', label = 'Swampfolk Casual', sexo = 'F', hash = '0x2', foto = true } } end
+            function SixmStagePed(id) chamadas[#chamadas + 1] = 'npc ' .. tostring(id); noPalco = id return true end
+            function SixmStagePedStatus(id) return 'ready' end
+            function SixmStagePedHead() if noPalco then return 1.0, 2.0, 3.6 end end
+            function SixmSetPlayerModel(id) chamadas[#chamadas + 1] = 'vira ' .. id; ativo = id; noPalco = nil return true end
+            function SixmGetPlayerModel() return ativo end
+            function SixmPedPhotoAvailable() return true end
+            function SixmPedPhoto(id) fotos[id] = true return true end
+            function SixmPedPhotoStatus(id) return 'done' end
+            function SixmCameraOnScreen() return true end";
+        let novo = || {
+            let mut s = Scripts::default();
+            s.start(vec![Loaded { name: "rp-personagens".into(), scripts: vec![("espia.lua".into(), espia.into()), ("client.lua".into(), rd("rp-personagens/client.lua"))] }]);
+            s.poll();
+            s
+        };
+        let palco = |s: &Scripts| s.runtimes[0].eval("return noPalco").unwrap();
+        let chamadas = |s: &Scripts| -> Vec<String> {
+            match s.runtimes[0].eval("return chamadas").unwrap() {
+                Value::Array(a) => a.iter().map(|v| v.as_str().unwrap_or("").to_string()).collect(),
+                _ => Vec::new(),
+            }
+        };
+        let espera = |s: &mut Scripts, ms: u64| {
+            let t0 = std::time::Instant::now();
+            while t0.elapsed().as_millis() < ms as u128 {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                s.poll();
+            }
+        };
+        let lista = r#"[{"lista":[{"id":7,"nome":"Ian","sobrenome":"O","idade":20,"sexo":"M"},{"id":9,"nome":"Lu","sobrenome":"R","idade":30,"sexo":"F"}],"max":3,"palco":{"personagem":{"x":1.0,"y":2.0,"z":3.0,"heading":0.0}}}]"#;
+        let swamp = "a_f_x_aa_swampfolk_casual_mixed_low_00";
+        // 1) criação -> OTHER -> clica num ped (aparece) -> BACK: o ped sai, o jogador aparece
+        let mut s = novo();
+        s.server_event("rp:personagens", lista);
+        espera(&mut s, 400);
+        assert_eq!(palco(&s), Value::Null);
+        s.runtimes[0].nui("rpp_novo", &json!({})).unwrap();
+        s.runtimes[0].nui("rpp_outro", &json!({})).unwrap();
+        s.runtimes[0].nui("rpp_npc", &json!({"dados": {"id": swamp}})).unwrap();
+        s.poll();
+        assert_eq!(palco(&s), json!(swamp));
+        s.runtimes[0].nui("rpp_npc_voltar", &json!({})).unwrap();
+        s.poll();
+        assert_eq!(palco(&s), Value::Null, "BACK: ped fora, jogador visivel: {:?}", chamadas(&s));
+        // 2) OTHER -> TAKE MISSING PHOTOS (o caminho do v159c) -> fim das fotos sem ped escolhido: ninguém fica no palco
+        s.runtimes[0].nui("rpp_outro", &json!({})).unwrap();
+        s.runtimes[0].nui("rpp_npc_fotos", &json!({})).unwrap();
+        espera(&mut s, 300);
+        assert_eq!(palco(&s), json!("a_m_m_myways_00"), "o ped da foto aparece");
+        espera(&mut s, 3500);
+        assert_eq!(s.runtimes[0].eval("return fotos.a_m_m_myways_00").unwrap(), json!(true));
+        assert_eq!(palco(&s), Value::Null, "depois das fotos: {:?}", chamadas(&s));
+        // 3) viu um OTHER, voltou à seleção e entrou com o Jason: sem ped, jogador visível, sem troca de corpo para NPC
+        s.runtimes[0].nui("rpp_npc", &json!({"dados": {"id": swamp}})).unwrap();
+        s.poll();
+        assert_eq!(palco(&s), json!(swamp));
+        s.runtimes[0].nui("rpp_npc_voltar", &json!({})).unwrap();
+        s.runtimes[0].nui("rpp_voltar", &json!({})).unwrap();
+        s.runtimes[0].eval("noPalco = 'sobrou_de_antes'").unwrap(); // mesmo que algo tenha ficado preso
+        s.server_event("rp:entrou", r#"[{"id":7,"sexo":"M","pos":{"x":1.0,"y":2.0,"z":3.0}}]"#);
+        s.poll();
+        assert_eq!(palco(&s), Value::Null, "entrar com Jason limpa o palco: {:?}", chamadas(&s));
+        let c = chamadas(&s);
+        assert!(!c.iter().any(|x| x.starts_with("vira ")) && c.iter().rev().take(3).any(|x| x == "corpo M"), "{c:?}");
+        // 4) entrar com OTHER: o jogador VIRA o ped (modelo do jogador = o do NPC) e nenhum ped sobra
+        let mut s = novo();
+        s.server_event("rp:personagens", lista);
+        espera(&mut s, 400);
+        s.server_event("rp:entrou", &format!(r#"[{{"id":9,"sexo":"F","modelo":"{swamp}","pos":{{"x":1.0,"y":2.0,"z":3.0}}}}]"#));
+        espera(&mut s, 500);
+        assert_eq!(s.runtimes[0].eval("return SixmGetPlayerModel()").unwrap(), json!(swamp));
+        assert_eq!(palco(&s), Value::Null);
+        let c = chamadas(&s);
+        let vira = c.iter().position(|x| x.starts_with("vira ")).expect("vira");
+        assert!(c[vira..].contains(&"solta".to_string()) && !c[vira..].iter().any(|x| x.starts_with("corpo ") || x.starts_with("npc ")), "{c:?}");
+    }
+
+    /// v159b: auditoria da tela de personagem: um clique no cartão só escolhe (dois rápidos entram), CONFIRM sem
+    /// personagem avisa, criação confere o nome na hora (sem ir ao servidor), sem logotipo grande nem véu preso.
+    #[test]
+    fn tela_de_personagem_sem_armadilhas() {
+        let base = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../server-data/base-rp/resources/[rp]/");
+        let rd = |p: &str| std::fs::read_to_string(format!("{base}{p}")).unwrap();
+        let espia = "carregando = true
+            function SixmLoadingScreenActive() return carregando end
+            function SixmCameraOnScreen() return true end
+            function SixmStage() return true end";
+        let mut s = Scripts::default();
+        s.start(vec![Loaded { name: "rp-personagens".into(), scripts: vec![("espia.lua".into(), espia.into()), ("client.lua".into(), rd("rp-personagens/client.lua"))] }]);
+        s.poll();
+        s.server_event("rp:personagens", r#"[{"lista":[{"id":7,"nome":"Ian","sobrenome":"O","idade":20,"sexo":"M"},{"id":9,"nome":"Lu","sobrenome":"R","idade":30,"sexo":"F"}],"max":3,"palco":{"personagem":{"x":1.0,"y":2.0,"z":3.0,"heading":0.0}}}]"#);
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        let out = s.poll();
+        assert!(out.logs.iter().all(|l| !l.contains("rro")), "{:?}", out.logs);
+        let tela = |s: &Scripts| s.screens.arvore("rp_personagens").unwrap_or_default();
+        let veu = |s: &Scripts| s.screens.arvore("rp_personagens_veu");
+        assert!(veu(&s).is_some_and(|v| !v.contains("logo")), "véu sem o logotipo grande");
+        assert_eq!(tela(&s).matches("\"logo\"").count(), 1, "só o logotipo pequeno da coluna");
+        // o carregamento sai: o véu vai junto
+        s.runtimes[0].eval("carregando = false").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        s.poll();
+        assert!(veu(&s).is_none(), "véu fora quando o carregamento sai");
+        // um clique no cartão já escolhido (o primeiro) NÃO entra; dois rápidos entram
+        s.runtimes[0].nui("rpp_sel", &json!({"dados": {"id": 7}})).unwrap();
+        let out = s.poll();
+        assert!(!out.server_events.iter().any(|e| e.0 == "rp:escolherPersonagem"), "um clique só escolhe");
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        s.runtimes[0].nui("rpp_sel", &json!({"dados": {"id": 9}})).unwrap();
+        s.runtimes[0].nui("rpp_sel", &json!({"dados": {"id": 9}})).unwrap();
+        let out = s.poll();
+        assert_eq!(out.server_events.iter().filter(|e| e.0 == "rp:escolherPersonagem").count(), 1, "duplo clique entra (uma vez)");
+        // CONFIRM de novo enquanto espera o servidor: trava (nada de pedido duplicado)
+        s.runtimes[0].nui("rpp_confirmar", &json!({})).unwrap();
+        let out = s.poll();
+        assert!(!out.server_events.iter().any(|e| e.0 == "rp:escolherPersonagem"));
+        // o servidor recusou (resposta destrava) e a criação confere na hora, sem ir ao servidor
+        s.server_event("rp:personagens", r#"[{"lista":[{"id":7,"nome":"Ian","sobrenome":"O","idade":20,"sexo":"M"}],"max":3,"erro":"Character not found."}]"#);
+        s.poll();
+        assert!(tela(&s).contains("Character not found."));
+        s.runtimes[0].nui("rpp_novo", &json!({})).unwrap();
+        for (v, erro) in [
+            (json!({"nome": "  ", "sobrenome": "Silva", "idade": "30"}), "Fill in first and last name."),
+            (json!({"nome": "An4", "sobrenome": "Silva", "idade": "30"}), "letters only"),
+            (json!({"nome": "A", "sobrenome": "Silva", "idade": "30"}), "at least 2 letters"),
+            (json!({"nome": "Abcdefghijklmnopq", "sobrenome": "Silva", "idade": "30"}), "up to 16 letters"),
+            (json!({"nome": "Ana", "sobrenome": "Silva", "idade": "3x"}), "whole number"),
+        ] {
+            s.runtimes[0].nui("rpp_criar", &json!({ "valores": v })).unwrap();
+            let out = s.poll();
+            assert!(!out.server_events.iter().any(|e| e.0 == "rp:criarPersonagem"), "{v}");
+            assert!(tela(&s).contains(erro), "{erro}: {}", tela(&s));
+        }
+        // acentos valem; espaços em volta saem
+        s.runtimes[0].nui("rpp_criar", &json!({"valores": {"nome": " José ", "sobrenome": "Conceição", "idade": " 24 "}})).unwrap();
+        let out = s.poll();
+        let c = out.server_events.iter().find(|e| e.0 == "rp:criarPersonagem").expect("criar");
+        assert!(c.1.contains("\"José\"") && c.1.contains("Conceição") && c.1.contains("24"), "{c:?}");
+    }
+
+    /// v159b: prévia da SELEÇÃO nova (degradê que some, traços pequenos na esquerda, sem logotipo no meio) em 16:9 e
+    /// 21:9, e da grade OTHER em 21:9. `SIXM_PREVIA_PNG=<pasta> cargo test -- --ignored previa_png_selecao_larguras`
+    #[test]
+    #[ignore]
+    fn previa_png_selecao_larguras() {
+        use crate::tela::Canvas;
+        let Ok(pasta) = std::env::var("SIXM_PREVIA_PNG") else { return };
+        let raiz = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../");
+        let (iw, ih, fundo) = crate::nui_vetor::decodificar_png(&std::fs::read(format!("{raiz}.ref/hud-no-jogo.png")).unwrap()).unwrap();
+        let base = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../server-data/base-rp/resources/[rp]/");
+        let rd = |p: &str| std::fs::read_to_string(format!("{base}{p}")).unwrap();
+        let mut f = crate::tela::Fonts::load();
+        let lista = r#"[{"lista":[{"id":4,"nome":"Oliveira","sobrenome":"Lua","idade":19,"sexo":"M"},{"id":5,"nome":"Multi","sobrenome":"Six","idade":22,"sexo":"F"}],"max":3,"palco":{"personagem":{"x":1.0,"y":2.0,"z":3.0,"heading":0.0}}}]"#;
+        let espia = "function SixmCameraOnScreen() return true end
+            function SixmStage() return true end
+            function SixmLoadingScreenActive() return false end
+            function SixmPedCatalog() local t = {} for i = 1, 40 do t[i] = { id = ('a_m_m_teste_%02d'):format(i), label = 'Person ' .. i, sexo = i % 2 == 0 and 'F' or 'M', hash = '0x1', foto = false } end return t end
+            function SixmStagePed() return true end
+            function SixmStagePedStatus() return 'ready' end
+            function SixmSetPlayerModel() return true end";
+        for (nome, w, h, grade) in [("selecao-16x9", 1920u32, 1080u32, false), ("selecao-21x9", 3440, 1440, false), ("grade-npc-21x9", 3440, 1440, true)] {
+            let mut s = Scripts::default();
+            s.start(vec![Loaded { name: "rp-personagens".into(), scripts: vec![("espia.lua".into(), espia.into()), ("client.lua".into(), rd("rp-personagens/client.lua"))] }]);
+            s.poll();
+            s.server_event("rp:personagens", lista);
+            std::thread::sleep(std::time::Duration::from_millis(350));
+            s.poll();
+            if grade {
+                s.runtimes[0].nui("rpp_novo", &json!({})).unwrap();
+                s.runtimes[0].nui("rpp_outro", &json!({})).unwrap();
+                s.poll();
+            }
+            s.screens.remove("rp-personagens", "rp_personagens_veu"); // (sem carregamento ele fica 1,7 s)
+            let mut cv = Canvas::new(w, h);
+            s.screens.cursor = None;
+            s.screens.draw(&mut cv, &mut f);
+            let mut rgb = vec![0u8; (w * h * 3) as usize];
+            for i in 0..(w * h) as usize {
+                let (x, y) = ((i as u32 % w) * iw / w, (i as u32 / w) * ih / h);
+                let k = ((y * iw + x) * 4) as usize;
+                let a = f32::from(cv.px[i * 4 + 3]) / 255.0;
+                for q in 0..3 {
+                    rgb[i * 3 + q] = (f32::from(cv.px[i * 4 + q]) + f32::from(fundo[k + q]) * (1.0 - a)).round().clamp(0.0, 255.0) as u8;
+                }
+            }
+            // a direita é o jogo: nada nosso por cima do personagem (do meio para a direita, alfa ~0)
+            let alfa_dir = (w * 62 / 100..w).flat_map(|x| (0..h).step_by(7).map(move |y| (x, y))).map(|(x, y)| cv.px[((y * w + x) * 4 + 3) as usize]).max().unwrap();
+            assert!(alfa_dir < 24, "{nome}: alfa na direita {alfa_dir}");
+            std::fs::create_dir_all(&pasta).unwrap();
+            let arq = std::fs::File::create(format!("{pasta}/{nome}.png")).unwrap();
+            let mut e = png::Encoder::new(std::io::BufWriter::new(arq), w, h);
+            e.set_color(png::ColorType::Rgb);
+            e.set_depth(png::BitDepth::Eight);
+            e.write_header().unwrap().write_image_data(&rgb).unwrap();
+        }
+    }
+
     #[test]
     #[ignore]
     fn previa_png_hud_personagem() {
