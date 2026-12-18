@@ -1499,6 +1499,10 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
 
         if menu_sinal_ok && now >= menu_prox {
             menu_prox = now + Duration::from_millis(100);
+            // v127: lista compacta do parser (só leitura), regravada no máx. a cada 100 ms quando cresce.
+            if let Some(t) = crate::esc::vivo::assinaturas_novas() {
+                let _ = write_output(dir, "sixm-out-mapa-fonte-lista.txt", t.as_bytes());
+            }
             let aberto = mem.u32(base + crate::pausa::CONT1 as u64).is_some_and(|c| c > 0);
             if aberto != menu_aberto {
                 menu_aberto = aberto;
@@ -1678,7 +1682,9 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             }
             if crate::esc::vivo::listas_vistas() > mapa_vivo_listas {
                 mapa_vivo_listas = crate::esc::vivo::listas_vistas();
-                if mapa_vivo_t0.is_none() || mapa_vivo_feitos >= MAPA_VIVO_N {
+                // v127: toda abertura nova do ESC recomeça as leituras (no v125 a 2ª abertura, a do mapa, não recomeçou: as leituras
+                // seguiram com os blocos aprendidos ANTES do mapa abrir e a barra nunca foi achada).
+                if true {
                     mapa_vivo_t0 = Some(Instant::now());
                     mapa_vivo_feitos = 0;
                     log.line("esc: ESC visto; abra o Mapa e fique nele 2 minutos (MAP, BRIEF, PROGRESS): leitura a cada 5 s por 120 s");
@@ -1688,7 +1694,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                     let d_textos = dir.to_path_buf();
                     if !MAPA_RESCAN.swap(true, Ordering::AcqRel) {
                         std::thread::spawn(move || {
-                            std::thread::sleep(std::time::Duration::from_secs(10));
+                            std::thread::sleep(std::time::Duration::from_secs(4));
                             let t = Instant::now();
                             let r = std::panic::catch_unwind(|| {
                                 let reg = regioes_legiveis();

@@ -578,14 +578,63 @@ pub fn no_cru(mem: &dyn Mem, no: u64) -> String {
     }
 }
 
+/// v127: texto cru de um nó-valor. VISTO nos despejos v125 (não no código): nó com flag +0x1A & 0x20 traz um ponteiro em +0x50 e
+/// u32 tamanho/capacidade iguais em +0x58/+0x5C (ex.: `0000001d0000001d`). Só devolve se os bytes são texto imprimível do tamanho dito.
+pub fn texto_cru(mem: &dyn Mem, no: u64) -> Option<String> {
+    let flags = mem.u8(no + OFF_FLAGS)?;
+    if flags & FLAG_CRU == 0 {
+        return None;
+    }
+    let p = mem.u64(no + 0x50)?;
+    let n = mem.u32(no + 0x58)? as usize;
+    if !plausivel(p) || n == 0 || n > 160 {
+        return None;
+    }
+    let b = mem.bytes(p, n)?;
+    let b = b.strip_suffix(&[0]).unwrap_or(&b);
+    (!b.is_empty() && b.iter().all(|c| (0x20..0x7f).contains(c))).then(|| String::from_utf8_lossy(b).into_owned())
+}
+
+/// Uma linha do despejo de nó-fonte: atributos, texto cru (se houver) e os 0x68 bytes.
+pub fn linha_no(mem: &dyn Mem, prof: usize, no: u64, attrs: &[Atributo]) -> String {
+    let a: Vec<String> = attrs.iter().map(|a| format!("{}={}", a.nome, a.valor.texto())).collect();
+    let txt = texto_cru(mem, no).map_or(String::new(), |t| format!("str={t:?} "));
+    format!("  {}{:#x}: {} {}{} | cru {}\n", "  ".repeat(prof), no, a.join(" "), txt, atributos_brutos(mem, no), no_cru(mem, no))
+}
+
+/// v127: assinatura de uma linha para a lista compacta do que o parser leu com o menu aberto (sem limite de 40):
+/// nó, nº de filhos, dword +0x20, dwords +0x20 dos filhos e os textos crus dos filhos e netos (até 12).
+pub fn assinatura(mem: &dyn Mem, no: u64) -> Option<String> {
+    let f = filhos(mem, no, 64)?;
+    if f.is_empty() {
+        return None;
+    }
+    let h = mem.u32(no + OFF_HASH_ELEM)?;
+    let hs: Vec<String> = f.iter().take(16).map(|c| mem.u32(c + OFF_HASH_ELEM).map_or("?".into(), |x| format!("{x:08x}"))).collect();
+    let mut textos = Vec::new();
+    for (_, n, at) in subarvore(mem, no, 3, 64) {
+        if let Some(t) = texto_cru(mem, n) {
+            textos.push(t);
+        }
+        for a in at {
+            if let Valor::Texto(t) = a.valor {
+                textos.push(format!("{}={t}", a.nome));
+            }
+        }
+        if textos.len() >= 12 {
+            break;
+        }
+    }
+    Some(format!("no {no:#x} n={} +60={:?} h={h:08x} filhos=[{}] textos={textos:?}", f.len(), mem.u32(no + OFF_CONTAGEM), hs.join(" ")))
+}
+
 /// Despejo legível da lista de pausa (vai para o arquivo).
 pub fn despejo_fonte(mem: &dyn Mem, l: &ListaPausa) -> String {
     let mut t = format!("# esc: lista de pausa (fonte) no {:#x}; 6 linhas + painel {:#x}; contagem em +0x60 = {:?}\n", l.no, l.pilha, mem.u32(l.no + OFF_CONTAGEM));
     for (i, linha) in l.linhas.iter().enumerate() {
         t.push_str(&format!("linha {i} no {linha:#x}\n"));
         for (prof, no, attrs) in subarvore(mem, *linha, PROF_MAX, NOS_MAX) {
-            let a: Vec<String> = attrs.iter().map(|a| format!("{}={}", a.nome, a.valor.texto())).collect();
-            t.push_str(&format!("  {}{:#x}: {} {} | cru {}\n", "  ".repeat(prof), no, a.join(" "), atributos_brutos(mem, no), no_cru(mem, no)));
+            t.push_str(&linha_no(mem, prof, no, &attrs));
         }
     }
     t.push_str(&format!("painel {:#x}\n", l.pilha));
@@ -1316,6 +1365,22 @@ pub mod vivo {
         abas_cortes: u32,
     }
 
+    pub const ASSINATURAS_MAX: usize = 4000;
+    static ASSINATURAS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    static ASSINATURAS_N: AtomicUsize = AtomicUsize::new(0);
+    static ASSINATURAS_GRAVADAS: AtomicUsize = AtomicUsize::new(0);
+
+    /// v127: o texto da lista compacta, se cresceu desde a última vez (o laço principal grava `sixm-out-mapa-fonte-lista.txt`).
+    pub fn assinaturas_novas() -> Option<String> {
+        let n = ASSINATURAS_N.load(Ordering::Relaxed);
+        if n == ASSINATURAS_GRAVADAS.load(Ordering::Relaxed) {
+            return None;
+        }
+        let v = ASSINATURAS.try_lock().ok()?;
+        ASSINATURAS_GRAVADAS.store(v.len(), Ordering::Relaxed);
+        Some(format!("# listas lidas pelo parser com o menu de pausa aberto ({} de no max. {ASSINATURAS_MAX}); ms desde a lista do ESC\n{}\n", v.len(), v.join("\n")))
+    }
+
     /// v126: menu de pausa aberto agora (pausadores classe 1 > 0, lido pelo win.rs a cada ~100 ms).
     pub static MENU_ABERTO: AtomicBool = AtomicBool::new(false);
 
@@ -1427,7 +1492,7 @@ pub mod vivo {
     static PAUSA_VISTA_MS: AtomicU64 = AtomicU64::new(0);
     static INICIO: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     const MAPA_JANELA_MS: u64 = 60_000;
-    const MAPA_MAX: usize = 40;
+    const MAPA_MAX: usize = 120;
     const MAPA_ATRASO_MS: u64 = 1500;
 
     fn agora_ms() -> u64 {
@@ -1450,8 +1515,7 @@ pub mod vivo {
         let n = st.mapa_vistos.len();
         let mut t = format!("# esc/mapa: lista parseada {} ms depois do ESC, no {elemento:#x}, contagem +0x60 = {:?}\n", agora_ms() - vista, mem.u32(elemento + OFF_CONTAGEM));
         for (prof, no, attrs) in subarvore(mem, elemento, PROF_MAX, 200) {
-            let a: Vec<String> = attrs.iter().map(|a| format!("{}={}", a.nome, a.valor.texto())).collect();
-            t.push_str(&format!("  {}{:#x}: {} {} | cru {}\n", "  ".repeat(prof), no, a.join(" "), atributos_brutos(mem, no), no_cru(mem, no)));
+            t.push_str(&linha_no(mem, prof, no, &attrs));
         }
         st.log.push(format!("esc: lista do mapa {n} despejada em sixm-out-mapa-{n}.txt"));
         st.arquivos.push((format!("sixm-out-mapa-{n}.txt"), t));
@@ -1462,6 +1526,17 @@ pub mod vivo {
     fn abas_fonte(mem: &dyn Mem, elemento: u64) {
         if !MENU_ABERTO.load(Ordering::Acquire) || PAUSA_VISTA_MS.load(Ordering::Acquire) == 0 {
             return;
+        }
+        // v127: lista compacta de TUDO o que o parser lê com o menu aberto (o despejo `sixm-out-mapa-N` para em 40 e no v125 encheu em
+        // 3 ms com a máquina de estados do app do mapa, antes do layout das abas).
+        if ASSINATURAS_N.load(Ordering::Relaxed) < ASSINATURAS_MAX {
+            if let Some(a) = assinatura(mem, elemento) {
+                let ms = agora_ms().saturating_sub(PAUSA_VISTA_MS.load(Ordering::Acquire));
+                if let Ok(mut v) = ASSINATURAS.lock() {
+                    v.push(format!("+{ms} ms {a}"));
+                    ASSINATURAS_N.store(v.len(), Ordering::Relaxed);
+                }
+            }
         }
         let Some(c) = candidato_abas(mem, elemento) else { return };
         let Ok(mut g) = ESTADO.try_lock() else { return };
@@ -1480,8 +1555,7 @@ pub mod vivo {
             ));
             let mut t = format!("# abas: fonte candidata {k} no {elemento:#x} hash {:#010x} filhos {:x?} (hash dos filhos {:#010x})\n", c.hash, c.filhos, c.hash_filho);
             for (prof, no, attrs) in subarvore(mem, elemento, 9, 800) {
-                let a: Vec<String> = attrs.iter().map(|a| format!("{}={}", a.nome, a.valor.texto())).collect();
-                t.push_str(&format!("  {}{:#x}: {} {} | cru {}\n", "  ".repeat(prof), no, a.join(" "), atributos_brutos(mem, no), no_cru(mem, no)));
+            t.push_str(&linha_no(mem, prof, no, &attrs));
             }
             st.arquivos.push((format!("sixm-out-abas-fonte-{k}.txt"), t));
         }
@@ -1999,6 +2073,26 @@ mod tests {
             }
         }
         (m, raiz, abas)
+    }
+
+    #[test]
+    fn texto_cru_e_assinatura() {
+        let (mut m, raiz, abas) = fonte_de_abas(2);
+        // a 1ª folha da 1ª aba vira nó-valor com texto "to_uiapp_progress"
+        let folha = abas[0] + 0x100;
+        let mut raw = m.bytes(folha, 0x68).unwrap();
+        raw[0x1A] = FLAG_CRU;
+        raw[0x50..0x58].copy_from_slice(&0x5000_0000u64.to_le_bytes());
+        raw[0x58..0x60].copy_from_slice(&0x0000_0011_0000_0011u64.to_le_bytes());
+        m.put_front(folha, raw);
+        m.put(0x5000_0000, b"to_uiapp_progress".to_vec());
+        assert_eq!(texto_cru(&m, folha).as_deref(), Some("to_uiapp_progress"));
+        assert_eq!(texto_cru(&m, raiz), None);
+        let a = assinatura(&m, raiz).unwrap();
+        assert!(a.contains("n=2") && a.contains("h=aaaa0001") && a.contains("bbbb0002 bbbb0002"), "{a}");
+        // profundidade 3 alcança a folha (raiz -> aba -> folha)
+        assert!(a.contains("to_uiapp_progress"), "{a}");
+        assert!(linha_no(&m, 0, folha, &[]).contains("str=\"to_uiapp_progress\""));
     }
 
     #[test]

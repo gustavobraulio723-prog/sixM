@@ -105,6 +105,16 @@ Efeito visual de tudo acima: NÃO medido no jogo.
   é criada e a desmontagem (0x010DA4A0, anda até a contagem) solta essa 1 — consistente, ao contrário do 3 -> 1 do v105c (depois de criadas).
   Guarda `sixm-abas-guarda.txt`: se o jogo cair até 15 s depois do corte, a próxima abertura não corta.
 - Tab/Q (`menu_esc_abas_teclas`, padrão ligado): apagadas no WH_GETMESSAGE só com o menu de pausa aberto (fora do chat e de tela de script).
+### v127: o que o teste v125 (17/12) mostrou sobre as abas
+- A fonte das abas NÃO está nos despejos: os 40 `sixm-out-mapa-N` encheram em ~3 ms (2,73-2,74 s depois do 2º ESC) com a máquina de
+  estados do app do mapa (`StateAppLauncher`, `StateToggleFade`, `StateUIObjectStreamedSceneHost`, links `key="back"`,
+  `key="to_uiapp_progress"`, `key="next"`, `key="exit"`). Ou seja, as abas são APPS (uiapp_*) e trocar de aba é transição de estado;
+  o layout da barra seria lido depois do limite. Não dá para tirar `menu_esc_abas_fonte` destes arquivos.
+- A leitura viva não achou a barra porque usou blocos aprendidos ANTES do mapa abrir: a 2ª abertura do ESC (a do mapa, 128,8 s) não
+  recomeçou as leituras, e a varredura "com o mapa aberto" (10 s depois do 1º ESC) não tinha terminado quando o log acabou (149 s).
+- Pausadores classe 1 (0x074462F0): 1 do ESC (128,81 s) até depois de 149 s, com o mapa aberto: o sinal "menu aberto" vale com o mapa.
+- v127: lista compacta de TODAS as listas lidas com o menu aberto (`sixm-out-mapa-fonte-lista.txt`, até 4000, com textos crus dos nós-valor:
+  ponteiro +0x50 e tamanho +0x58, visto nos despejos), despejo até 120 listas, leituras vivas recomeçam a cada ESC e a varredura é 4 s depois.
 ## v106 (branch limpar-tudo): auditoria do que ainda é da história
 Fonte: logs v97c..v105c + dump do story000 (vmout/used.json, 806 nativas).
 - Scripts: com a lista branca só rodam story000, regions e o nosso thread (0xd65ed092). A abertura 0xf024c932 é
