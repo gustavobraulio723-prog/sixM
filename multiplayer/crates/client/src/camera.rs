@@ -341,6 +341,10 @@ pub trait Jogo {
     /// Resultado de 0x00A54D90 neste tick (0 = o script deste tick não tem handler: CREATE proibida).
     fn handler_atual(&mut self) -> u64;
     fn chamar(&mut self, n: Nat, celulas: &[u64]) -> [u64; 4];
+    /// v147: a troca Jason/Lucia pedida pelo script ainda não apareceu (protagonista.rs): a descida segura o último plano.
+    fn troca_de_protagonista(&mut self) -> bool {
+        crate::protagonista::segura_camera()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -800,16 +804,25 @@ impl Plano {
                         // v130: só desce até o personagem com ele de fato no alvo (o teleporte do servidor pode chegar depois do
                         // fim dos planos). Fora (> SEGURA_DIST m ou sem posição): segura o último plano até SEGURA_MS a mais.
                         let longe = Self::posicao_do_jogador(j).is_none_or(|p| dist(p, alvo) > SEGURA_DIST);
-                        if longe && t < fim + SEGURA_MS {
+                        // v147: e só com a troca Jason/Lucia já feita (o jogador nunca vê o protagonista errado na chegada)
+                        let trocando = j.troca_de_protagonista();
+                        if (longe || trocando) && t < fim + SEGURA_MS {
                             if plano != usize::MAX {
-                                log.push(format!("camera: descida no fim, mas o personagem ainda nao esta no alvo; seguro o ultimo plano (ate {} ms)", SEGURA_MS));
+                                let porque = if longe { "o personagem ainda nao esta no alvo" } else { "a troca de protagonista ainda nao apareceu" };
+                                log.push(format!("camera: descida no fim, mas {porque}; seguro o ultimo plano (ate {} ms)", SEGURA_MS));
                             }
                             (ultimo(), Modo::Descida { d, alvo, plano: usize::MAX, corte, solta: None })
                         } else {
                             log.push(format!(
                                 "camera: descida terminou ({} ms); {}; flash",
                                 t,
-                                if longe { "o personagem NAO chegou no alvo no limite; solto mesmo assim" } else { "personagem conferido no alvo; chegando nele" }
+                                if longe {
+                                    "o personagem NAO chegou no alvo no limite; solto mesmo assim"
+                                } else if trocando {
+                                    "a troca de protagonista NAO apareceu no limite; solto mesmo assim"
+                                } else {
+                                    "personagem conferido no alvo; chegando nele"
+                                }
                             ));
                             self.flash = true;
                             (ultimo(), Modo::Descida { d, alvo, plano, corte, solta: Some(t + FLASH_PICO_MS) })
@@ -1016,10 +1029,15 @@ mod tests {
         tela_presa: bool,
         /// câmera de outro script na tela depois de soltar: quantos RENDER_SCRIPT_CAMS(0) até a do jogo voltar
         outra_cam: u32,
+        /// v147: troca de protagonista pendente
+        trocando: bool,
     }
     impl Jogo for Falso {
         fn handler_atual(&mut self) -> u64 {
             self.handler
+        }
+        fn troca_de_protagonista(&mut self) -> bool {
+            self.trocando
         }
         fn chamar(&mut self, n: Nat, c: &[u64]) -> [u64; 4] {
             self.feitas.push((n.nome, c.to_vec()));
@@ -1303,6 +1321,38 @@ mod tests {
         assert!(log.iter().filter(|l| l.contains("espero a cutscene")).count() == 1);
         log.extend(p.tick(ESPERA_MAX_MS * 2 + 100, &mut j));
         assert!(nomes(&j).contains(&"CREATE_CAMERA_WITH_PARAMS"), "{log:?}");
+    }
+
+    #[test]
+    fn descida_segura_o_ultimo_plano_ate_a_troca_de_protagonista_aparecer() {
+        let pedido = r#"{"x":500,"y":600,"z":4,"alturas":[800,40],"primeiro":500,"passo":500,"suave":0}"#;
+        let mut p = plano();
+        let mut j = Falso { handler: 1, aceitos: vec![joaat("DEFAULT_SCRIPTED_CAMERA")], jogador: Some([500.0, 600.0, 4.0]), trocando: true, ..Default::default() };
+        p.pedir(lua("descida", pedido));
+        let mut log = Vec::new();
+        let mut t = 0;
+        while t < 2500 {
+            log.extend(p.tick(t, &mut j));
+            t += 16;
+        }
+        assert!(log.iter().any(|l| l.contains("troca de protagonista ainda nao apareceu")) && !log.iter().any(|l| l.contains("descida terminou")), "{log:?}");
+        j.trocando = false;
+        while t < 3000 {
+            log.extend(p.tick(t, &mut j));
+            t += 16;
+        }
+        assert!(log.iter().any(|l| l.contains("personagem conferido no alvo")), "{log:?}");
+        // a troca nunca aparece: solta no limite (SEGURA_MS), nunca prende a tela
+        let mut p = plano();
+        j.trocando = true;
+        p.pedir(lua("descida", pedido));
+        let mut log = Vec::new();
+        let mut t = 0;
+        while t < 1000 + SEGURA_MS + 500 {
+            log.extend(p.tick(t, &mut j));
+            t += 16;
+        }
+        assert!(log.iter().any(|l| l.contains("troca de protagonista NAO apareceu no limite")), "{log:?}");
     }
 
     #[test]

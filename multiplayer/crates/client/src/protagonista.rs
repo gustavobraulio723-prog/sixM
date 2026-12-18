@@ -183,6 +183,14 @@ pub const TROCAS_SESSAO_MAX: u8 = 4;
 pub const ACABAMENTO_MS: u64 = 3_000;
 /// Longe disso (m) da posição de antes, o jogador é devolvido.
 pub const DEVOLVER_M: f32 = 3.0;
+/// v147: pedido parado (ticks barrados) há mais que isto: uma linha de log a cada ESPERA_LOG_MS dizendo o porquê.
+pub const ESPERA_LOG_MS: u64 = 5_000;
+
+/// v147: a troca pedida ainda não acabou de aparecer (a câmera de descida segura o último plano). Ver `Plano::segura_camera`.
+static SEGURA_CAMERA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn segura_camera() -> bool {
+    SEGURA_CAMERA.load(Ordering::Acquire)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Fase {
@@ -204,6 +212,11 @@ pub struct Plano {
     antigo: Option<Ped>,
     alvo_onde: Option<[f32; 3]>,
     guarda_gravada: bool,
+    /// v147: quando o pedido chegou (ms do plano) e a última linha de espera; contagem de ticks barrados
+    /// [sem handler, troca do jogo, sem ped, morto/no carro].
+    pedido_em: Option<u64>,
+    espera_log: u64,
+    barrados: [u32; 4],
     /// Último `_GET_PLAYER_CHARACTER_HASH` lido por este plano.
     pub visto: Option<u32>,
     /// O plano terminou depois de mexer no jogo (a guarda pode sair `GUARDA_SEGUNDOS` depois).
@@ -233,6 +246,8 @@ impl Plano {
     pub fn pedir(&mut self, alvo: u32) {
         self.alvo = Some(alvo);
         self.fase = None;
+        self.pedido_em = None;
+        self.barrados = [0; 4];
         self.pedidos = 0;
         self.onde = None;
         self.antigo = None;
@@ -241,6 +256,26 @@ impl Plano {
 
     pub fn ocupado(&self) -> bool {
         self.alvo.is_some()
+    }
+
+    /// v147: a câmera de descida segura o último plano enquanto isto for verdade (a troca ainda não aconteceu, ou
+    /// aconteceu e o antigo ainda não foi escondido). Na fase Acabar o jogador já é o alvo e o antigo já sumiu.
+    pub fn segura_camera(&self) -> bool {
+        self.alvo.is_some() && !matches!(self.fase, Some(Fase::Acabar { .. }))
+    }
+
+    /// Conta um tick barrado e, a cada ESPERA_LOG_MS, diz no log o que está segurando o pedido.
+    fn barrado(&mut self, agora: u64, i: usize) {
+        self.barrados[i] = self.barrados[i].saturating_add(1);
+        let desde = *self.pedido_em.get_or_insert(agora);
+        if agora >= desde + ESPERA_LOG_MS && agora >= self.espera_log + ESPERA_LOG_MS {
+            self.espera_log = agora;
+            let [h, t, p, m] = self.barrados;
+            self.log.push(format!(
+                "protagonista: pedido esperando ha {} ms (ticks barrados: sem handler {h}, troca do jogo {t}, sem ped {p}, morto/carro {m})",
+                agora - desde
+            ));
+        }
     }
 
     /// Fim do pedido. Depois de mexer, lê o protagonista de verdade e põe no log (e para os scripts).
@@ -297,26 +332,40 @@ impl Plano {
 
     pub fn tick(&mut self, agora: u64, j: &mut dyn Jogo) {
         let Some(alvo) = self.alvo else { return };
+        self.pedido_em.get_or_insert(agora);
         if agora < self.ultimo + CONFERE_MS {
             return;
         }
-        self.ultimo = agora;
-        if j.handler_atual() == 0 || j.trocando() {
+        // v147: MEDIDO no v146c (log v146-run): pedido em ~81 s, ped achado só em 197 s, CHANGE em 213 s e "pronto" em
+        // 238 s (o Acabar de 3 s levou 23 s). Antes, `ultimo` era marcado ANTES de conferir o handler: o tick que chega
+        // primeiro depois de 400 ms (quase sempre o nosso thread, sem programa = handler 0) gastava a vez e o tick do
+        // script de verdade, logo depois, saía pelo intervalo. Agora só um tick que passa pelas guardas gasta a vez.
+        if j.handler_atual() == 0 {
+            self.barrado(agora, 0);
+            return;
+        }
+        if j.trocando() {
+            self.barrado(agora, 1);
             return;
         }
         let eu = j.chamar(PLAYER_PED_ID, &[]);
         let eu: Ped = [eu[0], eu[1]];
         if vazio(eu) {
+            self.barrado(agora, 2);
             return;
         }
+        self.ultimo = agora;
         let atual = j.chamar(GET_PLAYER_CHARACTER_HASH, &[0])[0] as u32;
         self.visto = Some(atual);
         let fase = self.fase.unwrap_or(Fase::Buscar { criar_em: None });
 
+        let mut fase = fase;
         if let Fase::Conferir { desde } = fase {
             if atual == alvo {
                 self.log.push(format!("protagonista: CHANGE_PLAYER_PED feito: agora e {} ({} ms)", nome(alvo), agora.saturating_sub(desde)));
-                self.fase = Some(Fase::Acabar { desde: agora });
+                // v147: o primeiro acabamento (esconder o antigo, conferir a posição) neste mesmo tick, não 400 ms depois
+                fase = Fase::Acabar { desde: agora };
+                self.fase = Some(fase);
             } else if agora >= desde + ESPERA_TROCA_MS {
                 if self.pedidos >= PEDIDOS_MAX || self.trocas_sessao >= TROCAS_SESSAO_MAX {
                     self.desfazer_preparo(j);
@@ -326,7 +375,9 @@ impl Plano {
                     self.fase = Some(Fase::Trocar);
                 }
             }
-            return;
+            if !matches!(fase, Fase::Acabar { .. }) {
+                return;
+            }
         }
         if let Fase::Acabar { desde } = fase {
             // O novo ped à mostra e solto; o antigo escondido onde o alvo estava; o jogador onde estava antes.
@@ -356,6 +407,7 @@ impl Plano {
         }
         // Guardas de toda chamada que mexe: vivo, a pé.
         if j.chamar(IS_ENTITY_DEAD, &[eu[0], eu[1]])[0] as u8 != 0 || j.chamar(IS_PED_IN_ANY_VEHICLE, &[eu[0], eu[1], 0, 0, 0])[0] & 1 != 0 {
+            self.barrado(agora, 3);
             return; // espera (morto / no carro): o pedido continua
         }
         if self.trocas_sessao >= TROCAS_SESSAO_MAX {
@@ -558,8 +610,10 @@ pub mod vivo {
             return false;
         }
         if let Ok(mut e) = ESTADO.lock() {
-            if let Some((p, _)) = e.as_mut() {
+            if let Some((p, inicio)) = e.as_mut() {
                 p.pedir(alvo);
+                p.log.push(format!("protagonista: pedido {} (script; t {} ms)", nome(alvo), inicio.elapsed().as_millis()));
+                SEGURA_CAMERA.store(true, Ordering::Release);
                 OCUPADO.store(true, Ordering::Release);
                 return true;
             }
@@ -620,6 +674,7 @@ pub mod vivo {
                 *s = Some(Instant::now());
             }
         }
+        SEGURA_CAMERA.store(p.segura_camera(), Ordering::Release);
         OCUPADO.store(p.ocupado(), Ordering::Release);
     }
 }
@@ -802,6 +857,67 @@ mod tests {
         assert!(j.guardas.is_empty() && j.conta("CHANGE_PLAYER_PED") == 0 && !p.terminou_mexendo);
         assert_eq!(alvo_de("feminino"), Some(LUCIA));
         assert_eq!(alvo_de("x"), None);
+    }
+
+    /// v147 (v146c: troca 2 minutos atrasada): o nosso thread (handler 0) chega primeiro em todo quadro; o tick do
+    /// script de verdade vem logo depois no mesmo instante. O tick sem handler não pode gastar a vez.
+    #[test]
+    fn tick_sem_handler_nao_gasta_a_vez_e_a_troca_sai_em_um_segundo() {
+        let mut p = Plano::default();
+        let mut j = Falso { existe: true, ..Falso::novo() };
+        p.pedir(JASON);
+        assert!(p.segura_camera());
+        let mut t = 1000;
+        let mut trocou_em = None;
+        while t < 10_000 && p.ocupado() {
+            j.handler = 0;
+            p.tick(t, &mut j);
+            j.handler = 5;
+            p.tick(t, &mut j);
+            if trocou_em.is_none() && j.atual == JASON {
+                trocou_em = Some(t);
+                // o antigo (Lucia) já escondido no mesmo tick da confirmação; a câmera já pode soltar
+            }
+            t += 16;
+        }
+        let trocou_em = trocou_em.expect("trocou");
+        assert!(trocou_em <= 1000 + 2 * CONFERE_MS + 16, "troca em {trocou_em} ms");
+        assert!(!p.ocupado() && p.log.iter().any(|l| l.contains("pronto: o jogador e Jason")), "{:?}", p.log);
+        assert!(!p.segura_camera());
+        assert!(!p.log.iter().any(|l| l.contains("esperando ha")), "{:?}", p.log);
+    }
+
+    #[test]
+    fn confirmacao_esconde_o_antigo_no_mesmo_tick_e_solta_a_camera() {
+        let mut p = Plano::default();
+        let mut j = Falso { existe: true, ..Falso::novo() };
+        p.pedir(JASON);
+        let mut t = 1000;
+        while j.conta("CHANGE_PLAYER_PED") == 0 {
+            p.tick(t, &mut j);
+            t += CONFERE_MS;
+        }
+        assert!(p.segura_camera(), "CHANGE chamado, ainda nao conferido");
+        let movidos = j.movidos.len();
+        p.tick(t, &mut j);
+        assert!(p.log.iter().any(|l| l.contains("CHANGE_PLAYER_PED feito")));
+        assert!(j.movidos[movidos..].contains(&(EU, [4000.0, 4000.0, 2500.0])), "Lucia escondida ja na confirmacao");
+        assert!(!p.segura_camera() && p.ocupado());
+    }
+
+    #[test]
+    fn pedido_preso_diz_no_log_o_porque() {
+        let mut p = Plano::default();
+        let mut j = Falso { existe: true, handler: 0, ..Falso::novo() };
+        p.pedir(JASON);
+        let mut t = 1000;
+        while t < 1000 + ESPERA_LOG_MS + 1000 {
+            p.tick(t, &mut j);
+            t += 100;
+        }
+        assert!(j.chamadas.is_empty());
+        assert!(p.log.iter().any(|l| l.contains("esperando ha") && l.contains("sem handler 5") && l.contains("troca do jogo 0")), "{:?}", p.log);
+        assert!(p.segura_camera());
     }
 
     #[test]
