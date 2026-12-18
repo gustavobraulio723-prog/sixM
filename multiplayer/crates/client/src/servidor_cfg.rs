@@ -44,7 +44,7 @@ pub const CHAVES: &[&str] = &[
     "thread_proprio_story", "sem_save", "entrada", "entrada_pos", "entrada_sessao", "combat", "combate_", "pvp", "pvp_",
     "clima", "clima_", "hora", "camera", "camera_", "blips", "blip_", "icones", "icones_", "armas", "carros", "carro_", "modelo", "modelo_", "personagem",
     "zerado_", "spawn", "spawn_padrao", "spawn_espera", "spawn_pontos", "puppets", "walk", "aparencia", "aparencia_", "menu_esc_", "pausa", "pausa_", "hud", "hud_", "onesync", "onesync_",
-    "historia_save", "mundo_vazio",
+    "historia_save", "mundo_vazio", "mapa_inteiro", "mapa_inteiro_",
 ];
 
 pub fn do_servidor(k: &str) -> bool {
