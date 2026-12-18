@@ -3,23 +3,30 @@
 //! compartilhada; aqui ela é misturada por cima da camada do multiSIX (`tela.rs`).
 //!
 //! Conversa por stdin/stdout em linhas JSON (formato em `online/nui/nui_host.cpp`).
+//! v140 (proto 4): a imagem vem numa troca tripla (`tripla.rs`) com o retângulo que mudou: nunca pela metade, e só o
+//! pedaço novo é copiado (antes: a imagem inteira, 20 MB, a cada quadro, e às vezes pela metade).
 //! A mistura (`composite`) e a leitura do cabeçalho não dependem do Windows e têm teste.
 
 use serde_json::Value;
 use std::sync::mpsc::Receiver;
 
 pub const MAGIC: u32 = 0x3149_554E; // "NUI1"
-pub const HEADER: usize = 64;
+/// v140: cabeçalho de 4096 bytes (o proto continua em +44); depois as três imagens.
+pub const HEADER: usize = 4096;
+pub const OFF_MEIO: usize = 4;
+pub const OFF_ENTREGAS: usize = 8;
+pub const OFF_META: usize = 64;
 /// v120c: versão do protocolo com o `multisix-nui.exe` (`kProto` em `online/nui/nui_host.cpp`): vem no cabeçalho[11] e
 /// no `{"ev":"ready","proto":n}`. Diferente (ou ausente) = core e exe de versões diferentes. 3 = entrega do v112c.
-pub const PROTO: u32 = 3;
+/// 4 = v140: troca tripla com retângulo por imagem.
+pub const PROTO: u32 = 4;
 
 /// O protocolo que o `multisix-nui.exe` anunciou (evento `ready` ou cabeçalho[11]). None = exe antigo, sem anúncio.
 pub fn proto_anunciado(ready: &Value, mem: Option<&[u8]>) -> Option<u32> {
     if let Some(p) = ready.get("proto").and_then(Value::as_u64) {
         return Some(p as u32);
     }
-    let m = mem.filter(|m| m.len() >= HEADER)?;
+    let m = mem.filter(|m| m.len() >= 64)?;
     let p = u32::from_le_bytes([m[44], m[45], m[46], m[47]]);
     (p != 0).then_some(p)
 }
@@ -30,7 +37,8 @@ pub fn proto_ok(ready: &Value, mem: Option<&[u8]>) -> bool {
 }
 pub const MAX_W: u32 = 3840;
 pub const MAX_H: u32 = 2160;
-pub const SIZE: usize = HEADER + (MAX_W * MAX_H * 4) as usize;
+pub const SLOT: usize = (MAX_W * MAX_H * 4) as usize;
+pub const SIZE: usize = HEADER + crate::tripla::SLOTS * SLOT;
 
 /// Desenha `src` (RGBA pré-multiplicado, `w`x`h`) por cima de `dst` (mesmo formato, `dw`x`dh`).
 pub fn composite(dst: &mut [u8], dw: u32, dh: u32, src: &[u8], w: u32, h: u32) {
@@ -51,14 +59,64 @@ pub fn composite(dst: &mut [u8], dw: u32, dh: u32, src: &[u8], w: u32, h: u32) {
     }
 }
 
-/// Cabeçalho da memória compartilhada: Some((seq, w, h)) quando há um quadro pronto (seq par).
-pub fn header(mem: &[u8]) -> Option<(u32, u32, u32)> {
-    let u = |i: usize| u32::from_le_bytes([mem[i * 4], mem[i * 4 + 1], mem[i * 4 + 2], mem[i * 4 + 3]]);
-    if mem.len() < HEADER || u(0) != MAGIC {
+/// Uma imagem da troca tripla: (largura, altura, retângulo que mudou, vazia).
+pub fn meta(mem: &[u8], slot: u32) -> Option<(u32, u32, crate::tripla::Rect, bool)> {
+    let at = OFF_META + slot as usize * 32;
+    let u = |i: usize| u32::from_le_bytes([mem[at + i * 4], mem[at + i * 4 + 1], mem[at + i * 4 + 2], mem[at + i * 4 + 3]]);
+    if mem.len() < HEADER || slot > 2 {
         return None;
     }
-    let (seq, w, h) = (u(1), u(2), u(3));
-    (seq % 2 == 0 && w > 0 && h > 0 && w <= MAX_W && h <= MAX_H).then_some((seq, w, h))
+    let (w, h) = (u(0), u(1));
+    (w > 0 && h > 0 && w <= MAX_W && h <= MAX_H).then(|| {
+        let (x, y) = (u(2).min(w), u(3).min(h));
+        (w, h, (x, y, u(4).min(w - x), u(5).min(h - y)), u(6) != 0)
+    })
+}
+
+/// Aplica a imagem `slot` (`mem` = a memória toda) em `img` (a cópia do cliente): só o retângulo, ou tudo quando o
+/// tamanho mudou. Devolve o pedaço que mudou em `img` (None = nada).
+pub fn aplicar(mem: &[u8], slot: u32, img: &mut Option<(u32, u32, Vec<u8>)>, vazia: &mut bool) -> Option<crate::tripla::Rect> {
+    let (w, h, r, v) = meta(mem, slot)?;
+    *vazia = v;
+    let novo = !matches!(img, Some((iw, ih, _)) if *iw == w && *ih == h);
+    let r = if novo {
+        *img = Some((w, h, vec![0; (w * h * 4) as usize]));
+        (0, 0, w, h)
+    } else {
+        r
+    };
+    if r.2 == 0 || r.3 == 0 {
+        return None;
+    }
+    let (_, _, px) = img.as_mut()?;
+    let base = HEADER + slot as usize * SLOT;
+    let row = w as usize * 4;
+    for j in r.1 as usize..(r.1 + r.3) as usize {
+        let at = j * row + r.0 as usize * 4;
+        let n = r.2 as usize * 4;
+        px[at..at + n].copy_from_slice(&mem[base + at..base + at + n]);
+    }
+    Some(r)
+}
+
+/// Desenha só o retângulo `r` de `src` por cima de `dst` (mesmo formato; `src` com `w`x`h`, `dst` com `dw`x`dh`).
+pub fn composite_rect(dst: &mut [u8], dw: u32, dh: u32, src: &[u8], w: u32, h: u32, r: crate::tripla::Rect) {
+    let (x0, y0) = (r.0.min(w.min(dw)) as usize, r.1.min(h.min(dh)) as usize);
+    let (x1, y1) = (((r.0 + r.2).min(w).min(dw)) as usize, ((r.1 + r.3).min(h).min(dh)) as usize);
+    for y in y0..y1 {
+        let s = &src[(y * w as usize + x0) * 4..(y * w as usize + x1) * 4];
+        let d = &mut dst[(y * dw as usize + x0) * 4..(y * dw as usize + x1) * 4];
+        for (sp, dp) in s.chunks_exact(4).zip(d.chunks_exact_mut(4)) {
+            let a = sp[3] as u32;
+            if a == 0 {
+                continue;
+            }
+            let ia = 255 - a;
+            for k in 0..4 {
+                dp[k] = (sp[k] as u32 + (dp[k] as u32 * ia + 127) / 255).min(255) as u8;
+            }
+        }
+    }
 }
 
 /// O processo das páginas, rodando.
@@ -70,8 +128,12 @@ pub struct Host {
     #[cfg(windows)]
     view: *mut u8,
     events: Receiver<Value>,
-    last_seq: u32,
-    pub frame: Option<(u32, u32, Vec<u8>)>,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    leitor: crate::tripla::Leitor,
+    /// A cópia da imagem das páginas (atualizada só no pedaço que muda).
+    img: Option<(u32, u32, Vec<u8>)>,
+    /// A imagem não tem nenhum pixel visível (nenhuma página mostrando nada).
+    vazia: bool,
     pub ready: bool,
 }
 
@@ -132,7 +194,7 @@ impl Host {
                 }
             }
         });
-        Ok(Host { child, stdin, view, events: rx, last_seq: 0, frame: None, ready: false })
+        Ok(Host { child, stdin, view, events: rx, leitor: crate::tripla::Leitor::default(), img: None, vazia: true, ready: false })
     }
 
     /// Manda um comando (`{"op": ...}`).
@@ -159,27 +221,29 @@ impl Host {
         out
     }
 
-    /// true se chegou um quadro novo (fica em `self.frame`).
-    pub fn poll_frame(&mut self) -> bool {
+    /// A imagem das páginas (None = nenhuma página mostrando nada).
+    pub fn frame(&self) -> Option<(u32, u32, &[u8])> {
+        self.img.as_ref().filter(|_| !self.vazia).map(|(w, h, px)| (*w, *h, px.as_slice()))
+    }
+
+    /// Pega a imagem nova, se tem: o retângulo que mudou (None = nada novo).
+    pub fn poll_frame(&mut self) -> Option<crate::tripla::Rect> {
         #[cfg(windows)]
         {
             let mem = unsafe { std::slice::from_raw_parts(self.view, SIZE) };
-            let Some((seq, w, h)) = header(mem) else { return false };
-            if seq == self.last_seq {
-                return false;
+            if u32::from_le_bytes([mem[0], mem[1], mem[2], mem[3]]) != MAGIC {
+                return None;
             }
-            let n = (w * h * 4) as usize;
-            let px = mem[HEADER..HEADER + n].to_vec();
-            if header(mem).map(|x| x.0) != Some(seq) {
-                return false; // mudou enquanto copiava: pega no próximo
-            }
-            self.last_seq = seq;
-            let vazio = px.chunks_exact(4).all(|p| p[3] == 0);
-            self.frame = (!vazio).then_some((w, h, px));
-            return true;
+            // SAFETY: u32 alinhado dentro da vista, mexido só com operações atômicas dos dois lados.
+            let meio = unsafe { &*(self.view.add(OFF_MEIO) as *const std::sync::atomic::AtomicU32) };
+            let slot = self.leitor.pegar(meio)?;
+            let antes = self.vazia;
+            let r = aplicar(mem, slot, &mut self.img, &mut self.vazia);
+            // ficou vazia ou deixou de ser: a imagem toda conta como mudada
+            return if antes != self.vazia { self.img.as_ref().map(|(w, h, _)| (0, 0, *w, *h)) } else { r };
         }
         #[cfg(not(windows))]
-        false
+        None
     }
 
     pub fn alive(&mut self) -> bool {
@@ -223,14 +287,24 @@ mod tests {
         composite(&mut dst, 2, 1, &src, 2, 1);
         assert_eq!(&dst[..4], &[128, 0, 127, 255]);
         assert_eq!(&dst[4..], &[10, 10, 10, 255]);
-        let mut mem = vec![0u8; HEADER];
-        assert_eq!(header(&mem), None);
-        mem[..4].copy_from_slice(&MAGIC.to_le_bytes());
-        mem[4..8].copy_from_slice(&3u32.to_le_bytes());
-        mem[8..12].copy_from_slice(&1920u32.to_le_bytes());
-        mem[12..16].copy_from_slice(&1080u32.to_le_bytes());
-        assert_eq!(header(&mem), None); // seq ímpar = escrevendo
-        mem[4..8].copy_from_slice(&4u32.to_le_bytes());
-        assert_eq!(header(&mem), Some((4, 1920, 1080)));
+        // troca tripla: a imagem 1 mudou só no pixel (1, 0)
+        let mut mem = vec![0u8; HEADER + 3 * SLOT];
+        let at = OFF_META + 32;
+        for (i, v) in [2u32, 1, 1, 0, 1, 1, 0].into_iter().enumerate() {
+            mem[at + i * 4..at + i * 4 + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        mem[HEADER + SLOT..HEADER + SLOT + 8].copy_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
+        let (mut img, mut vazia) = (Some((2u32, 1u32, vec![9u8; 8])), true);
+        assert_eq!(aplicar(&mem, 1, &mut img, &mut vazia), Some((1, 0, 1, 1)));
+        assert_eq!(img.as_ref().unwrap().2, vec![9, 9, 9, 9, 5, 6, 7, 8], "só o retângulo foi copiado");
+        assert!(!vazia);
+        // tamanho novo: tudo
+        let mut img2 = None;
+        assert_eq!(aplicar(&mem, 1, &mut img2, &mut vazia), Some((0, 0, 2, 1)));
+        assert_eq!(img2.unwrap().2, vec![1, 2, 3, 4, 5, 6, 7, 8]);
+        // composite_rect só mexe no retângulo
+        let mut dst = vec![0u8; 8];
+        composite_rect(&mut dst, 2, 1, &[255, 0, 0, 255, 0, 255, 0, 255], 2, 1, (1, 0, 1, 1));
+        assert_eq!(dst, vec![0, 0, 0, 0, 0, 255, 0, 255]);
     }
 }
