@@ -890,11 +890,17 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     let (mut perf_work_ms, mut perf_worst_ms, mut perf_iters) = (0f64, 0f64, 0u64);
     let mut perf_lines = log.lines;
     let mut flash_desenhando = false;
+    let mut ui_rapida = false;
+    let mut posicao_enviada = Instant::now();
+    let mut tela_publicada: Vec<u8> = Vec::new(); // v136: a última imagem entregue inteira (telas com página HTML)
+    let mut carregando_antes: Vec<u8> = Vec::new(); // a última imagem da tela de carregamento entregue (para mandar só o que mudou)
     loop {
         // Main-loop work of the previous iteration = time since its start minus the sleep.
         let t_loop = Instant::now();
         // v131: com o flash da câmera na tela o laço anda a ~100/s para a curva do branco sair suave
-        std::thread::sleep(if flash_desenhando { Duration::from_millis(8) } else { TICK });
+        // v136: com qualquer tela nossa na frente (carregamento, telas de script, chat, flash) o laço anda a ~60/s (antes 20/s:
+        // passar o mouse num botão e a tela de carregamento andavam a 20 e 10 quadros por segundo). Sem tela, 20/s como antes.
+        std::thread::sleep(if flash_desenhando { Duration::from_millis(8) } else if ui_rapida { Duration::from_millis(12) } else { TICK });
         let now = Instant::now();
         {
             let work = t_loop.duration_since(perf_prev).as_secs_f64() * 1000.0;
@@ -1178,6 +1184,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                     if loadscreen.is_none() && carregando.active() {
                         carregando.finish();
                         layer.publish(None, false, None);
+ carregando_antes.clear();
                         camada_velha = true;
                     }
                 }
@@ -1259,10 +1266,11 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 if carregando.active() && !mostrar && now >= carregando_next {
                     carregando_next = now + Duration::from_millis(500);
                     layer.publish(None, false, None);
+ carregando_antes.clear();
                     camada_velha = true;
                 }
                 if carregando.active() && mostrar && now >= carregando_next {
-                    carregando_next = now + Duration::from_millis(100);
+                    carregando_next = now + Duration::from_millis(16); // v136: 60/s (antes 10/s)
                     let cv = match tela_canvas.as_mut() {
                         Some(c) if c.w == w && c.h == h => c,
                         _ => tela_canvas.insert(crate::tela::Canvas::new(w, h)),
@@ -1275,7 +1283,13 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                         }
                         _ => carregando.draw(cv, fonts, now),
                     }
-                    layer.publish(Some(cv), false, None);
+                    // v136: entrega só o retângulo que mudou desde o último quadro (o fundo de 20 MB não vai de novo)
+                    match cv.diferenca(&carregando_antes) {
+                        Some(r) => layer.publish(Some(cv), false, Some(r)),
+                        None => {}
+                    }
+                    carregando_antes.clear();
+                    carregando_antes.extend_from_slice(&cv.px);
                     tela_canvas_limpa = false; // a tela de carregamento pinta a imagem inteira
                 }
             }
@@ -1301,6 +1315,8 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             } else {
                 Vec::new()
             };
+            // v136: o laço anda rápido enquanto há tela que o jogador está olhando/mexendo (ver o sleep no começo do laço)
+            ui_rapida = carregando.active() || scripts.screens.focused() || tela_chat.open || scripts.html_focus.is_some();
             // v131: flash da troca para a câmera do personagem (camera.rs pede, aqui desenha por cima de tudo)
             let flash_t = crate::camera::FLASH_DESDE.lock().ok().and_then(|f| *f).map(|t| now.saturating_duration_since(t).as_millis() as u64);
             match flash_t {
@@ -1312,6 +1328,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                     cv.set_clip(None);
                     cv.fill(crate::tela::Rgba(255, 249, 238, crate::camera::flash_alfa(ft)));
                     layer.publish(Some(cv), false, None);
+                    carregando_antes.clear();
                     if !flash_desenhando {
                         log.line("camera: flash na tela");
                     }
@@ -1328,6 +1345,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                             cv.clear();
                         }
                         layer.publish(None, false, None);
+ carregando_antes.clear();
                         scripts.screens.invalidate();
                         tela_chat.dirty = true;
                     }
@@ -1349,6 +1367,8 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 // travava o jogo. Tudo que se pinta fica no chat, nos nomes ou na área das telas: só isso é limpo
                 // (o que tinha antes) e entregue (o que tinha antes + o que tem agora). Página HTML: tudo, como antes.
                 let parcial = !novo && !resized && !camada_velha && !com_html && tela_canvas_limpa;
+                // v136: com página HTML a imagem é refeita inteira; entrega só o retângulo que mudou desde a última entrega inteira
+                let pode_diff = !novo && !resized && !camada_velha;
                 let antes = crate::tela::union(crate::tela::union(Some(crate::tela::Chat::region(w, h)), tela_tags_area), tela_ui_area);
                 // sempre: guarda o estado das telas para a próxima comparação
                 let ui_mudou = scripts.screens.damage(w, h, fonts);
@@ -1397,11 +1417,30 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                     };
                     // nada pintado mas o pedido de teclado mudou: entrega 1 pixel (igual ao que já estava) só para avisar
                     let part = if recorte.is_none() && parcial && sem_nomes { Some((0, 0, 1, 1)) } else { part };
-                    layer.publish(Some(cv), quer_input, part);
+                    let part = match part {
+                        Some(r) => {
+                            tela_publicada.clear(); // entrega parcial: a cópia da entrega inteira fica velha
+                            Some(r)
+                        }
+                        None => {
+                            let r = if pode_diff && !tela_publicada.is_empty() {
+                                cv.diferenca(&tela_publicada).or((quer_input != tela_input_publicado).then_some((0, 0, 1, 1)))
+                            } else {
+                                Some((0, 0, cv.w, cv.h))
+                            };
+                            tela_publicada.clear();
+                            tela_publicada.extend_from_slice(&cv.px);
+                            r
+                        }
+                    };
+                    if let Some(r) = part {
+                        layer.publish(Some(cv), quer_input, Some(r));
+                    }
                     tela_input_publicado = quer_input;
                     camada_velha = false;
                 } else {
                     layer.publish(None, false, None);
+ carregando_antes.clear();
                     tela_input_publicado = false;
                     camada_velha = true;
                 }
@@ -2032,7 +2071,9 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             }
             // v130: MEDIDO no v130c: o jogador aparece em (0,0,0) antes do jogo pôr ele no mundo; essa posição ia para o servidor,
             // virava a "última posição boa" e o resgate "preso nas correções" mandou o jogador para (0,0,0) (no mar). Nunca manda.
-            if crate::combat::posicao_de_verdade([p[0] as f32, p[1] as f32, p[2] as f32]) {
+            // v136: no máximo a cada 45 ms (o laço anda a 60/s com tela aberta; a posição continua a ~20/s)
+            if crate::combat::posicao_de_verdade([p[0] as f32, p[1] as f32, p[2] as f32]) && now.duration_since(posicao_enviada) >= Duration::from_millis(45) {
+                posicao_enviada = now;
                 s.send_position(p, vel, heading);
             }
             prev = Some((p, now));

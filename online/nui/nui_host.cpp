@@ -86,7 +86,17 @@ struct Host {
     size_t shmSize = 0;
     int w = 1920, h = 1080;
     std::map<std::string, Bitmap> last; // última captura de cada página
+    std::map<std::string, std::string> lastPng; // v136: a última captura em PNG (igual à anterior: não refaz a imagem)
     int capturing = 0;
+    // v136: com o mouse/teclado/mensagens mexendo nas páginas captura a cada 16 ms (60/s); parado, a cada 66 ms como antes
+    ULONGLONG activeUntil = 0, lastCapture = 0;
+    void touch() { activeUntil = GetTickCount64() + 1500; }
+    void tick() {
+        ULONGLONG now = GetTickCount64();
+        if (now >= activeUntil && now - lastCapture < 66) return;
+        lastCapture = now;
+        captureAll();
+    }
     uint32_t seq = 0;
     std::map<int, NuiManager::Reply> replies;
     int nextId = 1;
@@ -133,19 +143,23 @@ struct Host {
             return;
         }
         for (auto it = last.begin(); it != last.end();) // páginas que sumiram
-            it = std::find(names.begin(), names.end(), it->first) == names.end() ? last.erase(it) : std::next(it);
+            it = std::find(names.begin(), names.end(), it->first) == names.end() ? (lastPng.erase(it->first), last.erase(it)) : std::next(it);
         capturing = (int)names.size();
+        auto changed = std::make_shared<bool>(false);
         for (auto& n : names) {
-            nui.capture(n, [this, n](bool ok, std::string png) {
-                Bitmap b;
-                if (ok && decodePng(png, b)) last[n] = std::move(b);
-                if (--capturing == 0) publish();
+            nui.capture(n, [this, n, changed](bool ok, std::string png) {
+                if (ok && lastPng[n] != png) {
+                    Bitmap b;
+                    if (decodePng(png, b)) last[n] = std::move(b), lastPng[n] = std::move(png), *changed = true;
+                }
+                if (--capturing == 0 && *changed) publish();
             });
         }
     }
 
     void command(const json& c) {
         std::string op = c.value("op", "");
+        if (op != "reply" && op != "quit") touch();
         if (op == "create") nui.create(c.value("res", ""), c.value("folder", ""), c.value("page", ""));
         else if (op == "destroy") nui.destroy(c.value("res", ""));
         else if (op == "send") nui.send(c.value("res", ""), c.value("json", "null"));
@@ -220,7 +234,7 @@ static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
         return 0;
     }
     if (msg == WM_TIMER && g_host) {
-        g_host->captureAll();
+        g_host->tick();
         return 0;
     }
     if (g_host) {
@@ -274,7 +288,7 @@ int wmain(int argc, wchar_t** argv) {
         emit({{"ev", "log"}, {"text", host.nui.status()}});
         return 4;
     }
-    SetTimer(host.hwnd, 1, 66, nullptr);
+    SetTimer(host.hwnd, 1, 16, nullptr); // v136: 16 ms (ver Host::tick)
     emit({{"ev", "ready"}, {"proto", kProto}});
     DWORD mainThread = GetCurrentThreadId();
     HWND target = host.hwnd;

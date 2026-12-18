@@ -52,6 +52,30 @@ impl Canvas {
         }
     }
 
+    /// v136: o retângulo (x, y, w, h) onde `self` difere de `antes` (mesmo tamanho), ou None se nada mudou. Compara linhas
+    /// inteiras (memcmp) e, nas que mudaram, acha a primeira e a última coluna diferente. Serve para entregar só o pedaço que
+    /// mudou de uma tela redesenhada inteira (tela de carregamento a 60 quadros: o resto da imagem de 20 MB fica como está).
+    pub fn diferenca(&self, antes: &[u8]) -> Option<(u32, u32, u32, u32)> {
+        if antes.len() != self.px.len() || self.w == 0 {
+            return Some((0, 0, self.w, self.h));
+        }
+        let row = self.w as usize * 4;
+        let linhas: Vec<usize> = (0..self.h as usize).filter(|j| self.px[j * row..(j + 1) * row] != antes[j * row..(j + 1) * row]).collect();
+        let (&y0, &y1) = (linhas.first()?, linhas.last()?);
+        let (mut x0, mut x1) = (self.w as usize, 0usize);
+        for j in linhas {
+            let a = &self.px[j * row..(j + 1) * row];
+            let b = &antes[j * row..(j + 1) * row];
+            if let Some(i) = (0..self.w as usize).find(|i| a[i * 4..i * 4 + 4] != b[i * 4..i * 4 + 4]) {
+                x0 = x0.min(i);
+            }
+            if let Some(i) = (0..self.w as usize).rev().find(|i| a[i * 4..i * 4 + 4] != b[i * 4..i * 4 + 4]) {
+                x1 = x1.max(i);
+            }
+        }
+        Some((x0 as u32, y0 as u32, (x1 - x0 + 1) as u32, (y1 - y0 + 1) as u32))
+    }
+
     /// Limpa só o retângulo (x, y, w, h) (v120c: a camada inteira em 3440x1440 são 20 MB por quadro).
     pub fn clear_rect(&mut self, r: (u32, u32, u32, u32)) {
         let (x, y) = (r.0.min(self.w), r.1.min(self.h));
@@ -1015,6 +1039,20 @@ pub mod win {
         let hwnd = HWND.load(Ordering::Relaxed);
         // SAFETY: chamada simples do Win32.
         hwnd != 0 && unsafe { GetForegroundWindow() } == hwnd
+    }
+}
+
+#[cfg(test)]
+mod tests_diferenca {
+    use super::*;
+    #[test]
+    fn diferenca_acha_so_o_pedaco() {
+        let mut a = Canvas::new(40, 30);
+        let antes = a.px.clone();
+        assert_eq!(a.diferenca(&antes), None);
+        a.rect(10.0, 5.0, 3.0, 2.0, 0.0, Rgba(255, 0, 0, 1.0));
+        assert_eq!(a.diferenca(&antes), Some((10, 5, 3, 2)));
+        assert_eq!(a.diferenca(&[]), Some((0, 0, 40, 30)));
     }
 }
 
