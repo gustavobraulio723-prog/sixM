@@ -6,3 +6,6 @@ end
 RegisterNetEvent('ouro:aviso', aviso)
 AddEventHandler('ouro:avisoLocal', aviso)
 if exports then pcall(exports, 'Aviso', aviso) end
+
+-- idioma do jogador (en padrão, pt, fr) para os títulos padrão dos avisos (html/avisos.html)
+if SendNUIMessage then SendNUIMessage({ tipo = 'idioma', idioma = (__idioma and __idioma()) or 'en' }) end

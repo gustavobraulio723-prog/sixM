@@ -11,6 +11,7 @@
 //!
 //! A parte de desenho e de leitura não depende do Windows e tem testes.
 
+use crate::net::idioma::t;
 use crate::tela::{Canvas, Face, Fonts, Rgba, ACCENT};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -291,10 +292,10 @@ pub enum Stage {
 impl Stage {
     fn label(self) -> &'static str {
         match self {
-            Stage::Mapa => "Carregando o mapa",
-            Stage::Conectando => "Conectando ao servidor",
-            Stage::Personagem => "Carregando seu personagem",
-            Stage::Pronto => "Pronto",
+            Stage::Mapa => t("Carregando o mapa", "Loading the map", "Chargement de la carte"),
+            Stage::Conectando => t("Conectando ao servidor", "Connecting to the server", "Connexion au serveur"),
+            Stage::Personagem => t("Carregando seu personagem", "Loading your character", "Chargement de votre personnage"),
+            Stage::Pronto => t("Pronto", "Ready", "Prêt"),
         }
     }
 }
@@ -574,17 +575,17 @@ impl Loading {
         let (qx, qy) = (w as f32 - (48.0 * s).round() - right, bottom - (150.0 * s).round());
         if parado {
         cv.rect(qx, qy, right, (150.0 * s).round(), 4.0 * s, panel);
-        fonts.draw(cv, Face::Cond, px(22.0), qx + 22.0 * s, qy + 20.0 * s, "JOGADORES", white, false);
+        fonts.draw(cv, Face::Cond, px(22.0), qx + 22.0 * s, qy + 20.0 * s, t("JOGADORES", "PLAYERS", "JOUEURS"), white, false);
         let pl = if info.max_players > 0 { format!("{}/{}", info.players, info.max_players) } else { info.players.to_string() };
         let pw = fonts.width(Face::Cond, px(34.0), &pl);
         fonts.draw(cv, Face::Cond, px(34.0), qx + right - 22.0 * s - pw, qy + 14.0 * s, &pl, white, false);
         cv.rect(qx + 22.0 * s, qy + 58.0 * s, right - 44.0 * s, (1.0 * s).max(1.0), 0.0, Rgba(255, 255, 255, 0.14));
         let estado = if self.stage >= Stage::Personagem {
-            "Conectado".to_string()
+            t("Conectado", "Connected", "Connecté").to_string()
         } else if !self.servidor_diz.is_empty() {
             clip(&self.servidor_diz, 34)
         } else {
-            "Aguardando o jogo".to_string()
+            t("Aguardando o jogo", "Waiting for the game", "En attente du jeu").to_string()
         };
         fonts.draw(cv, Face::Body, px(17.0), qx + 22.0 * s, qy + 76.0 * s, &estado, soft, false);
         }
@@ -615,7 +616,7 @@ impl Loading {
             if !lines.is_empty() {
                 let ry = qy - 16.0 * s - hgt;
                 cv.rect(qx, ry, right, hgt, 4.0 * s, panel);
-                fonts.draw(cv, Face::Cond, px(22.0), qx + 22.0 * s, ry + 18.0 * s, "REGRAS", acc, false);
+                fonts.draw(cv, Face::Cond, px(22.0), qx + 22.0 * s, ry + 18.0 * s, t("REGRAS", "RULES", "RÈGLES"), acc, false);
                 let mut yy = ry + 52.0 * s;
                 for l in &lines {
                     if l.is_empty() {
@@ -652,7 +653,11 @@ impl Loading {
         if self.stage == Stage::Mapa && now.saturating_duration_since(self.started) > Duration::from_secs(25) {
             // o jogo pede uma tecla no fim do carregamento e a tela cobre o aviso; as teclas passam para o jogo
             y -= 30.0 * s;
-            fonts.draw(cv, Face::Body, px(19.0), x, y, "Se demorar, aperte ENTER (ou a tecla de continuar do jogo) - o jogo pode estar esperando.", acc, true);
+            fonts.draw(cv, Face::Body, px(19.0), x, y, t(
+                "Se demorar, aperte ENTER (ou a tecla de continuar do jogo) - o jogo pode estar esperando.",
+                "If it takes too long, press ENTER (or the game's continue key) - the game may be waiting.",
+                "Si c'est trop long, appuyez sur ENTRÉE (ou la touche pour continuer du jeu) - le jeu attend peut-être.",
+            ), acc, true);
         }
         y -= 40.0 * s;
         let desc = if !info.text.is_empty() {
@@ -660,7 +665,12 @@ impl Loading {
         } else if !info.description.is_empty() {
             info.description.clone()
         } else {
-            "Boas-vindas! A mensagem do dono do servidor aparece aqui.".to_string()
+            t(
+                "Boas-vindas! A mensagem do dono do servidor aparece aqui.",
+                "Welcome! The server owner's message shows up here.",
+                "Bienvenue ! Le message du propriétaire du serveur s'affiche ici.",
+            )
+            .to_string()
         };
         let dpx = px(19.0);
         let dlh = (27.0 * s).round();
@@ -681,7 +691,7 @@ impl Loading {
         y -= 14.0 * s + f32::from(npx) * 1.05;
         fonts.draw(cv, Face::Cond, npx, x, y, &name, white, true);
         y -= 6.0 * s + f32::from(px(22.0)) * 1.2;
-        spaced(fonts, cv, px(22.0), x, y, "ENTRANDO NO SERVIDOR", 2.0 * s, acc);
+        spaced(fonts, cv, px(22.0), x, y, t("ENTRANDO NO SERVIDOR", "JOINING THE SERVER", "CONNEXION AU SERVEUR"), 2.0 * s, acc);
     }
 }
 

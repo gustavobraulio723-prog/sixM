@@ -61,29 +61,49 @@
   <svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="i-ok" viewBox="0 0 24 24"><path d="M9.500 16.200 5.300 12l-1.400 1.400 5.600 5.600 11-11-1.400-1.400z"/></symbol></svg>
   <img class="foto" src="plus-a/img/costa-wide.jpg" alt="">
   <div class="veu"></div><div class="pa-grain"></div>
-  <header class="topo"><img src="plus-a/logo/multisix-logo.svg" alt="multiSIX"><span class="pa-kicker" id="servidor">Conectando</span></header>
+  <header class="topo"><img src="plus-a/logo/multisix-logo.svg" alt="multiSIX"><span class="pa-kicker" id="servidor" data-t="conectando">Connecting</span></header>
   <main class="principal">
-    <p class="pa-kicker">Entrando em</p>
+    <p class="pa-kicker" data-t="entrando">Joining</p>
     <span class="mask"><span class="nome pa-display">Leonida</span></span>
     <span class="mask"><span class="pct pa-display pa-num"><span id="pct"><span class="d">0</span></span><i class="pa-gold-text">%</i></span></span>
   </main>
   <aside class="lado"><ul class="passos" id="passos"></ul></aside>
   <div class="barra"><i id="barra"></i></div>
   <footer class="pe">
-    <dl><dt>Dica</dt><dd id="dica"></dd></dl>
+    <dl><dt data-t="dica">Tip</dt><dd id="dica"></dd></dl>
     <span class="marca">multiSIX</span>
   </footer>
 <script>
-  const dicas = [
-    'Use /me para descrever o que seu personagem faz.',
-    'Respeite a história dos outros: aqui todo mundo está atuando.',
-    'Aperte T para falar no chat e F8 para abrir o console.',
-    'Seu dinheiro, roupas e carros ficam salvos no servidor.',
-  ];
-  const etapas = [[0, 'Preparando a cidade'], [.25, 'Baixando os recursos do servidor'], [.6, 'Carregando o mapa'], [.9, 'Entrando na cidade']];
+  // textos por idioma (en padrão, pt, fr). A tela abre antes dos scripts: usa o idioma do sistema e troca se chegar
+  // a mensagem { tipo: 'idioma', idioma: 'pt' } (ou ?lang=pt na página).
+  const TX = {
+    en: { conectando: 'Connecting', entrando: 'Joining', dica: 'Tip',
+      dicas: ['Use /me to describe what your character is doing.', 'Respect other people’s stories: everyone here is acting.',
+        'Press T to chat and F8 to open the console.', 'Your money, clothes and cars are saved on the server.'],
+      etapas: ['Getting the city ready', 'Downloading the server’s resources', 'Loading the map', 'Entering the city'] },
+    pt: { conectando: 'Conectando', entrando: 'Entrando em', dica: 'Dica',
+      dicas: ['Use /me para descrever o que seu personagem faz.', 'Respeite a história dos outros: aqui todo mundo está atuando.',
+        'Aperte T para falar no chat e F8 para abrir o console.', 'Seu dinheiro, roupas e carros ficam salvos no servidor.'],
+      etapas: ['Preparando a cidade', 'Baixando os recursos do servidor', 'Carregando o mapa', 'Entrando na cidade'] },
+    fr: { conectando: 'Connexion', entrando: 'Connexion à', dica: 'Astuce',
+      dicas: ['Utilisez /me pour décrire ce que fait votre personnage.', 'Respectez l’histoire des autres : ici, tout le monde joue un rôle.',
+        'Appuyez sur T pour le chat et sur F8 pour ouvrir la console.', 'Votre argent, vos vêtements et vos voitures sont sauvegardés sur le serveur.'],
+      etapas: ['Préparation de la ville', 'Téléchargement des ressources du serveur', 'Chargement de la carte', 'Entrée dans la ville'] },
+  };
+  const idiomaDe = (c) => { c = String(c || '').toLowerCase().slice(0, 2); return TX[c] ? c : 'en'; };
+  let L = TX[idiomaDe(new URLSearchParams(location.search).get('lang') || navigator.language)];
+  let dicas = L.dicas;
+  const marcos = [0, .25, .6, .9];
+  const etapas = marcos.map((m, i) => [m, L.etapas[i]]);
   const $ = id => document.getElementById(id);
+  function textos() {
+    document.querySelectorAll('[data-t]').forEach(el => { el.textContent = L[el.dataset.t]; });
+    passos.forEach((li, i) => { li.lastChild.textContent = L.etapas[i]; });
+    dicas = L.dicas;
+  }
   $('passos').innerHTML = etapas.map((e, i) => `<li style="--n:${i}"><span class="m"><svg class="ic"><use href="#i-ok"/></svg></span>${e[1]}</li>`).join('');
   const passos = [...$('passos').children];
+  textos();
   let alvo = 0, mostrado = 0, d = 0, texto = '';
   function trocaDica() {
     const el = $('dica'); el.classList.add('sai');
@@ -109,6 +129,7 @@
   addEventListener('message', e => {
     const m = e.data || {};
     if (m.eventName === 'loadProgress') alvo = Math.max(alvo, Math.min(1, +m.loadFraction || 0));
+    if (m.tipo === 'idioma' || m.eventName === 'idioma') { L = TX[idiomaDe(m.idioma)]; textos(); }
   });
   if (location.hash === '#demo') setTimeout(() => alvo = 0.62, 300);
 </script>

@@ -1,6 +1,8 @@
 //! Network side of the client: config file, session with the server, and the
 //! conversion from a game position to a wire state. No game or Windows code here.
 
+pub mod idioma;
+
 use sixm_proto::{self as proto, ClientPacket, PlayerState, ServerPacket};
 use std::io;
 use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
@@ -198,6 +200,8 @@ pub fn parse_ini(text: &str) -> Config {
             "blip_nome_longo" => {
                 crate::nomelongo::set("blip_nome_longo", v);
             }
+            // idioma do jogador (en padrão, pt, fr): o launcher grava; vale para a sessão toda (net/idioma.rs)
+            "idioma" => idioma::definir_texto(v),
             k if k == "blips" || k.starts_with("blip_") => {
                 cfg.blip.set(k, v);
             }

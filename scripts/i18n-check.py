@@ -4,7 +4,8 @@
 1. Launcher/6M-Setup (C++): todo tr("...") / trf("...") em src/ tem linha em src/core/i18n_table.inc,
    e cada linha tem inglês e francês com os mesmos {n} e %x do português.
 2. Launcher (página HTML): res/launcher-ui/i18n.js tem en, pt e fr com as mesmas chaves e os mesmos {n}.
-3. Recursos Lua: cada pasta locales/ tem en.lua, pt.lua e fr.lua com as mesmas chaves e os mesmos {n}/%s.
+3. Recursos Lua: cada pasta locales/ tem en.lua, pt.lua e fr.lua com as mesmas chaves e os mesmos {n}/%s,
+   e toda cópia de locale.lua é igual a docs/dev/locale.lua.
 Sai com 1 se algo estiver faltando.
 """
 import os
@@ -101,6 +102,12 @@ for dirpath, dirs, files in os.walk(os.path.join(ROOT, 'server-data')):
                     bad.append(f'{os.path.relpath(dirpath, ROOT)}/{lang}.lua: falta {k}')
                 elif marks(v) != marks(tabs[lang][k]):
                     bad.append(f'{os.path.relpath(dirpath, ROOT)}/{lang}.lua: {k} com parâmetros diferentes')
+
+# cópias do helper Lua iguais à oficial (docs/dev/locale.lua)
+oficial = open(os.path.join(ROOT, 'docs/dev/locale.lua'), encoding='utf-8').read()
+for dirpath, dirs, files in os.walk(os.path.join(ROOT, 'server-data')):
+    if 'locale.lua' in files and open(os.path.join(dirpath, 'locale.lua'), encoding='utf-8').read() != oficial:
+        bad.append(f'{os.path.relpath(dirpath, ROOT)}/locale.lua diferente de docs/dev/locale.lua (copie de novo)')
 
 for b in bad:
     print(b)

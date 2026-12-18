@@ -31,7 +31,7 @@ Aqui tem a plataforma inteira (launcher, cliente, servidor) e a **base RP** do n
 - Trabalhe numa **branch sua** (ex.: `reflexo/garagem`) e abra um Pull Request. Não mande direto na `main`.
 - Nunca invente endereços de memória, offsets ou "natives" do jogo: só use o que já existe e está medido no repositório.
 - Não suba senhas, chaves ou arquivos de dados dos jogadores (`dados/`).
-- Telas novas: sempre no visual `design/plus-a/` e em português.
+- Telas novas: sempre no visual `design/plus-a/`. Textos para o jogador em inglês (padrão), português e francês: veja `docs/IDIOMAS.md`.
 
 ## Prompt para a sua IA (cole isto no Claude/ChatGPT antes de pedir qualquer coisa)
 
@@ -45,7 +45,7 @@ Regras:
 - Trabalhe só em server-data/base-rp/ (e em resources novos dentro dela), a não ser que eu peça outra coisa.
 - Use apenas a API e as natives que já existem no repositório (veja multiplayer/crates/client/src/scripts.rs e os exemplos em docs/). Nunca invente natives, offsets ou endereços. Se algo não existir, me diga o que falta em vez de inventar.
 - Telas (NUI) sempre no visual aprovado: importe design/plus-a/ (copie para html/plus-a/ do recurso, como o rp-base faz). Escuro, dourado metálico, letra condensada itálica, animações suaves, nada com cara de IA.
-- Textos para o jogador em português do Brasil.
+- Textos para o jogador por chave de idioma (inglês padrão, português do Brasil e francês): siga docs/IDIOMAS.md (locale.lua + locales/en.lua, pt.lua, fr.lua).
 - Rode os testes antes de dizer que terminou (build-linux.sh e o teste baserp_tests; veja CMakeLists.txt) e me diga o resultado de verdade.
 - Trabalhe numa branch e faça commits pequenos com mensagem clara. Não faça push na main.
 - Explique o que fez em linguagem simples no final: o que mudou, como testar no jogo, o que ainda falta.
