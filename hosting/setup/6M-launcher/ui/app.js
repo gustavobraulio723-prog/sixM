@@ -355,9 +355,7 @@ function secHTML(k) {
 ${item(n++, 'Nome de jogador', S && S.player && !S.playerValid ? '<span class="warn">Use 3 a 20 caracteres: letras, números, espaço, - e _.</span>' : 'Aparece no chat, na lista de jogadores e para a polícia do servidor.',
     `<input class="field" id="f-name" maxlength="20" value="${esc(S ? S.player : '')}" placeholder="Seu nome" spellcheck="false">`)}
 ${item(n++, 'Personagens', S ? (S.chars ? `${S.chars} ${S.chars === 1 ? 'personagem' : 'personagens'}${S.charName ? ' · escolhido: ' + esc(S.charName) : ''}` : 'Nenhum personagem ainda. Crie um antes de entrar.') : '', '<button class="btn" data-cmd="native" data-page="characters">Gerenciar</button>')}
-${item(n++, 'Mostrar no Discord', S && !S.discordConfigured ? 'O Discord ainda não foi configurado neste launcher.' : 'Mostra o servidor em que você está jogando no seu perfil.', tog('showDiscord', S && S.showDiscord))}
-${item(n++, 'Fechar o launcher ao jogar', 'Fecha esta janela quando o jogo abrir.', tog('closeOnPlay', S && S.closeOnPlay))}
-${item(n++, 'Abertura sem cortes', 'O launcher fica na tela até o jogo mostrar a primeira imagem e então se dissolve nele. Experimental.', tog('smoothStart', S && S.smoothStart))}</div>`;
+${item(n++, 'Mostrar no Discord', S && !S.discordConfigured ? 'O Discord ainda não foi configurado neste launcher.' : 'Mostra o servidor em que você está jogando no seu perfil.', tog('showDiscord', S && S.showDiscord))}</div>`;
   if (k === 'jogo') return H('Jogo', 'GTA VI e cliente', 'O multiSIX só abre com o GTA VI original instalado e íntegro.') + `<div class="st-items">
 ${item(n++, 'Pasta do GTA VI', `${esc(S ? S.gameChip : '')}<div class="path">${esc((S && S.gamePath) || 'Não definida')}</div>`, '<button class="btn" data-cmd="locate">Localizar</button><button class="btn" data-cmd="verify">Verificar</button>')}
 ${item(n++, 'Pasta do cliente multiSIX', `Versão disponível: ${esc((S && S.clientVersion) || '—')}${S && S.installSize ? ' · ' + esc(S.installSize) : ''}<div class="path">${esc((S && S.installDir) || '—')}</div>`, '<button class="btn" data-cmd="chdir">Alterar</button><button class="btn" data-cmd="opendir">Abrir</button>')}
@@ -540,6 +538,40 @@ function renderConnect() {
 }
 $('c-cancel').addEventListener('click', () => send('cancel'));
 
+// ---------------------------------------------------------------- ENTRANDO NO SERVIDOR (caixinha por cima do launcher)
+// O 6M.exe segura o launcher na tela até a janela do jogo existir e o cliente do 6M estar de pé; aí o jogo vem
+// para a frente e o launcher fecha. Erro: aparece aqui mesmo, com Tentar de novo / Fechar.
+const JOIN_STEPS = ['Conferindo o jogo', 'Conferindo o jogo', 'Versão do servidor', 'Abrindo o GTA VI', 'Conectando ao servidor', 'Entrando'];
+const JOIN_PCT = [4, 10, 22, 40, 72, 100];
+let joinSig = '';
+function joinOpen() { return !$('join').hidden; }
+function renderJoin() {
+  const box = $('join');
+  const err = S && S.launchErr;
+  const on = !!(S && (S.launching || err));
+  box.hidden = !on;
+  if (!on) { joinSig = ''; return; }
+  const st = clamp(S.launchStep || 0, 0, 5);
+  const sig = JSON.stringify([err || '', err ? -1 : st, S.launchTarget]);
+  if (sig === joinSig) return;
+  joinSig = sig;
+  box.firstElementChild.classList.toggle('err', !!err);
+  $('j-kicker').textContent = err ? 'Não deu para entrar' : 'Conectando';
+  $('j-name').textContent = S.launchTarget || S.launchKey || '';
+  $('j-step').textContent = err || JOIN_STEPS[st] + '…';
+  $('j-bar').style.setProperty('--p', ((err ? 100 : JOIN_PCT[st]) / 100).toFixed(3));
+  $('j-acts').innerHTML = err
+    ? '<button class="btn gold" data-j="retry">Tentar de novo</button><button class="btn" data-j="close">Fechar</button>'
+    : '<button class="btn" data-j="cancel">Cancelar <kbd>Esc</kbd></button>';
+}
+$('join').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-j]'); if (!b) return;
+  const k = b.dataset.j;
+  if (k === 'cancel') send('cancel');
+  if (k === 'close') send('dismissLaunch');
+  if (k === 'retry') { const key = S && S.launchKey; send('dismissLaunch'); if (key) send('play', {key}); }
+});
+
 // ---------------------------------------------------------------- janelas: senha, primeira vez, erro, aviso
 let modalKey = '';
 function renderModal() {
@@ -615,6 +647,11 @@ addEventListener('keydown', (e) => {
   if (capturing) return;
   const typing = e.target.matches('input,textarea');
   if (e.ctrlKey && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); q.focus(); q.select(); return; }
+  if (joinOpen()) {
+    if (e.key === 'Escape') { e.preventDefault(); send(S && S.launchErr ? 'dismissLaunch' : 'cancel'); }
+    else if (e.key === 'Enter' && S && S.launchErr) { e.preventDefault(); const r = $('join').querySelector('[data-j=retry]'); if (r) r.click(); }
+    return;
+  }
   if (e.key === 'Escape') {
     if (!$('veil').hidden) { const c = $('veil').querySelector('[data-m=pwcancel],[data-m=later],[data-m=ok]'); if (c) c.click(); return; }
     if (U.page === 'connect') { send('cancel'); return; }
@@ -654,6 +691,7 @@ function render() {
   if (U.page === 'servers') renderServers();
   if (U.page === 'settings') renderSettings();
   if (U.page === 'connect') renderConnect();
+  renderJoin();
   renderModal();
   renderToast();
 }
@@ -663,7 +701,8 @@ function onState(st) {
   if (firstState && !U.sel) U.sel = S.selKey || S.homeKey || '';
   if (U.sel && !baseRows().some((r) => r.key === U.sel)) U.sel = S.homeKey || '';
   // telas de progresso: verificação/instalação/abertura do jogo (depois da abertura)
-  const working = S.launching || (S.busy && splashGone);
+  // a entrada num servidor NÃO troca de tela: aparece a caixinha "Conectando" por cima (renderJoin)
+  const working = S.busy && !S.launching && splashGone;
   if (working && U.page !== 'connect') go('connect');
   else if (!working && U.page === 'connect') go(U.prevPage === 'connect' ? 'home' : U.prevPage);
   if (S.goto) {

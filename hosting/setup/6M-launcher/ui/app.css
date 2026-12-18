@@ -218,6 +218,22 @@ a{cursor:pointer}
 .steps li .i,.steps .spin{flex:none}
 #p-connect .c-bar i{animation:none;transform:scaleX(var(--p,0));transition:transform .5s var(--ease)}
 
+/* ---------- entrando no servidor: caixinha "Conectando" (fica até o jogo abrir) ---------- */
+.join-veil{position:absolute;inset:0;z-index:42;background:rgba(8,7,5,.55);display:grid;place-items:center;animation:fade .24s linear both}
+.join-veil[hidden]{display:none}
+.join{position:relative;width:520px;padding:32px 36px 28px;background:#0b0a08;box-shadow:0 30px 90px -20px #000,inset 0 0 0 1px rgba(255,255,255,.08);animation:sheetIn .48s var(--ease) both}
+.join .kicker{color:var(--gold);animation:none}
+.j-name{margin-top:8px;font-stretch:62%;font-style:italic;font-weight:900;font-size:40px;line-height:1;text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.j-step{margin-top:14px;min-height:24px;font-size:15px;line-height:1.55;color:#d2d2d2;white-space:pre-line}
+.j-bar{position:relative;margin-top:20px;height:2px;background:rgba(255,255,255,.1);overflow:hidden}
+.j-bar i{position:absolute;inset:0;background:var(--gold);transform-origin:left;transform:scaleX(var(--p,0));transition:transform .9s var(--ease)}
+.j-acts{display:flex;gap:12px;margin-top:22px}
+.j-acts:empty{display:none}
+.j-acts .btn{height:44px;padding:0 20px}
+.join.err .kicker{color:#e0644a}
+.join.err .j-bar i{background:#e0644a}
+@media (prefers-reduced-motion:reduce){.join-veil,.join{animation:none}.j-bar i{transition:none}}
+
 /* ---------- janelas (erro, primeira vez, senha) ---------- */
 .veil{position:absolute;inset:0;z-index:40;background:rgba(0,0,0,.72);display:grid;place-items:center;animation:fade .3s linear both}
 .veil[hidden]{display:none}
