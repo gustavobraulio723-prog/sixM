@@ -29,6 +29,12 @@
 //! 2. senão: coleção com o item -> `_FETCH_OUTFIT_COLLECTION_KITS_ASYNC` (carrega; usa 1 dos 96 seguradores de tarefa
 //!    da sessão, spawn.rs) -> tenta pôr direto de novo -> senão o pedido da coleção (AFA0) até carregar (FCB8) e
 //!    aplica com BOOL falso (receita do VI:MP) -> segura 8 s -> solta a coleção.
+//! v147 (v146c em jogo: "some o personagem todo e mostra so a peca"): o passo 2 aplicava uma coleção de 1 item, e o
+//! pedido da coleção é a APARÊNCIA INTEIRA (a leitura seguinte: 1 item contra 37). Agora a coleção é a roupa atual
+//! (`_COPY_PED_OUTFIT_TO_COLLECTION`) - as tiradas + as novas, um lote por fila; sem conseguir ler a roupa, NÃO veste.
+//! Por que a chave direta falha (lido no exe): a impl 0x03EB8F90 chama 0x00369730, que procura a chave no mapa de
+//! peças da MetaPed (0x00B47170 -> tabela); a busca da coleção carrega a aparência da coleção, não a chave da peça
+//! (o Kerosene carrega a peça antes com 0x007A0E80, função interna sem nativa). NÃO MEDIDO em jogo.
 //! Tirar: a nativa direto. NÃO MEDIDO: se a peça nova tira a antiga do mesmo lugar (Kerosene diz que não: o
 //! rp-roupas tira a antiga antes de pôr a nova) e se a chave montada por nós passa na conferência do jogo.
 
@@ -49,8 +55,11 @@ pub const NOVA_COLECAO: Nat = Nat { nome: "_REQUEST_OUTFIT_COLLECTION", hash: 0x
 pub const POR_NA_COLECAO: Nat = Nat { nome: "_INSERT_OUTFIT_COLLECTION_ITEM", hash: 0x7022_29C7_0178_11F7, rva: 0x03E8_2810 };
 pub const SOLTAR_COLECAO: Nat = Nat { nome: "_RELEASE_OUTFIT_COLLECTION", hash: 0x8D7F_C247_5110_7432, rva: 0x03E8_EE50 };
 pub const BUSCAR_COLECAO: Nat = Nat { nome: "_FETCH_OUTFIT_COLLECTION_KITS_ASYNC", hash: 0x7CB2_C442_17AD_78A0, rva: 0x03E8_40E0 };
-pub const TODAS: [Nat; 10] = [
+/// Hash/RVA de `game.rs` `look::COPY_PED_OUTFIT_TO_COLLECTION` (a leitura que o `read_local_look` já usa: 37 itens no v146c).
+pub const COPIAR_ROUPA: Nat = Nat { nome: "_COPY_PED_OUTFIT_TO_COLLECTION", hash: 0xB50C_7619_AE6B_8700, rva: crate::game::look::COPY_PED_OUTFIT_TO_COLLECTION };
+pub const TODAS: [Nat; 11] = [
     VESTIR,
+    COPIAR_ROUPA,
     TIRAR,
     PEDIDO_DA_COLECAO,
     PEDIDO_CARREGADO,
@@ -133,29 +142,67 @@ pub trait Jogo {
     fn tarefa_pronta(&mut self, task: u64) -> Option<bool>;
     fn pedido_da_colecao(&mut self, coll: u32) -> (u64, u64);
     fn carregado(&mut self, pedido: (u64, u64)) -> bool;
+    /// A roupa que o personagem veste AGORA (`_COPY_PED_OUTFIT_TO_COLLECTION` numa coleção nossa, lida e solta).
+    fn roupa_atual(&mut self, ped: [u64; 2]) -> Option<Vec<u64>>;
+    /// A última roupa lida pelo win.rs (reserva quando a leitura de agora falha).
+    fn roupa_lida(&mut self) -> Option<Vec<u64>>;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Passo {
     Parado,
-    Buscando { item: u64, coll: u32, task: u64, ate: u64 },
-    Esperando { item: u64, coll: u32, pedido: (u64, u64), ate: u64 },
+    /// Montar a coleção da roupa inteira (o script deste tick não tinha o token da busca: tenta de novo).
+    Montar,
+    Buscando { coll: u32, task: u64, ate: u64 },
+    Esperando { coll: u32, pedido: (u64, u64), ate: u64 },
     Segurando { coll: u32, ate: u64 },
+    /// Tirou peça(s) sem vestir nada: confere depois de `ate` se saiu mesmo (senão monta a roupa sem ela).
+    Conferindo { ate: u64 },
 }
 
+pub const CONFERIR_MS: u64 = 1_500;
+pub const FORA_MAX: usize = 64;
+
 /// Fila e passos. `mudou` = vestiu/tirou algo (win.rs lê a roupa de novo e manda aos outros).
+///
+/// v147: vestir NUNCA aplica uma coleção só com a peça nova. No v146c (log `v146-run.log` 668-718 s) a chave
+/// direta nunca pegou e o pedido de uma coleção de 1 item trocou a roupa INTEIRA (a leitura seguinte deu
+/// "1 item(s)" contra 37 antes): o pedido da coleção é a aparência toda. Agora a coleção é a roupa atual
+/// (`_COPY_PED_OUTFIT_TO_COLLECTION`, a mesma leitura do `read_local_look`) - as tiradas + as novas.
 #[derive(Debug)]
 pub struct Plano {
     fila: VecDeque<Pedido>,
     passo: Passo,
     pub log: Vec<String>,
     pub mudou: bool,
+    /// itens (32 bits) tirados nesta sessão: nunca voltam numa roupa montada (até serem vestidos de novo)
+    fora: Vec<u32>,
+    /// peças novas do lote atual (com pacote)
+    lote: Vec<u64>,
 }
 
 impl Default for Plano {
     fn default() -> Self {
-        Plano { fila: VecDeque::new(), passo: Passo::Parado, log: Vec::new(), mudou: false }
+        Plano { fila: VecDeque::new(), passo: Passo::Parado, log: Vec::new(), mudou: false, fora: Vec::new(), lote: Vec::new() }
     }
+}
+
+/// A roupa a montar: a atual sem as tiradas e sem repetir as novas, depois as novas.
+pub fn montar_roupa(atual: &[u64], fora: &[u32], novas: &[u64]) -> Vec<u64> {
+    let mut r: Vec<u64> = Vec::new();
+    for &i in atual {
+        let k = i as u32;
+        if k == 0 || fora.contains(&k) || novas.iter().any(|n| *n as u32 == k) || r.iter().any(|x| *x as u32 == k) {
+            continue;
+        }
+        r.push(i);
+    }
+    r.extend(novas.iter().map(|n| com_pacote(*n)));
+    r
+}
+
+fn lista_hex(v: &[u64]) -> String {
+    v.iter().map(|i| format!("{:08X}", *i as u32)).collect::<Vec<_>>().join(" ")
 }
 
 impl Plano {
@@ -171,90 +218,187 @@ impl Plano {
         !self.fila.is_empty() || self.passo != Passo::Parado
     }
 
-    fn direto(&mut self, j: &mut dyn Jogo, ped: [u64; 2], item: u64) -> Option<bool> {
-        Self::direto_com(j, ped, item)
-    }
-
     fn direto_com(j: &mut dyn Jogo, ped: [u64; 2], item: u64) -> Option<bool> {
         let sexo = sexo_de(j.personagem())?;
         let (lo, hi) = chave(item, sexo);
         Some(j.vestir(ped, lo, hi, true))
     }
 
+    fn por_fora(&mut self, item: u32) {
+        if !self.fora.contains(&item) {
+            if self.fora.len() >= FORA_MAX {
+                self.fora.remove(0);
+            }
+            self.fora.push(item);
+        }
+    }
+
+    /// Tira a fila inteira de uma vez (um lote): tirar = a nativa direto; vestir = vai para o lote.
+    fn lote_da_fila(&mut self, j: &mut dyn Jogo, ped: [u64; 2]) -> usize {
+        let mut tiradas = 0;
+        while let Some(p) = self.fila.pop_front() {
+            match p {
+                Pedido::Tirar(item) => {
+                    let k = item as u32;
+                    j.tirar(ped, k);
+                    self.por_fora(k);
+                    self.lote.retain(|n| *n as u32 != k);
+                    self.mudou = true;
+                    tiradas += 1;
+                    self.log.push(format!("roupa: tirar {k:08X} pedido ao jogo (so essa peca)"));
+                }
+                Pedido::Vestir(item) => {
+                    let k = item as u32;
+                    self.fora.retain(|f| *f != k);
+                    if !self.lote.iter().any(|n| *n as u32 == k) {
+                        self.lote.push(com_pacote(item));
+                    }
+                }
+            }
+        }
+        tiradas
+    }
+
+    /// Lê a roupa atual (ou a última lida) e começa a coleção da roupa inteira.
+    fn montar(&mut self, agora: u64, j: &mut dyn Jogo, ped: [u64; 2]) -> Passo {
+        let (atual, de_onde) = match j.roupa_atual(ped) {
+            Some(v) if !v.is_empty() => (v, "lida agora"),
+            _ => match j.roupa_lida() {
+                Some(v) if !v.is_empty() => (v, "ultima leitura"),
+                _ => {
+                    self.log.push(format!(
+                        "roupa: NAO vesti {}: nao consegui ler a roupa atual (vestir so a peca tiraria o resto)",
+                        lista_hex(&self.lote)
+                    ));
+                    self.lote.clear();
+                    return Passo::Parado;
+                }
+            },
+        };
+        let roupa = montar_roupa(&atual, &self.fora, &self.lote);
+        let Some(coll) = j.nova_colecao() else {
+            self.log.push(format!("roupa: {} sem colecao livre", lista_hex(&self.lote)));
+            self.lote.clear();
+            return Passo::Parado;
+        };
+        let aceitos = roupa.iter().filter(|i| j.por_na_colecao(coll, **i)).count();
+        match j.buscar(coll) {
+            Ok(Some(task)) => {
+                self.log.push(format!(
+                    "roupa: montando a roupa inteira ({de_onde}): {} pecas = {} atuais - tiradas + novas [{}]; colecao {coll:#x} aceitou {aceitos}, tarefa {task:#x}",
+                    roupa.len(),
+                    atual.len(),
+                    lista_hex(&self.lote)
+                ));
+                Passo::Buscando { coll, task, ate: agora + CARREGAR_MS }
+            }
+            Ok(None) => {
+                j.soltar(coll);
+                Passo::Montar
+            }
+            Err(why) => {
+                j.soltar(coll);
+                self.log.push(format!("roupa: {} recusado na busca: {why}", lista_hex(&self.lote)));
+                self.lote.clear();
+                Passo::Parado
+            }
+        }
+    }
+
     pub fn tick(&mut self, agora: u64, j: &mut dyn Jogo) {
         self.passo = match self.passo {
-            Passo::Parado => {
-                let Some(p) = self.fila.pop_front() else { return };
+            Passo::Parado | Passo::Conferindo { .. } if !self.fila.is_empty() => {
                 let Some(ped) = j.ped() else {
-                    self.log.push(format!("roupa: {p:?} sem personagem; descartado"));
+                    self.log.push(format!("roupa: {} pedido(s) sem personagem; descartados", self.fila.len()));
+                    self.fila.clear();
+                    self.lote.clear();
+                    self.passo = Passo::Parado;
                     return;
                 };
-                match p {
-                    Pedido::Tirar(item) => {
-                        j.tirar(ped, item as u32);
+                let tiradas = self.lote_da_fila(j, ped);
+                // a chave direta só PÕE a peça (não troca a roupa); se pegar, não precisa de coleção
+                let mut faltam = Vec::new();
+                for item in std::mem::take(&mut self.lote) {
+                    if Self::direto_com(j, ped, item) == Some(true) {
                         self.mudou = true;
-                        self.log.push(format!("roupa: tirar {:08X} pedido ao jogo", item as u32));
+                        self.log.push(format!("roupa: {} vestido direto (ja estava carregado)", hex(item)));
+                    } else {
+                        faltam.push(item);
+                    }
+                }
+                self.lote = faltam;
+                if !self.lote.is_empty() {
+                    self.montar(agora, j, ped)
+                } else if tiradas > 0 {
+                    Passo::Conferindo { ate: agora + CONFERIR_MS }
+                } else {
+                    Passo::Parado
+                }
+            }
+            Passo::Parado => return,
+            Passo::Montar => match j.ped() {
+                Some(ped) => self.montar(agora, j, ped),
+                None => {
+                    self.log.push(format!("roupa: {} sem personagem; descartado", lista_hex(&self.lote)));
+                    self.lote.clear();
+                    Passo::Parado
+                }
+            },
+            Passo::Conferindo { ate } => {
+                if agora < ate {
+                    return;
+                }
+                let Some(ped) = j.ped() else {
+                    self.passo = Passo::Parado;
+                    return;
+                };
+                match j.roupa_atual(ped) {
+                    Some(v) if v.iter().any(|i| self.fora.contains(&(*i as u32))) => {
+                        let ficou: Vec<u64> = v.iter().copied().filter(|i| self.fora.contains(&(*i as u32))).collect();
+                        self.log.push(format!("roupa: tirar: {} continua no corpo; montando a roupa sem ela", lista_hex(&ficou)));
+                        self.montar(agora, j, ped)
+                    }
+                    Some(v) => {
+                        self.log.push(format!("roupa: tirar conferido: saiu ({} pecas no corpo)", v.len()));
                         Passo::Parado
                     }
-                    Pedido::Vestir(item) => {
-                        if self.direto(j, ped, item) == Some(true) {
-                            self.mudou = true;
-                            self.log.push(format!("roupa: {} vestido direto (ja estava carregado)", hex(com_pacote(item))));
-                            return;
-                        }
-                        let Some(coll) = j.nova_colecao() else {
-                            self.log.push(format!("roupa: {} sem colecao livre", hex(item)));
-                            return;
-                        };
-                        let dentro = j.por_na_colecao(coll, com_pacote(item));
-                        match j.buscar(coll) {
-                            Ok(Some(task)) => {
-                                self.log.push(format!("roupa: {} carregando (colecao {coll:#x}, item aceito {}, tarefa {task:#x})", hex(com_pacote(item)), dentro as u8));
-                                Passo::Buscando { item, coll, task, ate: agora + CARREGAR_MS }
-                            }
-                            Ok(None) => {
-                                j.soltar(coll);
-                                self.fila.push_front(p);
-                                Passo::Parado
-                            }
-                            Err(why) => {
-                                j.soltar(coll);
-                                self.log.push(format!("roupa: {} recusado na busca: {why}", hex(item)));
-                                Passo::Parado
-                            }
-                        }
+                    None => {
+                        self.log.push("roupa: tirar: nao consegui ler a roupa para conferir".into());
+                        Passo::Parado
                     }
                 }
             }
-            Passo::Buscando { item, coll, task, ate } => {
+            Passo::Buscando { coll, task, ate } => {
                 if agora > ate {
                     j.soltar(coll);
-                    self.log.push(format!("roupa: {} FALHOU: a busca passou de {} s", hex(item), CARREGAR_MS / 1000));
+                    self.log.push(format!("roupa: {} FALHOU: a busca passou de {} s (nada mudou)", lista_hex(&self.lote), CARREGAR_MS / 1000));
+                    self.lote.clear();
                     Passo::Parado
                 } else if j.tarefa_pronta(task) != Some(true) {
-                    Passo::Buscando { item, coll, task, ate }
-                } else if j.ped().is_some_and(|ped| Self::direto_com(j, ped, item) == Some(true)) {
-                    j.soltar(coll);
-                    self.mudou = true;
-                    self.log.push(format!("roupa: {} vestido (chave da peca, depois de carregar)", hex(com_pacote(item))));
-                    Passo::Parado
+                    Passo::Buscando { coll, task, ate }
                 } else {
                     let pedido = j.pedido_da_colecao(coll);
-                    self.log.push(format!("roupa: {} chave direta nao pegou; pedido da colecao {:016X}:{:08X}", hex(item), pedido.0, pedido.1 as u32));
-                    Passo::Esperando { item, coll, pedido, ate: agora + CARREGAR_MS }
+                    self.log.push(format!("roupa: roupa inteira carregada; pedido da colecao {:016X}:{:08X}", pedido.0, pedido.1 as u32));
+                    Passo::Esperando { coll, pedido, ate: agora + CARREGAR_MS }
                 }
             }
-            Passo::Esperando { item, coll, pedido, ate } => {
+            Passo::Esperando { coll, pedido, ate } => {
                 if agora > ate {
                     j.soltar(coll);
-                    self.log.push(format!("roupa: {} FALHOU: o pedido da colecao nao carregou em {} s", hex(item), CARREGAR_MS / 1000));
+                    self.log.push(format!("roupa: {} FALHOU: o pedido da colecao nao carregou em {} s (nada mudou)", lista_hex(&self.lote), CARREGAR_MS / 1000));
+                    self.lote.clear();
                     Passo::Parado
                 } else if !j.carregado(pedido) {
-                    Passo::Esperando { item, coll, pedido, ate }
+                    Passo::Esperando { coll, pedido, ate }
                 } else {
                     let ok = j.ped().is_some_and(|ped| j.vestir(ped, pedido.0, pedido.1, false));
                     self.mudou |= ok;
-                    self.log.push(format!("roupa: {} pedido da colecao aplicado: {}", hex(item), if ok { "ok" } else { "o jogo recusou" }));
+                    self.log.push(format!(
+                        "roupa: roupa inteira aplicada com [{}]: {}",
+                        lista_hex(&self.lote),
+                        if ok { "ok" } else { "o jogo recusou" }
+                    ));
+                    self.lote.clear();
                     Passo::Segurando { coll, ate: agora + SEGURAR_MS }
                 }
             }
@@ -294,6 +438,13 @@ pub fn fila_para_teste() -> Vec<Pedido> {
     PLANO.lock().map(|mut g| g.take().map(|p| p.fila.into_iter().collect()).unwrap_or_default()).unwrap_or_default()
 }
 
+#[cfg(test)]
+pub fn limpar_usando_para_teste() {
+    if let Ok(mut g) = USANDO.lock() {
+        *g = None;
+    }
+}
+
 pub fn guardar_usando(itens: &[u64]) {
     if let Ok(mut g) = USANDO.lock() {
         *g = Some(itens.to_vec());
@@ -329,7 +480,7 @@ pub mod vivo {
             return vec![format!("roupa: PARADO: o codigo em {:#010x} nao tem o hash de {}", n.rva, n.nome)];
         }
         PRONTO.store(true, Ordering::Release);
-        vec!["roupa: 10 nativas conferidas; SixmWearItem/SixmRemoveItem ligados (nunca rodou no jogo)".into()]
+        vec!["roupa: 11 nativas conferidas; SixmWearItem/SixmRemoveItem ligados (v147: vestir monta a roupa inteira)".into()]
     }
 
     struct Real {
@@ -384,6 +535,16 @@ pub mod vivo {
         }
         fn carregado(&mut self, pedido: (u64, u64)) -> bool {
             self.c(PEDIDO_CARREGADO.rva, &[pedido.0, pedido.1])[0] as u8 != 0
+        }
+        fn roupa_atual(&mut self, ped: [u64; 2]) -> Option<Vec<u64>> {
+            let coll = self.nova_colecao()?;
+            let copiou = self.c(COPIAR_ROUPA.rva, &[ped[0], ped[1], coll as u64])[0] & 1 != 0;
+            let itens = if copiou { crate::look::read_collection(&crate::win::SelfMem, self.base, coll) } else { None };
+            self.soltar(coll);
+            itens
+        }
+        fn roupa_lida(&mut self) -> Option<Vec<u64>> {
+            super::usando()
         }
     }
 
@@ -449,7 +610,10 @@ mod tests {
         token: bool,
         busca_pronta: bool,
         pedido_carregado: bool,
+        atual: Option<Vec<u64>>,
+        lida: Option<Vec<u64>>,
         chamadas: Vec<String>,
+        na_colecao: Vec<u64>,
         soltas: Vec<u32>,
     }
     impl Jogo for Falso {
@@ -470,7 +634,7 @@ mod tests {
             Some(0x10003)
         }
         fn por_na_colecao(&mut self, _: u32, item: u64) -> bool {
-            self.chamadas.push(format!("por {item:x}"));
+            self.na_colecao.push(item);
             true
         }
         fn soltar(&mut self, coll: u32) {
@@ -488,6 +652,24 @@ mod tests {
         fn carregado(&mut self, _: (u64, u64)) -> bool {
             self.pedido_carregado
         }
+        fn roupa_atual(&mut self, _: [u64; 2]) -> Option<Vec<u64>> {
+            self.atual.clone()
+        }
+        fn roupa_lida(&mut self) -> Option<Vec<u64>> {
+            self.lida.clone()
+        }
+    }
+
+    const CORPO: u64 = 0x44E2_1C90_F318_83A7;
+    const CAMISA_VELHA: u64 = 0x44E2_1C90_1111_1111;
+    const CALCA: u64 = 0x44E2_1C90_2222_2222;
+
+    #[test]
+    fn montar_roupa_tira_as_tiradas_e_nao_repete() {
+        let r = montar_roupa(&[CORPO, CAMISA_VELHA, CALCA, CALCA], &[0x1111_1111], &[0x3333_3333]);
+        assert_eq!(r, [CORPO, CALCA, 0x44E2_1C90_3333_3333]);
+        // a peça nova que já estava no corpo não entra duas vezes
+        assert_eq!(montar_roupa(&[CORPO, CALCA], &[], &[CALCA]), [CORPO, CALCA]);
     }
 
     #[test]
@@ -497,29 +679,30 @@ mod tests {
         assert!(p.pedir(Pedido::Tirar(0x44E2_1C90_1234_5678)));
         assert!(p.pedir(Pedido::Vestir(0x5A25_A67E)));
         p.tick(0, &mut j);
-        p.tick(1, &mut j);
         assert_eq!(j.chamadas, ["tirar 12345678", "vestir 44e21c905a25a67e ff0f0011 true"]);
-        assert!(p.mudou && !p.ocupado());
+        assert!(j.na_colecao.is_empty(), "a chave direta pegou: sem colecao");
+        assert!(p.mudou);
     }
 
     #[test]
-    fn carrega_e_cai_no_pedido_da_colecao() {
+    fn vestir_monta_a_roupa_inteira_nunca_so_a_peca() {
         let mut p = Plano::default();
-        // Lucia, peça não carregada: busca; sem token no primeiro script, volta para a fila
-        let mut j = Falso { personagem: LUCIA, ..Default::default() };
+        // Lucia, peça não carregada; a roupa atual tem corpo, camisa velha e calça
+        let mut j = Falso { personagem: LUCIA, atual: Some(vec![CORPO, CAMISA_VELHA, CALCA]), ..Default::default() };
+        p.pedir(Pedido::Tirar(CAMISA_VELHA));
         p.pedir(Pedido::Vestir(0x5A25_A67E));
         p.tick(0, &mut j);
         assert_eq!(j.soltas, [0x10003], "sem token: solta e tenta de novo");
         assert!(p.ocupado());
         j.token = true;
+        j.na_colecao.clear();
         p.tick(10, &mut j);
         assert!(matches!(p.passo, Passo::Buscando { .. }));
+        assert_eq!(j.na_colecao, [CORPO, CALCA, 0x44E2_1C90_5A25_A67E], "roupa atual - camisa velha + nova");
         p.tick(20, &mut j);
         assert!(matches!(p.passo, Passo::Buscando { .. }), "busca andando");
         j.busca_pronta = true;
         p.tick(30, &mut j);
-        // chave direta (sexo 0) recusada -> pedido da coleção
-        assert!(j.chamadas.iter().any(|c| c == "vestir 44e21c905a25a67e ff0f0001 true"), "{:?}", j.chamadas);
         assert!(matches!(p.passo, Passo::Esperando { .. }));
         p.tick(40, &mut j);
         assert!(matches!(p.passo, Passo::Esperando { .. }), "ainda nao carregou");
@@ -532,12 +715,50 @@ mod tests {
         p.tick(50 + SEGURAR_MS, &mut j);
         assert_eq!(j.soltas.len(), 2);
         assert!(!p.ocupado());
+        assert!(p.log.iter().any(|l| l.contains("roupa inteira aplicada")), "{:?}", p.log);
+    }
+
+    #[test]
+    fn sem_ler_a_roupa_nao_veste() {
+        let mut p = Plano::default();
+        let mut j = Falso { personagem: JASON, token: true, ..Default::default() };
+        p.pedir(Pedido::Vestir(0x5A25_A67E));
+        p.tick(0, &mut j);
+        assert!(j.na_colecao.is_empty() && !p.ocupado());
+        assert!(p.log.iter().any(|l| l.contains("NAO vesti")), "{:?}", p.log);
+        // com a última leitura do win.rs, monta com ela
+        j.lida = Some(vec![CORPO, CALCA]);
+        p.pedir(Pedido::Vestir(0x5A25_A67E));
+        p.tick(1, &mut j);
+        assert_eq!(j.na_colecao, [CORPO, CALCA, 0x44E2_1C90_5A25_A67E]);
+    }
+
+    #[test]
+    fn tirar_sozinho_confere_e_remonta_se_ficou() {
+        let mut p = Plano::default();
+        let mut j = Falso { token: true, atual: Some(vec![CORPO, CAMISA_VELHA, CALCA]), ..Default::default() };
+        p.pedir(Pedido::Tirar(CAMISA_VELHA));
+        p.tick(0, &mut j);
+        assert_eq!(j.chamadas, ["tirar 11111111"]);
+        assert!(j.na_colecao.is_empty(), "so tira essa peca");
+        p.tick(CONFERIR_MS - 1, &mut j);
+        assert!(j.na_colecao.is_empty());
+        p.tick(CONFERIR_MS, &mut j);
+        assert_eq!(j.na_colecao, [CORPO, CALCA], "ficou no corpo: roupa sem ela, o resto fica");
+        // saiu de verdade: só confere
+        let mut p = Plano::default();
+        let mut j = Falso { token: true, atual: Some(vec![CORPO, CALCA]), ..Default::default() };
+        p.pedir(Pedido::Tirar(CAMISA_VELHA));
+        p.tick(0, &mut j);
+        p.tick(CONFERIR_MS, &mut j);
+        assert!(j.na_colecao.is_empty() && !p.ocupado());
+        assert!(p.log.iter().any(|l| l.contains("tirar conferido")), "{:?}", p.log);
     }
 
     #[test]
     fn desiste_em_10_s_e_fila_tem_limite() {
         let mut p = Plano::default();
-        let mut j = Falso { token: true, ..Default::default() };
+        let mut j = Falso { token: true, atual: Some(vec![CORPO]), ..Default::default() };
         p.pedir(Pedido::Vestir(0x77));
         p.tick(0, &mut j);
         p.tick(CARREGAR_MS + 1, &mut j);

@@ -161,10 +161,32 @@ RegisterNetEvent('rp:roupas', function(d)
 end)
 
 -- o servidor decidiu: tira o que saiu e veste o que entrou (o multiSIX faz um por vez e escreve "roupa:" no log)
+-- v147: o multiSIX veste montando a roupa INTEIRA (a atual - as tiradas + as novas). Uma peça nova troca a peça da
+-- MESMA categoria do catálogo que o personagem já veste (ex.: a camisa original do protagonista, que o servidor não conhece).
+local function mesmaCategoria(vestir)
+    local usando = SixmGetWornItems and SixmGetWornItems() or nil
+    if type(usando) ~= 'table' then return {} end
+    local idx, cats, novas = Roupas.indice(), {}, {}
+    for _, h in ipairs(vestir) do
+        local hh = Roupas.hashDe('0x' .. tostring(h))
+        local e = hh and idx[hh]
+        if e then cats[e.cat.chave] = true; novas[hh] = true end
+    end
+    local tirar = {}
+    for _, w in ipairs(usando) do
+        local hh = Roupas.hashDe(w)
+        local e = hh and idx[hh]
+        if e and cats[e.cat.chave] and not novas[hh] then tirar[#tirar + 1] = hh end
+    end
+    return tirar
+end
+
 RegisterNetEvent('rp:roupas:aplicar', function(d)
     if type(d) ~= 'table' or not temRoupa then return end
+    local vestir = type(d.vestir) == 'table' and d.vestir or {}
     for _, h in ipairs(type(d.tirar) == 'table' and d.tirar or {}) do SixmRemoveItem('0x' .. tostring(h)) end
-    for _, h in ipairs(type(d.vestir) == 'table' and d.vestir or {}) do SixmWearItem('0x' .. tostring(h)) end
+    for _, h in ipairs(mesmaCategoria(vestir)) do SixmRemoveItem('0x' .. h) end
+    for _, h in ipairs(vestir) do SixmWearItem('0x' .. tostring(h)) end
 end)
 
 if RegisterNuiCallback then
