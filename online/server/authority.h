@@ -249,7 +249,8 @@ public:
         p->corrStreak = 0;
         p->stuck = false;
         p->stuckCount = 0;
-        if (in[2] >= cfg.voidZ) {
+        // v130: nunca guarda a origem do mapa (o jogo deixa o jogador em 0,0,0 antes de pôr ele no mundo; é mar)
+        if (in[2] >= cfg.voidZ && (std::fabs(in[0]) > 2.0f || std::fabs(in[1]) > 2.0f)) {
             p->hasGood = true;
             p->good[0] = in[0], p->good[1] = in[1], p->good[2] = in[2], p->good[3] = s.heading;
         }

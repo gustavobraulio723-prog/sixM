@@ -365,6 +365,8 @@ pub const CONFERE_MS: u64 = 1_000;
 /// v130: no fim da descida o personagem tem que estar a até SEGURA_DIST m do alvo; senão segura o último plano até SEGURA_MS.
 pub const SEGURA_DIST: f32 = 30.0;
 pub const SEGURA_MS: u64 = 6_000;
+/// Scripts diferentes tentados para criar a câmera antes de desistir.
+pub const SCRIPTS_MAX: usize = 6;
 /// Recriações por pedido de cinema (depois só religa o render).
 pub const RECRIAR_MAX: u8 = 2;
 /// Conferências seguidas com a tela fora da nossa câmera (órbita) antes de recriar a câmera.
@@ -393,6 +395,8 @@ pub struct Plano {
     esperou_abertura: bool,
     /// Câmeras recriadas porque a tela não mostrava a nossa (zera a cada pedido novo).
     recriadas: u8,
+    /// Scripts (handlers) em que nenhum tipo de câmera foi aceito: não tenta de novo neles.
+    handlers_ruins: Vec<u64>,
     /// Só testes: no lugar de ESPERAR_ABERTURA (estático, os testes rodam em paralelo).
     #[cfg(test)]
     espera_teste: Option<bool>,
@@ -400,7 +404,7 @@ pub struct Plano {
 
 impl Plano {
     pub fn novo(cfg: Config) -> Plano {
-        Plano { cfg, estado: Estado::Livre, fila: Vec::new(), recusados: Vec::new(), aceito: None, foco: false, esperou_abertura: false, recriadas: 0,
+        Plano { cfg, estado: Estado::Livre, fila: Vec::new(), recusados: Vec::new(), aceito: None, foco: false, esperou_abertura: false, recriadas: 0, handlers_ruins: Vec::new(),
             #[cfg(test)]
             espera_teste: None,
         }
@@ -548,14 +552,15 @@ impl Plano {
                     Estado::Livre
                 } else {
                     let h = j.handler_atual();
-                    if h == 0 {
+                    // v130: um script onde nenhum tipo foi aceito não é tentado de novo (pode ser o que está saindo)
+                    if h == 0 || self.handlers_ruins.contains(&h) {
                         if esperas == 0 {
                             log.push("camera: esperando um script com handler para criar a camera".into());
                         }
                         Estado::Criando { pedido, desde, esperas: esperas + 1 }
                     } else {
                         log.push(format!("camera: script com handler {h:#x} depois de {esperas} ticks; criando"));
-                        self.criar(pedido, agora, j, &mut log)
+                        self.criar(pedido, agora, h, j, &mut log)
                     }
                 }
             }
@@ -589,7 +594,7 @@ impl Plano {
         }
     }
 
-    fn criar(&mut self, pedido: Pedido, agora: u64, j: &mut dyn Jogo, log: &mut Vec<String>) -> Estado {
+    fn criar(&mut self, pedido: Pedido, agora: u64, h: u64, j: &mut dyn Jogo, log: &mut Vec<String>) -> Estado {
         let Some((modo, q, fov, centro)) = Self::modo_de(&pedido, j) else {
             log.push("camera: descida sem alvo (posicao do jogador nao lida); nada feito".into());
             return Estado::Livre;
@@ -601,6 +606,7 @@ impl Plano {
             return Estado::Livre;
         }
         let p = celulas(q.pos);
+        let mut falhos = Vec::new();
         for tipo in tipos {
             // (tipo, pos, rot 0, fov, ativar 1, ordem 2)
             let r = j.chamar(CREATE_CAMERA_WITH_PARAMS, &[tipo as u64, p[0], p[1], 0, 0, fov.to_bits() as u64, 1, 2]);
@@ -608,9 +614,12 @@ impl Plano {
             let existe = cam >= 0 && j.chamar(DOES_CAM_EXIST, &[cam as u32 as u64])[0] & 0xFF != 0;
             if !existe {
                 log.push(format!("camera: tipo {tipo:#010x} ({}) recusado (CREATE_CAMERA_WITH_PARAMS devolveu {cam})", nome_tipo(tipo)));
-                self.recusados.push(tipo);
+                falhos.push(tipo);
                 continue;
             }
+            // só é recusa do TIPO quando outro tipo deu certo no mesmo script
+            self.recusados.extend(falhos);
+            self.handlers_ruins.clear();
             self.aceito = Some(tipo);
             let o = celulas(q.olha);
             j.chamar(POINT_CAM_AT_COORD, &[cam as u32 as u64, o[0], o[1]]);
@@ -619,7 +628,15 @@ impl Plano {
             self.foco(j, centro, log);
             return Estado::Rodando { cam, tipo, modo, inicio: agora, visto: 0, falhas: 0, ultima_existe: agora };
         }
-        log.push("camera: NENHUM tipo de camera aceito; sem camera (o jogo segue normal). Tente camera_tipo = 0xHASH no sixm.ini".into());
+        // v130: MEDIDO no v130c: logo depois da abertura sair, o script do tick recusou os 4 tipos (-1); antes do v130 os mesmos tipos
+        // davam certo em outro script. Então nenhum aceito = o SCRIPT não serve: tenta em outro (até SCRIPTS_MAX) antes de desistir.
+        self.handlers_ruins.push(h);
+        if self.handlers_ruins.len() < SCRIPTS_MAX {
+            log.push(format!("camera: nenhum tipo aceito no script {h:#x}; tento em outro script ({}/{SCRIPTS_MAX})", self.handlers_ruins.len()));
+            return Estado::Criando { pedido, desde: agora, esperas: 0 };
+        }
+        self.handlers_ruins.clear();
+        log.push("camera: NENHUM tipo de camera aceito em nenhum script; sem camera (o jogo segue normal). Tente camera_tipo = 0xHASH no sixm.ini".into());
         Estado::Livre
     }
 
@@ -1206,14 +1223,28 @@ mod tests {
     #[test]
     fn nenhum_tipo_aceito_nao_trava() {
         let mut p = plano();
-        let mut j = Falso { handler: 1, ..Default::default() };
+        let mut j = Falso { handler: 1, jogador: Some([0.0, 0.0, 0.0]), ..Default::default() };
+        p.pedir(lua("descida", r#"{"x":0,"y":0,"z":0}"#));
+        let mut l = Vec::new();
+        for t in 0..SCRIPTS_MAX as u64 + 2 {
+            j.handler = 1 + t; // outro script a cada tick
+            l.extend(p.tick(t * 10, &mut j));
+        }
+        assert!(l.iter().any(|l| l.contains("tento em outro script")), "{l:?}");
+        assert!(l.iter().any(|l| l.contains("NENHUM tipo")), "{l:?}");
+        assert!(!j.render && !p.ocupado());
+        // o mesmo script ruim nao e tentado de novo; um script bom cria
+        let mut p = plano();
+        j.handler = 50;
         p.pedir(lua("descida", r#"{"x":0,"y":0,"z":0}"#));
         let l = p.tick(0, &mut j);
-        assert!(l.iter().any(|l| l.contains("NENHUM tipo")));
-        assert!(!j.render && !p.ocupado());
-        p.pedir(lua("descida", r#"{"x":0,"y":0,"z":0}"#));
+        assert!(l.iter().any(|l| l.contains("tento em outro script")));
         let l = p.tick(10, &mut j);
-        assert!(l.iter().any(|l| l.contains("ja foram recusados")));
+        assert!(!l.iter().any(|l| l.contains("criando")), "mesmo handler: espera {l:?}");
+        j.handler = 51;
+        j.aceitos = vec![joaat("DEFAULT_SCRIPTED_CAMERA")];
+        let l = p.tick(20, &mut j);
+        assert!(l.iter().any(|l| l.contains("criada")), "{l:?}");
     }
 
     #[test]

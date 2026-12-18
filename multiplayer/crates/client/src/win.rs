@@ -1977,7 +1977,11 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                     s.set_ext(&ext);
                 }
             }
-            s.send_position(p, vel, heading);
+            // v130: MEDIDO no v130c: o jogador aparece em (0,0,0) antes do jogo pôr ele no mundo; essa posição ia para o servidor,
+            // virava a "última posição boa" e o resgate "preso nas correções" mandou o jogador para (0,0,0) (no mar). Nunca manda.
+            if crate::combat::posicao_de_verdade([p[0] as f32, p[1] as f32, p[2] as f32]) {
+                s.send_position(p, vel, heading);
+            }
             prev = Some((p, now));
         }
         // Our model + outfit for the other players' puppets (`aparencia_ler = 1`, look.rs).
@@ -2054,8 +2058,12 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
         // that was measured moving it. Kept until the player exists and the script hook answers.
         for (name, args) in &events.server_events {
             if let Some((to, _heading)) = combat::parse_teleport(name, args) {
-                server_tp = Some((to, 0u8));
-                nascer.servidor_mandou();
+                if combat::posicao_de_verdade(to) {
+                    server_tp = Some((to, 0u8));
+                    nascer.servidor_mandou();
+                } else {
+                    log.line(&format!("server teleport: RECUSADO para ({:.1}, {:.1}, {:.1}): e a origem do mapa (posicao que o servidor guardou antes do jogador existir)", to[0], to[1], to[2]));
+                }
             }
             if name == "__lv:respawn" {
                 nascer.servidor_mandou();

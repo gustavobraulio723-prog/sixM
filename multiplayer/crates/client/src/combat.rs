@@ -87,6 +87,11 @@ pub fn parse_numbers(json: &str) -> Option<Vec<f64>> {
     inner.split(',').map(|t| t.trim().parse::<f64>().ok().filter(|v| v.is_finite())).collect()
 }
 
+/// v130: a origem do mapa (0,0,0) é onde o jogo deixa o jogador antes de pôr ele no mundo; não é posição de verdade (é mar).
+pub fn posicao_de_verdade(p: [f32; 3]) -> bool {
+    p.iter().all(|v| v.is_finite()) && (p[0].abs() > 2.0 || p[1].abs() > 2.0)
+}
+
 /// `__lv:teleport` [x, y, z, heading in degrees]: the server moves the local player (spawn, /tp, saved position).
 /// Coordinates beyond 100 km are refused.
 pub fn parse_teleport(name: &str, args: &str) -> Option<([f32; 3], f32)> {
@@ -317,6 +322,8 @@ mod tests {
     fn teleport_event_is_parsed_and_bounded() {
         assert_eq!(parse_teleport("__lv:teleport", "[-2403.33,-3507.56,9.24,246]"), Some(([-2403.33, -3507.56, 9.24], 246.0)));
         assert_eq!(parse_teleport("__lv:teleport", "[1,2,3]"), Some(([1.0, 2.0, 3.0], 0.0)));
+        assert!(!posicao_de_verdade([0.0, 0.0, 0.0]) && !posicao_de_verdade([0.0, -0.0, -3.47]) && !posicao_de_verdade([f32::NAN, 5.0, 0.0]));
+        assert!(posicao_de_verdade([-54.6, -1821.8, 4.6]) && posicao_de_verdade([0.0, 300.0, 10.0]));
         assert_eq!(parse_teleport("__lv:teleport", "[1,2]"), None);
         assert_eq!(parse_teleport("__lv:teleport", "[1e9,2,3,4]"), None);
         assert_eq!(parse_teleport("__lv:respawn", "[1,2,3,4]"), None);
