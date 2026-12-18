@@ -915,6 +915,9 @@ impl Link for Session {
         self.next_rid = self.next_rid.wrapping_add(1).max(1);
         let packet = encode_chat(self.token, rid, self.id, text);
         let _ = self.sock.send(&packet);
+        // v157: `/car` -> o carro do servidor que aparecer perto recebe o jogador (carro.rs)
+        #[cfg(windows)]
+        crate::carro::vivo::chat_enviado(text);
         self.rel_out.push((rid, packet, Instant::now(), 1));
         true
     }

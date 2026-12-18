@@ -779,6 +779,50 @@ pub mod carro {
     /// '\\' -> '/'. Our `carro::model_hash` reproduces the 8 values VISE lists as checked in game.
     pub const MODEL_HASH_FN: u32 = 0x04F6_6DE0;
     pub const MODEL_NAME_FOLD_TABLE: u32 = 0x065B_23B0;
+
+    // v157 (2026-12-18): fila de criação de veículos SEM tarefa de script, como o `VISE::_CREATE_VEHICLE`
+    // (VISE, MIT: core/src/vehicle_create.cpp, profiles/1.0.2.1.json hooks.vehicle_create.submit).
+    // [file] capstone no exe e95020b2…8993: o padrão da VISE casa UMA vez, em 0x04ABE250.
+    // submit(rcx = pedido de 0xC0 bytes, rdx = 0x60 bytes de callbacks (copiados com 3 vmovups), r8 = *i32 status)
+    // -> u32 id (0xFFFFFFFF = nada). Não lê TLS, não resolve token, não cria tarefa: faz as mesmas três
+    // checagens do caminho da native (0x04AB85F0 / 0x04AB8720 / 0x04AB8800, as três aceitam tarefa nula),
+    // monta os params (0x04AB8920) e chama a criação 0x007920B0 — a MESMA que a native
+    // `_CREATE_VEHICLE_FROM_SETUP_ASYNC` (0x04AB82C0 -> 0x04AB8450) chama depois do token.
+    // O pedido é lido com `vmovaps` em +0x20 e +0xA0: precisa de alinhamento 16.
+    pub const FILA_SUBMIT: u32 = 0x04AB_E250;
+    /// Primeiros 24 bytes (prólogo; = começo do padrão da VISE).
+    pub const FILA_SUBMIT_CABECA: [u8; 24] = [
+        0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0x68, 0x08, 0x00, 0x00, 0xC5, 0x78, 0x29, 0xBC, 0x24, 0x50, 0x08, 0x00, 0x00, 0xC5,
+        0x78, 0x29,
+    ];
+    /// Em +0x66 (0x04ABE2B6): `mov rbx,rcx; xor ecx,ecx; mov rsi,r8; mov rdi,rdx; mov dword [r8],0; call 0x04AB85F0;
+    /// ... call 0x04AB8720; ... call 0x04AB8800` — os rel32 amarram o build.
+    pub const FILA_SUBMIT_MEIO_OFF: u32 = 0x66;
+    pub const FILA_SUBMIT_MEIO: [u8; 59] = [
+        0x48, 0x89, 0xCB, 0x31, 0xC9, 0x4C, 0x89, 0xC6, 0x48, 0x89, 0xD7, 0x41, 0xC7, 0x00, 0x00, 0x00, 0x00, 0x00, 0xE8, 0x23, 0xA3, 0xFF,
+        0xFF, 0x84, 0xC0, 0x0F, 0x84, 0x39, 0x04, 0x00, 0x00, 0x48, 0x89, 0xD9, 0x31, 0xD2, 0xE8, 0x41, 0xA4, 0xFF, 0xFF, 0x84, 0xC0, 0x0F,
+        0x84, 0x2F, 0x04, 0x00, 0x00, 0x48, 0x89, 0xD9, 0x31, 0xD2, 0xE8, 0x0F, 0xA5, 0xFF, 0xFF,
+    ];
+    /// Tamanho do pedido (VISE `static_assert(sizeof == 0xC0)`; [file] o submit lê até +0xB8).
+    pub const FILA_PEDIDO_TAM: usize = 0xC0;
+    /// Callbacks: 12 ponteiros (0x60 bytes); todos nulos = nenhum (VISE, visto no jogo por eles).
+    pub const FILA_CALLBACKS_TAM: usize = 0x60;
+    /// Status gravado em *r8. [file] 0x04ABE70E/716/71E/792/6C5.
+    pub const FILA_TOMADO: i32 = 5;
+    /// Nome do status para o log. 1 = 0x04AB85F0 (trava/estado global da fila; a VISE chama de "ocupado"),
+    /// 2 = 0x04AB8720 (modelo/posição: |x|,|y|,|z| dentro dos limites + checagem do mundo), 3 = 0x04AB8800
+    /// (modelo do veículo/arquétipo), 4 = a criação 0x007920B0 devolveu -1.
+    pub fn fila_status(s: i32) -> &'static str {
+        match s {
+            0 => "nada gravado",
+            1 => "fila ocupada (0x04AB85F0)",
+            2 => "posicao/mundo recusado (0x04AB8720)",
+            3 => "modelo recusado (0x04AB8800)",
+            4 => "criacao 0x007920B0 devolveu -1",
+            5 => "tomado",
+            _ => "?",
+        }
+    }
 }
 
 /// Global holding a pointer to the local player's ped. [vodka]

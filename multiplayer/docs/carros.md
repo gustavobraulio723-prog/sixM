@@ -123,3 +123,37 @@ do ReVIved), e estado dos veículos do servidor (`carros_remotos`: o protocolo l
 - `combustivel: carro com X de Y (Z%)`, `combustivel: _SET_PETROL_LEVEL_FRACTION(...)`.
 - `carro: estado do carro que dirigimos: ...`, `carro: _APPLY_VEHICLE_PRESET_BY_HASH(...) ... lido depois`,
   `carro: estado do carro do jogador N: K chamada(s) ...`.
+
+## v157 (2026-12-18): criação pela fila do jogo (sem token de script) — `carro_fila`, `carro_sentar_servidor`
+
+**Causa medida do `/car sultan` que não apareceu (log v156-carro):** `thread_proprio = 1` faz o `carro.rs` rodar só no
+NOSSO thread (`hook.rs::modulos`), que não tem programa de script: `program_of` devolve 0 e o caminho antigo
+(`token_for` -> `_CREATE_VEHICLE_FROM_SETUP_ASYNC`) nunca chega a olhar programa nenhum — daí
+"0 programa(s) de script vistos" (os "TLS igual 10" vieram dos peds/roupa, que rodam no tick do script real).
+Mesmo no tick real só rodam story000 e 0xf024c932 (lista branca do `cru`), e não sabemos se têm o tipo veículo.
+
+**Correção:** `carro_fila = 1` (padrão) pede o carro direto na fila de criação 0x04ABE250, como o
+`VISE::_CREATE_VEHICLE` (VISE, MIT: `core/src/vehicle_create.cpp`, `profiles/1.0.2.1.json` hooks.vehicle_create).
+Medido por nós (capstone, exe e95020b2…): o padrão da VISE casa uma vez em 0x04ABE250; a função NÃO lê TLS nem
+programa, faz as mesmas 3 checagens da native (0x04AB85F0/8720/8800, aceitam tarefa nula) e chama a mesma criação
+0x007920B0. Status em *r8: 5 tomado; 1 fila ocupada; 2 posição/mundo; 3 modelo; 4 criação devolveu -1 (todos: tenta
+de novo a cada 250 ms por 15 s). Pedido de 0xC0 bytes alinhado em 16 (`carro::pedido_fila`), 12 callbacks nulos.
+Sem tarefa, o carro é achado por GET_CLOSEST_VEHICLE (8 m, mesmo modelo), ainda só 10 s depois do personagem existir.
+Bytes conferidos antes de ligar: prólogo (24) e +0x66 (59, com os rel32 das 3 checagens). O caminho antigo continua
+como reserva (`carro_fila = 0` ou bytes diferentes).
+
+**Apagar:** [file] 0x01D291E0 (DELETE_VEHICLE) só apaga quando o dono de script do carro é o script que chama
+(0x00A54D90); carro da fila não tem dono. Se depois de 1 s ainda existir: invisível + 200 m para baixo e esquecido
+(não medido o que o jogo faz com ele lá). Carro do servidor que some (`/dv`): tira o jogador antes, idem.
+
+**`/car` senta (`carro_sentar_servidor = 1`):** quando o jogador manda `/car` no chat, o primeiro carro do servidor
+que aparecer a até 12 m dele em 20 s recebe o jogador no banco do motorista (mesmo `sentar_tick` do `N carro`).
+
+### Linhas do log
+- começo: `carro: fila: ligada (0x04ABE250, ...)` (ou `NAO tem os bytes medidos` / `DESLIGADA`).
+- `carro: /car mandado; o proximo carro do servidor ...`
+- `carro: fila 0x04ABE250 tomou o pedido (id 0x.., status 5) de sultan em x y z; sem tarefa: procurando com GET_CLOSEST_VEHICLE`
+- ou `carro: fila 0x04ABE250 nao tomou agora: status N (...)` e, depois de 15 s, `a fila do jogo nao tomou o pedido em 15 s (ultimo: ...)`.
+- `carro: novo veiculo 0x..:0x.. no mundo (GET_CLOSEST_VEHICLE, X s, ...)`, `carro: carro do servidor #N a D m depois do /car: pondo o jogador ...`,
+  `SET_PED_INTO_VEHICLE assento -1`, `jogador DENTRO do carro`.
+- `o carro nao apareceu em 12 s` = a fila tomou mas a busca não achou (mandar o log).

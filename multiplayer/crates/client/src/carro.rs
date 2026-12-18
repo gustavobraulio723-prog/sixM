@@ -219,6 +219,12 @@ pub struct Config {
     /// v140 `carro_estado = 1|0` (padrão 1, só com `carros_jogadores = 1`): manda portas/pneus/janelas/saúde/preset
     /// do carro que dirigimos e aplica nas cópias dos carros dos outros.
     pub estado: bool,
+    /// v157 `carro_fila = 1|0` (padrão 1): cria pela fila de veículos do jogo (0x04ABE250, sem tarefa de script, como o
+    /// `VISE::_CREATE_VEHICLE`) e acha o carro por GET_CLOSEST_VEHICLE. 0 = só o caminho antigo (token + tarefa).
+    pub fila: bool,
+    /// v157 `carro_sentar_servidor = 1|0` (padrão 1): depois de mandar `/car` no chat, o primeiro veículo do servidor que
+    /// aparecer a até 12 m do jogador (em 20 s) recebe o jogador no banco do motorista.
+    pub sentar_servidor: bool,
 }
 
 impl Default for Config {
@@ -238,6 +244,8 @@ impl Default for Config {
             sem_rastreador: true,
             perto: true,
             estado: true,
+            fila: true,
+            sentar_servidor: true,
         }
     }
 }
@@ -265,13 +273,15 @@ impl Config {
             "carro_sem_rastreador" => self.sem_rastreador = v.trim() != "0",
             "carro_procurar_perto" => self.perto = v.trim() != "0",
             "carro_estado" => self.estado = v.trim() != "0",
+            "carro_fila" => self.fila = v.trim() != "0",
+            "carro_sentar_servidor" => self.sentar_servidor = v.trim() != "0",
             _ => return false,
         }
         true
     }
     pub fn descrever(&self) -> String {
         format!(
-            "carros={} carros_remotos={} carro_trancar={} carros_jogadores={} corpo={} boneco_pulo={} carro_rot={} carro_vel={} carro_atraso={} carro_pendentes={} carro_sem_chave={} carro_sem_rastreador={} carro_procurar_perto={} carro_estado={}",
+            "carros={} carros_remotos={} carro_trancar={} carros_jogadores={} corpo={} boneco_pulo={} carro_rot={} carro_vel={} carro_atraso={} carro_pendentes={} carro_sem_chave={} carro_sem_rastreador={} carro_procurar_perto={} carro_estado={} carro_fila={} carro_sentar_servidor={}",
             self.ligado as u8,
             self.remotos as u8,
             self.trancar.map_or("-".into(), |n| n.to_string()),
@@ -285,7 +295,9 @@ impl Config {
             self.sem_chave as u8,
             self.sem_rastreador as u8,
             self.perto as u8,
-            self.estado as u8
+            self.estado as u8,
+            self.fila as u8,
+            self.sentar_servidor as u8
         )
     }
 }
@@ -312,7 +324,50 @@ pub enum Criacao {
     /// Este script não tem o tipo "veículo" ou o TLS não deixa prender: tentar em outro tick.
     SemToken,
     Recusado(String),
+    /// v157: a fila do jogo (0x04ABE250) tomou o pedido (status 5); não há tarefa: o carro é achado por
+    /// GET_CLOSEST_VEHICLE perto do ponto pedido.
+    Fila { id: u32 },
+    /// v157: a fila não tomou agora (status e motivo para o log): tentar de novo daqui a pouco.
+    Tentar(String),
 }
+
+/// v157: o pedido de 0xC0 bytes da fila de veículos (0x04ABE250), com os valores do `fill_request` da VISE
+/// (MIT, core/src/vehicle_create.cpp; visto no jogo 1.0.2.1 por eles): modelo +0x00, região -1 em +0x1C,
+/// posição em +0x20 (w = 0), rumo (radianos) em +0x30, bytes +0x3A = 1 e +0x45 = 1, raio de colocação 3 m em
+/// +0x54, capacidade de peças 9 em +0x60, origem -1 em +0xB4. O ponteiro das peças (+0x68 -> +0x70, dentro do
+/// próprio pedido) só dá para pôr com o endereço final: fica 0 aqui (com 0 peças em +0x64 o submit não o lê, [file]).
+pub fn pedido_fila(model: u64, pos: [f32; 3], heading_rad: f32) -> [u8; g::FILA_PEDIDO_TAM] {
+    let mut p = [0u8; g::FILA_PEDIDO_TAM];
+    let mut put = |off: usize, b: &[u8]| p[off..off + b.len()].copy_from_slice(b);
+    put(0x00, &model.to_le_bytes());
+    put(0x1C, &(-1i32).to_le_bytes());
+    put(0x20, &pos[0].to_le_bytes());
+    put(0x24, &pos[1].to_le_bytes());
+    put(0x28, &pos[2].to_le_bytes());
+    put(0x30, &heading_rad.to_le_bytes());
+    put(0x3A, &[1]);
+    put(0x45, &[1]);
+    put(0x54, &3.0f32.to_le_bytes());
+    put(0x60, &9u32.to_le_bytes());
+    put(0xB4, &(-1i32).to_le_bytes());
+    p
+}
+
+/// v157: o texto do chat é o comando `/car` (com ou sem modelo)?
+pub fn e_comando_car(texto: &str) -> bool {
+    let t = texto.trim_start();
+    match t.get(..4) {
+        Some(c) if c.eq_ignore_ascii_case("/car") => {
+            let resto = &t[4..];
+            resto.is_empty() || resto.starts_with(char::is_whitespace)
+        }
+        _ => false,
+    }
+}
+
+/// v157: quanto tempo depois de mandar `/car` o carro do servidor que aparecer perto recebe o jogador.
+pub const SENTAR_SERVIDOR_MS: u64 = 20_000;
+pub const SENTAR_SERVIDOR_DIST: f32 = 12.0;
 
 /// O que o estado precisa do jogo (o real chama as natives; os testes usam um falso).
 pub trait Jogo {
@@ -492,6 +547,8 @@ const MAX_TENTATIVAS_SENTAR: u32 = 5;
 const CARREGAR_MS: u64 = 20_000;
 const SEM_TOKEN_MS: u64 = 15_000;
 const ESPERA_MS: u64 = 12_000;
+/// v157: fila do jogo ocupada/recusou: tentar de novo depois disto.
+const FILA_DE_NOVO_MS: u64 = 250;
 const DISTANCIA_FRENTE: f32 = 5.0;
 /// Distância quando o jogador já está num veículo (v74c: criar em cima do veículo atual derrubou o jogo).
 const DISTANCIA_FRENTE_NO_CARRO: f32 = 9.0;
@@ -586,6 +643,13 @@ pub struct Carros {
     /// v140: estado do carro que dirigimos (carro, estado, lido em).
     estado_local: Option<(Entidade, EstadoCarro, u64)>,
     estado_logado: Option<EstadoCarro>,
+    /// v157: fila do jogo: não pedir de novo antes disto; último motivo de "não tomou".
+    fila_prox: u64,
+    fila_motivo: String,
+    /// v157: o jogador mandou `/car`: até quando o próximo carro do servidor perto dele recebe o jogador.
+    sentar_servidor_ate: Option<u64>,
+    /// v157: carros que o DELETE_VEHICLE não tirou (fila sem dono de script): escondidos, nunca mais tocados.
+    escondidos: u32,
 }
 
 impl Carros {
@@ -629,6 +693,15 @@ impl Carros {
         if self.log.len() < MAX_LOG {
             self.log.push(s);
         }
+    }
+
+    /// v157: o jogador mandou `/car` no chat (o servidor cria o carro; quando ele aparecer perto, sentamos).
+    pub fn pediu_car(&mut self, agora: u64) {
+        if !self.cfg.remotos || !self.cfg.sentar_servidor {
+            return;
+        }
+        self.sentar_servidor_ate = Some(agora + SENTAR_SERVIDOR_MS);
+        self.l(format!("carro: /car mandado; o proximo carro do servidor a ate {SENTAR_SERVIDOR_DIST} m em {} s recebe o jogador", SENTAR_SERVIDOR_MS / 1000));
     }
 
     pub fn pedir(&mut self, p: Pedido) -> String {
@@ -793,8 +866,20 @@ impl Carros {
         self.me_desde.get_or_insert(agora);
         for e in std::mem::take(&mut self.fila_apagar_remoto) {
             if existe(j, e) {
+                if self.sentar.is_some_and(|(v, _, _)| v == e) {
+                    self.sentar = None;
+                }
+                let dentro = j.chamar(g::GET_VEHICLE_PED_IS_USING, &[me.0, me.1, 0]);
+                if (dentro[0], dentro[1]) == e {
+                    j.chamar(g::WARP_PED_OUT_OF_VEHICLE, &[me.0, me.1]);
+                    self.l("carro: jogador estava no veiculo do servidor que saiu; _WARP_PED_OUT_OF_VEHICLE".into());
+                }
                 self.apagar_nosso(j, e);
                 self.l(format!("carro: veiculo do servidor saiu; DELETE_VEHICLE em {:#x}:{:#x}", e.0, e.1));
+                if existe(j, e) {
+                    self.esconder(j, me, e);
+                    self.l("carro: ... continua existindo (carro da fila, sem dono de script): escondido".into());
+                }
             }
         }
         self.pendentes_tick(j, agora);
@@ -825,7 +910,11 @@ impl Carros {
         }
         if self.cfg.ligado {
             self.ler_local(j, me, agora);
+        }
+        if self.cfg.ligado || self.cfg.remotos {
             self.sentar_tick(j, me, agora);
+        }
+        if self.cfg.ligado {
             self.apagar_tick(j, me, agora);
         }
         if self.trabalho.is_none() && self.apagando.is_none() {
@@ -1152,10 +1241,16 @@ impl Carros {
             }
             _ => {
                 let ainda = existe(j, v);
-                self.l(format!("carro: depois de 1 s o carro {}", if ainda { "AINDA EXISTE (o jogo nao apagou)" } else { "sumiu (apagado)" }));
-                if !ainda {
-                    self.meu = None;
+                if ainda {
+                    // v157: carro da fila (sem dono de script): o DELETE_VEHICLE do jogo só apaga o que é do script que
+                    // chama ([file] 0x01D291E0 compara o dono com 0x00A54D90 e sai). Esconde e esquece; senão o próximo
+                    // `N carro` ficaria preso tentando apagar este.
+                    self.esconder(j, me, v);
+                    self.l("carro: depois de 1 s o carro AINDA EXISTE (o jogo nao apagou): escondido e esquecido".into());
+                } else {
+                    self.l("carro: depois de 1 s o carro sumiu (apagado)".into());
                 }
+                self.meu = None;
                 self.apagando = None;
             }
         }
@@ -1210,6 +1305,24 @@ impl Carros {
         self.destravar.retain(|(d, _, _)| *d != e);
         self.tirar_pendente(j, e, "antes de apagar");
         j.apagar(e);
+    }
+
+    /// v157: um carro que o DELETE_VEHICLE não tirou: invisível e 200 m para baixo (fora do caminho), se o jogador
+    /// não estiver dentro. NÃO medido: o que o jogo faz com um veículo debaixo do mapa (esperado: some/limpa).
+    fn esconder(&mut self, j: &mut dyn Jogo, me: Entidade, e: Entidade) {
+        self.mostrar.retain(|(m, _)| *m != e);
+        self.escondidos += 1;
+        j.chamar(g::SET_ENTITY_VISIBLE, &[e.0, e.1, 0]);
+        let dentro = j.chamar(g::GET_VEHICLE_PED_IS_USING, &[me.0, me.1, 0]);
+        if (dentro[0], dentro[1]) == e {
+            self.l("carro: jogador dentro do carro a esconder: so invisivel (nao movido)".into());
+            return;
+        }
+        let p = vec_de(&j.chamar(g::GET_ENTITY_COORDS, &[e.0, e.1, 1]));
+        if p.iter().all(|v| v.is_finite()) {
+            let (c0, c1) = vec_cel([p[0], p[1], p[2] - 200.0]);
+            j.chamar(g::SET_ENTITY_COORDS_AND_HEADING_NO_OFFSET_DEFERRED, &[e.0, e.1, c0, c1, f32b(0.0), 1, 1, f32b(-1.0)]);
+        }
     }
 
     fn tirar_pendente(&mut self, j: &mut dyn Jogo, e: Entidade, quando: &str) {
@@ -1402,10 +1515,36 @@ impl Carros {
                         ([p[0] + f[0] * d, p[1] + f[1] * d, p[2]], h)
                     }
                 };
+                if agora < self.fila_prox {
+                    self.trabalho = Some(t);
+                    return;
+                }
                 match j.criar(t.model, pos, heading) {
                     Criacao::Pedido(task) => {
                         self.l(format!("carro: o jogo aceitou o pedido (tarefa {task:#x}) em {:.1} {:.1} {:.1}", pos[0], pos[1], pos[2]));
                         t.fase = Fase::Esperar { task, pos, desde: agora, ultimo: 0 };
+                    }
+                    Criacao::Fila { id } => {
+                        self.l(format!(
+                            "carro: fila 0x04ABE250 tomou o pedido (id {id:#x}, status 5) de {} em {:.1} {:.1} {:.1}; sem tarefa: procurando com GET_CLOSEST_VEHICLE",
+                            nome_do_modelo(t.model),
+                            pos[0],
+                            pos[1],
+                            pos[2]
+                        ));
+                        self.fila_motivo.clear();
+                        t.fase = Fase::Esperar { task: 0, pos, desde: agora, ultimo: 0 };
+                    }
+                    Criacao::Tentar(m) => {
+                        self.fila_prox = agora + FILA_DE_NOVO_MS;
+                        if self.fila_motivo != m {
+                            self.l(format!("carro: fila 0x04ABE250 nao tomou agora: {m} (tento a cada {FILA_DE_NOVO_MS} ms)"));
+                            self.fila_motivo = m.clone();
+                        }
+                        if agora > desde + SEM_TOKEN_MS {
+                            self.fila_motivo.clear();
+                            return self.falhar(&t, format!("a fila do jogo nao tomou o pedido em {} s (ultimo: {m})", SEM_TOKEN_MS / 1000));
+                        }
                     }
                     Criacao::SemToken => {
                         if agora > desde + SEM_TOKEN_MS {
@@ -1430,8 +1569,10 @@ impl Carros {
                         achado = Some((e, "tarefa"));
                     }
                 }
-                let perto_ok = self.cfg.perto && agora >= self.me_desde.unwrap_or(u64::MAX).saturating_add(PERTO_DEPOIS_DO_LOAD_MS) && agora >= desde + 1000;
-                if achado.is_none() && self.cfg.perto && !perto_ok && !self.perto_adiado {
+                // v157: sem tarefa (fila) a busca é o único jeito de achar o carro: liga mesmo com carro_procurar_perto = 0
+                let procurar = self.cfg.perto || task == 0;
+                let perto_ok = procurar && agora >= self.me_desde.unwrap_or(u64::MAX).saturating_add(PERTO_DEPOIS_DO_LOAD_MS) && agora >= desde + if task == 0 { 300 } else { 1000 };
+                if achado.is_none() && procurar && !perto_ok && !self.perto_adiado {
                     self.perto_adiado = true;
                     self.l(format!(
                         "carro: GET_CLOSEST_VEHICLE adiado: so {} s depois do personagem existir (Kerosene viu crash logo depois do load); ate la so a tarefa",
@@ -1479,6 +1620,17 @@ impl Carros {
                             Dono::Remoto(id) => {
                                 if let Some(r) = self.remotos.get_mut(&id) {
                                     r.ent = Some(e);
+                                }
+                                if let Some(ate) = self.sentar_servidor_ate {
+                                    let p = vec_de(&j.chamar(g::GET_ENTITY_COORDS, &[me.0, me.1, 1]));
+                                    let d = distancia(p, pos);
+                                    if agora > ate {
+                                        self.sentar_servidor_ate = None;
+                                    } else if d <= SENTAR_SERVIDOR_DIST && self.sentar.is_none() {
+                                        self.sentar_servidor_ate = None;
+                                        self.sentar = Some((e, agora + 100, 0));
+                                        self.l(format!("carro: carro do servidor #{id} a {d:.1} m depois do /car: pondo o jogador no banco do motorista"));
+                                    }
                                 }
                             }
                             Dono::Jogador(id) => match self.jogadores.get_mut(&id) {
@@ -1557,6 +1709,8 @@ pub mod vivo {
     /// v140: bytes conferidos do remove da tabela de pendentes e da busca objeto-da-referência / aparência.
     static REMOVE_OK: AtomicBool = AtomicBool::new(false);
     static OBJETO_OK: AtomicBool = AtomicBool::new(false);
+    /// v157: submit da fila de veículos (0x04ABE250) com os bytes medidos e `carro_fila = 1`.
+    static FILA_OK: AtomicBool = AtomicBool::new(false);
     static APARENCIA_OK: AtomicBool = AtomicBool::new(false);
     static ULTIMO_MS: AtomicU64 = AtomicU64::new(0);
     static ESTADO: Mutex<Option<(Carros, Instant)>> = Mutex::new(None);
@@ -1572,6 +1726,10 @@ pub mod vivo {
             unsafe { hook::call_native(self.base, n.0, cel) }
         }
         fn criar(&mut self, model: u64, pos: [f32; 3], heading_rad: f32) -> Criacao {
+            if FILA_OK.load(Ordering::Acquire) {
+                // SAFETY: bytes do submit conferidos em `iniciar`; thread de script do jogo (gancho ou nosso thread).
+                return unsafe { criar_fila(self.base, model, pos, heading_rad) };
+            }
             // SAFETY: dentro do gancho do interpretador, build conferido.
             match unsafe { crate::spawn::create_vehicle(self.base, self.thread, model, pos, heading_rad) } {
                 crate::spawn::Outcome::Queued { task, .. } => Criacao::Pedido(task),
@@ -1656,6 +1814,36 @@ pub mod vivo {
         }
     }
 
+    /// v157: pede o carro direto na fila de criação do jogo (0x04ABE250), sem token nem tarefa de script — o que o
+    /// `VISE::_CREATE_VEHICLE` faz (VISE, MIT). [file] o submit não lê TLS nem o programa do script: funciona no nosso
+    /// thread (`thread_proprio`), onde o caminho antigo nunca acha token ("0 programa(s) de script vistos").
+    ///
+    /// # Safety
+    /// Thread de script do jogo; build com os bytes de `FILA_SUBMIT_CABECA`/`FILA_SUBMIT_MEIO` conferidos.
+    unsafe fn criar_fila(base: u64, model: u64, pos: [f32; 3], heading_rad: f32) -> Criacao {
+        if model == 0 || !crate::spawn::position_ok(pos) || !heading_rad.is_finite() {
+            return Criacao::Recusado("modelo ou posicao invalida".into());
+        }
+        #[repr(C, align(16))]
+        struct Pedido([u8; g::FILA_PEDIDO_TAM]);
+        #[repr(C, align(16))]
+        struct Callbacks([u64; g::FILA_CALLBACKS_TAM / 8]);
+        let mut p = Pedido(super::pedido_fila(model, pos, heading_rad));
+        // +0x68 = ponteiro para as peças dentro do próprio pedido (+0x70), como a VISE.
+        let pecas = p.0.as_ptr() as u64 + 0x70;
+        p.0[0x68..0x70].copy_from_slice(&pecas.to_le_bytes());
+        let cb = Callbacks([0; g::FILA_CALLBACKS_TAM / 8]);
+        let mut status: i32 = 0;
+        let submit: unsafe extern "system" fn(*mut u8, *const u64, *mut i32) -> u32 =
+            unsafe { std::mem::transmute((base + g::FILA_SUBMIT as u64) as usize) };
+        let id = unsafe { submit(p.0.as_mut_ptr(), cb.0.as_ptr(), &mut status) };
+        if status == g::FILA_TOMADO && id != u32::MAX {
+            Criacao::Fila { id }
+        } else {
+            Criacao::Tentar(format!("status {status} ({}), id {id:#x}", g::fila_status(status)))
+        }
+    }
+
     impl Real {
         /// (objeto, id) de um veículo pela referência de script; None se não for veículo agora.
         fn objeto(&self, e: Entidade) -> Option<(u64, u32)> {
@@ -1694,6 +1882,13 @@ pub mod vivo {
         let objeto = cabeca(g::OBJETO_DE_REF, &g::OBJETO_DE_REF_CABECA);
         let remove = cabeca(g::PENDENTE_REMOVE, &g::PENDENTE_REMOVE_CABECA);
         let aparencia = cabeca(g::APARENCIA_DE_ID, &g::APARENCIA_DE_ID_CABECA);
+        let fila = cabeca(g::FILA_SUBMIT, &g::FILA_SUBMIT_CABECA) && cabeca(g::FILA_SUBMIT + g::FILA_SUBMIT_MEIO_OFF, &g::FILA_SUBMIT_MEIO);
+        FILA_OK.store(fila && cfg.fila, Ordering::Release);
+        linhas.push(match (cfg.fila, fila) {
+            (false, _) => "carro: fila: DESLIGADA (carro_fila = 0): so o caminho antigo (token do script + tarefa)".into(),
+            (true, false) => "carro: fila: 0x04ABE250 NAO tem os bytes medidos: so o caminho antigo (token do script + tarefa)".into(),
+            (true, true) => "carro: fila: ligada (0x04ABE250, sem token/tarefa, como o VISE::_CREATE_VEHICLE); o carro e achado por GET_CLOSEST_VEHICLE".into(),
+        });
         OBJETO_OK.store(objeto, Ordering::Release);
         REMOVE_OK.store(objeto && remove && cfg.pendentes != 0, Ordering::Release);
         APARENCIA_OK.store(objeto && aparencia, Ordering::Release);
@@ -1724,6 +1919,19 @@ pub mod vivo {
 
     pub fn ligar(sim: bool) {
         LIGADO.store(sim, Ordering::Release);
+    }
+
+    /// v157: chamado quando o jogador manda texto no chat; `/car` arma o "sentar no próximo carro do servidor".
+    pub fn chat_enviado(texto: &str) {
+        if !super::e_comando_car(texto) {
+            return;
+        }
+        if let Ok(mut e) = ESTADO.lock() {
+            if let Some((c, inicio)) = e.as_mut() {
+                let agora = inicio.elapsed().as_millis() as u64 + INTERVALO_MS;
+                c.pediu_car(agora);
+            }
+        }
     }
 
     pub fn pronto() -> bool {
@@ -1855,6 +2063,10 @@ mod tests {
         assert!(c.set("carro_sem_chave", "0") && !c.sem_chave);
         assert!(c.set("carro_procurar_perto", "0") && !c.perto);
         assert!(c.descrever().contains("carro_pendentes=0 carro_sem_chave=0"));
+        assert!(d.fila && d.sentar_servidor);
+        assert!(c.set("carro_fila", "0") && !c.fila);
+        assert!(c.set("carro_sentar_servidor", "0") && !c.sentar_servidor);
+        assert!(c.descrever().contains("carro_fila=0 carro_sentar_servidor=0"));
     }
 
     const ME: Entidade = (0xAAAA, 0x1);
@@ -1891,6 +2103,11 @@ mod tests {
         /// saúde da lataria (0..1) que o jogo devolve
         lataria: f32,
         pneus_furados: u8,
+        /// v157: criar pela fila (sem tarefa); quantas vezes ainda responde "ocupado"; DELETE não apaga.
+        fila: bool,
+        fila_ocupada: u32,
+        nao_apaga: bool,
+        invisivel: bool,
     }
     impl Jogo for Falso {
         fn chamar(&mut self, n: Nat, cel: &[u64]) -> [u64; 4] {
@@ -1921,6 +2138,10 @@ mod tests {
                 }
                 g::WARP_PED_OUT_OF_VEHICLE if (cel[0], cel[1]) == BONECO => {
                     self.boneco_dentro = None;
+                    [0; 4]
+                }
+                g::SET_ENTITY_VISIBLE => {
+                    self.invisivel = cel[2] == 0;
                     [0; 4]
                 }
                 g::SET_ENTITY_COORDS_AND_HEADING_NO_OFFSET_DEFERRED => {
@@ -1969,6 +2190,17 @@ mod tests {
             }
         }
         fn criar(&mut self, model: u64, pos: [f32; 3], _h: f32) -> Criacao {
+            if self.fila {
+                if self.fila_ocupada > 0 {
+                    self.fila_ocupada -= 1;
+                    return Criacao::Tentar("status 1 (fila ocupada (0x04AB85F0)), id 0xffffffff".into());
+                }
+                self.model = model;
+                self.criado = true;
+                self.existe = true;
+                self.pos_criada = Some(pos);
+                return Criacao::Fila { id: 7 };
+            }
             if !self.token {
                 return Criacao::SemToken;
             }
@@ -1978,7 +2210,10 @@ mod tests {
             self.pos_criada = Some(pos);
             Criacao::Pedido(0x5000)
         }
-        fn tarefa(&mut self, _t: u64) -> Option<(u8, u64, Entidade)> {
+        fn tarefa(&mut self, t: u64) -> Option<(u8, u64, Entidade)> {
+            if t == 0 {
+                return None; // fila: sem tarefa
+            }
             Some(if self.criado && !self.tarefa_nunca { (5, 0, CARRO) } else { (1, 0, (0, 0)) })
         }
         fn pendentes(&mut self) -> Option<(u32, u32)> {
@@ -2002,7 +2237,7 @@ mod tests {
             assert_eq!(e, CARRO);
             assert!(!self.listado || self.pend.is_none(), "apagado ainda na tabela de pendentes");
             self.apagou += 1;
-            if !self.dentro {
+            if !self.dentro && !self.nao_apaga {
                 self.existe = false;
             }
         }
@@ -2087,6 +2322,96 @@ mod tests {
         rodar(&mut c, &mut j, 0, 200);
         assert_eq!(j.apagou, 0);
         assert!(c.log.iter().any(|l| l.contains("nenhum carro criado")));
+    }
+
+    #[test]
+    fn pedido_da_fila_como_a_vise() {
+        let p = pedido_fila(0x1122_3344_5566_7788, [1.5, -2.0, 30.0], 0.75);
+        assert_eq!(p.len(), 0xC0);
+        assert_eq!(&p[0..8], &0x1122_3344_5566_7788u64.to_le_bytes());
+        assert_eq!(&p[0x1C..0x20], &(-1i32).to_le_bytes());
+        assert_eq!(f32::from_le_bytes(p[0x20..0x24].try_into().unwrap()), 1.5);
+        assert_eq!(f32::from_le_bytes(p[0x24..0x28].try_into().unwrap()), -2.0);
+        assert_eq!(f32::from_le_bytes(p[0x28..0x2C].try_into().unwrap()), 30.0);
+        assert_eq!(&p[0x2C..0x30], &[0; 4], "w = 0");
+        assert_eq!(f32::from_le_bytes(p[0x30..0x34].try_into().unwrap()), 0.75);
+        assert_eq!((p[0x3A], p[0x45]), (1, 1));
+        let flags_set = p[0x38..0x50].iter().filter(|b| **b != 0).count();
+        assert_eq!(flags_set, 2, "só +0x3A e +0x45 nos bytes de 0x38..0x50");
+        assert_eq!(f32::from_le_bytes(p[0x54..0x58].try_into().unwrap()), 3.0);
+        assert_eq!(u32::from_le_bytes(p[0x60..0x64].try_into().unwrap()), 9);
+        assert_eq!(u32::from_le_bytes(p[0x64..0x68].try_into().unwrap()), 0, "nenhuma peça");
+        assert_eq!(&p[0x68..0x70], &[0; 8], "ponteiro das peças só no endereço final");
+        assert_eq!(&p[0xB4..0xB8], &(-1i32).to_le_bytes());
+        assert_eq!(&p[0xB0..0xB4], &[0; 4], "sem hash de script");
+        assert_eq!(g::fila_status(5), "tomado");
+        assert!(g::fila_status(1).contains("ocupada"));
+    }
+
+    #[test]
+    fn comando_car() {
+        for t in ["/car", "/car sultan", "  /CAR adder", "/car\tbanshee"] {
+            assert!(e_comando_car(t), "{t}");
+        }
+        for t in ["/cars", "/carro", "car sultan", "/dv", "", "/ca"] {
+            assert!(!e_comando_car(t), "{t}");
+        }
+    }
+
+    #[test]
+    fn fila_cria_acha_por_perto_senta_e_esconde_o_que_nao_apaga() {
+        let mut c = Carros::novo(Config { ligado: true, perto: false, ..Default::default() });
+        let mut j = Falso { carregado: true, fila: true, fila_ocupada: 3, nao_apaga: true, ..Default::default() };
+        c.pedir(Pedido::Criar { model: model_hash("sultan") });
+        rodar(&mut c, &mut j, 0, 3000);
+        assert!(j.criado, "ocupado 3x e depois tomou: {:?}", c.log);
+        assert!(c.log.iter().any(|l| l.contains("nao tomou agora: status 1")), "{:?}", c.log);
+        assert!(c.log.iter().any(|l| l.contains("fila 0x04ABE250 tomou o pedido")), "{:?}", c.log);
+        assert_eq!(j.perto, 0, "GET_CLOSEST_VEHICLE só 10 s depois do personagem existir");
+        rodar(&mut c, &mut j, 3050, 12_000);
+        assert!(j.perto > 0, "sem tarefa procura mesmo com carro_procurar_perto = 0");
+        assert!(c.log.iter().any(|l| l.contains("GET_CLOSEST_VEHICLE, ")), "{:?}", c.log);
+        assert!(j.dentro, "{:?}", c.log);
+        c.pedir(Pedido::Apagar);
+        rodar(&mut c, &mut j, 12_050, 15_000);
+        assert_eq!(j.apagou, 1);
+        assert!(j.existe && j.invisivel, "o DELETE não tirou: invisível");
+        assert!(j.movido.last().is_some_and(|p| p[2] < -100.0), "{:?}", j.movido);
+        assert!(c.log.iter().any(|l| l.contains("escondido e esquecido")), "{:?}", c.log);
+        assert!(c.meu.is_none(), "esquecido: o próximo /car não fica preso");
+    }
+
+    #[test]
+    fn fila_desiste_com_o_ultimo_status() {
+        let mut c = Carros::novo(Config { ligado: true, ..Default::default() });
+        let mut j = Falso { carregado: true, fila: true, fila_ocupada: u32::MAX, ..Default::default() };
+        c.pedir(Pedido::Criar { model: 7 });
+        rodar(&mut c, &mut j, 0, 20_000);
+        assert!(c.log.iter().any(|l| l.contains("nao tomou o pedido em 15 s (ultimo: status 1")), "{:?}", c.log);
+        assert_eq!(c.log.iter().filter(|l| l.contains("nao tomou agora")).count(), 1, "mesmo motivo: uma linha só");
+        assert!(c.trabalho.is_none());
+    }
+
+    #[test]
+    fn carro_do_servidor_depois_do_car_recebe_o_jogador() {
+        let mut c = Carros::novo(Config { remotos: true, ..Default::default() });
+        let mut j = Falso { carregado: true, fila: true, ..Default::default() };
+        rodar(&mut c, &mut j, 0, 10_000);
+        c.pediu_car(10_000);
+        let v = VeiculoServidor { id: 1024, modelo: "sultan".into(), pos: [14.0, 20.0, 5.0], heading_deg: 0.0 };
+        c.servidor(std::slice::from_ref(&v));
+        rodar(&mut c, &mut j, 10_050, 14_000);
+        assert!(c.remotos[&1024].ent == Some(CARRO), "{:?}", c.log);
+        assert!(j.dentro, "{:?}", c.log);
+        assert!(c.log.iter().any(|l| l.contains("depois do /car")), "{:?}", c.log);
+        // sem /car: um carro do servidor perto NÃO puxa o jogador
+        let mut c = Carros::novo(Config { remotos: true, ..Default::default() });
+        let mut j = Falso { carregado: true, fila: true, ..Default::default() };
+        rodar(&mut c, &mut j, 0, 10_000);
+        c.servidor(std::slice::from_ref(&v));
+        rodar(&mut c, &mut j, 10_050, 14_000);
+        assert!(c.remotos[&1024].ent == Some(CARRO));
+        assert!(!j.dentro);
     }
 
     #[test]
