@@ -1,22 +1,22 @@
 {
   "manifestVersion": 2,
   "channel": "stable",
-  "version": "2026.12.18.1304",
+  "version": "2026.12.18.1338",
   "baseUrl": "https://raw.githubusercontent.com/gustavobraulio723-prog/sixM/main/hosting/setup/",
   "launcher": "6M-launcher/6M.exe",
   "bootstrapper": "6M-Setup.exe",
   "gameExecutable": "game_scarlett_master.exe",
-  "clientBuild": "43265a624016",
+  "clientBuild": "b3db0ebcda9b",
   "files": [
     {
       "path": "6M-Setup.exe",
       "size": 2654720,
-      "sha256": "c64eae93ea0a57bb34775cf882c1b1ee81df62f4c62d19b261af7b5dcb9e56ba"
+      "sha256": "98a87e87932e957e256cc9d577c33e02e9e014ed38b06cbdcd07db25ade5805b"
     },
     {
       "path": "LEIA-ME-6M.txt",
       "size": 274,
-      "sha256": "7cc8fed7fe580abec72e830cc6d0985c46f9da02c51bb9bcbec339990084c02d"
+      "sha256": "f624ed5d7c097f15a8120b6eb909fb6e4c77fc69de2283f7363dc9d29a016e88"
     },
     {
       "path": "LICENSE-VODKA.txt",
@@ -31,17 +31,17 @@
     {
       "path": "vodka-launcher.exe",
       "size": 18304000,
-      "sha256": "f7b76453ab4781619df5bfde157dfdbf492365f32d3268a164eb63fbd7f9399e"
+      "sha256": "350e0bb960a049262c703352ead464b563cbf54dc2244fb18ff29eb8c608129c"
     },
     {
       "path": "vodka.exe",
-      "size": 30093312,
-      "sha256": "793b208557c03b75682189898f77ffdfa993be9bc54ecf1807a77c3291b65a5f"
+      "size": 30097408,
+      "sha256": "4d7c3963da43ba69ef497c6c331c74b3e90c69a7de863b5b1540029ddae5b471"
     },
     {
       "path": "6M-launcher/6M.exe",
       "size": 4188160,
-      "sha256": "b085d6666f03e6f832d54d507dd57531be174071f01b398c17f229a6d65e9152"
+      "sha256": "5992f633ccd9601a698a9d1bfbdf064c1f63956d5c2388e7ec2a2f5ce1d858ab"
     },
     {
       "path": "6M-launcher/WebView2Loader.dll",
@@ -307,7 +307,7 @@
     {
       "path": "mods/multisix-nui.exe",
       "size": 1186304,
-      "sha256": "f312e85a0bc56fda77c88776a4b3bbaf2397cb65b9b9a8e012882aca8c1a08f5"
+      "sha256": "cb6a73954af57d1a4f47c8adaed08550edc7476cb73f9f6defc4b2c5bcffdb36"
     },
     {
       "path": "mods/multisix_nuicap.dll",
@@ -317,7 +317,7 @@
     {
       "path": "mods/sixm-core.bin",
       "size": 41163264,
-      "sha256": "43265a6240161d712647902c7195c5cf13e5284d2a983f2ab38ed60b4b31282d"
+      "sha256": "b3db0ebcda9b1360ba598279b928ec528da61abe25bf56e0eb988c630120b115"
     },
     {
       "path": "mods/sixm.ini",
@@ -333,7 +333,7 @@
     {
       "path": "mods/sixm_voice.dll",
       "size": 1778176,
-      "sha256": "33b51dc35748e1e6634b7cd1396ec945064740fea66a5973a0a8b37fded68699"
+      "sha256": "73359a9271bc5897b6c36dcbdd3f2399fd855fc0f2ec0752d12b975413f60afb"
     }
   ]
 }
