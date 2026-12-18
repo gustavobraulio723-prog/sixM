@@ -183,6 +183,7 @@ struct UserSettings {
     bool closeOnPlay = false;
     bool smoothStart = false; // v140: ignorado (a entrada sempre segura o launcher até o jogo e o cliente estarem de pé)
     bool showDiscord = true; // mostrar no Discord o que está jogando
+    std::string language = "en"; // idioma do launcher e do jogo: en (padrão) | pt | fr (src/core/i18n.h)
 
     static fs::path file();
     static UserSettings load();

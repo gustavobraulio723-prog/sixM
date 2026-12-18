@@ -92,48 +92,48 @@ body:not(.prog) .status{opacity:0}
 <div class="ui" id="ui">
   <div class="drag" id="drag"></div>
   <div class="winbar">
-    <button id="b-min" aria-label="Minimizar"><svg viewBox="0 0 10 10"><path d="M0 5h10" stroke="currentColor" stroke-width="1.1"/></svg></button>
-    <button class="x" id="b-x" aria-label="Fechar"><svg viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10" stroke="currentColor" stroke-width="1.1"/></svg></button>
+    <button id="b-min" aria-label="Minimize" data-l-aria="min"><svg viewBox="0 0 10 10"><path d="M0 5h10" stroke="currentColor" stroke-width="1.1"/></svg></button>
+    <button class="x" id="b-x" aria-label="Close" data-l-aria="close"><svg viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10" stroke="currentColor" stroke-width="1.1"/></svg></button>
   </div>
-  <p class="tag">multiSIX <b>·</b> instalador</p>
+  <p class="tag" data-l="tag">multiSIX <b>·</b> installer</p>
 
-  <section class="scr" id="s-welcome" aria-label="Boas-vindas">
-    <p class="lede" style="--n:0">O multiplayer do GTA VI. Um clique e vem tudo: VODKA, launcher, voz e o cliente.</p>
-    <div class="row" style="--n:1"><button class="cta" id="b-install"><span>Instalar</span><i></i></button></div>
-    <p class="where" style="--n:2">Vai para <b id="w-dest">%LOCALAPPDATA%\VODKA</b></p>
+  <section class="scr" id="s-welcome" aria-label="Welcome">
+    <p class="lede" style="--n:0" data-l="lede">GTA VI multiplayer. One click and you get everything: VODKA, launcher, voice and the client.</p>
+    <div class="row" style="--n:1"><button class="cta" id="b-install"><span data-l="install">Install</span><i></i></button></div>
+    <p class="where" style="--n:2"><span data-l="goes">Goes to</span> <b id="w-dest">%LOCALAPPDATA%\VODKA</b></p>
   </section>
 
-  <section class="scr" id="s-game" aria-label="Pasta do GTA VI">
-    <p class="kick" style="--n:0">Último passo</p>
-    <h2 class="h" style="--n:1">Onde está o <em>GTA VI</em>?</h2>
+  <section class="scr" id="s-game" aria-label="GTA VI folder">
+    <p class="kick" style="--n:0" data-l="last">Last step</p>
+    <h2 class="h" style="--n:1" data-l="where">Where is <em>GTA VI</em>?</h2>
     <div class="field" id="g-field" style="--n:2">
       <span class="bar"></span>
-      <div class="in"><small id="g-state">Procurando…</small><p><span id="g-path">—</span></p></div>
-      <button class="pick" id="b-browse">Procurar…</button>
+      <div class="in"><small id="g-state" data-l="looking">Looking…</small><p><span id="g-path">—</span></p></div>
+      <button class="pick" id="b-browse" data-l="browse">Browse…</button>
     </div>
-    <div class="row" style="--n:3"><button class="cta" id="b-usegame" disabled><span>Continuar</span><i></i></button></div>
-    <button class="link" id="b-skip" style="--n:4">Escolher depois</button>
+    <div class="row" style="--n:3"><button class="cta" id="b-usegame" disabled><span data-l="continue">Continue</span><i></i></button></div>
+    <button class="link" id="b-skip" style="--n:4" data-l="later">Choose later</button>
   </section>
 
-  <section class="scr" id="s-error" aria-label="Erro">
-    <p class="kick bad" style="--n:0">Não foi desta vez</p>
-    <h2 class="h" style="--n:1">Algo deu <em>errado</em>.</h2>
+  <section class="scr" id="s-error" aria-label="Error">
+    <p class="kick bad" style="--n:0" data-l="notthis">Not this time</p>
+    <h2 class="h" style="--n:1" data-l="wrong">Something went <em>wrong</em>.</h2>
     <p class="msg" id="e-msg" style="--n:2"></p>
-    <div class="row" style="--n:3"><button class="cta" id="b-retry"><span>Tentar de novo</span><i></i></button><button class="ghost" id="b-close">Fechar</button></div>
+    <div class="row" style="--n:3"><button class="cta" id="b-retry"><span data-l="retry">Try again</span><i></i></button><button class="ghost" id="b-close" data-l="close">Close</button></div>
   </section>
 
-  <section class="scr" id="s-done" aria-label="Pronto">
-    <p class="kick" style="--n:0">Instalado</p>
-    <h2 class="h" style="--n:1">Tudo <em>pronto</em>.</h2>
-    <p class="lede" id="d-msg" style="--n:2">O atalho <b>6M</b> está na área de trabalho. Da próxima vez é só abrir por ele.</p>
-    <div class="row" style="--n:3"><button class="cta" id="b-open"><span>Abrir o multiSIX</span><i></i></button></div>
+  <section class="scr" id="s-done" aria-label="Done">
+    <p class="kick" style="--n:0" data-l="installed">Installed</p>
+    <h2 class="h" style="--n:1" data-l="ready">All <em>set</em>.</h2>
+    <p class="lede" id="d-msg" style="--n:2" data-l="shortcut">The <b>6M</b> shortcut is on your desktop. Next time, just open it from there.</p>
+    <div class="row" style="--n:3"><button class="cta" id="b-open"><span data-l="open">Open multiSIX</span><i></i></button></div>
   </section>
 
   <div class="confirm" id="c-cancel">
     <div class="box">
-      <p class="kick">Um momento</p>
-      <h2 class="h">Parar a <em>instalação</em>?</h2>
-      <div class="row"><button class="cta" id="c-no"><span>Continuar</span><i></i></button><button class="ghost" id="c-yes">Parar e fechar</button></div>
+      <p class="kick" data-l="moment">One moment</p>
+      <h2 class="h" data-l="stopq">Stop the <em>installation</em>?</h2>
+      <div class="row"><button class="cta" id="c-no"><span data-l="continue">Continue</span><i></i></button><button class="ghost" id="c-yes" data-l="stopclose">Stop and close</button></div>
     </div>
   </div>
 </div>
@@ -142,6 +142,29 @@ body:not(.prog) .status{opacity:0}
 (function(){
 "use strict";
 var $=function(id){return document.getElementById(id)};
+// idiomas do instalador: en (padrão), pt, fr. O 6M-Setup abre setup.html?lang=xx (o idioma salvo no launcher).
+var LANG=(/[?&]lang=(pt|fr|en)/.exec(location.search)||[0,"en"])[1];
+var TX={
+  en:{min:"Minimize",close:"Close",tag:"multiSIX <b>·</b> installer",lede:"GTA VI multiplayer. One click and you get everything: VODKA, launcher, voice and the client.",install:"Install",goes:"Goes to",
+    last:"Last step",where:"Where is <em>GTA VI</em>?",looking:"Looking…",browse:"Browse…",continue:"Continue",later:"Choose later",notthis:"Not this time",wrong:"Something went <em>wrong</em>.",
+    retry:"Try again",installed:"Installed",ready:"All <em>set</em>.",shortcut:"The <b>6M</b> shortcut is on your desktop. Next time, just open it from there.",open:"Open multiSIX",
+    moment:"One moment",stopq:"Stop the <em>installation</em>?",stopclose:"Stop and close",again:"retrying in {1} s",found:"Found the game here",pickhint:"Click Browse and pick the folder with {1}",
+    notfound:"Couldn’t find it on our own",notthere:"{1} isn’t in that folder",right:"Right folder"},
+  pt:{min:"Minimizar",close:"Fechar",tag:"multiSIX <b>·</b> instalador",lede:"O multiplayer do GTA VI. Um clique e vem tudo: VODKA, launcher, voz e o cliente.",install:"Instalar",goes:"Vai para",
+    last:"Último passo",where:"Onde está o <em>GTA VI</em>?",looking:"Procurando…",browse:"Procurar…",continue:"Continuar",later:"Escolher depois",notthis:"Não foi desta vez",wrong:"Algo deu <em>errado</em>.",
+    retry:"Tentar de novo",installed:"Instalado",ready:"Tudo <em>pronto</em>.",shortcut:"O atalho <b>6M</b> está na área de trabalho. Da próxima vez é só abrir por ele.",open:"Abrir o multiSIX",
+    moment:"Um momento",stopq:"Parar a <em>instalação</em>?",stopclose:"Parar e fechar",again:"nova tentativa em {1} s",found:"Achamos o jogo aqui",pickhint:"Clique em Procurar e escolha a pasta com o {1}",
+    notfound:"Não achamos sozinho",notthere:"Nessa pasta não tem o {1}",right:"Pasta certa"},
+  fr:{min:"Réduire",close:"Fermer",tag:"multiSIX <b>·</b> installateur",lede:"Le multijoueur de GTA VI. Un clic et tout arrive : VODKA, launcher, voix et client.",install:"Installer",goes:"Destination :",
+    last:"Dernière étape",where:"Où est <em>GTA VI</em> ?",looking:"Recherche…",browse:"Parcourir…",continue:"Continuer",later:"Choisir plus tard",notthis:"Pas cette fois",wrong:"Un problème est <em>survenu</em>.",
+    retry:"Réessayer",installed:"Installé",ready:"Tout est <em>prêt</em>.",shortcut:"Le raccourci <b>6M</b> est sur le bureau. La prochaine fois, ouvrez-le simplement depuis là.",open:"Ouvrir multiSIX",
+    moment:"Un instant",stopq:"Arrêter l’<em>installation</em> ?",stopclose:"Arrêter et fermer",again:"nouvel essai dans {1} s",found:"Jeu trouvé ici",pickhint:"Cliquez sur Parcourir et choisissez le dossier qui contient {1}",
+    notfound:"Introuvable automatiquement",notthere:"{1} n’est pas dans ce dossier",right:"Bon dossier"}
+};
+function L(k,a){ var s=(TX[LANG]&&TX[LANG][k])||TX.en[k]||k; return s.replace("{1}",a==null?"":a); }
+document.documentElement.lang=LANG==="pt"?"pt-BR":LANG;
+[].forEach.call(document.querySelectorAll("[data-l]"),function(e){ e.innerHTML=L(e.getAttribute("data-l")); });
+[].forEach.call(document.querySelectorAll("[data-l-aria]"),function(e){ e.setAttribute("aria-label",L(e.getAttribute("data-l-aria"))); });
 var body=document.body, ui=$("ui"), cur=null, busy=false, exe="game_scarlett_master.exe";
 function post(o){ if(window.chrome&&chrome.webview) chrome.webview.postMessage(o); }
 function fit(){ var s=Math.max(innerWidth/1280,innerHeight/720); ui.style.transform="translate(-50%,-50%) scale("+s+")"; }
@@ -178,12 +201,12 @@ function gameField(state,path,txt){
 window.S={
   welcome:function(dest){ if(dest) $("w-dest").textContent=dest; busy=false; show("s-welcome",false); },
   progress:function(p){ busy=true; pctNormal(); show(null,false); if(p>0&&window.__splash) __splash.set(p); },
-  retry:function(secs,n){ busy=true; show(null,false); pctEl.style.display="none"; rt.style.display=""; rt.textContent="nova tentativa em "+secs+" s"; },
+  retry:function(secs,n){ busy=true; show(null,false); pctEl.style.display="none"; rt.style.display=""; rt.textContent=L("again",secs); },
   game:function(found,e){ busy=false; if(e) exe=e;
-    if(found) gameField("ok",found,"Achamos o jogo aqui"); else gameField("","Clique em Procurar e escolha a pasta com o "+exe,"Não achamos sozinho");
+    if(found) gameField("ok",found,L("found")); else gameField("",L("pickhint",exe),L("notfound"));
     show("s-game",true); },
-  gameBad:function(path){ gameField("bad",path,"Nessa pasta não tem o "+exe); },
-  gameOk:function(path){ gameField("ok",path,"Pasta certa"); },
+  gameBad:function(path){ gameField("bad",path,L("notthere",exe)); },
+  gameOk:function(path){ gameField("ok",path,L("right")); },
   error:function(msg){ busy=false; $("e-msg").textContent=msg||""; show("s-error",true); },
   done:function(msg){ busy=false; if(window.__splash) __splash.set(1); if(msg) $("d-msg").textContent=msg; $("b-open").disabled=false; show("s-done",true); },
   idle:function(){ busy=true; show(null,false); }

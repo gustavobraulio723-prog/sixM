@@ -259,3 +259,13 @@ a{cursor:pointer}
 .tiles.settled .tile,.tiles.settled .tile .cap::after,.sv-list.settled .srow,.sv-list.settled .meter i{animation:none}
 .tiles.settled.flip .tile{animation:slideIn .6s var(--ease) calc(var(--n)*50ms) both}
 .pl{display:block}.pl .meter{display:block;width:170px}
+/* idioma: seletor no topo (EN / PT / FR) */
+.hints i{font-style:normal}
+.langpick{position:relative}
+.langpick>.iconbtn{font-stretch:62%;font-style:italic;font-weight:900;font-size:18px;letter-spacing:.5px}
+.langpick ul{position:absolute;right:0;top:56px;z-index:30;min-width:220px;background:#0d0c0a;box-shadow:0 30px 60px -20px #000,inset 0 0 0 1px rgba(255,255,255,.1);transform-origin:top right;animation:dropIn .3s var(--ease) both}
+.langpick:not(.open) ul{display:none}
+.langpick li button{display:flex;align-items:center;gap:14px;width:100%;padding:13px 16px;text-align:left;font-size:14px;transition:background-color .15s,color .15s}
+.langpick li button b{width:28px;font-stretch:62%;font-style:italic;font-weight:900;font-size:16px;color:var(--steel,#969696)}
+.langpick li button:hover{background:rgba(255,255,255,.08)}
+.langpick li button[aria-checked=true],.langpick li button[aria-checked=true] b{color:var(--gold)}

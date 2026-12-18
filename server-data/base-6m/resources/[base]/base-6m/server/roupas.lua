@@ -12,10 +12,10 @@ end
 
 RegisterNetEvent('base6m:roupas:abrir', function(i)
     local src = source
-    local p = Base.personagem(src); if not p then return Base.avisar(src, 'Sem personagem.') end
+    local p = Base.personagem(src); if not p then return Base.aviso(src, 'no_char') end
     local c = GetEntityCoords(GetPlayerPed(src))
     i = tonumber(i) or Roupas.lojaPerto(c.x, c.y, c.z, Config.roupaToleranciaServidor)
-    if not i or not perto(src, i) then return Base.avisar(src, 'Você não está numa loja de roupas.') end
+    if not i or not perto(src, i) then return Base.aviso(src, 'not_in_shop') end
     aberta[src] = i
     TriggerClientEvent('base6m:roupas:menu', src, i, p.roupa or Roupas.vazia())
 end)
@@ -31,19 +31,19 @@ RegisterNetEvent('base6m:roupas:comprar', function(nova)
     local src = source
     local p = Base.personagem(src); if not p then return end
     local i = aberta[src]
-    if not i or not perto(src, i) then aberta[src] = nil; return Base.avisar(src, 'Você saiu da loja.') end
-    local limpa, err = Roupas.validar(nova)
-    if not limpa then return Base.avisar(src, 'Roupa recusada: ' .. err) end
+    if not i or not perto(src, i) then aberta[src] = nil; return Base.aviso(src, 'left_shop') end
+    local limpa, err, a1, a2 = Roupas.validar(nova)
+    if not limpa then return Base.aviso(src, 'clothes_refused', TP(src, err, a1, a2)) end
     local preco = Roupas.preco(p.roupa, limpa)
     if preco > 0 and not Base.pagar(src, preco) then
-        return Base.avisar(src, ('Dinheiro insuficiente na carteira ($%d).'):format(preco))
+        return Base.aviso(src, 'no_money_wallet', preco)
     end
     p.roupa = limpa
     DB.marcar('personagens')
     aberta[src] = nil
     TriggerClientEvent('base6m:roupas:fechou', src)
     TriggerClientEvent('base6m:roupas:aplicar', -1, src, limpa)
-    Base.avisar(src, ('Roupa comprada por $%d.'):format(preco))
+    Base.aviso(src, 'clothes_bought', preco)
     print(('roupa: #%d pagou $%d'):format(p.id, preco))
 end)
 

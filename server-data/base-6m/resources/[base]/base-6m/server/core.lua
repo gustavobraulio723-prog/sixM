@@ -16,6 +16,19 @@ function Base.avisar(alvo, texto, cor)
     if alvo == 0 then return print(texto) end
     TriggerClientEvent('chat:addMessage', alvo, { color = cor or { 255, 95, 162 }, args = { 'Base', texto } })
 end
+-- aviso no idioma do jogador: Base.aviso(src, 'chave', parametros...) (chaves em locales/)
+function Base.aviso(alvo, chave, ...)
+    return Base.avisar(alvo, TP(alvo, chave, ...))
+end
+-- nome de grupo/item no idioma do jogador (locales group_<id> / item_<id>); sem chave: o nome do config.lua
+function Base.nomeGrupo(src, g)
+    if Locales.en['group_' .. tostring(g)] then return TP(src, 'group_' .. g) end
+    return Config.grupos[g] and Config.grupos[g].nome or tostring(g)
+end
+function Base.nomeItem(src, item)
+    if Locales.en['item_' .. tostring(item)] then return TP(src, 'item_' .. item) end
+    return Config.itens[item] and Config.itens[item].nome or tostring(item)
+end
 
 -- Chave da conta: a licença do launcher ("license:<sha256>", vem no Hello e não depende do nome).
 -- Sem licença (cliente antigo ou sem launcher) cai no nome, como antes: 'nome:<nome>'.
@@ -92,36 +105,37 @@ Personagens = {}
 function Personagens.validar(nome, sobrenome, idade, sexo)
     idade = tonumber(idade)
     if type(nome) ~= 'string' or not nome:match('^%a+$') or type(sobrenome) ~= 'string' or not sobrenome:match('^%a+$') then
-        return nil, 'Nome e sobrenome só com letras.'
+        return nil, 'err_name_letters'
     end
-    if #nome > 20 or #sobrenome > 20 then return nil, 'Nome e sobrenome com até 20 letras.' end
+    if #nome > 20 or #sobrenome > 20 then return nil, 'err_name_long' end
     if not idade or idade < Config.idadeMin or idade > Config.idadeMax then
-        return nil, ('Idade entre %d e %d.'):format(Config.idadeMin, Config.idadeMax)
+        return nil, 'err_age', Config.idadeMin, Config.idadeMax
     end
     if sexo == nil then sexo = 'M' end
-    if sexo ~= 'M' and sexo ~= 'F' then return nil, 'Sexo: M ou F.' end
+    if sexo ~= 'M' and sexo ~= 'F' then return nil, 'err_sex' end
     return { nome = nome, sobrenome = sobrenome, idade = math.floor(idade), sexo = sexo }
 end
 function Personagens.achar(lista, id)
     id = tonumber(id)
     for i, p in ipairs(lista or {}) do if p.id == id then return p, i end end
 end
--- o que vai para a tela de escolha (sem inventário/garagem)
-function Personagens.resumo(lista)
+-- o que vai para a tela de escolha (sem inventário/garagem); src = nome do grupo no idioma do jogador
+function Personagens.resumo(lista, src)
     local r = {}
     for _, p in ipairs(lista or {}) do
         r[#r + 1] = { id = p.id, nome = p.nome, sobrenome = p.sobrenome, idade = p.idade, sexo = p.sexo or 'M',
-            grupo = Config.grupos[p.grupo] and Config.grupos[p.grupo].nome or p.grupo, banco = p.banco, carteira = p.carteira }
+            grupo = src and Base.nomeGrupo(src, p.grupo) or (Config.grupos[p.grupo] and Config.grupos[p.grupo].nome or p.grupo), banco = p.banco, carteira = p.carteira }
     end
     return r
 end
 
 local function maximo() return Config.personagensMax or 3 end
 
--- manda a lista para a tela de escolha (client.lua)
-function Base.mandarLista(src, erro)
+-- manda a lista para a tela de escolha (client.lua). erro = chave de locales/ (com parâmetros) ou texto pronto
+function Base.mandarLista(src, erro, ...)
     local lista = listaDe(Base.chaveDe(src))
-    TriggerClientEvent('base6m:personagens', src, { lista = Personagens.resumo(lista), max = maximo(), erro = erro })
+    if erro then erro = TP(src, erro, ...) end
+    TriggerClientEvent('base6m:personagens', src, { lista = Personagens.resumo(lista, src), max = maximo(), erro = erro })
 end
 
 -- último personagem de cada conta (só na memória do servidor): `Config.reentrarSegundos` usa isto para não abrir a
@@ -133,15 +147,16 @@ function Base.carregar(src, p, novo)
     Base.ultimo[Base.chaveDe(src)] = { id = p.id, t = GetGameTimer() }
     print(('%s entrou como #%d %s %s'):format(GetPlayerName(src), p.id, p.nome, p.sobrenome))
     Base.nascer(src)
-    if not novo then Base.avisar(src, ('Bem-vindo de volta, %s %s (#%d).'):format(p.nome, p.sobrenome, p.id)) end
+    if not novo then Base.aviso(src, 'welcome_back', p.nome, p.sobrenome, p.id) end
 end
 
+-- erros: devolve false, chave de locales/, parâmetros (quem chama traduz com Base.aviso / Base.mandarLista)
 function Base.criarPersonagem(src, nome, sobrenome, idade, sexo)
-    if Base.personagem(src) then return false, 'Você já tem personagem.' end
-    local v, err = Personagens.validar(nome, sobrenome, idade, sexo)
-    if not v then return false, err end
+    if Base.personagem(src) then return false, 'err_has_char' end
+    local v, err, a1, a2 = Personagens.validar(nome, sobrenome, idade, sexo)
+    if not v then return false, err, a1, a2 end
     local lista = listaDe(Base.chaveDe(src))
-    if #lista >= maximo() then return false, ('Limite de %d personagens.'):format(maximo()) end
+    if #lista >= maximo() then return false, 'err_char_limit', maximo() end
     local p = {
         id = meta.proximoId, nome = v.nome, sobrenome = v.sobrenome, idade = v.idade, sexo = v.sexo,
         registro = gerarRegistro(), telefone = gerarTelefone(),
@@ -160,20 +175,20 @@ function Base.criarPersonagem(src, nome, sobrenome, idade, sexo)
 end
 
 function Base.escolherPersonagem(src, id)
-    if Base.personagem(src) then return false, 'Você já está jogando com um personagem.' end
+    if Base.personagem(src) then return false, 'err_already_playing' end
     local p = Personagens.achar(listaDe(Base.chaveDe(src)), id)
-    if not p then return false, 'Personagem não encontrado.' end
+    if not p then return false, 'err_char_not_found' end
     Base.carregar(src, p, false)
     return true
 end
 
 -- só na tela de escolha (sem personagem carregado) e com confirmar = true
 function Base.apagarPersonagem(src, id, confirmar)
-    if Base.personagem(src) then return false, 'Não dá para apagar jogando. Reconecte.' end
-    if confirmar ~= true then return false, 'Confirme para apagar.' end
+    if Base.personagem(src) then return false, 'err_delete_playing' end
+    if confirmar ~= true then return false, 'err_confirm_delete' end
     local lista = listaDe(Base.chaveDe(src))
     local p, i = Personagens.achar(lista, id)
-    if not p then return false, 'Personagem não encontrado.' end
+    if not p then return false, 'err_char_not_found' end
     table.remove(lista, i)
     DB.marcar('personagens')
     print(('personagem #%d %s %s apagado por %s'):format(p.id, p.nome, p.sobrenome, GetPlayerName(src)))
@@ -184,7 +199,7 @@ local function entrar(src)
     local chave = Base.chaveDe(src)
     if Config.exigirLicenca and chave:sub(1, 8) ~= 'license:' then
         print(('%s entrou sem licença: recusado (Config.exigirLicenca)'):format(GetPlayerName(src)))
-        DropPlayer(src, 'Este servidor exige entrar pelo launcher 6M (licença).')
+        DropPlayer(src, TP(src, 'drop_need_license'))
         return
     end
     local lista = migrar(src, chave) or listaDe(chave)
@@ -201,9 +216,9 @@ local function entrar(src)
         Base.mandarLista(src)
         if #lista == 0 then
             TriggerClientEvent('base6m:abrirCriacao', src)
-            Base.avisar(src, 'Primeira vez aqui! Crie seu personagem na tela (ou /registrar Nome Sobrenome Idade [M/F])')
+            Base.aviso(src, 'first_time')
         else
-            Base.avisar(src, 'Escolha seu personagem na tela (ou /personagem número).')
+            Base.aviso(src, 'choose_char')
         end
     end)
 end
@@ -239,8 +254,8 @@ end)
 RegisterNetEvent('base6m:criarPersonagem', function(d)
     local src = source
     d = type(d) == 'table' and d or {}
-    local ok, err = Base.criarPersonagem(src, d.nome, d.sobrenome, d.idade, d.sexo)
-    if not ok then Base.mandarLista(src, err) end
+    local ok, err, a1, a2 = Base.criarPersonagem(src, d.nome, d.sobrenome, d.idade, d.sexo)
+    if not ok then Base.mandarLista(src, err, a1, a2) end
 end)
 RegisterNetEvent('base6m:escolherPersonagem', function(id)
     local src = source
@@ -261,8 +276,8 @@ end)
 
 RegisterCommand('registrar', function(src, args)
     if src == 0 then return print('use no jogo') end
-    local ok, err = Base.criarPersonagem(src, args[1], args[2], args[3], args[4] and args[4]:upper())
-    Base.avisar(src, ok and 'Personagem criado!' or err)
+    local ok, err, a1, a2 = Base.criarPersonagem(src, args[1], args[2], args[3], args[4] and args[4]:upper())
+    if ok then Base.aviso(src, 'char_created') else Base.aviso(src, err, a1, a2) end
 end)
 
 RegisterCommand('personagem', function(src, args)
@@ -270,16 +285,17 @@ RegisterCommand('personagem', function(src, args)
     if not args[1] then
         local l = {}
         for _, p in ipairs(listaDe(Base.chaveDe(src))) do l[#l + 1] = ('#%d %s %s'):format(p.id, p.nome, p.sobrenome) end
-        return Base.avisar(src, #l > 0 and table.concat(l, ' | ') or 'Nenhum personagem.')
+        if #l == 0 then return Base.aviso(src, 'no_chars') end
+        return Base.avisar(src, table.concat(l, ' | '))
     end
     local ok, err = Base.escolherPersonagem(src, args[1])
-    if not ok then Base.avisar(src, err) end
+    if not ok then Base.aviso(src, err) end
 end)
 
 RegisterCommand('rg', function(src)
     local p = Base.personagem(src)
-    if not p then return Base.avisar(src, 'Sem personagem. Escolha ou crie na tela.') end
-    Base.avisar(src, ('#%d %s %s, %d anos | RG %s | Tel %s | %s'):format(p.id, p.nome, p.sobrenome, p.idade, p.registro, p.telefone, Config.grupos[p.grupo].nome))
+    if not p then return Base.aviso(src, 'no_char_pick') end
+    Base.aviso(src, 'id_card', p.id, p.nome, p.sobrenome, p.idade, p.registro, p.telefone, Base.nomeGrupo(src, p.grupo))
 end)
 
 Citizen.CreateThread(function()

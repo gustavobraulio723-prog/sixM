@@ -12,28 +12,28 @@ end
 local function valor(a) local v = math.floor(tonumber(a) or 0); return v > 0 and v or nil end
 
 RegisterCommand('saldo', function(src)
-    local p = Base.personagem(src); if not p then return Base.avisar(src, 'Sem personagem.') end
-    Base.avisar(src, ('Carteira: $%d | Banco: $%d'):format(p.carteira, p.banco))
+    local p = Base.personagem(src); if not p then return Base.aviso(src, 'no_char') end
+    Base.aviso(src, 'balance', p.carteira, p.banco)
 end)
 RegisterCommand('depositar', function(src, args)
     local p, v = Base.personagem(src), valor(args[1])
-    if not p or not v or p.carteira < v then return Base.avisar(src, 'Uso: /depositar valor (precisa ter na carteira)') end
+    if not p or not v or p.carteira < v then return Base.aviso(src, 'usage_deposit') end
     p.carteira, p.banco = p.carteira - v, p.banco + v; DB.marcar('personagens')
-    Base.avisar(src, ('Depositou $%d.'):format(v))
+    Base.aviso(src, 'deposited', v)
 end)
 RegisterCommand('sacar', function(src, args)
     local p, v = Base.personagem(src), valor(args[1])
-    if not p or not v or p.banco < v then return Base.avisar(src, 'Uso: /sacar valor (precisa ter no banco)') end
+    if not p or not v or p.banco < v then return Base.aviso(src, 'usage_withdraw') end
     p.carteira, p.banco = p.carteira + v, p.banco - v; DB.marcar('personagens')
-    Base.avisar(src, ('Sacou $%d.'):format(v))
+    Base.aviso(src, 'withdrew', v)
 end)
 -- /pix idDoPersonagem valor  (banco -> banco)
 RegisterCommand('pix', function(src, args)
     local p, v = Base.personagem(src), valor(args[2])
     local alvoSrc, alvo = Base.porId(tonumber(args[1]))
-    if not p or not v or not alvo or p.banco < v then return Base.avisar(src, 'Uso: /pix id valor (o outro precisa estar online)') end
+    if not p or not v or not alvo or p.banco < v then return Base.aviso(src, 'usage_pix') end
     p.banco, alvo.banco = p.banco - v, alvo.banco + v; DB.marcar('personagens')
-    Base.avisar(src, ('Enviou $%d para #%d.'):format(v, alvo.id)); Base.avisar(alvoSrc, ('Recebeu $%d de #%d.'):format(v, p.id))
+    Base.aviso(src, 'pix_sent', v, alvo.id); Base.aviso(alvoSrc, 'pix_received', v, p.id)
 end)
 
 Citizen.CreateThread(function()
@@ -41,7 +41,7 @@ Citizen.CreateThread(function()
         Wait(Config.salarioMinutos * 60 * 1000)
         for src, p in pairs(Base.online) do
             local g = Config.grupos[p.grupo]
-            if g and g.salario > 0 then p.banco = p.banco + g.salario; Base.avisar(src, ('Salário: $%d'):format(g.salario)) end
+            if g and g.salario > 0 then p.banco = p.banco + g.salario; Base.aviso(src, 'salary', g.salario) end
         end
         DB.marcar('personagens')
     end

@@ -7,23 +7,23 @@ RegisterCommand('garagem', function(src)
     local p = Base.personagem(src); if not p then return end
     local l = {}
     for i, v in ipairs(p.garagem) do l[#l + 1] = ('%d) %s [%s]'):format(i, v.modelo, v.placa) end
-    Base.avisar(src, #l > 0 and ('Garagem: ' .. table.concat(l, ' | ') .. ' — /retirar n') or 'Garagem vazia.')
+    if #l > 0 then Base.aviso(src, 'garage_list', table.concat(l, ' | ')) else Base.aviso(src, 'garage_empty') end
 end)
 RegisterCommand('retirar', function(src, args)
     local p = Base.personagem(src); if not p then return end
     local v = p.garagem[tonumber(args[1]) or 0]
-    if not v then return Base.avisar(src, 'Uso: /retirar n') end
+    if not v then return Base.aviso(src, 'usage_take') end
     if fora[src] then DeleteEntity(fora[src]) end
     local ped = GetPlayerPed(src)
     local pos = GetEntityCoords(ped) + GetEntityForwardVector(ped) * 5.0
     fora[src] = CreateVehicle(v.modelo, pos.x, pos.y, pos.z, GetEntityHeading(ped), true, false)
     TriggerEvent('base6m:veiculoRetirado', src, fora[src], v)
-    Base.avisar(src, ('Retirou %s [%s].'):format(v.modelo, v.placa))
+    Base.aviso(src, 'took_out', v.modelo, v.placa)
 end)
 RegisterCommand('guardar', function(src)
-    if not fora[src] then return Base.avisar(src, 'Nenhum veículo fora.') end
+    if not fora[src] then return Base.aviso(src, 'no_vehicle_out') end
     DeleteEntity(fora[src]); fora[src] = nil
-    Base.avisar(src, 'Veículo guardado.')
+    Base.aviso(src, 'vehicle_stored')
 end)
 function Base.darVeiculo(src, modelo)
     local p = Base.personagem(src); if not p then return false end

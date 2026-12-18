@@ -229,6 +229,7 @@ int main(int argc, char** argv) {
     cfg.resourcesDir = (tmp / "resources").string();
     cfg.tickRate = 60;
     cfg.chatBurst = 1000;
+    cfg.convars["idioma"] = "pt"; // as mensagens conferidas estão em português (o padrão do servidor é inglês)
     cfg.kvpDir = (tmp / "kvp").string();
 
     {

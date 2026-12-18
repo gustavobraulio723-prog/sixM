@@ -16,19 +16,19 @@ end
 RegisterCommand('inv', function(src)
     local p = Base.personagem(src); if not p then return end
     local l = {}
-    for item, q in pairs(p.inventario) do l[#l + 1] = ('%dx %s'):format(q, Config.itens[item] and Config.itens[item].nome or item) end
-    Base.avisar(src, ('Inventário (%.1f/%.0f kg): %s'):format(Base.peso(p), Config.pesoMaximo, #l > 0 and table.concat(l, ', ') or 'vazio'))
+    for item, q in pairs(p.inventario) do l[#l + 1] = ('%dx %s'):format(q, Base.nomeItem(src, item)) end
+    Base.aviso(src, 'inventory', ('%.1f'):format(Base.peso(p)), ('%.0f'):format(Config.pesoMaximo), #l > 0 and table.concat(l, ', ') or TP(src, 'empty'))
 end)
 -- /usar item  (ligação: outros recursos escutam 'base6m:usouItem' para dar o efeito)
 RegisterCommand('usar', function(src, args)
-    if not Base.darItem(src, args[1], -1) then return Base.avisar(src, 'Você não tem esse item.') end
-    Base.avisar(src, 'Usou ' .. Config.itens[args[1]].nome .. '.')
+    if not Base.darItem(src, args[1], -1) then return Base.aviso(src, 'no_item') end
+    Base.aviso(src, 'used_item', Base.nomeItem(src, args[1]))
     TriggerEvent('base6m:usouItem', src, args[1])
 end)
 -- /daritem idDoPersonagem item qtd
 RegisterCommand('daritem', function(src, args)
     local alvoSrc = Base.porId(tonumber(args[1])); local item, q = args[2], math.floor(tonumber(args[3]) or 1)
-    if not alvoSrc or q <= 0 or not Base.darItem(src, item, -q) then return Base.avisar(src, 'Uso: /daritem id item qtd') end
-    if not Base.darItem(alvoSrc, item, q) then Base.darItem(src, item, q); return Base.avisar(src, 'O outro não aguenta o peso.') end
-    Base.avisar(src, 'Entregue.'); Base.avisar(alvoSrc, ('Recebeu %dx %s.'):format(q, Config.itens[item].nome))
+    if not alvoSrc or q <= 0 or not Base.darItem(src, item, -q) then return Base.aviso(src, 'usage_giveitem') end
+    if not Base.darItem(alvoSrc, item, q) then Base.darItem(src, item, q); return Base.aviso(src, 'too_heavy') end
+    Base.aviso(src, 'delivered'); Base.aviso(alvoSrc, 'received_item', q, Base.nomeItem(alvoSrc, item))
 end)

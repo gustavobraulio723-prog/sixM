@@ -1,4 +1,5 @@
 #include "common.h"
+#include "i18n.h"
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -30,20 +31,20 @@ std::string narrow(const std::wstring& w) {
 
 fs::path safeJoin(const fs::path& root, const std::string& rel) {
     if (rel.empty() || rel.find('\0') != std::string::npos)
-        throw Error("Caminho inválido no manifest");
+        throw Error(tr("Caminho inválido no manifest"));
     if (rel[0] == '/' || rel[0] == '\\' || rel.find(':') != std::string::npos)
-        throw Error("Caminho absoluto no manifest: " + rel);
+        throw Error(trf("Caminho absoluto no manifest: {1}", {rel}));
     fs::path out = root;
     size_t i = 0;
     while (i <= rel.size()) {
         size_t j = rel.find_first_of("/\\", i);
         if (j == std::string::npos) j = rel.size();
         std::string seg = rel.substr(i, j - i);
-        if (seg == "..") throw Error("Caminho fora da pasta de instalação: " + rel);
+        if (seg == "..") throw Error(trf("Caminho fora da pasta de instalação: {1}", {rel}));
         if (!seg.empty() && seg != ".") out /= u8path(seg);
         i = j + 1;
     }
-    if (out == root) throw Error("Caminho inválido no manifest: " + rel);
+    if (out == root) throw Error(trf("Caminho inválido no manifest: {1}", {rel}));
     return out;
 }
 
@@ -58,7 +59,7 @@ void checkUrl(const std::string& url) {
             if (u.size() == n || u[n] == ':' || u[n] == '/') return;
         }
     }
-    throw Error("Somente HTTPS é permitido (HTTP apenas em localhost para testes)");
+    throw Error(tr("Somente HTTPS é permitido (HTTP apenas em localhost para testes)"));
 }
 
 bool isHex64(const std::string& s) {
@@ -113,7 +114,7 @@ bool dirExists(const fs::path& p) {
 void createDirs(const fs::path& p) {
     std::error_code ec;
     fs::create_directories(p, ec);
-    if (!dirExists(p)) throw Error("Não foi possível criar a pasta " + pathStr(p));
+    if (!dirExists(p)) throw Error(trf("Não foi possível criar a pasta {1}", {pathStr(p)}));
 }
 
 void removeFile(const fs::path& p) { DeleteFileW(p.c_str()); }
@@ -125,7 +126,7 @@ std::string readFileText(const fs::path& p, size_t maxBytes) {
     size_t n;
     while ((n = f.read(buf, sizeof buf)) > 0) {
         out.append(buf, n);
-        if (out.size() > maxBytes) throw Error("Arquivo grande demais: " + pathStr(p));
+        if (out.size() > maxBytes) throw Error(trf("Arquivo grande demais: {1}", {pathStr(p)}));
     }
     return out;
 }
@@ -140,7 +141,7 @@ void writeFileText(const fs::path& p, const std::string& data) {
     }
     if (!MoveFileExW(tmp.c_str(), p.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
         removeFile(tmp);
-        throw Error("Não foi possível salvar " + pathStr(p));
+        throw Error(trf("Não foi possível salvar {1}", {pathStr(p)}));
     }
 }
 
@@ -159,7 +160,7 @@ void File::open(const fs::path& p, Mode m) {
     DWORD share = m == Read ? (FILE_SHARE_READ | FILE_SHARE_WRITE) : 0;
     DWORD disp = m == Read ? OPEN_EXISTING : m == Write ? CREATE_ALWAYS : OPEN_ALWAYS;
     HANDLE h = CreateFileW(p.c_str(), access, share, nullptr, disp, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
-    if (h == INVALID_HANDLE_VALUE) throw Error("Não foi possível abrir " + pathStr(p));
+    if (h == INVALID_HANDLE_VALUE) throw Error(trf("Não foi possível abrir {1}", {pathStr(p)}));
     h_ = h;
     if (m == Append) {
         LARGE_INTEGER z{};
@@ -169,7 +170,7 @@ void File::open(const fs::path& p, Mode m) {
 
 size_t File::read(void* buf, size_t n) {
     DWORD got = 0;
-    if (!ReadFile((HANDLE)h_, buf, (DWORD)std::min<size_t>(n, 1u << 30), &got, nullptr)) throw Error("Falha de leitura");
+    if (!ReadFile((HANDLE)h_, buf, (DWORD)std::min<size_t>(n, 1u << 30), &got, nullptr)) throw Error(tr("Falha de leitura"));
     return got;
 }
 
@@ -178,7 +179,7 @@ void File::write(const void* buf, size_t n) {
     while (n > 0) {
         DWORD put = 0;
         if (!WriteFile((HANDLE)h_, p, (DWORD)std::min<size_t>(n, 1u << 30), &put, nullptr) || put == 0)
-            throw Error("Falha de escrita (disco cheio ou sem permissão?)");
+            throw Error(tr("Falha de escrita (disco cheio ou sem permissão?)"));
         p += put;
         n -= put;
     }

@@ -23,11 +23,11 @@ end
 -- /arma nome [municao] [idDoJogador]
 RegisterCommand('arma', function(src, args)
     local nome = args[1]
-    if not nome or not nome:match('^[%w_]+$') then return Base.avisar(src, 'Uso: /arma nome|0xHASH [municao] [id]') end
+    if not nome or not nome:match('^[%w_]+$') then return Base.aviso(src, 'usage_weapon') end
     local alvo = alvoDe(src, args[3])
     if alvo == 0 then return print('use no jogo ou passe o id') end
     Armas.dar(alvo, nome, tonumber(args[2]))
-    Base.avisar(src, ('Arma %s pedida para #%d.'):format(nome, alvo))
+    Base.aviso(src, 'weapon_requested', nome, alvo)
 end, true)
 
 -- /tirararmas [idDoJogador]
@@ -35,5 +35,5 @@ RegisterCommand('tirararmas', function(src, args)
     local alvo = alvoDe(src, args[1])
     if alvo == 0 then return print('use no jogo ou passe o id') end
     Armas.tirar(alvo)
-    Base.avisar(src, ('Armas tiradas de #%d.'):format(alvo))
+    Base.aviso(src, 'weapons_removed', alvo)
 end, true)

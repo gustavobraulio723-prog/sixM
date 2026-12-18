@@ -1,5 +1,6 @@
 #include "launcher.h"
 #include "net.h"
+#include "i18n.h"
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -48,7 +49,7 @@ std::vector<std::string> strs(const J& j, const char* k) {
 }
 json parseObj(const std::string& text, const char* what) {
     json j = json::parse(text, nullptr, false);
-    if (j.is_discarded() || !j.is_object()) throw Error(std::string(what) + " não é um JSON válido");
+    if (j.is_discarded() || !j.is_object()) throw Error(trf("{1} não é um JSON válido", {what}));
     return j;
 }
 double seconds(std::chrono::steady_clock::time_point t0) {
@@ -82,26 +83,26 @@ Manifest parseManifest(const std::string& text) {
     m.version = str(j, "version");
     m.executable = str(j, "executable");
     m.baseUrl = str(j, "baseUrl");
-    if (m.version.empty()) throw Error("Manifest sem \"version\"");
-    if (m.executable.empty()) throw Error("Manifest sem \"executable\"");
+    if (m.version.empty()) throw Error(tr("Manifest sem \"version\""));
+    if (m.executable.empty()) throw Error(tr("Manifest sem \"executable\""));
     checkUrl(m.baseUrl);
     auto it = j.find("files");
-    if (it == j.end() || !it->is_array() || it->empty()) throw Error("Manifest sem \"files\"");
+    if (it == j.end() || !it->is_array() || it->empty()) throw Error(tr("Manifest sem \"files\""));
     std::set<std::string> seen;
     for (auto& f : *it) {
         ManifestFile mf;
         mf.path = str(f, "path");
         int64_t sz = num(f, "size", -1);
         mf.sha256 = toLower(str(f, "sha256"));
-        if (mf.path.empty()) throw Error("Arquivo sem \"path\" no manifest");
-        if (sz < 0) throw Error("Tamanho inválido: " + mf.path);
-        if (!isHex64(mf.sha256)) throw Error("sha256 inválido: " + mf.path);
+        if (mf.path.empty()) throw Error(tr("Arquivo sem \"path\" no manifest"));
+        if (sz < 0) throw Error(trf("Tamanho inválido: {1}", {mf.path}));
+        if (!isHex64(mf.sha256)) throw Error(trf("sha256 inválido: {1}", {mf.path}));
         safeJoin(L"C:\\root", mf.path);
-        if (!seen.insert(toLower(mf.path)).second) throw Error("Arquivo duplicado no manifest: " + mf.path);
+        if (!seen.insert(toLower(mf.path)).second) throw Error(trf("Arquivo duplicado no manifest: {1}", {mf.path}));
         mf.size = (uint64_t)sz;
         m.files.push_back(std::move(mf));
     }
-    if (!seen.count(toLower(m.executable))) throw Error("O \"executable\" precisa estar na lista de \"files\"");
+    if (!seen.count(toLower(m.executable))) throw Error(tr("O \"executable\" precisa estar na lista de \"files\""));
     auto lu = j.find("launcher");
     if (lu != j.end() && lu->is_object()) {
         LauncherUpdate u;
@@ -110,7 +111,7 @@ Manifest parseManifest(const std::string& text) {
         int64_t sz = num(*lu, "size", -1);
         u.sha256 = toLower(str(*lu, "sha256"));
         if (u.version.empty() || u.url.empty() || sz <= 0 || !isHex64(u.sha256))
-            throw Error("\"launcher\" no manifest precisa de version, url, size e sha256");
+            throw Error(tr("\"launcher\" no manifest precisa de version, url, size e sha256"));
         if (u.url.find("://") == std::string::npos) u.url = m.fileUrl(u.url);
         checkUrl(u.url);
         u.size = (uint64_t)sz;
@@ -167,10 +168,10 @@ static void downloadFile(const std::string& url, const fs::path& dest, uint64_t 
             [&](int st) {
                 if (st == 416) {
                     removeFile(part);
-                    throw Error("Servidor recusou o resume; tentando de novo do zero");
+                    throw Error(tr("Servidor recusou o resume; tentando de novo do zero"));
                 }
                 if (st != 200 && st != 206)
-                    throw Error("HTTP " + std::to_string(st) + " ao baixar " + pathStr(dest.filename()));
+                    throw Error(trf("HTTP {1} ao baixar {2}", {std::to_string(st), pathStr(dest.filename())}));
                 bool append = st == 206 && have > 0;
                 if (!append) have = 0; // servidor ignorou o Range: recomeça
                 out.open(part, append ? File::Append : File::Write);
@@ -184,14 +185,13 @@ static void downloadFile(const std::string& url, const fs::path& dest, uint64_t 
     }
     int64_t fin = fileSize(part);
     if (fin != (int64_t)size)
-        throw Error("Tamanho incorreto em " + pathStr(dest.filename()) + " (" + std::to_string(fin) + " != " +
-                    std::to_string(size) + ")");
+        throw Error(trf("Tamanho incorreto em {1} ({2} != {3})", {pathStr(dest.filename()), std::to_string(fin), std::to_string(size)}));
     if (sha256File(part, &cancel) != sha) {
         removeFile(part);
-        throw Error("Hash incorreto em " + pathStr(dest.filename()) + " (arquivo corrompido ou adulterado)");
+        throw Error(trf("Hash incorreto em {1} (arquivo corrompido ou adulterado)", {pathStr(dest.filename())}));
     }
     if (!MoveFileExW(part.c_str(), dest.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
-        throw Error("Não foi possível gravar " + pathStr(dest) + " (arquivo em uso?)");
+        throw Error(trf("Não foi possível gravar {1} (arquivo em uso?)", {pathStr(dest)}));
 }
 
 static fs::path selfExe() {
@@ -218,10 +218,10 @@ bool selfUpdate(const Manifest& m, const std::string& current, const std::atomic
     DeleteFileW(old.c_str());
     // Windows deixa renomear um .exe em execução (mas não sobrescrever).
     if (!MoveFileExW(exe.c_str(), old.c_str(), MOVEFILE_REPLACE_EXISTING))
-        throw Error("Não foi possível trocar o launcher (pasta sem permissão de escrita?)");
+        throw Error(tr("Não foi possível trocar o launcher (pasta sem permissão de escrita?)"));
     if (!MoveFileExW(fresh.c_str(), exe.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
         MoveFileExW(old.c_str(), exe.c_str(), MOVEFILE_REPLACE_EXISTING);
-        throw Error("Não foi possível gravar o launcher novo");
+        throw Error(tr("Não foi possível gravar o launcher novo"));
     }
     return true;
 }
@@ -292,24 +292,24 @@ GameCheck parseGameCheck(const std::string& text) {
     GameCheck g;
     g.gameVersion = str(j, "gameVersion");
     g.executable = str(j, "executable");
-    if (g.executable.empty()) throw Error("gamecheck sem \"executable\"");
+    if (g.executable.empty()) throw Error(tr("gamecheck sem \"executable\""));
     auto it = j.find("files");
-    if (it == j.end() || !it->is_array() || it->empty()) throw Error("gamecheck sem \"files\"");
+    if (it == j.end() || !it->is_array() || it->empty()) throw Error(tr("gamecheck sem \"files\""));
     std::set<std::string> seen;
     for (auto& f : *it) {
         GameCheckFile gf;
         gf.path = str(f, "path");
         int64_t sz = num(f, "size", -1);
         gf.sha256 = toLower(str(f, "sha256"));
-        if (gf.path.empty()) throw Error("Arquivo sem \"path\" no gamecheck");
+        if (gf.path.empty()) throw Error(tr("Arquivo sem \"path\" no gamecheck"));
         safeJoin(L"C:\\root", gf.path);
-        if (sz < 0) throw Error("Tamanho inválido no gamecheck: " + gf.path);
-        if (!gf.sha256.empty() && !isHex64(gf.sha256)) throw Error("sha256 inválido no gamecheck: " + gf.path);
-        if (!seen.insert(toLower(gf.path)).second) throw Error("Arquivo duplicado no gamecheck: " + gf.path);
+        if (sz < 0) throw Error(trf("Tamanho inválido no gamecheck: {1}", {gf.path}));
+        if (!gf.sha256.empty() && !isHex64(gf.sha256)) throw Error(trf("sha256 inválido no gamecheck: {1}", {gf.path}));
+        if (!seen.insert(toLower(gf.path)).second) throw Error(trf("Arquivo duplicado no gamecheck: {1}", {gf.path}));
         gf.size = (uint64_t)sz;
         g.files.push_back(std::move(gf));
     }
-    if (!seen.count(toLower(g.executable))) throw Error("O \"executable\" precisa estar em \"files\"");
+    if (!seen.count(toLower(g.executable))) throw Error(tr("O \"executable\" precisa estar em \"files\""));
     return g;
 }
 
@@ -478,17 +478,17 @@ static ServerInfo serverFrom(const J& s) {
     si.tags = strs(s, "tags");
     si.players = (int)std::max<int64_t>(num(s, "players", 0), 0);
     si.maxPlayers = (int)std::max<int64_t>(num(s, "maxPlayers", 0), 0);
-    if (si.host.empty() || si.port < 1 || si.port > 65535) throw Error("Servidor inválido na lista: " + si.display());
+    if (si.host.empty() || si.port < 1 || si.port > 65535) throw Error(trf("Servidor inválido na lista: {1}", {si.display()}));
     if (!si.infoUrl.empty()) checkUrl(si.infoUrl);
     return si;
 }
 
 std::vector<ServerInfo> parseServerList(const std::string& text, bool allowEmpty) {
     json j = json::parse(text, nullptr, false);
-    if (j.is_discarded() || !j.is_array()) throw Error("Lista de servidores não é um JSON válido");
+    if (j.is_discarded() || !j.is_array()) throw Error(tr("Lista de servidores não é um JSON válido"));
     std::vector<ServerInfo> out;
     for (auto& s : j) out.push_back(serverFrom(s));
-    if (out.empty() && !allowEmpty) throw Error("Lista de servidores vazia");
+    if (out.empty() && !allowEmpty) throw Error(tr("Lista de servidores vazia"));
     return out;
 }
 
@@ -578,7 +578,7 @@ LauncherConfig LauncherConfig::load(const fs::path& file, std::string* error) {
     }
     ojson j = ojson::parse(text, nullptr, false);
     if (j.is_discarded() || !j.is_object()) {
-        if (error) *error = "launcher.config.json não é um JSON válido. Corrija o arquivo (ao lado do .exe).";
+        if (error) *error = tr("launcher.config.json não é um JSON válido. Corrija o arquivo (ao lado do .exe).");
         j = ojson::parse(defaultJson());
     }
     LauncherConfig c;
@@ -654,6 +654,7 @@ UserSettings UserSettings::load() {
             if (auto it = j.find("closeOnPlay"); it != j.end() && it->is_boolean()) s.closeOnPlay = it->get<bool>();
             if (auto it = j.find("smoothStart"); it != j.end() && it->is_boolean()) s.smoothStart = it->get<bool>();
             if (auto it = j.find("showDiscord"); it != j.end() && it->is_boolean()) s.showDiscord = it->get<bool>();
+            s.language = langCode(parseLang(str(j, "language", "en")));
         }
     } catch (...) { /* primeira execução */ }
     return s;
@@ -662,7 +663,7 @@ UserSettings UserSettings::load() {
 void UserSettings::save() const {
     json j = {{"installDir", installDir}, {"player", player},         {"gamePath", gamePath},       {"lastServer", lastServer},
               {"favorites", favorites},   {"history", history},       {"closeOnPlay", closeOnPlay},
-              {"showDiscord", showDiscord}, {"smoothStart", smoothStart}};
+              {"showDiscord", showDiscord}, {"smoothStart", smoothStart}, {"language", language}};
     try { writeFileText(file(), j.dump(2)); } catch (...) { /* sem permissão */ }
 }
 
@@ -839,16 +840,16 @@ std::shared_ptr<void> launchGame(const fs::path& dir, const Manifest& m, const S
                                  const std::vector<std::string>& tmpl, const std::string& player, const fs::path& gamePath,
                                  const LaunchExtras& extras) {
     std::string name = sanitizePlayer(player);
-    if (name.empty()) throw Error("Nome de jogador inválido (3 a 20 letras, números, espaço, - ou _)");
+    if (name.empty()) throw Error(tr("Nome de jogador inválido (3 a 20 letras, números, espaço, - ou _)"));
     fs::path exe = safeJoin(dir, m.executable);
-    if (fileSize(exe) < 0) throw Error("Executável do cliente não encontrado. Use \"Reparar\".");
+    if (fileSize(exe) < 0) throw Error(tr("Executável do cliente não encontrado. Use \"Reparar\"."));
     std::wstring cmd = quoteArg(exe.wstring());
     for (auto& a : buildArgs(tmpl, server.host, server.port, name, pathStr(gamePath), extras)) cmd += L" " + quoteArg(widen(a));
     STARTUPINFOW si{};
     si.cb = sizeof si;
     PROCESS_INFORMATION pi{};
     if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, dir.c_str(), &si, &pi))
-        throw Error("Não foi possível abrir o jogo (erro " + std::to_string(GetLastError()) + ")");
+        throw Error(trf("Não foi possível abrir o jogo (erro {1})", {std::to_string(GetLastError())}));
     CloseHandle(pi.hThread);
     return std::shared_ptr<void>(pi.hProcess, [](void* h) { CloseHandle((HANDLE)h); });
 }

@@ -65,7 +65,7 @@ end
 local mapa = { e = 'E', cima = 'UP', baixo = 'DOWN', esq = 'LEFT', dir = 'RIGHT', menos = 'PAGEDOWN', mais = 'PAGEUP', enter = 'RETURN', esc = 'ESCAPE' }
 for t, k in pairs(mapa) do
     RegisterCommand('roupas_' .. t, function() tecla(t) end)
-    if RegisterKeyMapping then RegisterKeyMapping('roupas_' .. t, 'Loja de roupas: ' .. t, 'keyboard', k) end
+    if RegisterKeyMapping then RegisterKeyMapping('roupas_' .. t, T('shop_key', t), 'keyboard', k) end
 end
 RegisterCommand('roupas', function() tecla('e') end)
 
@@ -77,19 +77,19 @@ local function desenharMenu()
     local l = Config.lojasRoupa[lojaMenu]
     local tela = { tipo = 'coluna', posicao = 'esquerda', x = 60, largura = 520, padding = 22, espaco = 8,
         fundo = '#0c0b09f2', raio = 0, esc = 'roupas_esc',
-        { tipo = 'texto', texto = (l and l.nome or 'Loja de roupas'):upper(), fonte = 'titulo', tamanho = 32, cor = '#e2b95f' } }
+        { tipo = 'texto', texto = (l and l.nome or T('shop_title')):upper(), fonte = 'titulo', tamanho = 32, cor = '#e2b95f' } }
     for n, pt in ipairs(Config.roupaPartes) do
         local it = Roupas.pegar(menu.roupa, pt.tipo, pt.slot)
         tela[#tela + 1] = { tipo = 'linha', espaco = 6,
-            { tipo = 'texto', largura = 230, texto = ('%s  %s  $%d'):format(pt.nome, it and ('%d/%d'):format(it.drawable, it.texture) or 'padrão', pt.preco) },
+            { tipo = 'texto', largura = 230, texto = ('%s  %s  $%d'):format(pt.nome, it and ('%d/%d'):format(it.drawable, it.texture) or T('shop_default'), pt.preco) },
             { tipo = 'botao', texto = '<', acao = 'roupas_tecla', dados = { linha = n, tecla = 'esq' } },
             { tipo = 'botao', texto = '>', acao = 'roupas_tecla', dados = { linha = n, tecla = 'dir' } },
-            { tipo = 'botao', texto = 'cor -', acao = 'roupas_tecla', dados = { linha = n, tecla = 'menos' } },
-            { tipo = 'botao', texto = 'cor +', acao = 'roupas_tecla', dados = { linha = n, tecla = 'mais' } } }
+            { tipo = 'botao', texto = T('shop_color_minus'), acao = 'roupas_tecla', dados = { linha = n, tecla = 'menos' } },
+            { tipo = 'botao', texto = T('shop_color_plus'), acao = 'roupas_tecla', dados = { linha = n, tecla = 'mais' } } }
     end
     tela[#tela + 1] = { tipo = 'linha', espaco = 10,
-        { tipo = 'botao', texto = ('Comprar ($%d)'):format(Roupas.preco(menu.atual, menu.roupa)), acao = 'roupas_tecla', dados = { linha = #Config.roupaPartes + 1, tecla = 'enter' } },
-        { tipo = 'botao', texto = 'Sair', acao = 'roupas_esc' } }
+        { tipo = 'botao', texto = T('shop_buy', Roupas.preco(menu.atual, menu.roupa)), acao = 'roupas_tecla', dados = { linha = #Config.roupaPartes + 1, tecla = 'enter' } },
+        { tipo = 'botao', texto = T('shop_exit'), acao = 'roupas_esc' } }
     SetUi('roupas', tela)
     SetNuiFocus(true, true)
 end
@@ -124,7 +124,7 @@ CreateThread(function()
             if perto ~= avisoNaTela then
                 avisoNaTela = perto
                 if perto then SetUi('roupas_aviso', { tipo = 'coluna', posicao = 'baixo', y = -120, padding = 12, fundo = '#0c0b09e0', raio = 0,
-                    { tipo = 'texto', texto = 'Aperte [E] para abrir a loja de roupas', tamanho = 22 } })
+                    { tipo = 'texto', texto = T('shop_hint'), tamanho = 22 } })
                 else RemoveUi('roupas_aviso') end
             end
             if menu and c and not Roupas.lojaPerto(c.x, c.y, c.z, 2.0) then menu = nil; TriggerServerEvent('base6m:roupas:fechar'); desenharMenu() end
@@ -132,13 +132,13 @@ CreateThread(function()
         end
         if menu then
             local l = Config.lojasRoupa[lojaMenu]
-            DrawText2D(0.05, 0.25, l and l.nome or 'Loja de roupas', 0.6, 255, 95, 162, 255)
+            DrawText2D(0.05, 0.25, l and l.nome or T('shop_title'), 0.6, 255, 95, 162, 255)
             for n, linha in ipairs(Roupas.menuLinhas(menu)) do
                 DrawText2D(0.05, 0.25 + n * 0.035, linha, 0.45, 255, 255, 255, 255)
             end
             if not Roupas.lojaPerto(c.x, c.y, c.z, 2.0) then menu = nil; TriggerServerEvent('base6m:roupas:fechar') end
         elseif c and Roupas.lojaPerto(c.x, c.y, c.z) then
-            DrawText2D(0.5, 0.85, 'Aperte [E] para abrir a loja de roupas', 0.5, 255, 255, 255, 255)
+            DrawText2D(0.5, 0.85, T('shop_hint'), 0.5, 255, 255, 255, 255)
         end
         ::continua::
     end

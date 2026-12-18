@@ -140,12 +140,30 @@ static void test(const char* name, Harness* h, F f) {
     fflush(stdout);
 }
 
-// regras puras da loja de roupas: config.lua + roupas.lua + online/tests/roupas_test.lua num Lua sozinho
+// idiomas (docs/dev/locale.lua): en padrão, pt e fr, parâmetros, falta de texto; cópia do recurso igual à oficial
+static std::string localePuro(const fs::path& base) {
+    lua_State* L = luaL_newstate();
+    luaL_openlibs(L);
+    std::string out;
+    for (auto f : {base / "locale.lua", base / "locales" / "en.lua", base / "locales" / "pt.lua", base / "locales" / "fr.lua",
+                   fs::path("online/tests/locale_test.lua")}) {
+        if (luaL_dofile(L, f.string().c_str()) != LUA_OK) { out = std::string("erro: ") + lua_tostring(L, -1); break; }
+        if (lua_isstring(L, -1)) out = lua_tostring(L, -1);
+    }
+    lua_close(L);
+    auto ler = [](const fs::path& p) { std::ifstream f(p, std::ios::binary); std::stringstream s; s << f.rdbuf(); return s.str(); };
+    if (out.empty() && ler(base / "locale.lua") != ler("docs/dev/locale.lua")) out = "locale.lua do base-6m diferente de docs/dev/locale.lua";
+    return out;
+}
+
+// regras puras da loja de roupas: idiomas (em português) + config.lua + roupas.lua + online/tests/roupas_test.lua num Lua sozinho
 static std::string roupasPuras(const fs::path& base) {
     lua_State* L = luaL_newstate();
     luaL_openlibs(L);
     std::string out;
-    for (auto f : {base / "config.lua", base / "roupas.lua", fs::path("online/tests/roupas_test.lua")}) {
+    luaL_dostring(L, "__idioma = function() return 'pt' end");
+    for (auto f : {base / "locale.lua", base / "locales" / "en.lua", base / "locales" / "pt.lua", base / "locales" / "fr.lua", base / "config.lua",
+                   base / "roupas.lua", fs::path("online/tests/roupas_test.lua")}) {
         if (luaL_dofile(L, f.string().c_str()) != LUA_OK) { out = std::string("erro: ") + lua_tostring(L, -1); break; }
         if (lua_isstring(L, -1)) out = lua_tostring(L, -1);
     }
@@ -181,6 +199,7 @@ int main(int argc, char** argv) {
     cfg.admins = {"Chefe"};
     cfg.tickRate = 60;
     cfg.chatBurst = 1000; // o teste manda dezenas de comandos seguidos
+    cfg.convars["idioma"] = "pt"; // as mensagens conferidas abaixo estão em português (o padrão do servidor é inglês)
 
     {
         Harness h(cfg);
@@ -243,6 +262,22 @@ int main(int argc, char** argv) {
             CHECK(cmd(chefe, "/retirar 1", "Retirou carroteste", {&ze}));
             CHECK(until({&chefe, &ze}, [&] { return chefe.g.vehicles == 2; }));
             CHECK(cmd(chefe, "/guardar", "Veículo guardado", {&ze}));
+        });
+        test("idioma: cada jogador recebe no idioma que o cliente mandou (multisix:idioma)", &h, [&] {
+            CHECK(ze.c.sendEvent("multisix:idioma", "[\"fr\"]"));
+            until({&ze, &chefe}, [] { return false; }, 300);
+            CHECK(cmd(ze, "/saldo", "Portefeuille :", {&chefe}));
+            CHECK(cmd(ze, "/emprego", "Votre métier : Police", {&chefe}));
+            CHECK(ze.c.sendEvent("multisix:idioma", "[\"en\"]"));
+            until({&ze, &chefe}, [] { return false; }, 300);
+            CHECK(cmd(ze, "/usar pizza", "You don't have that item", {&chefe}));
+            CHECK(ze.c.sendEvent("multisix:idioma", "[\"xx\"]")); // inválido: fica o último
+            until({&ze, &chefe}, [] { return false; }, 300);
+            CHECK(cmd(ze, "/saldo", "Wallet: $", {&chefe}));
+            CHECK(cmd(chefe, "/saldo", "Carteira: $", {&ze})); // quem não mandou: padrão do servidor (convar idioma = pt)
+            CHECK(ze.c.sendEvent("multisix:idioma", "[\"pt\"]"));
+            until({&ze, &chefe}, [] { return false; }, 300);
+            CHECK(cmd(ze, "/saldo", "Carteira: $", {&chefe}));
         });
         test("chat RP: /me e /do só para quem está perto, /ooc para todos", &h, [&] {
             // os dois juntos
@@ -415,6 +450,10 @@ int main(int argc, char** argv) {
     }
     {
         // loja de roupas: perto da loja abre o menu, compra cobra só o que mudou, todos recebem, volta ao reiniciar
+        test("idiomas: locale.lua e locales/ do base-6m (locale_test.lua)", nullptr, [&] {
+            std::string r = localePuro(src / "resources" / "[base]" / "base-6m");
+            if (!r.empty()) throw std::runtime_error(r);
+        });
         test("loja de roupas: regras puras (roupas_test.lua)", nullptr, [&] {
             std::string r = roupasPuras(src / "resources" / "[base]" / "base-6m");
             if (!r.empty()) throw std::runtime_error(r);

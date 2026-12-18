@@ -953,6 +953,7 @@ impl Runtime {
             })?,
         )?;
         g.set("__cam_ok", lua.create_function(|_, ()| Ok(crate::camera::disponivel()))?)?;
+        g.set("__idioma", lua.create_function(|_, ()| Ok(crate::net::idioma::codigo()))?)?;
         g.set(
             "__cena_tocar",
             lua.create_function(|_, t: Table| {

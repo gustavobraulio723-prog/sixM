@@ -38,27 +38,27 @@ local function inteiro(v, max)
     return type(v) == 'number' and v == math.floor(v) and v >= 0 and v <= max
 end
 
--- confere uma roupa que veio do cliente. Devolve a roupa limpa ou nil, motivo.
+-- confere uma roupa que veio do cliente. Devolve a roupa limpa ou nil, motivo (chave de locales/ + parâmetros).
 function Roupas.validar(r)
-    if type(r) ~= 'table' then return nil, 'roupa inválida' end
+    if type(r) ~= 'table' then return nil, 'rv_invalid' end
     local limpa = Roupas.vazia()
     for _, tipo in ipairs({ 'roupa', 'acessorio' }) do
         local l = lista(r, tipo)
-        if l ~= nil and type(l) ~= 'table' then return nil, 'lista inválida' end
+        if l ~= nil and type(l) ~= 'table' then return nil, 'rv_list' end
         local vistos, n = {}, 0
         for _, it in ipairs(l or {}) do
             n = n + 1
-            if type(it) ~= 'table' then return nil, 'item inválido' end
+            if type(it) ~= 'table' then return nil, 'rv_item' end
             local pt = Roupas.parte(tipo, it.slot)
-            if not pt then return nil, ('%s slot %s não está à venda'):format(tipo, tostring(it.slot)) end
-            if vistos[it.slot] then return nil, 'slot repetido' end
+            if not pt then return nil, 'rv_not_sold', tipo, tostring(it.slot) end
+            if vistos[it.slot] then return nil, 'rv_repeat' end
             vistos[it.slot] = true
             if not inteiro(it.drawable, pt.maxDrawable) or not inteiro(it.texture, pt.maxTexture) then
-                return nil, ('%s fora do limite'):format(pt.nome)
+                return nil, 'rv_limit', pt.nome
             end
             Roupas.por(limpa, tipo, it.slot, it.drawable, it.texture)
         end
-        if n > (tipo == 'acessorio' and Roupas.MAX_ACESSORIOS or Roupas.MAX_ROUPAS) then return nil, 'itens demais' end
+        if n > (tipo == 'acessorio' and Roupas.MAX_ACESSORIOS or Roupas.MAX_ROUPAS) then return nil, 'rv_too_many' end
     end
     return limpa
 end
@@ -114,10 +114,10 @@ function Roupas.menuLinhas(m)
     local out = {}
     for i, pt in ipairs(Config.roupaPartes) do
         local it = Roupas.pegar(m.roupa, pt.tipo, pt.slot)
-        local v = it and ('%d / cor %d'):format(it.drawable, it.texture) or 'padrão'
+        local v = it and T('shop_variant', it.drawable, it.texture) or T('shop_default')
         out[i] = ('%s %s: < %s >  $%d'):format(i == m.linha and '>' or ' ', pt.nome, v, pt.preco)
     end
     local n = #Config.roupaPartes + 1
-    out[n] = ('%s Comprar ($%d)   Esc = sair'):format(n == m.linha and '>' or ' ', Roupas.preco(m.atual, m.roupa))
+    out[n] = (n == m.linha and '>' or ' ') .. ' ' .. T('shop_buy_line', Roupas.preco(m.atual, m.roupa))
     return out
 end

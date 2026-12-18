@@ -42,20 +42,20 @@ end)
 -- /hora 12 30 [parada]
 RegisterCommand('hora', function(src, args)
     local h, m = tonumber(args[1]), tonumber(args[2] or 0)
-    if not h or not m or h < 0 or h > 23 or m < 0 or m > 59 then return Base.avisar(src, 'Uso: /hora 0-23 [0-59] [parada]') end
+    if not h or not m or h < 0 or h > 23 or m < 0 or m > 59 then return Base.aviso(src, 'usage_time') end
     estado.minutos, estado.desde = h * 60 + m, GetGameTimer()
     estado.msPorMin = args[3] == 'parada' and 0 or (Config.hora and Config.hora.msPorMinuto or 5000)
     mandarHora(-1)
-    Base.avisar(src, ('Hora: %02d:%02d%s'):format(h, m, estado.msPorMin == 0 and ' (parada)' or ''))
+    Base.aviso(src, 'time_set', ('%02d:%02d'):format(h, m) .. (estado.msPorMin == 0 and TP(src, 'time_frozen') or ''))
 end, true)
 
 -- /clima NOME [segundos]   /clima off
 RegisterCommand('clima', function(src, args)
     local nome = args[1]
-    if not nome or not nome:match('^[%w_]+$') then return Base.avisar(src, 'Uso: /clima NOME|0xHASH [segundos]  ou  /clima off') end
+    if not nome or not nome:match('^[%w_]+$') then return Base.aviso(src, 'usage_weather') end
     estado.clima = (nome:lower() ~= 'off') and nome or nil
     mandarClima(-1, tonumber(args[2]) or 0)
-    Base.avisar(src, 'Clima: ' .. (estado.clima or 'do jogo'))
+    Base.aviso(src, 'weather_set', estado.clima or TP(src, 'weather_game'))
 end, true)
 
 ClimaServidor = { agora = agora, estado = estado } -- para testes

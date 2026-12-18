@@ -14,7 +14,7 @@ splash = once(splash, '<g id="logo">', '<g id="palco"><g id="logo">')
 i = splash.rindex("</svg>")
 j = splash.rindex("</g>", 0, i)
 splash = splash[:j] + "</g></g>" + splash[j + 4:]
-splash = once(splash, "<title>multiSIX · carregando (teste)</title>", "<title>multiSIX · instalador</title>")
+splash = once(splash, "<title>multiSIX</title>", "<title>multiSIX · setup</title>")
 i = splash.rindex("</body>")
 out = splash[:i] + extra + "\n" + splash[i:]
 pathlib.Path(sys.argv[1]).parent.mkdir(parents=True, exist_ok=True)

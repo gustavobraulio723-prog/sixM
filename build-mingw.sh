@@ -13,11 +13,11 @@ LIBS="-lwinhttp -lbcrypt -lws2_32 -lole32 -lshell32 -luuid -ladvapi32"
 
 obj() { # compila se o .o estiver desatualizado
   local src=$1 o="$OUT/obj/$(echo "$1" | tr '/' '_').o"
-  if [[ ! -f $o || $src -nt $o || src/core/launcher.h -nt $o || online/net/client.h -nt $o || online/net/protocol.h -nt $o || online/voice/voice_codec.h -nt $o || online/script/runtime.h -nt $o || online/server/server.h -nt $o || online/master/master.h -nt $o || online/net/socket.h -nt $o ]]; then $CXX $CXXFLAGS -c "$src" -o "$o"; fi
+  if [[ ! -f $o || $src -nt $o || src/core/launcher.h -nt $o || src/core/i18n_table.inc -nt $o || online/net/client.h -nt $o || online/net/protocol.h -nt $o || online/voice/voice_codec.h -nt $o || online/script/runtime.h -nt $o || online/server/server.h -nt $o || online/master/master.h -nt $o || online/net/socket.h -nt $o ]]; then $CXX $CXXFLAGS -c "$src" -o "$o"; fi
   echo "$o"
 }
 
-CORE="$(obj src/core/common.cpp) $(obj src/core/net.cpp) $(obj src/core/launcher.cpp)"
+CORE="$(obj src/core/common.cpp) $(obj src/core/net.cpp) $(obj src/core/launcher.cpp) $(obj src/core/i18n.cpp)"
 
 if [[ "${1:-release}" == tests ]]; then
   $CXX $CXXFLAGS tests/tests.cpp $CORE -o "$OUT/tests.exe" $LDFLAGS $LIBS

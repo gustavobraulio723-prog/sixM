@@ -39,7 +39,14 @@
 <div id="pilha" aria-live="polite"></div>
 <script>
   // contrato (client.lua): { tipo:'aviso', titulo, texto, estilo:'info'|'ok'|'aviso'|'erro', tempo }
-  const titulo = { info: 'Aviso', ok: 'Pronto', aviso: 'Atenção', erro: 'Erro' };
+  // títulos padrão por idioma (en padrão, pt, fr); o client.lua manda { tipo:'idioma', idioma } ao começar
+  const TITULOS = {
+    en: { info: 'Notice', ok: 'Done', aviso: 'Warning', erro: 'Error' },
+    pt: { info: 'Aviso', ok: 'Pronto', aviso: 'Atenção', erro: 'Erro' },
+    fr: { info: 'Info', ok: 'Terminé', aviso: 'Attention', erro: 'Erreur' },
+  };
+  const idiomaDe = (c) => { c = String(c || '').toLowerCase().slice(0, 2); return TITULOS[c] ? c : 'en'; };
+  let titulo = TITULOS[idiomaDe(navigator.language)];
   function tirar(el) {
     if (el._saiu) return;
     el._saiu = true;
@@ -60,7 +67,10 @@
     [...pilha.children].filter(n => !n._saiu).slice(5).forEach(tirar);
     setTimeout(() => tirar(el), tempo);
   }
-  addEventListener('message', e => { if (e.data && e.data.tipo === 'aviso') aviso(e.data); });
+  addEventListener('message', e => {
+    if (e.data && e.data.tipo === 'aviso') aviso(e.data);
+    if (e.data && e.data.tipo === 'idioma') titulo = TITULOS[idiomaDe(e.data.idioma)];
+  });
   if (location.hash === '#demo') {
     document.body.classList.add('demo');
     aviso({ titulo: 'Banco', texto: 'Você recebeu $ 2.500 de salário.', estilo: 'ok', tempo: 60000 });

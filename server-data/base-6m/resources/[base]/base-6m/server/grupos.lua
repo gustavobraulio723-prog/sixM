@@ -19,13 +19,13 @@ end
 
 RegisterCommand('emprego', function(src)
     local p = Base.personagem(src); if not p then return end
-    Base.avisar(src, 'Seu emprego: ' .. Config.grupos[p.grupo].nome)
+    Base.aviso(src, 'your_job', Base.nomeGrupo(src, p.grupo))
 end)
 -- exemplo de comando com permissão de grupo
 RegisterCommand('multar', function(src, args)
-    if not Base.temPermissao(src, 'policia.multar') then return Base.avisar(src, 'Só a polícia pode multar.') end
+    if not Base.temPermissao(src, 'policia.multar') then return Base.aviso(src, 'only_police_fine') end
     local alvoSrc, alvo = Base.porId(tonumber(args[1])); local v = math.floor(tonumber(args[2]) or 0)
-    if not alvo or v <= 0 then return Base.avisar(src, 'Uso: /multar id valor') end
+    if not alvo or v <= 0 then return Base.aviso(src, 'usage_fine') end
     alvo.banco = math.max(0, alvo.banco - v); DB.marcar('personagens')
-    Base.avisar(src, ('Multou #%d em $%d.'):format(alvo.id, v)); Base.avisar(alvoSrc, ('Você foi multado em $%d.'):format(v))
+    Base.aviso(src, 'fined_other', alvo.id, v); Base.aviso(alvoSrc, 'fined_you', v)
 end)

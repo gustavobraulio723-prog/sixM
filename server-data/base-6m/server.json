@@ -22,7 +22,9 @@
     "base-6m"
   ],
   "admins": [],
-  "convars": {},
+  "convars": {
+    "idioma": "en"
+  },
   "game": {
     "mundo_branco": "1",
     "cru_transito": "1",

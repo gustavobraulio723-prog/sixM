@@ -5,6 +5,11 @@ author '6M'
 description 'Base de exemplo estilo vRP: identidade, personagem, dinheiro, grupos, inventário, garagem, chat RP e admin'
 version '0.1.0'
 
+-- idiomas (en padrão, pt, fr): locale.lua + locales/ (docs/IDIOMAS.md)
+shared_script 'locale.lua'
+shared_script 'locales/en.lua'
+shared_script 'locales/pt.lua'
+shared_script 'locales/fr.lua'
 shared_script 'config.lua'
 shared_script 'roupas.lua'
 server_script 'server/db.lua'

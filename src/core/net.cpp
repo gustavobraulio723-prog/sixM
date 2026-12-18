@@ -1,4 +1,5 @@
 #include "net.h"
+#include "i18n.h"
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -30,16 +31,16 @@ struct H {
 
 std::string netError(DWORD e) {
     switch (e) {
-    case ERROR_WINHTTP_TIMEOUT: return "Tempo esgotado na conexão";
-    case ERROR_WINHTTP_NAME_NOT_RESOLVED: return "Servidor não encontrado (DNS)";
-    case ERROR_WINHTTP_CANNOT_CONNECT: return "Não foi possível conectar ao servidor";
-    case ERROR_WINHTTP_CONNECTION_ERROR: return "Conexão interrompida";
+    case ERROR_WINHTTP_TIMEOUT: return tr("Tempo esgotado na conexão");
+    case ERROR_WINHTTP_NAME_NOT_RESOLVED: return tr("Servidor não encontrado (DNS)");
+    case ERROR_WINHTTP_CANNOT_CONNECT: return tr("Não foi possível conectar ao servidor");
+    case ERROR_WINHTTP_CONNECTION_ERROR: return tr("Conexão interrompida");
     case ERROR_WINHTTP_SECURE_FAILURE:
     case ERROR_WINHTTP_SECURE_INVALID_CA:
     case ERROR_WINHTTP_SECURE_CERT_DATE_INVALID:
-    case ERROR_WINHTTP_SECURE_CERT_CN_INVALID: return "Falha de segurança (certificado HTTPS inválido)";
-    case ERROR_WINHTTP_REDIRECT_FAILED: return "Redirecionamento recusado (HTTPS para HTTP)";
-    default: return "Erro de rede (" + std::to_string(e) + ")";
+    case ERROR_WINHTTP_SECURE_CERT_CN_INVALID: return tr("Falha de segurança (certificado HTTPS inválido)");
+    case ERROR_WINHTTP_REDIRECT_FAILED: return tr("Redirecionamento recusado (HTTPS para HTTP)");
+    default: return trf("Erro de rede ({1})", {std::to_string(e)});
     }
 }
 
@@ -53,7 +54,7 @@ struct Request {
         URL_COMPONENTS uc{};
         uc.dwStructSize = sizeof uc;
         uc.dwSchemeLength = uc.dwHostNameLength = uc.dwUrlPathLength = uc.dwExtraInfoLength = (DWORD)-1;
-        if (!WinHttpCrackUrl(w.c_str(), 0, 0, &uc)) throw Error("URL inválida: " + url);
+        if (!WinHttpCrackUrl(w.c_str(), 0, 0, &uc)) throw Error(trf("URL inválida: {1}", {url}));
         std::wstring host(uc.lpszHostName, uc.dwHostNameLength);
         std::wstring path(uc.lpszUrlPath, uc.dwUrlPathLength);
         if (uc.lpszExtraInfo) path.append(uc.lpszExtraInfo, uc.dwExtraInfoLength);
@@ -100,13 +101,13 @@ std::string fileNameOf(const std::string& url) {
 std::string httpGetText(const std::string& url, int timeoutMs, size_t maxBytes) {
     Request r(url, L"", timeoutMs);
     if (r.status != 200)
-        throw Error("Falha ao buscar " + fileNameOf(url) + " (HTTP " + std::to_string(r.status) + ")");
+        throw Error(trf("Falha ao buscar {1} (HTTP {2})", {fileNameOf(url), std::to_string(r.status)}));
     std::string out;
     char buf[16384];
     size_t n;
     while ((n = r.read(buf, sizeof buf)) > 0) {
         out.append(buf, n);
-        if (out.size() > maxBytes) throw Error("Resposta grande demais: " + fileNameOf(url));
+        if (out.size() > maxBytes) throw Error(trf("Resposta grande demais: {1}", {fileNameOf(url)}));
     }
     return out;
 }
@@ -136,7 +137,7 @@ Sha256::Sha256() {
     if (!NT_SUCCESS(BCryptOpenAlgorithmProvider(&a, BCRYPT_SHA256_ALGORITHM, nullptr, 0)) ||
         !NT_SUCCESS(BCryptCreateHash(a, &h, nullptr, 0, nullptr, 0, 0))) {
         if (a) BCryptCloseAlgorithmProvider(a, 0);
-        throw Error("SHA-256 indisponível no sistema");
+        throw Error(tr("SHA-256 indisponível no sistema"));
     }
     alg_ = a;
     hash_ = h;

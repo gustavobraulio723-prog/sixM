@@ -21,6 +21,7 @@
 #include "webui.h"
 #include <string>
 #include "core/launcher.h"
+#include "core/i18n.h"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
 
@@ -156,6 +157,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     // Como o FiveM: toda abertura passa pelo bootstrapper (6M-Setup.exe em %LOCALAPPDATA%\VODKA), que confere a
     // lista assinada, atualiza/repara VODKA, launcher, cliente, play e voz e reabre o launcher com --from-setup.
     // Atalho antigo apontando direto para o 6M.exe também passa por ele. --no-setup pula (desenvolvimento).
+    lv::setLang(lv::parseLang(lv::UserSettings::load().language)); // idioma salvo (padrão: inglês)
     std::string autoConnect;
     bool fromSetup = false, updated = false, handoff = false;
     RECT given{};
@@ -224,7 +226,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
 
     if (!createDevice(hwnd)) {
         cleanupDevice();
-        MessageBoxW(nullptr, L"Não foi possível iniciar o DirectX 11.\nAtualize o driver de vídeo.", L"Leonida VI Online", MB_ICONERROR);
+        MessageBoxW(nullptr, lv::widen(lv::tr("Não foi possível iniciar o DirectX 11.\nAtualize o driver de vídeo.")).c_str(), L"Leonida VI Online", MB_ICONERROR);
         return 1;
     }
     plat::setWindow(hwnd);
@@ -244,7 +246,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     // interface HTML (multiSIX plus-a); --imgui força a antiga
     bool wantWeb = true;
     for (int i = 1; i < __argc; i++) if (std::wstring(__wargv[i]) == L"--imgui") wantWeb = false;
-    if (wantWeb) webui::start(hwnd, [](const std::string& m) { ui::webCommand(m); }, handoff ? L"?handoff" : L"");
+    // ?lang=en|pt|fr: a página já abre no idioma certo (antes do primeiro estado chegar)
+    std::wstring query = L"?lang=" + lv::widen(lv::langCode()) + (handoff ? L"&handoff" : L"");
+    if (wantWeb) webui::start(hwnd, [](const std::string& m) { ui::webCommand(m); }, query);
     std::string lastState;
 
     // A janela fica escondida até o splash HTML pintar o primeiro quadro: nada de tela antiga (ImGui) piscando antes.
