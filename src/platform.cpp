@@ -196,6 +196,12 @@ struct Overlay {
 
 void hideNow() { if (g_hwnd) ShowWindow(g_hwnd, SW_HIDE); }
 
+bool gameRunning() {
+    FindGame f;
+    EnumWindows(eachWindow, (LPARAM)&f);
+    return f.game != nullptr;
+}
+
 Handoff gameHandoff(const std::atomic<bool>* cancel, void (*onStage)(int)) {
     // 1) espera a janela do jogo (até 3 min: primeira abertura pode compilar shaders antes)
     FindGame f;

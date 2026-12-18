@@ -237,6 +237,11 @@ pub fn apply_loadscreen_json(info: &mut Info, ls: &Loadscreen, body: &str) -> bo
 /// Busca tudo do servidor (rode numa linha de execução separada).
 /// Devolve as informações (se o servidor respondeu), a imagem, linhas para o registro e a
 /// tela de carregamento do servidor (None = o servidor não tem: nada é desenhado).
+/// Só o `info.json` (nome, jogadores): a presença do Discord (discord.rs) relê a cada minuto.
+pub fn fetch_info(server: SocketAddr) -> Option<Info> {
+    parse_info(&String::from_utf8_lossy(&http_get(&server.to_string(), "/info.json", MAX_JSON)?))
+}
+
 pub fn fetch(server: SocketAddr) -> (Option<Info>, Option<Image>, Vec<String>, Option<Loadscreen>) {
     let mut log = Vec::new();
     let Some(body) = http_get(&server.to_string(), "/info.json", MAX_JSON) else {

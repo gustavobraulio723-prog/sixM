@@ -96,6 +96,8 @@ pub struct Config {
     pub nascer: crate::freemode::Config,
     /// `onesync = 0|1`, `onesync_ocupados`: entidades em rede com dono (`onesync.rs`). Desligado por padrão.
     pub onesync: crate::onesync::Config,
+    /// `discord = 0|1` (default 1), `discord_app`: Rich Presence while playing (`discord.rs`).
+    pub discord: crate::discord::Config,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -118,7 +120,7 @@ impl Default for LookConfig {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, walk: false, protocol: crate::link::Protocol::Lv, entrada: crate::entrada::Mode::Off, entrada_pos: None, entrada_sessao: crate::entrada::SessionMode::Off, cru: crate::cru::Config::default(), branco: crate::branco::Config::default(), branco_log: Vec::new(), combat: false, pvp: crate::pvp::Config::default(), personagem: None, auto_continuar: false, look: LookConfig::default(), blip: crate::blip::Config::default(), icones: crate::icones::Config::padrao(), historia_save: crate::historia_save::Config::default(), mundo_vazio: crate::mundo_vazio::Config::default(), mapa_inteiro: crate::mapa_inteiro::Config::default(), clima: crate::clima::Config::default(), camera: crate::camera::Config::default(), hud: crate::hud::Config::default(), pausa: crate::pausa::Config::default(), autosave: crate::autosave::Config::default(), primeira: crate::primeira::Config::default(), proprio: crate::proprio::Config::default(), atualizar: crate::atualizar::Config::default(), scripts_natives: 0, menu_limpo: false, perf: true, dev: crate::dev::Config::default(), carro: crate::carro::Config::default(), armas: crate::armas::Config::default(), modelo: crate::modelo::Config::default(), nascer: crate::freemode::Config::default(), zerado: crate::zerado::Config::default(), onesync: crate::onesync::Config::default() }
+        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, walk: false, protocol: crate::link::Protocol::Lv, entrada: crate::entrada::Mode::Off, entrada_pos: None, entrada_sessao: crate::entrada::SessionMode::Off, cru: crate::cru::Config::default(), branco: crate::branco::Config::default(), branco_log: Vec::new(), combat: false, pvp: crate::pvp::Config::default(), personagem: None, auto_continuar: false, look: LookConfig::default(), blip: crate::blip::Config::default(), icones: crate::icones::Config::padrao(), historia_save: crate::historia_save::Config::default(), mundo_vazio: crate::mundo_vazio::Config::default(), mapa_inteiro: crate::mapa_inteiro::Config::default(), clima: crate::clima::Config::default(), camera: crate::camera::Config::default(), hud: crate::hud::Config::default(), pausa: crate::pausa::Config::default(), autosave: crate::autosave::Config::default(), primeira: crate::primeira::Config::default(), proprio: crate::proprio::Config::default(), atualizar: crate::atualizar::Config::default(), scripts_natives: 0, menu_limpo: false, perf: true, dev: crate::dev::Config::default(), carro: crate::carro::Config::default(), armas: crate::armas::Config::default(), modelo: crate::modelo::Config::default(), nascer: crate::freemode::Config::default(), zerado: crate::zerado::Config::default(), onesync: crate::onesync::Config::default(), discord: crate::discord::Config::default() }
     }
 }
 
@@ -240,6 +242,7 @@ pub fn parse_ini(text: &str) -> Config {
             k if k == "onesync" || k.starts_with("onesync_") => {
                 cfg.onesync.set(k, v);
             }
+            k @ ("discord" | "discord_app") => cfg.discord.set(k, v),
             _ => {}
         }
     }

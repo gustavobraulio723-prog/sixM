@@ -34,4 +34,6 @@ bool isNoDrag(float x, float y);
 enum class Handoff { Ready, NoWindow, GameClosed, Cancelled, NoClient };
 Handoff gameHandoff(const std::atomic<bool>* cancel, void (*onStage)(int));
 void hideNow(); // some com a janela do launcher na hora (antes de fechar)
+// O GTA VI (janela do vodka.exe) está aberto? Usado pela presença do Discord: com o jogo aberto, quem mostra é o cliente.
+bool gameRunning();
 } // namespace plat

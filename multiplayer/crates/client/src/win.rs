@@ -293,6 +293,8 @@ fn run(generation: u32) -> bool {
     if let Some(recarregar) = portao_versao(&cfg.atualizar, &dir, &mut log) {
         return recarregar;
     }
+    // Discord Rich Presence (discord.rs): thread própria; o laço só guarda "carregando" e escreve as linhas no log
+    log.line(&crate::discord::iniciar(&cfg.discord, cfg.server));
 
     let deadline = Instant::now() + Duration::from_secs(1800);
     let mut warned_other = false;
@@ -1473,6 +1475,10 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             // v159b: a cada volta (antes só dentro do `if carregando.active()`: o último valor guardado era `true`, de antes do
             // tick que tirou a tela; SixmLoadingScreenActive ficava true para sempre e o véu com o logotipo nunca saía)
             crate::carregando::NA_TELA.store(carregando.active(), Ordering::Release);
+            crate::discord::set_carregando(carregando.active());
+            for l in crate::discord::drenar() {
+                log.line(&l);
+            }
             ui_rapida = carregando.active()
                 || scripts.screens.animando()
                 || scripts.screens.focused()
@@ -3726,7 +3732,9 @@ fn menu_cmd(mem: &SelfMem, base: u64, p: &crate::menu::Pedido) -> String {
 /// stops; returns 1 when a newer client should be loaded.
 #[unsafe(no_mangle)]
 pub extern "system" fn sixm_run(generation: u32) -> u32 {
-    run(generation) as u32
+    let r = run(generation);
+    crate::discord::parar(); // a thread da presença limpa e sai (um cliente novo abre a sua)
+    r as u32
 }
 
 #[unsafe(no_mangle)]

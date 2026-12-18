@@ -34,6 +34,7 @@ pub mod conta;
 pub mod continuar;
 pub mod cru;
 pub mod despejo;
+pub mod discord;
 pub mod chao;
 pub mod dev;
 pub mod painel;
