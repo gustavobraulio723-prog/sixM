@@ -101,17 +101,29 @@ impl Canvas {
         self.clip = r.map(|(x, y, w, h)| (x as i32, y as i32, (x + w) as i32, (y + h) as i32));
     }
 
+    /// v147: o retângulo (x, y, w, h), aumentado de `m` para cada lado, cai dentro do recorte? (sem recorte: sim)
+    pub fn toca(&self, x: f32, y: f32, w: f32, h: f32, m: f32) -> bool {
+        let (lx0, ly0, lx1, ly1) = self.lim();
+        x - m < lx1 as f32 && y - m < ly1 as f32 && x + w + m > lx0 as f32 && y + h + m > ly0 as f32
+    }
+
     /// Mistura `c` com cobertura `cov` (0..1) no pixel (x, y): "source over".
     fn blend(&mut self, x: i32, y: i32, c: Rgba, cov: f32) {
         let (lx0, ly0, lx1, ly1) = self.lim();
         if x < lx0 || y < ly0 || x >= lx1 || y >= ly1 {
             return;
         }
+        let i = (y as usize * self.w as usize + x as usize) * 4;
+        self.blend_at(i, c, cov);
+    }
+
+    /// `blend` sem conferir o recorte (quem chama já limitou o laço a ele). `i` = índice do pixel em `px`.
+    #[inline]
+    fn blend_at(&mut self, i: usize, c: Rgba, cov: f32) {
         let a = (c.3 * cov).clamp(0.0, 1.0);
         if a <= 0.0 {
             return;
         }
-        let i = (y as usize * self.w as usize + x as usize) * 4;
         let p = &mut self.px[i..i + 4];
         let keep = 1.0 - a;
         p[0] = (f32::from(c.0) * a + f32::from(p[0]) * keep).round() as u8;
@@ -173,39 +185,90 @@ impl Canvas {
         let (x1, y1) = ((x + w).ceil() as i32, (y + h).ceil() as i32);
         let r = r.min(w / 2.0).min(h / 2.0).max(0.0);
         let (lx0, ly0, lx1, ly1) = self.lim();
+        // v147: os pixels cobertos por inteiro (o miolo, quase todos) vão por uma tabela de 4 x 256 feita uma vez por
+        // retângulo, com a mesma conta de `blend` (mesmo resultado, byte a byte); antes cada pixel conferia o recorte e
+        // fazia as contas em ponto flutuante (um fundo de tela cheia em 3440x1440 = 5 milhões de vezes).
+        let cheio = Cheio::new(c);
+        let row = self.w as usize * 4;
         if r <= 0.0 {
             // v120c: canto reto (quase todas as telas): cobertura = quanto do pixel cai dentro, sem raiz quadrada
             for py in y0.max(ly0)..y1.min(ly1) {
                 let cy = ((py as f32 + 1.0).min(y + h) - (py as f32).max(y)).clamp(0.0, 1.0);
+                let linha = py as usize * row;
                 for px in x0.max(lx0)..x1.min(lx1) {
                     let cx = ((px as f32 + 1.0).min(x + w) - (px as f32).max(x)).clamp(0.0, 1.0);
-                    self.blend(px, py, c, cx * cy);
+                    let i = linha + px as usize * 4;
+                    let cov = cx * cy;
+                    match &cheio {
+                        Some(t) if cov >= 1.0 => t.aplicar(&mut self.px[i..i + 4]),
+                        _ => self.blend_at(i, c, cov),
+                    }
                 }
             }
             return;
         }
         for py in y0.max(ly0)..y1.min(ly1) {
+            let linha = py as usize * row;
             for px in x0.max(lx0)..x1.min(lx1) {
                 let (cx, cy) = (px as f32 + 0.5, py as f32 + 0.5);
                 // distância ao retângulo de cantos arredondados (negativa dentro)
                 let qx = (cx - (x + w / 2.0)).abs() - (w / 2.0 - r);
                 let qy = (cy - (y + h / 2.0)).abs() - (h / 2.0 - r);
-                let out = (qx.max(0.0).hypot(qy.max(0.0))) + qx.max(qy).min(0.0) - r;
+                // hypot só nos cantos (com um dos dois <= 0 o comprimento é o outro, exato)
+                let len = if qx > 0.0 && qy > 0.0 { qx.hypot(qy) } else { qx.max(0.0) + qy.max(0.0) };
+                let out = len + qx.max(qy).min(0.0) - r;
                 let cov = (0.5 - out).clamp(0.0, 1.0);
-                self.blend(px, py, c, cov);
+                let i = linha + px as usize * 4;
+                match &cheio {
+                    Some(t) if cov >= 1.0 => t.aplicar(&mut self.px[i..i + 4]),
+                    _ => self.blend_at(i, c, cov),
+                }
             }
         }
     }
 
     /// Máscara de cobertura (0..255) de `w` x `h` posta em (x, y).
     fn mask(&mut self, x: i32, y: i32, w: usize, h: usize, m: &[u8], c: Rgba) {
-        for j in 0..h {
-            for i in 0..w {
-                let cov = m[j * w + i];
+        // v147: o laço já fica dentro do recorte (antes: cada pixel da letra conferia o recorte)
+        let (lx0, ly0, lx1, ly1) = self.lim();
+        let (j0, j1) = ((ly0 - y).max(0), (ly1 - y).min(h as i32));
+        let (i0, i1) = ((lx0 - x).max(0), (lx1 - x).min(w as i32));
+        let row = self.w as usize * 4;
+        for j in j0..j1 {
+            let linha = (y + j) as usize * row;
+            for i in i0..i1 {
+                let cov = m[j as usize * w + i as usize];
                 if cov != 0 {
-                    self.blend(x + i as i32, y + j as i32, c, f32::from(cov) / 255.0);
+                    self.blend_at(linha + (x + i) as usize * 4, c, f32::from(cov) / 255.0);
                 }
             }
+        }
+    }
+}
+
+/// v147: `blend` com cobertura 1 para uma cor, em tabela (saída = tabela[canal][valor antes]).
+struct Cheio([[u8; 256]; 4]);
+
+impl Cheio {
+    fn new(c: Rgba) -> Option<Box<Cheio>> {
+        let a = c.3.clamp(0.0, 1.0);
+        if a <= 0.0 {
+            return None;
+        }
+        let keep = 1.0 - a;
+        let mut t = Box::new(Cheio([[0; 256]; 4]));
+        for (k, cor) in [f32::from(c.0), f32::from(c.1), f32::from(c.2), 255.0].into_iter().enumerate() {
+            for v in 0..256 {
+                t.0[k][v] = (cor * a + v as f32 * keep).round() as u8;
+            }
+        }
+        Some(t)
+    }
+
+    #[inline]
+    fn aplicar(&self, p: &mut [u8]) {
+        for k in 0..4 {
+            p[k] = self.0[k][p[k] as usize];
         }
     }
 }
@@ -264,14 +327,16 @@ impl Fonts {
         let base = y + self.ascent(face, px);
         let mut pen = x;
         for ch in text.chars() {
-            let (m, bitmap) = self.glyph(face, ch, px).clone();
+            // v147: sem cópia da letra (antes: um Vec novo por letra, a cada quadro)
+            let (m, bitmap) = self.glyph(face, ch, px);
+            let m = *m;
             let gx = (pen + m.xmin as f32).round() as i32;
             let gy = (base - m.height as f32 - m.ymin as f32).round() as i32;
             if shadow {
                 let off = (f32::from(px) / 18.0).max(1.0).round() as i32;
-                cv.mask(gx + off, gy + off, m.width, m.height, &bitmap, Rgba(0, 0, 0, 0.65 * c.3));
+                cv.mask(gx + off, gy + off, m.width, m.height, bitmap, Rgba(0, 0, 0, 0.65 * c.3));
             }
-            cv.mask(gx, gy, m.width, m.height, &bitmap, c);
+            cv.mask(gx, gy, m.width, m.height, bitmap, c);
             pen += m.advance_width;
         }
         pen
@@ -313,6 +378,59 @@ impl Fonts {
             }
         }
         lines
+    }
+}
+
+// ---------------------------------------------------------------- tempo por etapa do laço
+
+/// v147: quanto cada etapa de uma volta do laço principal levou. Só vira linha no log quando a volta passou do limite
+/// (ex.: 20 ms): diz qual etapa travou (página HTML, entrada, carregamento, desenho, entrega, resto).
+pub struct Etapas {
+    inicio: Instant,
+    ultimo: Instant,
+    partes: Vec<(&'static str, f64)>,
+    notas: Vec<String>,
+}
+
+impl Etapas {
+    pub fn new(agora: Instant) -> Etapas {
+        Etapas { inicio: agora, ultimo: agora, partes: Vec::new(), notas: Vec::new() }
+    }
+
+    /// A etapa `nome` acabou agora.
+    pub fn marca(&mut self, nome: &'static str) {
+        self.marca_em(nome, Instant::now());
+    }
+
+    pub fn marca_em(&mut self, nome: &'static str, agora: Instant) {
+        let ms = agora.saturating_duration_since(self.ultimo).as_secs_f64() * 1000.0;
+        self.ultimo = agora;
+        match self.partes.iter_mut().find(|p| p.0 == nome) {
+            Some(p) => p.1 += ms,
+            None => self.partes.push((nome, ms)),
+        }
+    }
+
+    /// Um detalhe para a linha (ex.: o tamanho do pedaço entregue).
+    pub fn nota(&mut self, n: String) {
+        if self.notas.len() < 8 {
+            self.notas.push(n);
+        }
+    }
+
+    pub fn total_ms(&self) -> f64 {
+        self.ultimo.saturating_duration_since(self.inicio).as_secs_f64() * 1000.0
+    }
+
+    /// A linha do log se a volta levou `limite_ms` ou mais (etapas de menos de 0,5 ms ficam de fora).
+    pub fn resumo(&self, limite_ms: f64) -> Option<String> {
+        let total = self.total_ms();
+        if total < limite_ms {
+            return None;
+        }
+        let partes: Vec<String> = self.partes.iter().filter(|p| p.1 >= 0.5).map(|(n, ms)| format!("{n} {ms:.1}")).collect();
+        let notas = if self.notas.is_empty() { String::new() } else { format!(" ({})", self.notas.join("; ")) };
+        Some(format!("perf: volta lenta {total:.0} ms: {}{notas}", partes.join(", ")))
     }
 }
 
@@ -1308,6 +1426,47 @@ mod tests {
         let p = &cv.px[(1 * 8 + 1) * 4..][..4];
         assert_eq!(p, &[128, 0, 0, 128]);
         assert_eq!(&cv.px[(7 * 8 + 7) * 4..][..4], &[0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn etapas_so_logam_volta_lenta() {
+        let t0 = Instant::now();
+        let mut e = Etapas::new(t0);
+        e.marca_em("html", t0 + Duration::from_millis(2));
+        e.marca_em("desenho", t0 + Duration::from_millis(5));
+        assert_eq!(e.resumo(20.0), None, "5 ms: rápida");
+        e.marca_em("resto", t0 + Duration::from_micros(5200));
+        e.marca_em("desenho", t0 + Duration::from_millis(30));
+        e.nota("entrega 3440x1440".into());
+        let l = e.resumo(20.0).unwrap();
+        assert!(l.starts_with("perf: volta lenta 30 ms: html 2.0, desenho 27.8"), "{l}");
+        assert!(!l.contains("resto"), "menos de 0,5 ms fica de fora: {l}");
+        assert!(l.ends_with("(entrega 3440x1440)"), "{l}");
+    }
+
+    #[test]
+    fn tabela_do_miolo_igual_a_mistura() {
+        // v147: o atalho do miolo dos retângulos dá o mesmo byte que `blend`
+        for c in [Rgba(6, 5, 5, 0.85), Rgba(255, 255, 255, 0.07), Rgba(217, 173, 85, 1.0), Rgba(1, 2, 3, 0.5)] {
+            let t = Cheio::new(c).unwrap();
+            for v in [0u8, 1, 17, 128, 200, 254, 255] {
+                let mut a = Canvas::new(1, 1);
+                a.px.copy_from_slice(&[v, 255 - v, v / 2, v]);
+                let mut b = a.px.clone();
+                a.blend(0, 0, c, 1.0);
+                t.aplicar(&mut b);
+                assert_eq!(a.px, b, "cor {c:?} sobre {v}");
+            }
+        }
+        assert!(Cheio::new(Rgba(0, 0, 0, 0.0)).is_none());
+        // recorte: nada fora dele
+        let mut cv = Canvas::new(10, 10);
+        cv.set_clip(Some((2, 2, 3, 3)));
+        cv.rect(0.0, 0.0, 10.0, 10.0, 2.0, Rgba(255, 0, 0, 1.0));
+        cv.rect(0.0, 0.0, 10.0, 10.0, 0.0, Rgba(255, 0, 0, 1.0));
+        let pintados = cv.px.chunks(4).filter(|p| p[3] > 0).count();
+        assert_eq!(pintados, 9);
+        assert!(cv.toca(4.0, 4.0, 1.0, 1.0, 0.0) && !cv.toca(6.0, 6.0, 1.0, 1.0, 0.5) && cv.toca(6.0, 6.0, 1.0, 1.0, 2.0));
     }
 
     #[test]

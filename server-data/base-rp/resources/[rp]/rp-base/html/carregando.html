@@ -5,8 +5,11 @@
 <title>multiSIX</title>
 <link rel="stylesheet" href="plus-a/plus-a-jogo.css">
 <style>
-  /* Tela de carregamento na linguagem "plus A". Aqui o jogo ainda não está desenhando, então pode ter
-     movimento contínuo (a foto anda devagar, o brilho passa na barra). 1rem = 100px em 1080 de altura. */
+  /* Tela de carregamento na linguagem "plus A". 1rem = 100px em 1080 de altura.
+     v147: sem movimento contínuo grande. O jogo desenha por baixo e cada quadro desta página que muda vai inteiro
+     (o retângulo que mudou) para dentro do jogo: a foto andando (deriva) mudava a tela quase toda a cada quadro
+     (16 MB por quadro em 3440x1440) e o brilho correndo na barra juntava a barra inteira com o resto. Isso fazia a
+     tela de carregamento travar. A foto entra uma vez (fotoIn) e para; a barra anda só quando o progresso muda. */
   html{font-size:min(calc(100vh / 10.8),calc(100vw / 19.2))}
   *{box-sizing:border-box;margin:0;padding:0}
   html,body{height:100%;overflow:hidden;background:#000}
@@ -15,9 +18,8 @@
   .ic{width:1em;height:1em;flex:none;fill:currentColor}
   .foto{position:absolute;right:0;top:0;width:81.25%;height:100%;object-fit:cover;object-position:58% 0;filter:brightness(.62);
     -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 38%);mask-image:linear-gradient(90deg,transparent 0,#000 38%);
-    animation:fotoIn 1.8s var(--pa-ease) both,deriva 28s ease-in-out 1.8s infinite alternate}
+    animation:fotoIn 1.8s var(--pa-ease) both}
   @keyframes fotoIn{from{opacity:0;transform:scale(1.07)}}
-  @keyframes deriva{to{transform:scale(1.05) translateX(-.1rem)}}
   .veu{position:absolute;inset:0;background:
     linear-gradient(90deg,rgba(0,0,0,.85) 0,rgba(0,0,0,.2) 60%,rgba(0,0,0,.55) 100%),
     linear-gradient(180deg,rgba(0,0,0,.7) 0,rgba(0,0,0,0) 1.8rem),
@@ -48,8 +50,6 @@
   .passos li.agora .m::before{border-color:rgba(226,185,95,.3);border-top-color:var(--pa-gold);opacity:1;animation:pa-spin .9s linear infinite}
   .barra{position:absolute;left:.56rem;right:.56rem;bottom:1.18rem;height:.08rem;background:rgba(255,255,255,.16);overflow:hidden;animation:pa-fade .6s linear .5s both}
   .barra i{position:absolute;inset:0;background:var(--pa-gold-lit);box-shadow:inset 0 1px 0 rgba(255,246,214,.7);transform-origin:left;transform:scaleX(var(--p,0));transition:transform 1.2s var(--pa-ease)}
-  .barra b{position:absolute;top:0;bottom:0;left:0;width:1.6rem;background:linear-gradient(100deg,transparent,rgba(255,252,240,.85),transparent);animation:corre 2.6s var(--pa-ease-io) infinite;mix-blend-mode:screen}
-  @keyframes corre{from{transform:translateX(-1.8rem)}to{transform:translateX(calc(var(--p,0)*(100vw - 1.12rem)))}}
   .pe{position:absolute;left:.56rem;right:.56rem;bottom:.32rem;height:.64rem;display:flex;align-items:center;gap:.4rem;font-size:.14rem;color:var(--pa-mist);animation:pa-fade .8s linear 1.1s both}
   .pe dt{font-size:.12rem;font-weight:500;letter-spacing:.08em;text-transform:uppercase;color:var(--pa-ash);line-height:1.2}
   .pe dd{font-size:.16rem;font-weight:600;color:#fff;min-height:1.4em;transition:opacity .4s var(--pa-ease),transform .4s var(--pa-ease)}
@@ -68,7 +68,7 @@
     <span class="mask"><span class="pct pa-display pa-num"><span id="pct"><span class="d">0</span></span><i class="pa-gold-text">%</i></span></span>
   </main>
   <aside class="lado"><ul class="passos" id="passos"></ul></aside>
-  <div class="barra"><i id="barra"></i><b></b></div>
+  <div class="barra"><i id="barra"></i></div>
   <footer class="pe">
     <dl><dt>Dica</dt><dd id="dica"></dd></dl>
     <span class="marca">multiSIX</span>

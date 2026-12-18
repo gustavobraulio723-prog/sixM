@@ -119,6 +119,25 @@ pub fn composite_rect(dst: &mut [u8], dw: u32, dh: u32, src: &[u8], w: u32, h: u
     }
 }
 
+/// v147: copia o retângulo `r` de `src` (`w`x`h`) para `dst` (`dw`x`dh`), linha a linha. É o que `composite_rect`
+/// faz por cima de um pedaço já limpo (a tela de carregamento HTML pinta a imagem toda), sem a conta por pixel.
+/// O que fica fora de `src` (página menor que a imagem) é zerado.
+pub fn copy_rect(dst: &mut [u8], dw: u32, dh: u32, src: &[u8], w: u32, h: u32, r: crate::tripla::Rect) {
+    let (x0, y0) = (r.0.min(dw) as usize, r.1.min(dh) as usize);
+    let (x1, y1) = (((r.0 + r.2).min(dw)) as usize, ((r.1 + r.3).min(dh)) as usize);
+    let sx1 = x1.min(w as usize).max(x0);
+    for y in y0..y1 {
+        let d = &mut dst[(y * dw as usize + x0) * 4..(y * dw as usize + x1) * 4];
+        if y < h as usize && sx1 > x0 {
+            let n = (sx1 - x0) * 4;
+            d[..n].copy_from_slice(&src[(y * w as usize + x0) * 4..(y * w as usize + sx1) * 4]);
+            d[n..].fill(0);
+        } else {
+            d.fill(0);
+        }
+    }
+}
+
 /// O processo das páginas, rodando.
 pub struct Host {
     #[cfg(windows)]
@@ -317,5 +336,27 @@ mod tests {
         let mut dst = vec![0u8; 8];
         composite_rect(&mut dst, 2, 1, &[255, 0, 0, 255, 0, 255, 0, 255], 2, 1, (1, 0, 1, 1));
         assert_eq!(dst, vec![0, 0, 0, 0, 0, 255, 0, 255]);
+    }
+
+    #[test]
+    fn copia_igual_a_mistura_sobre_limpo() {
+        // v147: copy_rect = clear_rect + composite_rect (pré-multiplicado por cima de nada = a própria página)
+        let (w, h) = (7u32, 5u32);
+        let src: Vec<u8> = (0..w * h * 4).map(|i| if i % 4 == 3 { (i * 37 % 256) as u8 } else { (i * 13 % 97) as u8 }).collect();
+        let src: Vec<u8> = src.chunks(4).flat_map(|p| [p[0].min(p[3]), p[1].min(p[3]), p[2].min(p[3]), p[3]]).collect();
+        for (dw, dh) in [(7u32, 5u32), (9, 6)] {
+            let r = (1, 1, 8, 4);
+            let mut a = vec![200u8; (dw * dh * 4) as usize];
+            let mut b = a.clone();
+            copy_rect(&mut a, dw, dh, &src, w, h, r);
+            let rr = (r.0, r.1, r.2.min(dw - r.0), r.3.min(dh - r.1));
+            for y in rr.1..rr.1 + rr.3 {
+                for x in rr.0..rr.0 + rr.2 {
+                    b[((y * dw + x) * 4) as usize..][..4].fill(0);
+                }
+            }
+            composite_rect(&mut b, dw, dh, &src, w, h, r);
+            assert_eq!(a, b, "{dw}x{dh}");
+        }
     }
 }
