@@ -18,6 +18,7 @@ pub mod blip;
 pub mod branco;
 pub mod canais;
 pub mod icones;
+pub mod historia_save;
 pub mod chat;
 pub mod camera;
 pub mod cena;

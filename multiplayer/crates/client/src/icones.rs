@@ -85,6 +85,9 @@ pub struct Config {
     /// do mapa ainda mostrava os que ficam longe), troca os bits 0..4 de +0xA9 (canais radar/pausemap/canal2/compass/legend, ver `canais.rs`)
     /// por esta máscara; 0 = nenhum canal. Medido só no arquivo; NÃO rodou no jogo. Ausente = desligado.
     pub canais: Option<u8>,
+    /// v140 `icones_ocultar = 0|1` (padrão 1, só vale com `icones = 1`): BLIP_ADD_MODIFIER(blip, blip_modifier_hidden) nos
+    /// ícones da história (ver `BLIP_ADD_MODIFIER`), a cada `icones_intervalo`. Junto com o modo escolhido. NÃO visto no jogo.
+    pub ocultar: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -105,9 +108,70 @@ pub const SET_BLIP_COORDS: Nat = Nat { nome: "SET_BLIP_COORDS", hash: 0x1DC2_B63
 /// 0x006C63F2 que anda o pool em lotes de 64); no fim ela liga o bit 1 (`lock or word [+0x114],2`).
 pub const B_BANDEIRAS: u64 = 0x114;
 
+/// v140 `icones_ocultar`: o modificador "hidden" do PRÓPRIO jogo nos ícones da história. Fatos (não código) do VI:MP
+/// (GPL-3.0-or-later) `client/freeroam.h:226-310`, lá marcado "Not tried in a game yet" (`docs/releases/v0.3.1-beta.6.md:42-46`).
+/// - BLIP_ADD_MODIFIER 0x40E921D099D2C9B5 -> handler 0x044BC2F0: catálogo VISE `profiles/natives.1.0.2.1.json:9458-9460`;
+///   NativeDB do ViceHook (`tools/data/vicehook-nativedb-1794606036.json`, "corroborated"): 2 células (int, uint) -> bool.
+///   [file, exe e95020b2...8993] o handler lê `ecx = dword [cel 0]`, `edx = dword [cel 1]` e chama 0x044F8BA0, que acha o
+///   blip pelo pool (0x015446D0, SEM handler de script, sem conferir dono), pula se o blip já tem o modificador (0x044F8930)
+///   e senão o põe (0x00C1BB10); devolve "blip achado". Busca de 5 níveis não chega em 0x00A54D90/0x04F61E80. Repetir é inofensivo.
+/// - Hashes = joaat dos nomes (conferido nos testes): `blip_style_mission` 0x63B83205, `blip_modifier_mission` 0x847B687A,
+///   `blip_modifier_hidden` 0xB946AEF0; 0x50A12A3A = ícone cinza com relógio da história (nome desconhecido; VI:MP
+///   `freeroam.h:250`; o nosso `docs/blips.md` já o tinha entre os que "voltam sozinhos").
+/// - Pilha de estilos do blip: u32 n em +0x44, ponteiro u32* em +0x48 (ver ESTILOS_PTR abaixo; VI:MP: +68/+72).
+/// - Pool: VI:MP confere os bytes em 0x00C1C166 = `mov rcx,[rip+X]` com X = 0x07BC6828 (o nosso POOL_PTR). Medido igual no exe.
+pub const BLIP_ADD_MODIFIER: Nat = Nat { nome: "BLIP_ADD_MODIFIER", hash: 0x40E9_21D0_99D2_C9B5, rva: 0x044B_C2F0 };
+pub const ESTILO_MISSAO: u32 = 0x63B8_3205;
+pub const ESTILO_RELOGIO: u32 = 0x50A1_2A3A;
+pub const MOD_MISSAO: u32 = 0x847B_687A;
+pub const MOD_OCULTO: u32 = 0xB946_AEF0;
+pub const B_PILHA_N: u64 = 0x44;
+pub const B_PILHA: u64 = 0x48;
+/// O VI:MP lê no máximo 16 estilos da pilha.
+pub const PILHA_MAX: u32 = 16;
+pub const POOL_SITE: u32 = 0x00C1_C166;
+pub const POOL_SITE_BYTES: [u8; 7] = [0x48, 0x8B, 0x0D, 0xBB, 0xA6, 0xFA, 0x06];
+
+/// Estilos da pilha do blip (até `PILHA_MAX`). Vazio = sem pilha ou ilegível.
+pub fn pilha(mem: &dyn crate::mem::Mem, it: &Item) -> Vec<u32> {
+    let n = mem.u32(it.addr + B_PILHA_N).unwrap_or(0).min(PILHA_MAX);
+    let p = mem.u64(it.addr + B_PILHA).unwrap_or(0);
+    if n == 0 || p < 0x10000 {
+        return Vec::new();
+    }
+    mem.bytes(p, n as usize * 4).map(|b| b.chunks(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect()).unwrap_or_default()
+}
+
+/// Ícone da história ainda visível: estilo de missão / relógio cinza, ou com o modificador de missão; e sem "hidden".
+pub fn da_historia(estilo: u32, pilha: &[u32]) -> bool {
+    (estilo == ESTILO_MISSAO || estilo == ESTILO_RELOGIO || pilha.contains(&MOD_MISSAO)) && !pilha.contains(&MOD_OCULTO)
+}
+
+/// Handles que recebem `blip_modifier_hidden`. Nunca: os do 6M e a seta do jogador (`nossos`), bússola, `SEMPRE`
+/// (seta/marca do jogador), `icones_manter`.
+pub fn escolher_ocultar(mem: &dyn crate::mem::Mem, itens: &[Item], cfg: &Config, nossos: &[i32]) -> Vec<i32> {
+    itens
+        .iter()
+        .filter(|i| !BUSSOLA.contains(&i.estilo) && !SEMPRE.contains(&i.estilo) && !cfg.manter.contains(&i.estilo) && !nossos.contains(&i.handle))
+        .filter(|i| da_historia(i.estilo, &pilha(mem, i)))
+        .map(|i| i.handle)
+        .collect()
+}
+
+/// Confere na imagem viva o handler de BLIP_ADD_MODIFIER (hash dentro dele) e o local do pool (como o VI:MP).
+pub fn conferir_ocultar(mem: &dyn crate::mem::Mem, base: u64) -> Result<(), String> {
+    if !crate::cru::conferir_hash(mem, base, BLIP_ADD_MODIFIER.rva, BLIP_ADD_MODIFIER.hash) {
+        return Err(format!("o codigo em {:#010x} nao tem o hash de BLIP_ADD_MODIFIER", BLIP_ADD_MODIFIER.rva));
+    }
+    if mem.bytes(base + POOL_SITE as u64, POOL_SITE_BYTES.len()).is_none_or(|b| b != POOL_SITE_BYTES) {
+        return Err(format!("os bytes em {POOL_SITE:#010x} (leitura do pool) nao sao os do arquivo"));
+    }
+    Ok(())
+}
+
 impl Config {
     pub fn padrao() -> Config {
-        Config { ligado: false, manter: Vec::new(), escala: 0.0, intervalo_ms: 3000, modo: Modo::Escala, sujo: false, longe: [0.0, -60000.0, 0.0], canais: None }
+        Config { ligado: false, manter: Vec::new(), escala: 0.0, intervalo_ms: 3000, modo: Modo::Escala, sujo: false, longe: [0.0, -60000.0, 0.0], canais: None, ocultar: true }
     }
     pub fn set(&mut self, k: &str, v: &str) -> bool {
         let v = v.trim();
@@ -138,6 +202,10 @@ impl Config {
                 }
             }
             "icones_sujo" => self.sujo = v == "1",
+            "icones_ocultar" => match v {
+                "0" | "1" => self.ocultar = v == "1",
+                _ => return false,
+            },
             "icones_canais" => {
                 let n = match v.strip_prefix("0x").or_else(|| v.strip_prefix("0X")) {
                     Some(h) => u8::from_str_radix(h, 16).ok(),
@@ -165,7 +233,7 @@ impl Config {
     }
     pub fn descrever(&self) -> String {
         let m: Vec<String> = self.manter.iter().map(|h| format!("{h:#010x}")).collect();
-        format!("icones={} icones_modo={:?} icones_sujo={} icones_longe={:?} icones_manter=[{}] icones_escala={} icones_canais={:?} icones_intervalo={}", self.ligado as u8, self.modo, self.sujo as u8, self.longe, m.join(","), self.escala, self.canais, self.intervalo_ms)
+        format!("icones={} icones_modo={:?} icones_sujo={} icones_longe={:?} icones_manter=[{}] icones_escala={} icones_canais={:?} icones_ocultar={} icones_intervalo={}", self.ligado as u8, self.modo, self.sujo as u8, self.longe, m.join(","), self.escala, self.canais, self.ocultar as u8, self.intervalo_ms)
     }
 }
 
@@ -481,6 +549,9 @@ pub mod vivo {
         removidos: u64,
         /// v106: (handle, estilo) já escritos no log como `blip novo` (só leitura, para saber quem cria cada ícone).
         vistos: std::collections::HashSet<(i32, u32)>,
+        /// v140 `icones_ocultar`: chamadas de BLIP_ADD_MODIFIER(hidden) que acharam o blip (total).
+        ocultados: u64,
+        ocultar_linhas: u32,
     }
 
     static LIGADO: AtomicBool = AtomicBool::new(false);
@@ -506,6 +577,15 @@ pub mod vivo {
                 cfg.canais = None;
             }
         }
+        if cfg.ocultar {
+            match conferir_ocultar(mem, base) {
+                Ok(()) => linhas.push(format!("icones: ocultar: BLIP_ADD_MODIFIER {:#010x} conferido; icones da historia (estilos {ESTILO_MISSAO:#010x}/{ESTILO_RELOGIO:#010x} ou modificador {MOD_MISSAO:#010x}) recebem blip_modifier_hidden {MOD_OCULTO:#010x}", BLIP_ADD_MODIFIER.rva)),
+                Err(e) => {
+                    linhas.push(format!("icones: ocultar DESLIGADO: {e}"));
+                    cfg.ocultar = false;
+                }
+            }
+        }
         let cfg = &cfg;
         match ler(mem, base) {
             Ok(v) => {
@@ -518,7 +598,7 @@ pub mod vivo {
             }
         }
         if let Ok(mut g) = ESTADO.lock() {
-            *g = Some(Vivo { cfg: cfg.clone(), inicio: Instant::now(), log: Vec::new(), passadas: 0, ultimo_n: usize::MAX, fila: Vec::new(), tentados: 0, removidos: 0, movidos: Default::default(), rapidos: Vec::new(), originais: Default::default(), voltas: Default::default(), resumo: String::new(), vistos: Default::default() });
+            *g = Some(Vivo { cfg: cfg.clone(), inicio: Instant::now(), log: Vec::new(), passadas: 0, ultimo_n: usize::MAX, fila: Vec::new(), tentados: 0, removidos: 0, movidos: Default::default(), rapidos: Vec::new(), originais: Default::default(), voltas: Default::default(), resumo: String::new(), vistos: Default::default(), ocultados: 0, ocultar_linhas: 0 });
         }
         (true, linhas)
     }
@@ -612,6 +692,28 @@ pub mod vivo {
                 }
                 w.store(o, Ordering::SeqCst);
                 v.log.push(format!("icones: {h:#x} (seta/marca do jogador) mantido; canais devolvidos {o:#04x}"));
+            }
+        }
+        if v.cfg.ocultar {
+            let ocultar = escolher_ocultar(&crate::win::SelfMem, &itens, &v.cfg, &nossos);
+            let mut achados = 0u64;
+            for h in ocultar.iter().take(1024) {
+                // SAFETY: handler conferido em `iniciar` (conferir_ocultar); (int @0, uint @8) como o handler lê; pool, sem handler
+                // de script; thread de script.
+                let r = unsafe { crate::hook::call_native(base, BLIP_ADD_MODIFIER.rva, &[*h as u32 as u64, MOD_OCULTO as u64]) };
+                achados += (r[0] & 0xFF != 0) as u64;
+            }
+            v.ocultados += achados;
+            // Um ícone que não aceita o modificador voltaria aqui a cada passada: 40 linhas, depois 1 a cada 100.
+            if !ocultar.is_empty() && (v.ocultar_linhas < 40 || v.passadas % 100 == 0) {
+                v.ocultar_linhas += 1;
+                let ex: Vec<String> = ocultar.iter().take(4).map(|h| format!("{h:#x}")).collect();
+                v.log.push(format!(
+                    "icones: ocultar: {} icone(s) da historia sem blip_modifier_hidden -> BLIP_ADD_MODIFIER ({achados} achados; total {}; ex.: {})",
+                    ocultar.len(),
+                    v.ocultados,
+                    ex.join(", ")
+                ));
             }
         }
         let alvo = escolher(&itens, &v.cfg, &nossos);
@@ -839,5 +941,75 @@ mod tests {
         assert!(c.set("icones_modo", "longe") && c.set("icones_longe", "1, 2,3") && c.longe == [1.0, 2.0, 3.0]);
         assert!(!c.set("icones_longe", "1,2"));
         assert!(!c.set("outra", "1"));
+    }
+
+    #[test]
+    fn ocultar_hashes_sao_joaat_dos_nomes() {
+        use crate::cru::joaat;
+        assert_eq!(joaat("blip_style_mission"), ESTILO_MISSAO);
+        assert_eq!(joaat("blip_modifier_mission"), MOD_MISSAO);
+        assert_eq!(joaat("blip_modifier_hidden"), MOD_OCULTO);
+        assert!(BLIP_ADD_MODIFIER.rva >= crate::game::BUILD.text_rva.0 && BLIP_ADD_MODIFIER.rva < crate::game::BUILD.text_rva.1);
+        assert_ne!(BLIP_ADD_MODIFIER.rva, 0x022D_3120, "PLAYER_ID derruba o jogo");
+        // o local do pool do VI:MP aponta para o nosso POOL_PTR: 0x00C1C166 + 7 + disp32
+        let disp = i32::from_le_bytes(POOL_SITE_BYTES[3..7].try_into().unwrap()) as i64;
+        assert_eq!(POOL_SITE as i64 + 7 + disp, POOL_PTR as i64);
+    }
+
+    #[test]
+    fn ocultar_chave_padrao_ligada() {
+        let mut c = Config::padrao();
+        assert!(c.ocultar && c.descrever().contains("icones_ocultar=1"));
+        assert!(c.set("icones_ocultar", "0") && !c.ocultar);
+        assert!(!c.set("icones_ocultar", "2") && !c.ocultar);
+        assert!(c.set("icones_ocultar", "1") && c.ocultar);
+    }
+
+    #[test]
+    fn ocultar_escolhe_so_os_da_historia() {
+        // vagas: 0 missão, 1 relógio, 2 loja com modificador de missão, 3 missão já oculta, 4 loja comum,
+        // 5 missão do 6M (nosso), 6 seta do jogador (SEMPRE), 7 bússola
+        let estilos = [ESTILO_MISSAO, ESTILO_RELOGIO, 0x1234, ESTILO_MISSAO, 0x1234, ESTILO_MISSAO, SEMPRE[1], BUSSOLA[0]];
+        let vagas: Vec<(u32, Option<(u32, u32, u8, u8)>)> =
+            estilos.iter().enumerate().map(|(i, e)| (0x0100_0001u32, Some((*e, ((i as u32) << 8) | 1, 0u8, 1u8)))).collect();
+        let mut m = pool(&vagas);
+        let itens = ler(&m, BASE).unwrap();
+        assert_eq!(itens.len(), 8);
+        // pilhas: vaga 2 = [loja, MOD_MISSAO]; vaga 3 = [missão, MOD_OCULTO]
+        let pilha_em = |m: &mut FakeMem, it: &Item, p: u64, l: &[u32]| {
+            let mut b = Vec::new();
+            for x in l {
+                b.extend_from_slice(&x.to_le_bytes());
+            }
+            m.put(p, b);
+            m.put_front(it.addr + B_PILHA_N, (l.len() as u32).to_le_bytes().to_vec());
+            m.put_front(it.addr + B_PILHA, p.to_le_bytes().to_vec());
+        };
+        pilha_em(&mut m, &itens[2], 0x60_0000, &[0x1234, MOD_MISSAO]);
+        pilha_em(&mut m, &itens[3], 0x61_0000, &[ESTILO_MISSAO, MOD_OCULTO]);
+        let itens = ler(&m, BASE).unwrap();
+        assert_eq!(pilha(&m, &itens[2]), vec![0x1234, MOD_MISSAO]);
+        let nossos = [itens[5].handle];
+        let cfg = Config::padrao();
+        let hs = escolher_ocultar(&m, &itens, &cfg, &nossos);
+        assert_eq!(hs, vec![itens[0].handle, itens[1].handle, itens[2].handle]);
+        let mut c2 = cfg.clone();
+        assert!(c2.set("icones_manter", "0x50a12a3a"));
+        assert_eq!(escolher_ocultar(&m, &itens, &c2, &nossos), vec![itens[0].handle, itens[2].handle]);
+        assert!(da_historia(ESTILO_MISSAO, &[]) && !da_historia(ESTILO_MISSAO, &[MOD_OCULTO]) && !da_historia(0x1, &[0x2]));
+    }
+
+    #[test]
+    fn ocultar_confere_handler_e_pool() {
+        let mut m = FakeMem::default();
+        assert!(conferir_ocultar(&m, BASE).is_err());
+        let mut code = vec![0xCCu8; 0x100];
+        code[0x46] = 0x48;
+        code[0x47] = 0xB9;
+        code[0x48..0x50].copy_from_slice(&BLIP_ADD_MODIFIER.hash.to_le_bytes());
+        m.put(BASE + BLIP_ADD_MODIFIER.rva as u64, code);
+        assert!(conferir_ocultar(&m, BASE).unwrap_err().contains("pool"));
+        m.put(BASE + POOL_SITE as u64, POOL_SITE_BYTES.to_vec());
+        assert_eq!(conferir_ocultar(&m, BASE), Ok(()));
     }
 }

@@ -235,6 +235,7 @@ pub fn modulos(base: u64, a: u64) {
     timed(14, || crate::armas::vivo::script_tick(base));
     timed(15, || crate::autosave::vivo::script_tick(base));
     timed(16, || crate::primeira::vivo::script_tick(base));
+    timed(16, || crate::historia_save::vivo::script_tick(base, a as u64));
     timed(18, || crate::camera::vivo::script_tick(base));
     timed(19, || crate::cena::vivo::script_tick(base));
     timed(19, || crate::protagonista::vivo::script_tick(base));

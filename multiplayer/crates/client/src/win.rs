@@ -387,6 +387,7 @@ fn run(generation: u32) -> bool {
     }
     blip::vivo::ligar(false);
     crate::icones::vivo::ligar(false);
+    crate::historia_save::vivo::parar();
     dev::vivo::ligar(false);
     crate::zerado::vivo::ligar(false);
     crate::armas::vivo::ligar(false);
@@ -604,6 +605,9 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
         log.line(&l);
     }
     for l in crate::protagonista::vivo::iniciar(mem, base) {
+        log.line(&l);
+    }
+    for l in crate::historia_save::vivo::iniciar(&cfg.historia_save, mem, base) {
         log.line(&l);
     }
     for l in crate::cena::vivo::iniciar(mem, base) {
@@ -1638,6 +1642,9 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             log.line(&l);
         }
         for l in crate::protagonista::vivo::drenar() {
+            log.line(&l);
+        }
+        for l in crate::historia_save::vivo::drenar() {
             log.line(&l);
         }
         for l in crate::cena::vivo::drenar() {
