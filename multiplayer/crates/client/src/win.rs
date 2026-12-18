@@ -864,6 +864,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     let mut carregando_camera_log = false;
     let mut carregando_conf_log = false;
     let mut tela_input_publicado = false; // o último "a camada quer teclado/mouse" entregue ao VODKA
+    let mut tela_input_logado = false; // v151: o último valor acima que foi para o log
     let mut tela_canvas_limpa = false; // a imagem só tem pixels dentro das áreas guardadas (chat, nomes, telas)
     let mut look_sent: Option<crate::look::Look> = None;
     let mut look_next = Instant::now();
@@ -1631,6 +1632,18 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 }
             }
             etapas.marca("desenho");
+            // v151: com o pedido ligado o VODKA não passa ao jogo teclas, cliques nem o mouse da câmera
+            // (o VODKA loga "6M overlay: the mod takes the input" quando lê)
+            if tela_input_publicado != tela_input_logado {
+                tela_input_logado = tela_input_publicado;
+                log.line(&format!(
+                    "tela: pedido de teclado/mouse ao VODKA {} (chat {}, tela com foco {}, pagina {})",
+                    if tela_input_logado { "LIGADO: jogo sem teclas, cliques e camera do mouse" } else { "desligado" },
+                    tela_chat.open as u8,
+                    scripts.screens.focused() as u8,
+                    scripts.html_focus.as_ref().map_or("-", |(n, _)| n.as_str())
+                ));
+            }
             // v140: o ritmo da imagem única (VODKA antigo) segurou uma entrega: vai agora, com a imagem como está
             if layer.pendente() {
                 if let Some(cv) = tela_canvas.as_ref() {

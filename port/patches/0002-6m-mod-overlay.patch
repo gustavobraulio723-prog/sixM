@@ -52,10 +52,10 @@ index fe576dc..389f23c 100644
  #[cfg(feature = "diagnostics")]
 diff --git a/crates/larp-gpu/src/modlayer.rs b/crates/larp-gpu/src/modlayer.rs
 new file mode 100644
-index 0000000..d8fe894
+index 0000000..d61eb54
 --- /dev/null
 +++ b/crates/larp-gpu/src/modlayer.rs
-@@ -0,0 +1,441 @@
+@@ -0,0 +1,445 @@
 +//! 6M: a picture a mod draws over the frame, through shared memory.
 +//!
 +//! A mod loaded from `mods\` (the 6M client) creates the file mapping
@@ -65,8 +65,8 @@ index 0000000..d8fe894
 +//! uploaded again if its number changed and blended over the back buffer
 +//! with the planes' pass (`crate::planes::record`), before the layer's own
 +//! panels. The header also says whether the mod takes the input (a chat
-+//! box being typed in): `larp_hle` then gives the title no keys, as it does
-+//! while F10 is open.
++//! box being typed in, a screen with the cursor): `larp_hle` then gives the
++//! title no keys, no clicks and no mouse look, as it does while F10 is open.
 +//!
 +//! Header (little endian, 64 bytes), then `MAX_PIXELS` * 4 bytes of pixels,
 +//! rows of `width` pixels without padding:
@@ -235,7 +235,11 @@ index 0000000..d8fe894
 +        }
 +    }
 +    let visible = u32_at(base, 24) != 0;
-+    TAKES_INPUT.store(visible && u32_at(base, 28) != 0, Ordering::Release);
++    let takes = visible && u32_at(base, 28) != 0;
++    if TAKES_INPUT.swap(takes, Ordering::AcqRel) != takes {
++        // While taken the title gets no keys, no clicks and no mouse look (`larp_hle`'s input).
++        tracing::info!(takes, "6M overlay: the mod {} the input", if takes { "takes" } else { "gives back" });
++    }
 +    if !visible {
 +        return None;
 +    }
@@ -536,3 +540,62 @@ index cc3769c..4b96018 100644
      filter_menu_input(&mut pad, &mut keys, back.held, closing);
      mnk::CLOSING_INPUTS.store(closing, Ordering::Release);
      mnk::MENU_OPEN.store(taken, Ordering::Release);
+diff --git a/crates/larp-hle/src/modules/gameinput/mnk.rs b/crates/larp-hle/src/modules/gameinput/mnk.rs
+index 0c91d48..af4a04c 100644
+--- a/crates/larp-hle/src/modules/gameinput/mnk.rs
++++ b/crates/larp-hle/src/modules/gameinput/mnk.rs
+@@ -2481,7 +2481,8 @@ pub(super) fn sample(keys: &[KeyState], taps: &mut Taps) -> Option<Sample> {
+     // (hotwiring / lockpicking / fishing), the mouse drives a positional 360°
+     // virtual right stick that holds its exact angle steady when you stop moving.
+     let in_world = ui == UiMode::None && crate::mouselook::menu_or_paused().is_none();
+-    let native_eligible = crate::mouselook::installed() && in_world && !unlocked;
++    // 6M: a 6M screen that takes the input (`larp_gpu::modlayer`) frees the mouse too.
++    let native_eligible = crate::mouselook::installed() && in_world && !unlocked && !larp_gpu::modlayer::input_taken();
+     crate::mouselook::set_captured(hwnd, native_eligible);
+     let radial_wheel = crate::mouselook::radial_wheel_active();
+     let rs_mouse = native_eligible && rs_mouse_held;
+diff --git a/crates/larp-hle/src/mouselook.rs b/crates/larp-hle/src/mouselook.rs
+index 551eefa..7887af4 100644
+--- a/crates/larp-hle/src/mouselook.rs
++++ b/crates/larp-hle/src/mouselook.rs
+@@ -390,7 +390,7 @@ impl TickLock {
+ fn take_delta(block: usize, engine_ms: u32, scale: [f32; 2]) -> (i32, i32) {
+     let now = now_us();
+     let last = LAST_LOOK_US.swap(now, Ordering::Relaxed);
+-    if !CAPTURED.load(Ordering::Relaxed)
++    if !look_on()
+         || RIGHT_STICK_OVERRIDE.load(Ordering::Relaxed)
+         || STICK_ROUTED.load(Ordering::Relaxed)
+         || radial_wheel_active()
+@@ -482,6 +482,13 @@ pub(crate) fn set_invert_y(on: bool) {
+     INVERT_Y.store(on, Ordering::Relaxed);
+ }
+ 
++/// 6M: the mouse turns the camera: captured, and no 6M screen (`larp_gpu::modlayer`)
++/// takes the input. Checked where the counts are gathered and taken, so a screen
++/// opened between two polls of the pad turns nothing.
++fn look_on() -> bool {
++    CAPTURED.load(Ordering::Relaxed) && !larp_gpu::modlayer::input_taken()
++}
++
+ /// Whether the mouse is captured for the look now.
+ pub fn captured() -> bool {
+     CAPTURED.load(Ordering::Relaxed)
+@@ -534,7 +541,7 @@ unsafe extern "system" fn raw_wndproc(
+     lparam: isize,
+ ) -> isize {
+     use windows_sys::Win32::UI::WindowsAndMessaging::{DefWindowProcW, WM_INPUT};
+-    if msg == WM_INPUT && CAPTURED.load(Ordering::Relaxed) {
++    if msg == WM_INPUT && look_on() {
+         raw_input(lparam);
+     }
+     // SAFETY: Win32 requires DefWindowProcW on WM_INPUT so the system frees the input buffer.
+@@ -787,7 +794,7 @@ pub fn window_message(hwnd: *mut std::ffi::c_void, message: u32, lparam: isize)
+     if foreground == hwnd && RAW_WINDOW.swap(hwnd as usize, Ordering::Relaxed) != hwnd as usize {
+         register_raw(hwnd);
+     }
+-    if message == WM_INPUT && CAPTURED.load(Ordering::Relaxed) {
++    if message == WM_INPUT && look_on() {
+         raw_input(lparam);
+     }
+ }
