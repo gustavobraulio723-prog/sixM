@@ -1,29 +1,120 @@
-//! v137: protagonista pelo sexo do personagem do servidor (masculino = Jason, feminino = Lucia). NUNCA rodou no jogo.
+//! Protagonista pelo sexo do personagem do servidor (masculino = Jason, feminino = Lucia).
 //!
-//! Fonte (MIT): VISE `docs/re-deep/player-swap-and-mods-1.0.2.1.md` §1 e `scripts/examples/protagonist_switcher.luau`
-//! (conferido no arquivo pelo VISE; não diz que foi visto em jogo):
-//! - `PLAYER::_GET_PLAYER_CHARACTER_HASH` 0x6BB683FC651CCE47, RVA 0x04500A90: célula 0 = jogador 0 -> u32 persChar.
-//! - `PLAYER::_CHANGE_PLAYER_PERSCHAR_ASYNC` 0xA0A1CFBB9A79C349, RVA 0x044FCE20: (persChar, 0, 0, 0, cb 0, scriptResId 0).
-//!   scriptResId NUNCA -1 (lê fora da tabela e crasha). Tem que rodar num thread de script de verdade (TLS válido):
-//!   por isso só chamamos com `handler_atual() != 0`, igual a câmera. Funciona com o outro protagonista fora do mundo
-//!   (o jogo põe na fila e cria o ped antes de trocar).
-//! - `g_bPlayerSwitchInProgress` byte em RVA 0x0A9515A0: só pedimos com ele em 0.
-//! - persChar: player_jason = 0x072B3FF4, player_lucia = 0xD058819F.
-//! A troca leva o jogador para onde o outro protagonista está: guardamos a posição antes e devolvemos depois
-//! (SET_ENTITY_COORDS_NO_OFFSET_DEFERRED, já visto funcionando no jogo, ver game.rs).
+//! v140: caminho A (troca SÍNCRONA no ped que já existe). NUNCA rodou no jogo neste formato.
+//!
+//! Por que o v137c caiu (caminho B, `_CHANGE_PLAYER_PERSCHAR_ASYNC`): MEDIDO no log do v137c a chamada voltou
+//! (`resposta 0x264070000`) e o jogo caiu depois (0xC0000005, sem endereço no log). [file] O que a nativa faz
+//! além da troca (exe e95020b2...8993, capstone): 0x0451BCD0 chama 0x058F67F0 (_CREATE_PERSISTENT_CHARACTER),
+//! solta o evento 0x1E3 e 0x0192D3C0, que pega o contexto do script atual em TLS (`gs:[0x58]->[0]+0x1478`,
+//! 0x0192D3F9..0F), procura o recurso `scriptResId` na tabela do programa desse script (+0x148/+0x144,
+//! 0x0192D41A..98) e aloca um objeto de espera num pool do thread (TLS+0x1470, 0x0192D525..0x0192D6E9; pool vazio
+//! = `int3` em 0x0192D56E). Esse objeto (o `0x264070000` devolvido) vai para a lista de ouvintes do
+//! CPlayerSwitchMgr (0x0284AAA8 -> 0x058ED440) e é avisado num quadro DEPOIS (0x0284AB90 -> 0x0192DF70), fora do
+//! nosso tick, ligado a um script qualquer que estava rodando quando chamamos (o 6M mata/troca scripts). Se o
+//! protagonista não estava pronto, a troca em si também acontece depois (0x0284AB50 -> 0x016C3F40 e o tick
+//! 0x01CA1F10), sem as nossas guardas. O ponto exato do crash NÃO foi medido (o log para na linha do pedido).
+//!
+//! Caminho A (este): `CHANGE_PLAYER_PED` 0x0AB768C90340657C, handler 0x044FCEA0 -> 0x0451BC50 -> 0x0284A940.
+//! - VISE `docs/re-deep/player-swap-and-mods-1.0.2.1.md` §1.2/§1.4 (MIT): sem 0x0192D3C0 e sem objeto de espera;
+//!   células (u8 jogador 0, Ped 2 células, BOOL, BOOL, BOOL). Conferido no exe: 0x044FCEC1..0x044FCEED.
+//! - ViceHook `docs/research/player-model.md` (MIT), MEDIDO no jogo (1.0.2.1, larp e VIctory): a troca é imediata
+//!   (PLAYER_PED_ID já é o novo ped quando a nativa volta); o próprio jogo chama com `(jogador, ped, FALSE, TRUE,
+//!   FALSE)` (programa 0x96db713f, f_f56); o protagonista de folga fica escondido em (4000, 4000, 2500).
+//!   `menu/menu.cpp` (backToOwn): leva o ped alvo para onde o jogador está, esconde o atual, mostra o alvo e troca.
+//! - Achar o ped do alvo (VISE §1.3, stubs conferidos no exe, hash no próprio handler):
+//!   `_GET_PARTNER_PLAYER_CHARACTER_HASH` 0x045009E0 () -> i32; `_GET_PARTNER_PED` 0x04500980 () -> Ped;
+//!   `_IS_PERSISTENT_CHARACTER_ENTITY_READY` 0x04BD1E70 (u32) -> BOOL (0x04BE6D70: info+0x180 -> +0x38 -> +0xC0/+0xCC);
+//!   `_QUERY_PERSCHAR_INDEX_FROM_HASH` 0x04BD3B00 (u32) -> PersChar; `_GET_PERSCHAR_PED_INDEX` 0x04BCE040
+//!   (PersChar) -> Ped; `_FORCE_SPAWN_PERSCHAR` 0x04BCA310 (PersChar) -> Ped (0x016C3EC0: devolve o ped se existe,
+//!   senão pede a criação a 0x016C3F40 e devolve 0); `_CREATE_PERSISTENT_CHARACTER` 0x04BC9120 (u32) -> PersChar.
+//! - persChar: player_jason = 0x072B3FF4, player_lucia = 0xD058819F. `g_bPlayerSwitchInProgress` byte 0x0A9515A0.
+//! - Esconder/mostrar (ViceHook `park`): SET_ENTITY_VISIBLE 0x03C14F80 (Entity, BOOL), FREEZE_ENTITY_POSITION
+//!   0x03C08A00 (Entity, BOOL), SET_ENTITY_COLLISION 0x03C134D0 (Entity, BOOL, BOOL, BOOL); SET_ENTITY_HEADING
+//!   0x03C13B80 (Entity, f32 @+0x10; conferido 0x03C13BA6). Hashes do catálogo do ViceHook
+//!   `data/natives-1794606036.json` (mesmo build), conferidos na imagem viva ao ligar.
+//!
+//! Guarda contra crash (como as do esc.rs): `sixm-protagonista-guarda.txt` é gravado ANTES da primeira chamada que
+//! mexe no jogo e apagado 30 s depois do fim. Se existir ao abrir, o jogo caiu na troca: vira
+//! `sixm-protagonista-caiu.txt` com a versão, e a troca fica desligada nesta versão (outra versão tenta de novo).
+//!
+//! Leitura do protagonista de verdade (`SixmGetProtagonist()` -> 'jason'/'lucia'/nil): `_GET_PLAYER_CHARACTER_HASH`
+//! lido a cada 2 s num tick de script de verdade e depois de toda tentativa de troca.
 
 use crate::hud::Nat;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 pub const JASON: u32 = 0x072B_3FF4;
 pub const LUCIA: u32 = 0xD058_819F;
 pub const TROCA_EM_ANDAMENTO: u32 = 0x0A95_15A0;
 
 pub const GET_PLAYER_CHARACTER_HASH: Nat = Nat { nome: "_GET_PLAYER_CHARACTER_HASH", hash: 0x6BB6_83FC_651C_CE47, rva: 0x0450_0A90 };
-pub const CHANGE_PLAYER_PERSCHAR_ASYNC: Nat = Nat { nome: "_CHANGE_PLAYER_PERSCHAR_ASYNC", hash: 0xA0A1_CFBB_9A79_C349, rva: 0x044F_CE20 };
+pub const CHANGE_PLAYER_PED: Nat = Nat { nome: "CHANGE_PLAYER_PED", hash: 0x0AB7_68C9_0340_657C, rva: 0x044F_CEA0 };
+pub const GET_PARTNER_CHARACTER_HASH: Nat = Nat { nome: "_GET_PARTNER_PLAYER_CHARACTER_HASH", hash: 0xD619_914E_19AA_62DD, rva: 0x0450_09E0 };
+pub const GET_PARTNER_PED: Nat = Nat { nome: "_GET_PARTNER_PED", hash: 0xDA47_D31E_9BE2_9968, rva: 0x0450_0980 };
+pub const PERSCHAR_PRONTO: Nat = Nat { nome: "_IS_PERSISTENT_CHARACTER_ENTITY_READY", hash: 0xCD06_4290_5E05_5F22, rva: 0x04BD_1E70 };
+pub const PERSCHAR_DO_HASH: Nat = Nat { nome: "_QUERY_PERSCHAR_INDEX_FROM_HASH", hash: 0xCFF4_391A_EED2_20A9, rva: 0x04BD_3B00 };
+pub const PERSCHAR_PED: Nat = Nat { nome: "_GET_PERSCHAR_PED_INDEX", hash: 0x9351_E011_CE38_F58E, rva: 0x04BC_E040 };
+pub const PERSCHAR_FORCAR: Nat = Nat { nome: "_FORCE_SPAWN_PERSCHAR", hash: 0x8866_8B8D_F352_3C56, rva: 0x04BC_A310 };
+pub const PERSCHAR_CRIAR: Nat = Nat { nome: "_CREATE_PERSISTENT_CHARACTER", hash: 0x9A7C_26AE_B089_1C98, rva: 0x04BC_9120 };
 pub const PLAYER_PED_ID: Nat = Nat { nome: "PLAYER_PED_ID", hash: 0x6471_F11F_F69D_8A77, rva: 0x0450_4480 };
 pub const GET_ENTITY_COORDS: Nat = Nat { nome: "GET_ENTITY_COORDS", hash: 0x6C66_0BB2_5792_A0F9, rva: 0x03C0_9D00 };
+pub const GET_ENTITY_HEADING: Nat = Nat { nome: "GET_ENTITY_HEADING", hash: 0x91D0_AAF8_3DCF_226A, rva: 0x03C0_9ED0 };
+pub const SET_ENTITY_HEADING: Nat = Nat { nome: "SET_ENTITY_HEADING", hash: 0xBA3B_9AE4_30D4_63F9, rva: 0x03C1_3B80 };
+pub const IS_ENTITY_DEAD: Nat = crate::vida::IS_ENTITY_DEAD;
+pub const IS_PED_IN_ANY_VEHICLE: Nat = Nat { nome: "IS_PED_IN_ANY_VEHICLE", hash: 0xE2DA_35F4_6685_4298, rva: 0x04BF_5E90 };
+pub const SET_ENTITY_VISIBLE: Nat = Nat { nome: "SET_ENTITY_VISIBLE", hash: 0x37B2_7ED0_E86B_4B03, rva: 0x03C1_4F80 };
+pub const FREEZE_ENTITY_POSITION: Nat = Nat { nome: "FREEZE_ENTITY_POSITION", hash: 0x294E_68AB_8261_0485, rva: 0x03C0_8A00 };
+pub const SET_ENTITY_COLLISION: Nat = Nat { nome: "SET_ENTITY_COLLISION", hash: 0xF6BA_C473_0990_7DF6, rva: 0x03C1_34D0 };
 pub const SET_COORDS: u32 = crate::game::native::SET_ENTITY_COORDS_NO_OFFSET_DEFERRED;
-pub const TODAS: [Nat; 4] = [GET_PLAYER_CHARACTER_HASH, CHANGE_PLAYER_PERSCHAR_ASYNC, PLAYER_PED_ID, GET_ENTITY_COORDS];
+pub const TODAS: [Nat; 18] = [
+    GET_PLAYER_CHARACTER_HASH,
+    CHANGE_PLAYER_PED,
+    GET_PARTNER_CHARACTER_HASH,
+    GET_PARTNER_PED,
+    PERSCHAR_PRONTO,
+    PERSCHAR_DO_HASH,
+    PERSCHAR_PED,
+    PERSCHAR_FORCAR,
+    PERSCHAR_CRIAR,
+    PLAYER_PED_ID,
+    GET_ENTITY_COORDS,
+    GET_ENTITY_HEADING,
+    SET_ENTITY_HEADING,
+    IS_ENTITY_DEAD,
+    IS_PED_IN_ANY_VEHICLE,
+    SET_ENTITY_VISIBLE,
+    FREEZE_ENTITY_POSITION,
+    SET_ENTITY_COLLISION,
+];
+
+pub const GUARDA_ARQUIVO: &str = "sixm-protagonista-guarda.txt";
+pub const CAIU_ARQUIVO: &str = "sixm-protagonista-caiu.txt";
+/// O jogo tem que seguir vivo este tempo depois do fim da troca para a guarda sair.
+pub const GUARDA_SEGUNDOS: u64 = 30;
+
+/// `protagonista = 0|1` no ini (padrão 1). Publicado por `net::parse_ini`.
+static CONFIG_LIGADO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+pub fn publicar_config(ligado: bool) {
+    CONFIG_LIGADO.store(ligado, Ordering::Release);
+}
+pub fn config_ligado() -> bool {
+    CONFIG_LIGADO.load(Ordering::Acquire)
+}
+
+/// Último protagonista lido no jogo (`_GET_PLAYER_CHARACTER_HASH`); 0 = ainda não lido.
+static REAL: AtomicU32 = AtomicU32::new(0);
+pub fn anotar_real(h: u32) {
+    REAL.store(h, Ordering::Release);
+}
+/// Para os scripts: "jason", "lucia", outro hash em hex ou None (ainda não lido).
+pub fn real() -> Option<String> {
+    match REAL.load(Ordering::Acquire) {
+        0 => None,
+        JASON => Some("jason".into()),
+        LUCIA => Some("lucia".into()),
+        x => Some(format!("{x:#010x}")),
+    }
+}
 
 /// "M"/"masculino"/"jason" -> Jason; "F"/"feminino"/"lucia" -> Lucia.
 pub fn alvo_de(v: &str) -> Option<u32> {
@@ -43,37 +134,165 @@ pub fn nome(h: u32) -> String {
     }
 }
 
+/// Decide pela guarda ao abrir. `guarda`: texto do arquivo de guarda (existia = caiu na última troca);
+/// `caiu`: texto do arquivo de queda. Devolve (ligado, novo texto do arquivo de queda: None = apagar, log).
+pub fn decidir_guarda(guarda: Option<&str>, caiu: Option<&str>, versao: &str) -> (bool, Option<String>, Option<String>) {
+    let marca = format!("versao {versao}");
+    if let Some(g) = guarda {
+        let g = g.lines().next().unwrap_or("").trim();
+        return (
+            false,
+            Some(marca),
+            Some(format!("protagonista: GUARDA: o jogo caiu logo depois da troca na ultima vez ({g}); troca DESLIGADA nesta versao ({versao}). Apague {CAIU_ARQUIVO} para tentar de novo")),
+        );
+    }
+    match caiu {
+        Some(c) if c.trim() == marca => {
+            (false, Some(marca), Some(format!("protagonista: troca DESLIGADA nesta versao ({versao}): o jogo caiu numa troca antes ({CAIU_ARQUIVO})")))
+        }
+        Some(_) => (true, None, Some(format!("protagonista: a queda antiga era de outra versao; {versao} tenta a troca de novo"))),
+        None => (true, None, None),
+    }
+}
+
+pub type Ped = [u64; 2];
+
+fn vazio(p: Ped) -> bool {
+    p[0] == 0 && p[1] == 0
+}
+
 pub trait Jogo {
     fn handler_atual(&mut self) -> u64;
     fn trocando(&mut self) -> bool;
     fn chamar(&mut self, n: Nat, c: &[u64]) -> [u64; 4];
-    fn mover(&mut self, ped: [u64; 2], p: [f32; 3]);
+    fn mover(&mut self, ped: Ped, p: [f32; 3]);
+    /// Grava o arquivo de guarda. `false` = não deu: nada que mexe no jogo é chamado.
+    fn guarda(&mut self, texto: &str) -> bool;
 }
 
-/// Tempo para a troca acontecer depois do pedido, e quantas vezes pedir.
-pub const ESPERA_MS: u64 = 12_000;
-pub const PEDIDOS_MAX: u8 = 2;
+/// Intervalo entre conferências (ms).
 pub const CONFERE_MS: u64 = 400;
+/// Quanto espera o jogo criar o ped do alvo depois de pedir (ms).
+pub const ESPERA_CRIAR_MS: u64 = 20_000;
+/// Quanto espera o jogo mostrar a troca depois de CHANGE_PLAYER_PED (ViceHook: imediata).
+pub const ESPERA_TROCA_MS: u64 = 2_000;
+/// Chamadas de CHANGE_PLAYER_PED por pedido e por sessão do jogo.
+pub const PEDIDOS_MAX: u8 = 2;
+pub const TROCAS_SESSAO_MAX: u8 = 4;
+/// Depois da troca: repete mostrar o novo / esconder o antigo e confere a posição por este tempo (ms).
+pub const ACABAMENTO_MS: u64 = 3_000;
+/// Longe disso (m) da posição de antes, o jogador é devolvido.
+pub const DEVOLVER_M: f32 = 3.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Fase {
+    Buscar { criar_em: Option<u64> },
+    Preparar,
+    Trocar,
+    Conferir { desde: u64 },
+    Acabar { desde: u64 },
+}
 
 #[derive(Default)]
 pub struct Plano {
     alvo: Option<u32>,
+    fase: Option<Fase>,
     pedidos: u8,
-    pedido_em: u64,
+    trocas_sessao: u8,
     ultimo: u64,
-    onde: Option<[f32; 3]>,
+    onde: Option<([f32; 3], f32)>,
+    antigo: Option<Ped>,
+    alvo_onde: Option<[f32; 3]>,
+    guarda_gravada: bool,
+    /// Último `_GET_PLAYER_CHARACTER_HASH` lido por este plano.
+    pub visto: Option<u32>,
+    /// O plano terminou depois de mexer no jogo (a guarda pode sair `GUARDA_SEGUNDOS` depois).
+    pub terminou_mexendo: bool,
     pub log: Vec<String>,
+}
+
+fn coords(j: &mut dyn Jogo, p: Ped) -> Option<[f32; 3]> {
+    let r = j.chamar(GET_ENTITY_COORDS, &[p[0], p[1], 1]);
+    let v = [f32::from_bits(r[0] as u32), f32::from_bits((r[0] >> 32) as u32), f32::from_bits(r[1] as u32)];
+    (v.iter().all(|c| c.is_finite()) && (v[0].abs() > 2.0 || v[1].abs() > 2.0)).then_some(v)
+}
+
+fn dist(a: [f32; 3], b: [f32; 3]) -> f32 {
+    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+}
+
+/// ViceHook `park`: escondido, sem colisão, parado (ligar = true) ou o contrário.
+fn estacionar(j: &mut dyn Jogo, p: Ped, ligar: bool) {
+    let b = (!ligar) as u64;
+    j.chamar(SET_ENTITY_VISIBLE, &[p[0], p[1], b]);
+    j.chamar(SET_ENTITY_COLLISION, &[p[0], p[1], b, 0, 0]);
+    j.chamar(FREEZE_ENTITY_POSITION, &[p[0], p[1], ligar as u64]);
 }
 
 impl Plano {
     pub fn pedir(&mut self, alvo: u32) {
         self.alvo = Some(alvo);
+        self.fase = None;
         self.pedidos = 0;
         self.onde = None;
+        self.antigo = None;
+        self.alvo_onde = None;
     }
 
     pub fn ocupado(&self) -> bool {
         self.alvo.is_some()
+    }
+
+    /// Fim do pedido. Depois de mexer, lê o protagonista de verdade e põe no log (e para os scripts).
+    fn fim(&mut self, j: &mut dyn Jogo, l: String) {
+        self.log.push(l);
+        let alvo = self.alvo.take();
+        self.fase = None;
+        if self.guarda_gravada {
+            self.terminou_mexendo = true;
+            self.guarda_gravada = false;
+        }
+        if let Some(alvo) = alvo {
+            let real = j.chamar(GET_PLAYER_CHARACTER_HASH, &[0])[0] as u32;
+            self.visto = Some(real);
+            let ok = if real == alvo { "OK" } else { "DIFERENTE do pedido" };
+            self.log.push(format!("protagonista: REAL agora = {} (pedido {}: {ok})", nome(real), nome(alvo)));
+        }
+    }
+
+    fn gravar_guarda(&mut self, j: &mut dyn Jogo, o_que: &str) -> bool {
+        if self.guarda_gravada {
+            return true;
+        }
+        let alvo = self.alvo.map(nome).unwrap_or_default();
+        if j.guarda(&format!("{o_que} -> {alvo}")) {
+            self.guarda_gravada = true;
+            true
+        } else {
+            self.fim(j, "protagonista: RECUSADO: nao deu para gravar o arquivo de guarda contra crash".into());
+            false
+        }
+    }
+
+    /// O ped do alvo, se o jogo já tem (parceiro ou PersChar pronto). Só leitura.
+    fn ped_do_alvo(j: &mut dyn Jogo, alvo: u32) -> Option<Ped> {
+        let parceiro = j.chamar(GET_PARTNER_CHARACTER_HASH, &[])[0] as u32;
+        if parceiro == alvo {
+            let r = j.chamar(GET_PARTNER_PED, &[]);
+            if !vazio([r[0], r[1]]) {
+                return Some([r[0], r[1]]);
+            }
+        }
+        if j.chamar(PERSCHAR_PRONTO, &[alvo as u64])[0] as u8 != 0 {
+            let pc = j.chamar(PERSCHAR_DO_HASH, &[alvo as u64]);
+            if !vazio([pc[0], pc[1]]) {
+                let r = j.chamar(PERSCHAR_PED, &[pc[0], pc[1]]);
+                if !vazio([r[0], r[1]]) {
+                    return Some([r[0], r[1]]);
+                }
+            }
+        }
+        None
     }
 
     pub fn tick(&mut self, agora: u64, j: &mut dyn Jogo) {
@@ -85,44 +304,158 @@ impl Plano {
         if j.handler_atual() == 0 || j.trocando() {
             return;
         }
+        let eu = j.chamar(PLAYER_PED_ID, &[]);
+        let eu: Ped = [eu[0], eu[1]];
+        if vazio(eu) {
+            return;
+        }
         let atual = j.chamar(GET_PLAYER_CHARACTER_HASH, &[0])[0] as u32;
-        if atual == alvo {
-            if self.pedidos == 0 {
-                self.log.push(format!("protagonista: ja e {} (nada a trocar)", nome(alvo)));
-            } else {
-                let ped = j.chamar(PLAYER_PED_ID, &[]);
-                if let (Some(p), true) = (self.onde, ped[0] != 0 || ped[1] != 0) {
-                    j.mover([ped[0], ped[1]], p);
-                    self.log.push(format!("protagonista: agora e {}; devolvido para ({:.1}, {:.1}, {:.1})", nome(alvo), p[0], p[1], p[2]));
+        self.visto = Some(atual);
+        let fase = self.fase.unwrap_or(Fase::Buscar { criar_em: None });
+
+        if let Fase::Conferir { desde } = fase {
+            if atual == alvo {
+                self.log.push(format!("protagonista: CHANGE_PLAYER_PED feito: agora e {} ({} ms)", nome(alvo), agora.saturating_sub(desde)));
+                self.fase = Some(Fase::Acabar { desde: agora });
+            } else if agora >= desde + ESPERA_TROCA_MS {
+                if self.pedidos >= PEDIDOS_MAX || self.trocas_sessao >= TROCAS_SESSAO_MAX {
+                    self.desfazer_preparo(j);
+                    let l = format!("protagonista: o jogo nao trocou para {} depois de {} pedido(s) (segue {})", nome(alvo), self.pedidos, nome(atual));
+                    self.fim(j, l);
                 } else {
-                    self.log.push(format!("protagonista: agora e {}", nome(alvo)));
+                    self.fase = Some(Fase::Trocar);
                 }
             }
-            self.alvo = None;
             return;
         }
-        if self.pedidos > 0 && agora < self.pedido_em + ESPERA_MS {
-            return; // esperando o jogo trocar
-        }
-        if self.pedidos >= PEDIDOS_MAX {
-            self.log.push(format!("protagonista: o jogo nao trocou para {} depois de {PEDIDOS_MAX} pedidos (segue {})", nome(alvo), nome(atual)));
-            self.alvo = None;
+        if let Fase::Acabar { desde } = fase {
+            // O novo ped à mostra e solto; o antigo escondido onde o alvo estava; o jogador onde estava antes.
+            estacionar(j, eu, false);
+            if let Some(old) = self.antigo.filter(|o| *o != eu) {
+                estacionar(j, old, true);
+                if let Some(p) = self.alvo_onde {
+                    j.mover(old, p);
+                }
+            }
+            if let Some((p, h)) = self.onde {
+                if coords(j, eu).is_some_and(|c| dist(c, p) > DEVOLVER_M) {
+                    j.mover(eu, p);
+                    j.chamar(SET_ENTITY_HEADING, &[eu[0], eu[1], h.to_bits() as u64]);
+                }
+            }
+            if agora >= desde + ACABAMENTO_MS {
+                let onde = self.onde.map(|(p, _)| format!(" em ({:.1}, {:.1}, {:.1})", p[0], p[1], p[2])).unwrap_or_default();
+                self.fim(j, format!("protagonista: pronto: o jogador e {}{onde}", nome(alvo)));
+            }
             return;
         }
+
+        if atual == alvo {
+            self.fim(j, format!("protagonista: ja e {} (nada a trocar)", nome(alvo)));
+            return;
+        }
+        // Guardas de toda chamada que mexe: vivo, a pé.
+        if j.chamar(IS_ENTITY_DEAD, &[eu[0], eu[1]])[0] as u8 != 0 || j.chamar(IS_PED_IN_ANY_VEHICLE, &[eu[0], eu[1], 0, 0, 0])[0] & 1 != 0 {
+            return; // espera (morto / no carro): o pedido continua
+        }
+        if self.trocas_sessao >= TROCAS_SESSAO_MAX {
+            self.fim(j, format!("protagonista: limite de {TROCAS_SESSAO_MAX} trocas nesta sessao; segue {}", nome(atual)));
+            return;
+        }
+
+        match fase {
+            Fase::Buscar { criar_em } => {
+                if Self::ped_do_alvo(j, alvo).is_some() {
+                    self.fase = Some(Fase::Preparar);
+                    self.tick_preparar(j, alvo, eu);
+                    return;
+                }
+                match criar_em {
+                    None => {
+                        if !self.gravar_guarda(j, "pedindo o ped") {
+                            return;
+                        }
+                        let mut pc = j.chamar(PERSCHAR_DO_HASH, &[alvo as u64]);
+                        let mut criou = "";
+                        if vazio([pc[0], pc[1]]) {
+                            pc = j.chamar(PERSCHAR_CRIAR, &[alvo as u64]);
+                            criou = " (PersChar criado)";
+                        }
+                        if vazio([pc[0], pc[1]]) {
+                            self.fim(j, format!("protagonista: o jogo nao tem o PersChar de {}; segue {}", nome(alvo), nome(atual)));
+                            return;
+                        }
+                        let r = j.chamar(PERSCHAR_FORCAR, &[pc[0], pc[1]]);
+                        self.log.push(format!("protagonista: {} nao esta no mundo; pedi o ped ao jogo{criou} (resposta {:#x})", nome(alvo), r[0]));
+                        self.fase = Some(Fase::Buscar { criar_em: Some(agora) });
+                    }
+                    Some(t) if agora >= t + ESPERA_CRIAR_MS => {
+                        self.fim(j, format!("protagonista: o jogo nao criou o ped de {} em {} s; segue {}", nome(alvo), ESPERA_CRIAR_MS / 1000, nome(atual)));
+                    }
+                    Some(_) => self.fase = Some(Fase::Buscar { criar_em }),
+                }
+            }
+            Fase::Preparar => self.tick_preparar(j, alvo, eu),
+            Fase::Trocar => {
+                // O ped é buscado de novo NESTE tick (o handle vem do script que está rodando agora).
+                let Some(ped) = Self::ped_do_alvo(j, alvo) else {
+                    self.fase = Some(Fase::Buscar { criar_em: None });
+                    return;
+                };
+                if !self.gravar_guarda(j, "CHANGE_PLAYER_PED") {
+                    return;
+                }
+                // Argumentos do próprio jogo (ViceHook: programa 0x96db713f): (jogador 0, ped, FALSE, TRUE, FALSE).
+                let r = j.chamar(CHANGE_PLAYER_PED, &[0, ped[0], ped[1], 0, 1, 0]);
+                self.pedidos += 1;
+                self.trocas_sessao += 1;
+                self.fase = Some(Fase::Conferir { desde: agora });
+                self.log.push(format!("protagonista: CHANGE_PLAYER_PED {} -> {} ({}/{PEDIDOS_MAX}, resposta {})", nome(atual), nome(alvo), self.pedidos, r[0] as u8));
+            }
+            Fase::Conferir { .. } | Fase::Acabar { .. } => {}
+        }
+    }
+
+    /// Guarda onde o jogador está, leva o ped do alvo para lá e o mostra (ViceHook backToOwn). Troca no próximo tick.
+    fn tick_preparar(&mut self, j: &mut dyn Jogo, alvo: u32, eu: Ped) {
+        let Some(ped) = Self::ped_do_alvo(j, alvo) else {
+            self.fase = Some(Fase::Buscar { criar_em: None });
+            return;
+        };
         if self.onde.is_none() {
-            let ped = j.chamar(PLAYER_PED_ID, &[]);
-            if ped[0] != 0 || ped[1] != 0 {
-                let r = j.chamar(GET_ENTITY_COORDS, &[ped[0], ped[1], 1]);
-                let p = [f32::from_bits(r[0] as u32), f32::from_bits((r[0] >> 32) as u32), f32::from_bits(r[1] as u32)];
-                if p.iter().all(|c| c.is_finite()) && (p[0].abs() > 2.0 || p[1].abs() > 2.0) {
-                    self.onde = Some(p);
-                }
+            if let Some(p) = coords(j, eu) {
+                let h = f32::from_bits(j.chamar(GET_ENTITY_HEADING, &[eu[0], eu[1]])[0] as u32);
+                self.onde = Some((p, if h.is_finite() { h } else { 0.0 }));
             }
         }
-        let r = j.chamar(CHANGE_PLAYER_PERSCHAR_ASYNC, &[alvo as u64, 0, 0, 0, 0, 0]);
-        self.pedidos += 1;
-        self.pedido_em = agora;
-        self.log.push(format!("protagonista: pedido {} -> {} ({}/{PEDIDOS_MAX}, resposta {:#x})", nome(atual), nome(alvo), self.pedidos, r[0]));
+        if self.antigo.is_none() {
+            self.antigo = Some(eu);
+        }
+        if self.alvo_onde.is_none() {
+            self.alvo_onde = coords(j, ped);
+        }
+        if !self.gravar_guarda(j, "preparando a troca") {
+            return;
+        }
+        estacionar(j, ped, false);
+        if let Some((p, h)) = self.onde {
+            j.mover(ped, p);
+            j.chamar(SET_ENTITY_HEADING, &[ped[0], ped[1], h.to_bits() as u64]);
+        }
+        let de = self.alvo_onde.map(|p| format!("({:.1}, {:.1}, {:.1})", p[0], p[1], p[2])).unwrap_or_else(|| "?".into());
+        self.log.push(format!("protagonista: ped de {} achado em {de}; levado ate o jogador, troca no proximo tick", nome(alvo)));
+        self.fase = Some(Fase::Trocar);
+    }
+
+    /// A troca não saiu: o ped do alvo volta a ficar escondido onde estava.
+    fn desfazer_preparo(&mut self, j: &mut dyn Jogo) {
+        let Some(alvo) = self.alvo else { return };
+        if let Some(ped) = Self::ped_do_alvo(j, alvo) {
+            estacionar(j, ped, true);
+            if let Some(p) = self.alvo_onde {
+                j.mover(ped, p);
+            }
+        }
     }
 }
 
@@ -130,14 +463,20 @@ impl Plano {
 pub mod vivo {
     use super::*;
     use crate::hook;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::path::PathBuf;
+    use std::sync::atomic::AtomicBool;
     use std::sync::Mutex;
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
-    const LIGAR: bool = false;
     static PRONTO: AtomicBool = AtomicBool::new(false);
     static OCUPADO: AtomicBool = AtomicBool::new(false);
     static ESTADO: Mutex<Option<(Plano, Instant)>> = Mutex::new(None);
+    static GUARDA: Mutex<Option<PathBuf>> = Mutex::new(None);
+    /// Quando o plano terminou depois de mexer no jogo (a guarda sai `GUARDA_SEGUNDOS` depois).
+    static SOLTAR: Mutex<Option<Instant>> = Mutex::new(None);
+    /// Leitura periódica do protagonista (só leitura, num tick com handler).
+    static LEITURA: Mutex<Option<Instant>> = Mutex::new(None);
+    const LER_A_CADA: Duration = Duration::from_secs(2);
 
     struct Real {
         base: u64,
@@ -153,34 +492,65 @@ pub mod vivo {
             unsafe { std::ptr::read_volatile((self.base + TROCA_EM_ANDAMENTO as u64) as *const u8) != 0 }
         }
         fn chamar(&mut self, n: Nat, c: &[u64]) -> [u64; 4] {
-            // SAFETY: hashes conferidos por `iniciar`; células como o VISE dá; thread de script de verdade.
+            // SAFETY: hashes conferidos por `iniciar`; células como a VISE/ViceHook dão; thread de script de verdade.
             unsafe { hook::call_native(self.base, n.rva, c) }
         }
-        fn mover(&mut self, ped: [u64; 2], p: [f32; 3]) {
+        fn mover(&mut self, ped: Ped, p: [f32; 3]) {
             let c0 = p[0].to_bits() as u64 | (p[1].to_bits() as u64) << 32;
             let args = [ped[0], ped[1], c0, p[2].to_bits() as u64, 0, 1, 1, (-1.0f32).to_bits() as u64];
             unsafe { hook::call_native(self.base, SET_COORDS, &args) };
         }
+        fn guarda(&mut self, texto: &str) -> bool {
+            let Some(p) = GUARDA.lock().ok().and_then(|g| g.clone()) else { return false };
+            std::fs::write(&p, format!("{texto}\n")).is_ok()
+        }
     }
 
-    pub fn iniciar(mem: &dyn crate::mem::Mem, base: u64) -> Vec<String> {
+    pub fn iniciar(mem: &dyn crate::mem::Mem, base: u64, dir: &std::path::Path) -> Vec<String> {
         PRONTO.store(false, Ordering::Release);
-        // v138: DESLIGADO. MEDIDO no v137c: o jogo caiu (0xC0000005) logo depois de _CHANGE_PLAYER_PERSCHAR_ASYNC
-        // (Lucia -> Jason) chamado do tick do script. Só volta com outro caminho medido.
-        if !LIGAR {
-            return vec!["protagonista: desligado (o v137c caiu na troca Lucia -> Jason pelo caminho assincrono)".into()];
+        let mut log = Vec::new();
+        let guarda = dir.join(GUARDA_ARQUIVO);
+        let caiu = dir.join(CAIU_ARQUIVO);
+        let versao = option_env!("SIXM_BUILD_TAG").unwrap_or("untagged");
+        let g = std::fs::read_to_string(&guarda).ok();
+        let c = std::fs::read_to_string(&caiu).ok();
+        let (ligado, novo_caiu, linha) = decidir_guarda(g.as_deref(), c.as_deref(), versao);
+        let _ = std::fs::remove_file(&guarda);
+        match novo_caiu {
+            Some(t) => {
+                let _ = std::fs::write(&caiu, format!("{t}\n"));
+            }
+            None => {
+                let _ = std::fs::remove_file(&caiu);
+            }
+        }
+        log.extend(linha);
+        if !config_ligado() {
+            log.push("protagonista: protagonista = 0 no ini; SixmSetProtagonist nao troca".into());
+            return log;
+        }
+        if !ligado {
+            return log;
         }
         if let Some(n) = TODAS.iter().find(|n| !crate::cru::conferir_hash(mem, base, n.rva, n.hash)) {
-            return vec![format!("protagonista: PARADO: o codigo em {:#010x} nao tem o hash de {}", n.rva, n.nome)];
+            log.push(format!("protagonista: PARADO: o codigo em {:#010x} nao tem o hash de {}", n.rva, n.nome));
+            return log;
         }
         if !crate::blip::conferir_handler_atual(mem, base) {
-            return vec!["protagonista: PARADO: a funcao do handler do script nao bate".into()];
+            log.push("protagonista: PARADO: a funcao do handler do script nao bate".into());
+            return log;
+        }
+        if let Ok(mut e) = GUARDA.lock() {
+            *e = Some(guarda);
         }
         if let Ok(mut e) = ESTADO.lock() {
             *e = Some((Plano::default(), Instant::now()));
         }
         PRONTO.store(true, Ordering::Release);
-        vec!["protagonista: nativas conferidas; SixmSetProtagonist ligado (masculino = Jason, feminino = Lucia)".into()]
+        log.push(format!(
+            "protagonista: nativas conferidas; SixmSetProtagonist ligado (masculino = Jason, feminino = Lucia; CHANGE_PLAYER_PED sincrono, guarda {GUARDA_ARQUIVO})"
+        ));
+        log
     }
 
     pub fn pedir(alvo: u32) -> bool {
@@ -197,18 +567,59 @@ pub mod vivo {
         false
     }
 
+    /// Linhas de log; apaga a guarda quando o jogo seguiu vivo `GUARDA_SEGUNDOS` depois do fim. Laço principal.
     pub fn drenar() -> Vec<String> {
-        ESTADO.try_lock().ok().and_then(|mut e| e.as_mut().map(|(p, _)| std::mem::take(&mut p.log))).unwrap_or_default()
+        let mut v = ESTADO.try_lock().ok().and_then(|mut e| e.as_mut().map(|(p, _)| std::mem::take(&mut p.log))).unwrap_or_default();
+        if let Ok(mut s) = SOLTAR.try_lock() {
+            if s.is_some_and(|t| t.elapsed().as_secs() >= GUARDA_SEGUNDOS) {
+                *s = None;
+                if let Some(p) = GUARDA.lock().ok().and_then(|g| g.clone()) {
+                    let _ = std::fs::remove_file(p);
+                }
+                v.push(format!("protagonista: o jogo seguiu {GUARDA_SEGUNDOS} s depois da troca; guarda apagada"));
+            }
+        }
+        v
     }
 
     pub fn script_tick(base: u64) {
+        if !PRONTO.load(Ordering::Acquire) {
+            return;
+        }
         if !OCUPADO.load(Ordering::Acquire) {
+            // Só leitura, a cada 2 s, para SixmGetProtagonist (mudanças pelo próprio jogo também aparecem).
+            let Ok(mut l) = LEITURA.try_lock() else { return };
+            if l.is_some_and(|t| t.elapsed() < LER_A_CADA) {
+                return;
+            }
+            let mut j = Real { base };
+            if j.handler_atual() == 0 || j.trocando() {
+                return;
+            }
+            *l = Some(Instant::now());
+            let h = j.chamar(GET_PLAYER_CHARACTER_HASH, &[0])[0] as u32;
+            let antes = REAL.swap(h, Ordering::AcqRel);
+            if antes != h {
+                if let Ok(mut e) = ESTADO.try_lock() {
+                    if let Some((p, _)) = e.as_mut() {
+                        p.log.push(format!("protagonista: lido no jogo: {} (antes {})", nome(h), nome(antes)));
+                    }
+                }
+            }
             return;
         }
         let Ok(mut g) = ESTADO.try_lock() else { return };
         let Some((p, inicio)) = g.as_mut() else { return };
         let agora = inicio.elapsed().as_millis() as u64 + CONFERE_MS;
         p.tick(agora, &mut Real { base });
+        if let Some(h) = p.visto {
+            anotar_real(h);
+        }
+        if std::mem::take(&mut p.terminou_mexendo) {
+            if let Ok(mut s) = SOLTAR.try_lock() {
+                *s = Some(Instant::now());
+            }
+        }
         OCUPADO.store(p.ocupado(), Ordering::Release);
     }
 }
@@ -226,13 +637,33 @@ pub fn pedir(_: u32) -> bool {
 mod tests {
     use super::*;
 
+    const JASON_PED: Ped = [0x51, 0x52];
+    const EU: Ped = [7, 8];
+
     #[derive(Default)]
     struct Falso {
         handler: u64,
         atual: u32,
-        troca_vira: Option<u32>,
+        parceiro: u32,
+        /// O ped do Jason já existe no mundo.
+        existe: bool,
+        /// Depois do _FORCE_SPAWN_PERSCHAR o ped aparece.
+        criar_aparece: bool,
+        troca_funciona: bool,
+        morto: bool,
+        no_carro: bool,
+        guarda_ok: bool,
+        guardas: Vec<String>,
         chamadas: Vec<&'static str>,
-        movido: Option<[f32; 3]>,
+        movidos: Vec<(Ped, [f32; 3])>,
+    }
+    impl Falso {
+        fn novo() -> Self {
+            Falso { handler: 5, atual: LUCIA, parceiro: JASON, troca_funciona: true, guarda_ok: true, ..Default::default() }
+        }
+        fn conta(&self, n: &str) -> usize {
+            self.chamadas.iter().filter(|c| **c == n).count()
+        }
     }
     impl Jogo for Falso {
         fn handler_atual(&mut self) -> u64 {
@@ -243,55 +674,161 @@ mod tests {
         }
         fn chamar(&mut self, n: Nat, c: &[u64]) -> [u64; 4] {
             self.chamadas.push(n.nome);
+            let ped = |b: bool| if b { [JASON_PED[0], JASON_PED[1], 0, 0] } else { [0; 4] };
             match n.nome {
                 "_GET_PLAYER_CHARACTER_HASH" => [self.atual as u64, 0, 0, 0],
-                "PLAYER_PED_ID" => [7, 8, 0, 0],
-                "GET_ENTITY_COORDS" => [(10.0f32.to_bits() as u64) | (20.0f32.to_bits() as u64) << 32, 5.0f32.to_bits() as u64, 0, 0],
-                "_CHANGE_PLAYER_PERSCHAR_ASYNC" => {
-                    assert_eq!(c, &[JASON as u64, 0, 0, 0, 0, 0], "scriptResId 0, nunca -1");
-                    if let Some(v) = self.troca_vira {
-                        self.atual = v;
+                "_GET_PARTNER_PLAYER_CHARACTER_HASH" => [self.parceiro as u64, 0, 0, 0],
+                "_GET_PARTNER_PED" => ped(self.existe),
+                "_IS_PERSISTENT_CHARACTER_ENTITY_READY" => [self.existe as u64, 0, 0, 0],
+                "_QUERY_PERSCHAR_INDEX_FROM_HASH" => [0x99, 1, 0, 0],
+                "_GET_PERSCHAR_PED_INDEX" => ped(self.existe),
+                "_FORCE_SPAWN_PERSCHAR" => {
+                    if self.criar_aparece {
+                        self.existe = true;
                     }
-                    [1, 0, 0, 0]
+                    [0; 4]
                 }
+                "PLAYER_PED_ID" if self.atual == JASON => [JASON_PED[0], JASON_PED[1], 0, 0],
+                "PLAYER_PED_ID" => [EU[0], EU[1], 0, 0],
+                "GET_ENTITY_COORDS" if c[0] == EU[0] => [(10.0f32.to_bits() as u64) | (20.0f32.to_bits() as u64) << 32, 5.0f32.to_bits() as u64, 0, 0],
+                "GET_ENTITY_COORDS" => [(4000.0f32.to_bits() as u64) | (4000.0f32.to_bits() as u64) << 32, 2500.0f32.to_bits() as u64, 0, 0],
+                "IS_ENTITY_DEAD" => [self.morto as u64, 0, 0, 0],
+                "IS_PED_IN_ANY_VEHICLE" => [self.no_carro as u64, 0, 0, 0],
+                "CHANGE_PLAYER_PED" => {
+                    assert_eq!(c, &[0, JASON_PED[0], JASON_PED[1], 0, 1, 0], "argumentos do proprio jogo");
+                    assert!(!self.guardas.is_empty(), "guarda gravada antes da troca");
+                    if self.troca_funciona {
+                        self.atual = JASON;
+                    }
+                    [self.troca_funciona as u64, 0, 0, 0]
+                }
+                "_CHANGE_PLAYER_PERSCHAR_ASYNC" => panic!("caminho assincrono nunca mais"),
                 _ => [0; 4],
             }
         }
-        fn mover(&mut self, _: [u64; 2], p: [f32; 3]) {
-            self.movido = Some(p);
+        fn mover(&mut self, p: Ped, v: [f32; 3]) {
+            self.movidos.push((p, v));
+        }
+        fn guarda(&mut self, t: &str) -> bool {
+            self.guardas.push(t.into());
+            self.guarda_ok
+        }
+    }
+
+    fn rodar(p: &mut Plano, j: &mut Falso, ate: u64) {
+        let mut t = 1000;
+        while t < ate && p.ocupado() {
+            p.tick(t, j);
+            t += 500;
         }
     }
 
     #[test]
-    fn troca_para_jason_e_devolve_a_posicao() {
+    fn troca_para_jason_que_ja_existe_e_fica_no_lugar() {
         let mut p = Plano::default();
-        let mut j = Falso { handler: 0, atual: LUCIA, troca_vira: Some(JASON), ..Default::default() };
+        let mut j = Falso { existe: true, handler: 0, ..Falso::novo() };
         p.pedir(alvo_de("M").unwrap());
         p.tick(1000, &mut j);
         assert!(j.chamadas.is_empty(), "sem script de verdade nao chama nada");
         j.handler = 5;
-        p.tick(2000, &mut j);
-        assert!(j.chamadas.contains(&"_CHANGE_PLAYER_PERSCHAR_ASYNC"));
-        p.tick(3000, &mut j);
-        assert_eq!(j.movido, Some([10.0, 20.0, 5.0]));
+        rodar(&mut p, &mut j, 20_000);
         assert!(!p.ocupado());
+        assert_eq!(j.conta("CHANGE_PLAYER_PED"), 1);
+        assert_eq!(j.conta("_FORCE_SPAWN_PERSCHAR"), 0);
+        // Jason levado ate o jogador antes; o antigo (Lucia) escondido onde o Jason estava
+        assert!(j.movidos.contains(&(JASON_PED, [10.0, 20.0, 5.0])));
+        assert!(j.movidos.contains(&(EU, [4000.0, 4000.0, 2500.0])));
+        assert!(p.terminou_mexendo && p.log.iter().any(|l| l.contains("pronto: o jogador e Jason")), "{:?}", p.log);
+        // o protagonista de verdade e lido no fim e vai para os scripts
+        assert_eq!(p.visto, Some(JASON));
+        assert!(p.log.iter().any(|l| l.contains("REAL agora = Jason (pedido Jason: OK)")), "{:?}", p.log);
     }
 
     #[test]
-    fn desiste_depois_de_dois_pedidos_e_nao_troca_se_ja_e() {
+    fn pede_o_ped_quando_nao_existe_e_espera() {
         let mut p = Plano::default();
-        let mut j = Falso { handler: 5, atual: LUCIA, ..Default::default() };
+        let mut j = Falso { parceiro: 0, criar_aparece: true, ..Falso::novo() };
         p.pedir(JASON);
-        for t in (0..40_000).step_by(500) {
-            p.tick(t, &mut j);
+        rodar(&mut p, &mut j, 30_000);
+        assert_eq!(j.conta("_FORCE_SPAWN_PERSCHAR"), 1);
+        assert_eq!(j.conta("CHANGE_PLAYER_PED"), 1);
+        assert_eq!(j.atual, JASON);
+        let mut p = Plano::default();
+        let mut j = Falso { parceiro: 0, criar_aparece: false, ..Falso::novo() };
+        p.pedir(JASON);
+        rodar(&mut p, &mut j, 60_000);
+        assert_eq!(j.conta("CHANGE_PLAYER_PED"), 0);
+        assert!(p.log.iter().any(|l| l.contains("nao criou o ped")), "{:?}", p.log);
+        assert!(p.log.iter().any(|l| l.contains("REAL agora = Lucia (pedido Jason: DIFERENTE")), "{:?}", p.log);
+    }
+
+    #[test]
+    fn guardas_morto_carro_guarda_e_limites() {
+        // morto / no carro: espera, nunca troca
+        for (morto, carro) in [(true, false), (false, true)] {
+            let mut p = Plano::default();
+            let mut j = Falso { existe: true, morto, no_carro: carro, ..Falso::novo() };
+            p.pedir(JASON);
+            rodar(&mut p, &mut j, 10_000);
+            assert_eq!(j.conta("CHANGE_PLAYER_PED"), 0);
+            assert!(j.guardas.is_empty() && p.ocupado());
         }
-        assert_eq!(j.chamadas.iter().filter(|n| **n == "_CHANGE_PLAYER_PERSCHAR_ASYNC").count(), PEDIDOS_MAX as usize);
-        assert!(!p.ocupado() && p.log.iter().any(|l| l.contains("nao trocou")));
-        let mut j = Falso { handler: 5, atual: LUCIA, ..Default::default() };
+        // sem arquivo de guarda: recusa
+        let mut p = Plano::default();
+        let mut j = Falso { existe: true, guarda_ok: false, ..Falso::novo() };
+        p.pedir(JASON);
+        rodar(&mut p, &mut j, 10_000);
+        assert_eq!(j.conta("CHANGE_PLAYER_PED"), 0);
+        assert!(!p.ocupado() && p.log.iter().any(|l| l.contains("RECUSADO")));
+        // o jogo nao troca: no maximo PEDIDOS_MAX chamadas, e o Jason volta a ficar escondido
+        let mut p = Plano::default();
+        let mut j = Falso { existe: true, troca_funciona: false, ..Falso::novo() };
+        p.pedir(JASON);
+        rodar(&mut p, &mut j, 60_000);
+        assert_eq!(j.conta("CHANGE_PLAYER_PED"), PEDIDOS_MAX as usize);
+        assert!(p.log.iter().any(|l| l.contains("nao trocou")));
+        assert!(j.movidos.last() == Some(&(JASON_PED, [4000.0, 4000.0, 2500.0])));
+        // limite por sessao
+        for _ in 0..3 {
+            p.pedir(JASON);
+            rodar(&mut p, &mut j, 60_000);
+        }
+        assert_eq!(j.conta("CHANGE_PLAYER_PED"), TROCAS_SESSAO_MAX as usize);
+        // ja e o alvo: nada
+        let mut p = Plano::default();
+        let mut j = Falso { existe: true, ..Falso::novo() };
         p.pedir(LUCIA);
-        p.tick(50_000, &mut j);
-        assert!(!j.chamadas.contains(&"_CHANGE_PLAYER_PERSCHAR_ASYNC") && !p.ocupado());
+        rodar(&mut p, &mut j, 5_000);
+        assert!(j.guardas.is_empty() && j.conta("CHANGE_PLAYER_PED") == 0 && !p.terminou_mexendo);
         assert_eq!(alvo_de("feminino"), Some(LUCIA));
         assert_eq!(alvo_de("x"), None);
+    }
+
+    #[test]
+    fn guarda_de_crash_ao_abrir() {
+        let (l, c, log) = decidir_guarda(Some("CHANGE_PLAYER_PED -> Jason\n"), None, "v140c");
+        assert!(!l && c.as_deref() == Some("versao v140c") && log.unwrap().contains("GUARDA"));
+        let (l, c, _) = decidir_guarda(None, Some("versao v140c\n"), "v140c");
+        assert!(!l && c.is_some());
+        let (l, c, log) = decidir_guarda(None, Some("versao v140c"), "v141c");
+        assert!(l && c.is_none() && log.is_some());
+        let (l, c, log) = decidir_guarda(None, None, "v141c");
+        assert!(l && c.is_none() && log.is_none());
+    }
+
+    #[test]
+    fn real_para_os_scripts_e_fontes() {
+        anotar_real(0);
+        assert_eq!(real(), None);
+        anotar_real(JASON);
+        assert_eq!(real().as_deref(), Some("jason"));
+        anotar_real(LUCIA);
+        assert_eq!(real().as_deref(), Some("lucia"));
+        assert_eq!(CHANGE_PLAYER_PED.rva, 0x044F_CEA0);
+        assert_eq!(IS_PED_IN_ANY_VEHICLE.rva, crate::cena::IS_PED_IN_ANY_VEHICLE.rva);
+        assert_eq!(FREEZE_ENTITY_POSITION.rva, crate::dev::FREEZE_ENTITY_POSITION.rva);
+        assert_eq!(SET_ENTITY_COLLISION.hash, crate::dev::SET_ENTITY_COLLISION.hash);
+        assert_eq!(SET_ENTITY_VISIBLE.rva, crate::game::native::SET_ENTITY_VISIBLE);
+        assert!(TODAS.iter().all(|n| n.nome != "_CHANGE_PLAYER_PERSCHAR_ASYNC"));
     }
 }
