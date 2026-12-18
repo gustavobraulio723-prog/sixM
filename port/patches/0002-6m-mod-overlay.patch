@@ -52,10 +52,10 @@ index fe576dc..389f23c 100644
  #[cfg(feature = "diagnostics")]
 diff --git a/crates/larp-gpu/src/modlayer.rs b/crates/larp-gpu/src/modlayer.rs
 new file mode 100644
-index 0000000..ae08db3
+index 0000000..d8fe894
 --- /dev/null
 +++ b/crates/larp-gpu/src/modlayer.rs
-@@ -0,0 +1,265 @@
+@@ -0,0 +1,441 @@
 +//! 6M: a picture a mod draws over the frame, through shared memory.
 +//!
 +//! A mod loaded from `mods\` (the 6M client) creates the file mapping
@@ -79,6 +79,22 @@ index 0000000..ae08db3
 +//!  48 dirty x, y, w, h u32 (written by the mod): the part that changed since
 +//!     the write before (seq - 2); w = 0 means all of it. Only that part is
 +//!     uploaded when this side saw the write before; otherwise all of it.
++//!
++//! Version 2 (6M v140), after the version 1 part, at `V2_OFF` (`SIZE` rounded
++//! up to 4096), when the mod made the mapping that big: a lock-free triple
++//! buffer, so this side never reads a picture being written (version 1 drew
++//! nothing for a present whose read overlapped a write: the picture blinked).
++//!   +0 magic u32 "6MS2"  +4 version u32 = 1
++//!   +8 u64 presents seen by this side (written here; the mod switches to the
++//!      triple buffer once it is not 0)
++//!  +16 middle u32: the slot between the two sides (bits 0-1) | FRESH (bit 2)
++//!  +20 the mod's slot u32 (the mod's own)   +24 pictures published u32
++//!  +64 + i * 32: slot i: width, height, then x, y, w, h u32: what changed
++//!      since the picture this side took last (the mod adds the rectangles of
++//!      pictures this side skipped)
++//!  `V2_OFF + 4096 + i * MAX_PIXELS * 4`: slot i, rows of `width` pixels.
++//! Taking a picture: when FRESH is set, swap this side's slot with the middle.
++//! The header's visible, input and output fields stay those of version 1.
 +
 +use std::sync::Mutex;
 +use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -92,9 +108,18 @@ index 0000000..ae08db3
 +/// Up to 7680 x 2160 (two 4K screens side by side, 32:9 at 2160 lines).
 +pub const MAX_PIXELS: usize = 7680 * 2160;
 +pub const SIZE: usize = HEADER + MAX_PIXELS * 4;
++pub const V2_OFF: usize = SIZE.next_multiple_of(4096);
++pub const V2_MAGIC: u32 = 0x3253_4D36;
++pub const V2_VERSION: u32 = 1;
++pub const V2_HEADER: usize = 4096;
++pub const SLOT_BYTES: usize = MAX_PIXELS * 4;
++pub const SIZE_V2: usize = V2_OFF + V2_HEADER + 3 * SLOT_BYTES;
++const FRESH: u32 = 4;
 +
 +struct Mapping {
 +    base: usize,
++    /// The mapping holds the version 2 part.
++    v2: bool,
 +}
 +
 +struct Uploaded {
@@ -110,6 +135,12 @@ index 0000000..ae08db3
 +static TRIES: AtomicU32 = AtomicU32::new(0);
 +static TAKES_INPUT: AtomicBool = AtomicBool::new(false);
 +static PRESENTS: AtomicU64 = AtomicU64::new(0);
++/// Version 2: this side's slot (slot 2 at the start, as the mod sets it up).
++static FRONT: AtomicU32 = AtomicU32::new(2);
++/// Version 2: the texture does not hold the picture of `FRONT` any more (a
++/// failed upload, a new texture): the next picture is uploaded whole.
++static V2_WHOLE: AtomicBool = AtomicBool::new(true);
++static V2_LOGGED: AtomicBool = AtomicBool::new(false);
 +
 +fn name() -> Vec<u16> {
 +    format!("Local\\6M-overlay-{}", std::process::id()).encode_utf16().chain(std::iter::once(0)).collect()
@@ -117,10 +148,10 @@ index 0000000..ae08db3
 +
 +/// The mapping's base, opening it at most once every 120 presents until the
 +/// mod has made it.
-+fn base() -> Option<usize> {
++fn base() -> Option<(usize, bool)> {
 +    let mut m = MAPPING.lock().unwrap_or_else(|e| e.into_inner());
 +    if let Some(m) = m.as_ref() {
-+        return Some(m.base);
++        return Some((m.base, m.v2));
 +    }
 +    if TRIES.fetch_add(1, Ordering::Relaxed) % 120 != 0 {
 +        return None;
@@ -133,7 +164,13 @@ index 0000000..ae08db3
 +        if handle.is_null() {
 +            return None;
 +        }
-+        let view = MapViewOfFile(handle, FILE_MAP_ALL_ACCESS, 0, 0, SIZE);
++        // A mod from before version 2 made the mapping only `SIZE` big.
++        let mut v2 = true;
++        let mut view = MapViewOfFile(handle, FILE_MAP_ALL_ACCESS, 0, 0, SIZE_V2);
++        if view.Value.is_null() {
++            v2 = false;
++            view = MapViewOfFile(handle, FILE_MAP_ALL_ACCESS, 0, 0, SIZE);
++        }
 +        if view.Value.is_null() {
 +            return None;
 +        }
@@ -144,9 +181,10 @@ index 0000000..ae08db3
 +            tracing::warn!("6M overlay: mapping with magic {magic:#x} version {version}, not ours; ignored");
 +            return None;
 +        }
-+        tracing::info!("6M overlay: mapping opened");
-+        *m = Some(Mapping { base });
-+        Some(base)
++        let v2 = v2 && std::ptr::read_volatile((base + V2_OFF) as *const u32) == V2_MAGIC && std::ptr::read_volatile((base + V2_OFF + 4) as *const u32) == V2_VERSION;
++        tracing::info!("6M overlay: mapping opened ({})", if v2 { "triple buffer, version 2" } else { "single picture, version 1" });
++        *m = Some(Mapping { base, v2 });
++        Some((base, v2))
 +    }
 +}
 +
@@ -177,7 +215,7 @@ index 0000000..ae08db3
 +    to_target: &mut dyn FnMut(),
 +    upload_allowed: bool,
 +) -> Option<ID3D12Resource> {
-+    let base = base()?;
++    let (base, v2) = base()?;
 +    if !upload_allowed {
 +        let visible = u32_at(base, 24) != 0;
 +        let up = UPLOADED.lock().unwrap_or_else(|e| e.into_inner());
@@ -192,11 +230,21 @@ index 0000000..ae08db3
 +        std::ptr::write_volatile((base + 32) as *mut u32, size[0]);
 +        std::ptr::write_volatile((base + 36) as *mut u32, size[1]);
 +        std::ptr::write_volatile((base + 40) as *mut u64, presents);
++        if v2 {
++            std::ptr::write_volatile((base + V2_OFF + 8) as *mut u64, presents);
++        }
 +    }
 +    let visible = u32_at(base, 24) != 0;
 +    TAKES_INPUT.store(visible && u32_at(base, 28) != 0, Ordering::Release);
 +    if !visible {
 +        return None;
++    }
++    // Version 2 once the mod has published through it.
++    if v2 && u32_at(base, V2_OFF + 24) != 0 {
++        if !V2_LOGGED.swap(true, Ordering::Relaxed) {
++            tracing::info!("6M overlay: the mod publishes through the triple buffer");
++        }
++        return record_v2(host, list, back, size, format, to_target, base);
 +    }
 +    let seq = u64_at(base, 8);
 +    let (width, height) = (u32_at(base, 16), u32_at(base, 20));
@@ -238,10 +286,12 @@ index 0000000..ae08db3
 +                std::ptr::copy_nonoverlapping(from as *const u8, data.add(y * pitch as usize), part);
 +            }
 +        }
-+        // A picture torn by a write that started meanwhile is drawn once and replaced.
++        // A picture torn by a write that started meanwhile is not uploaded: the
++        // last whole one is drawn again (drawing nothing made the picture blink).
 +        if u64_at(base, 8) != seq {
 +            crate::host::retire(buffer);
-+            return None;
++            drop(up);
++            return draw_last(host, list, back, size, format, to_target);
 +        }
 +        let footprint = D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
 +            Offset: 0,
@@ -289,6 +339,132 @@ index 0000000..ae08db3
 +    to_target();
 +    crate::planes::record(host, list, back, size, format, &u.texture, DXGI_FORMAT_R8G8B8A8_UNORM, true);
 +    upload
++}
++
++/// Draws the texture as last uploaded, if there is one.
++fn draw_last(
++    host: &crate::host::Host,
++    list: &ID3D12GraphicsCommandList,
++    back: &ID3D12Resource,
++    size: [u32; 2],
++    format: DXGI_FORMAT,
++    to_target: &mut dyn FnMut(),
++) -> Option<ID3D12Resource> {
++    let up = UPLOADED.lock().unwrap_or_else(|e| e.into_inner());
++    let u = up.as_ref().filter(|u| u.seq != u64::MAX)?;
++    to_target();
++    crate::planes::record(host, list, back, size, format, &u.texture, DXGI_FORMAT_R8G8B8A8_UNORM, true);
++    None
++}
++
++/// Version 2: takes the newest whole picture, if there is a new one, uploads
++/// the part that changed since the one taken before, and draws the texture.
++fn record_v2(
++    host: &crate::host::Host,
++    list: &ID3D12GraphicsCommandList,
++    back: &ID3D12Resource,
++    size: [u32; 2],
++    format: DXGI_FORMAT,
++    to_target: &mut dyn FnMut(),
++    base: usize,
++) -> Option<ID3D12Resource> {
++    // SAFETY: an aligned u32 inside the view, only ever changed atomically by both sides.
++    let middle = unsafe { &*((base + V2_OFF + 16) as *const AtomicU32) };
++    let mut upload = None;
++    if middle.load(Ordering::Acquire) & FRESH != 0 {
++        let slot = middle.swap(FRONT.load(Ordering::Relaxed), Ordering::AcqRel) & 3;
++        FRONT.store(slot, Ordering::Relaxed);
++        let meta = base + V2_OFF + 64 + slot as usize * 32;
++        let (width, height) = (u32_at(meta, 0), u32_at(meta, 4));
++        let (dx, dy, dw, dh) = (u32_at(meta, 8), u32_at(meta, 12), u32_at(meta, 16), u32_at(meta, 20));
++        if slot < 3 && width > 0 && height > 0 && (width as usize) * (height as usize) <= MAX_PIXELS {
++            let mut up = UPLOADED.lock().unwrap_or_else(|e| e.into_inner());
++            if up.as_ref().is_some_and(|u| u.width != width || u.height != height) {
++                if let Some(old) = up.take() {
++                    crate::host::retire(old.texture);
++                }
++            }
++            if up.is_none() {
++                V2_WHOLE.store(true, Ordering::Relaxed);
++                *up = texture(host, width, height).map(|texture| Uploaded { texture, width, height, seq: u64::MAX });
++            }
++            if let Some(u) = up.as_mut() {
++                let whole = V2_WHOLE.load(Ordering::Relaxed) || u.seq == u64::MAX;
++                let rect = if whole {
++                    Some((0, 0, width, height))
++                } else if dw > 0 && dh > 0 && dx < width && dy < height {
++                    Some((dx, dy, dw.min(width - dx), dh.min(height - dy)))
++                } else {
++                    None // the same picture
++                };
++                match rect {
++                    None => {}
++                    Some(r) => match upload_part(host, list, &u.texture, base + V2_OFF + V2_HEADER + slot as usize * SLOT_BYTES, width, r) {
++                        Some(buffer) => {
++                            u.seq = 0;
++                            V2_WHOLE.store(false, Ordering::Relaxed);
++                            upload = Some(buffer);
++                        }
++                        // The texture keeps an older picture: the next one goes whole.
++                        None => V2_WHOLE.store(true, Ordering::Relaxed),
++                    },
++                }
++            }
++        }
++    }
++    let up = UPLOADED.lock().unwrap_or_else(|e| e.into_inner());
++    if let Some(u) = up.as_ref().filter(|u| u.seq != u64::MAX) {
++        to_target();
++        crate::planes::record(host, list, back, size, format, &u.texture, DXGI_FORMAT_R8G8B8A8_UNORM, true);
++    }
++    upload
++}
++
++/// Records the copy of `rect` (x, y, w, h) of the picture at `pixels` (rows of
++/// `width` pixels) into `texture`. Returns the upload buffer, kept by the
++/// caller until the list has run.
++fn upload_part(
++    host: &crate::host::Host,
++    list: &ID3D12GraphicsCommandList,
++    texture: &ID3D12Resource,
++    pixels: usize,
++    width: u32,
++    rect: (u32, u32, u32, u32),
++) -> Option<ID3D12Resource> {
++    let (rx, ry, rw, rh) = rect;
++    let pitch = (u64::from(rw) * 4).next_multiple_of(u64::from(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT));
++    let (buffer, data) = host.upload_buffer(crate::hostmem::Pool::Upload, pitch * u64::from(rh))?;
++    let row = width as usize * 4;
++    // SAFETY: `data` holds pitch bytes per row of the part; the slot holds the picture and is this side's.
++    unsafe {
++        for y in 0..rh as usize {
++            let from = pixels + (ry as usize + y) * row + rx as usize * 4;
++            std::ptr::copy_nonoverlapping(from as *const u8, data.add(y * pitch as usize), rw as usize * 4);
++        }
++    }
++    let footprint = D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
++        Offset: 0,
++        Footprint: D3D12_SUBRESOURCE_FOOTPRINT { Format: DXGI_FORMAT_R8G8B8A8_UNORM, Width: rw, Height: rh, Depth: 1, RowPitch: pitch as u32 },
++    };
++    let from = D3D12_TEXTURE_COPY_LOCATION {
++        // SAFETY: a borrowed pointer the location never releases.
++        pResource: unsafe { std::mem::transmute_copy(&buffer) },
++        Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
++        Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: footprint },
++    };
++    let to = D3D12_TEXTURE_COPY_LOCATION {
++        // SAFETY: as above.
++        pResource: unsafe { std::mem::transmute_copy(texture) },
++        Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
++        Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
++    };
++    // SAFETY: an open list; the texture is kept in PIXEL_SHADER_RESOURCE between uses.
++    unsafe {
++        list.ResourceBarrier(&[crate::host::transition(texture, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST)]);
++        list.CopyTextureRegion(&to, rx, ry, 0, &from, None);
++        list.ResourceBarrier(&[crate::host::transition(texture, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)]);
++    }
++    Some(buffer)
 +}
 +
 +fn texture(host: &crate::host::Host, width: u32, height: u32) -> Option<ID3D12Resource> {

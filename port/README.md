@@ -18,6 +18,10 @@ patches, roda o script de release do próprio VODKA (`scripts/build-release.ps1`
 
 - `0001-6m-name-and-updates.patch`: nome e título da janela "6M"; o atualizador procura versões no
   repositório do 6M, nunca no do VODKA (uma versão do VODKA apagaria o 6M).
+- `0002-6m-mod-overlay.patch`: a camada do 6M por cima do quadro (`crates/larp-gpu/src/modlayer.rs`): o cliente
+  desenha numa memória compartilhada e o VODKA sobe só o pedaço que mudou e mistura no present. v140: troca
+  tripla (versão 2, nunca lê imagem pela metade) e, na imagem única antiga, desenha a última imagem inteira em vez
+  de nada quando a leitura pega uma escrita (era o pisca-pisca).
 
 O identificador do app continua `app.skuza.vodka` de propósito: é ele que decide a pasta dos saves e
 das configurações, então quem já usa o VODKA não perde nada.
