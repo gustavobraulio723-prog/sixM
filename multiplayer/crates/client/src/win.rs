@@ -389,6 +389,7 @@ fn run(generation: u32) -> bool {
     crate::icones::vivo::ligar(false);
     crate::historia_save::vivo::parar();
     crate::mundo_vazio::vivo::parar();
+    crate::mapa_inteiro::vivo::parar();
     dev::vivo::ligar(false);
     crate::zerado::vivo::ligar(false);
     crate::armas::vivo::ligar(false);
@@ -663,6 +664,9 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
         log.line(&l);
     }
     for l in crate::mundo_vazio::vivo::iniciar(&cfg.mundo_vazio, &cfg.cru, mem, base) {
+        log.line(&l);
+    }
+    for l in crate::mapa_inteiro::vivo::iniciar(&cfg.mapa_inteiro, mem, base) {
         log.line(&l);
     }
     for l in crate::historia_save::vivo::iniciar(&cfg.historia_save, mem, base) {
@@ -1679,6 +1683,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
         let heading = ped.and_then(|ped| game::read_heading_deg(mem, base, &ped));
         if pos.is_some() != had_player {
             had_player = pos.is_some();
+            crate::mapa_inteiro::vivo::jogador(had_player);
             log.line(if had_player { "local player position available" } else { "local player not available (menu or loading)" });
         }
         if let Some(p) = pos {
@@ -1795,6 +1800,9 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             log.line(&l);
         }
         for l in crate::mundo_vazio::vivo::drenar() {
+            log.line(&l);
+        }
+        for l in crate::mapa_inteiro::vivo::drenar() {
             log.line(&l);
         }
         for l in crate::historia_save::vivo::drenar() {

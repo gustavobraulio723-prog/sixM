@@ -23,6 +23,7 @@ pub mod canais;
 pub mod icones;
 pub mod historia_save;
 pub mod mundo_vazio;
+pub mod mapa_inteiro;
 pub mod chat;
 pub mod camera;
 pub mod cena;
