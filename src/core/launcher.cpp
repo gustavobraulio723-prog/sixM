@@ -560,7 +560,7 @@ std::string LauncherConfig::defaultJson() {
                        {"epicDisplayName", ""},
                        {"searchPaths", ojson::array()},
                        {"registryKeys", ojson::array()}}},
-        {"discord", ojson{{"applicationId", ""}, {"largeImage", "logo"}, {"downloadUrl", ""}}},
+        {"discord", ojson{{"applicationId", "1583578304621969410"}, {"largeImage", "logo"}, {"downloadUrl", ""}}},
     };
     return j.dump(2);
 }
@@ -615,6 +615,9 @@ LauncherConfig LauncherConfig::load(const fs::path& file, std::string* error) {
         }
         if (!c.discord.downloadUrl.empty() && c.discord.downloadUrl.rfind("https://", 0) != 0) c.discord.downloadUrl.clear();
     }
+    // aplicativo oficial do multiSIX no Discord (Rich Presence); a config do jogador pode trocar, vazio usa este
+    if (c.discord.applicationId.empty()) c.discord.applicationId = "1583578304621969410";
+    if (c.discord.largeImage.empty()) c.discord.largeImage = "logo";
     if (!c.serverListUrl.empty()) {
         try { checkUrl(c.serverListUrl); } catch (const std::exception& e) {
             if (error && error->empty()) *error = std::string("serverListUrl: ") + e.what();

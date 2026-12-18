@@ -449,11 +449,7 @@ void doPlay(lv::ServerInfo target) {
         extras.launcherDir = lv::pathStr(lv::exeDir());
         if (auto it = A->passwords.find(target.key()); it != A->passwords.end()) extras.password = it->second;
         if (auto* c = A->chars.find(A->chars.selected)) extras.character = c->id, extras.characterName = c->name;
-        if (A->set.showDiscord && !A->cfg.discord.applicationId.empty()) {
-            args.insert(args.end(), {"-discord", A->cfg.discord.applicationId});
-            if (!A->cfg.discord.largeImage.empty()) args.insert(args.end(), {"-discordImage", A->cfg.discord.largeImage});
-            if (!A->cfg.discord.downloadUrl.empty()) args.insert(args.end(), {"-discordDownload", A->cfg.discord.downloadUrl});
-        }
+        // presença no Discord: o launcher continua mostrando enquanto o jogo roda (o sixm-play recusa argumentos que não conhece)
     }
     std::shared_ptr<void> proc;
     std::string err;
@@ -515,7 +511,7 @@ void doPlay(lv::ServerInfo target) {
         A->set.pushHistory(target.key());
         A->set.save();
         A->gameProcess = proc;
-        if (A->presence) A->presence->clear(); // o cliente assume a presença no Discord
+        A->menuSince = lvdiscord::unixNow(); // presença: "Playing" conta a partir de agora
         A->status = tr("Abrindo o GTA VI…");
     }
     wakeUi();
@@ -2990,22 +2986,34 @@ void updatePresence() {
         A->presence = std::make_unique<lvdiscord::Presence>(A->cfg.discord.applicationId);
         A->menuSince = lvdiscord::unixNow();
     }
+    bool jogando = false;
     if (A->gameProcess) {
-        if (WaitForSingleObject((HANDLE)A->gameProcess.get(), 0) == WAIT_TIMEOUT) return; // jogo aberto: presença é do cliente
-        A->gameProcess.reset();
-        A->menuSince = lvdiscord::unixNow();
+        if (WaitForSingleObject((HANDLE)A->gameProcess.get(), 0) == WAIT_TIMEOUT) jogando = true;
+        else { A->gameProcess.reset(); A->menuSince = lvdiscord::unixNow(); }
     }
     lvdiscord::Activity a;
     a.largeImage = A->cfg.discord.largeImage;
-    a.largeText = "6M";
+    a.largeText = "multiSIX";
     a.details = tr("No launcher");
+    if (jogando) {
+        const Row* r = findRow(A->set.lastServer);
+        a.details = "Playing GTA VI online";
+        a.state = r && !r->info.name.empty() ? r->info.name : std::string("On a multiSIX server");
+        if (a.state.size() > 120) a.state.resize(120);
+        a.startTime = A->menuSince;
+        a.buttons.push_back({"multisix.net", "https://multisix.net"});
+        a.buttons.push_back({"Join the Discord", "https://discord.gg/T4jbvQJPBG"});
+        A->presence->set(a);
+        return;
+    }
     a.state = A->busy ? (A->progPhase == 3 ? tr("Baixando o cliente") : tr("Verificando o GTA VI"))
             : A->page == Page::Servers ? tr("Escolhendo servidor")
             : A->page == Page::Characters ? tr("Escolhendo personagem")
             : A->page == Page::Settings ? tr("Nas configurações")
             : A->page == Page::Host ? tr("Hospedando um servidor") : tr("Na tela inicial");
     a.startTime = A->menuSince;
-    if (!A->cfg.discord.downloadUrl.empty()) a.buttons.push_back({tr("Baixar o 6M"), A->cfg.discord.downloadUrl});
+    a.buttons.push_back({"multisix.net", A->cfg.discord.downloadUrl.empty() ? std::string("https://multisix.net") : A->cfg.discord.downloadUrl});
+    a.buttons.push_back({"Join the Discord", "https://discord.gg/T4jbvQJPBG"});
     A->presence->set(a);
 }
 
