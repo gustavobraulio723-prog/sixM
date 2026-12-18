@@ -1,21 +1,18 @@
-//! v157: fotos do rosto dos corpos OTHER (tela de personagem), feitas no próprio jogo, uma vez por modelo, guardadas em
-//! `mods\sixm-cache\rostos\<id>.png` (160x160).
+//! v157/v159: fotos do rosto dos corpos OTHER (tela de personagem), feitas no próprio jogo, uma vez por modelo, guardadas
+//! em `mods\sixm-cache\rostos\<id>.png` (160x160).
 //!
-//! Por que assim: o GTA VI 1.0.2.1 não tem REGISTER_PEDHEADSHOT (o NativeDB do ViceHook e a VISE só têm nativas de
-//! "headshot" de dano/câmera lenta), e o cliente não vê a imagem do jogo (ele só ESCREVE a camada dele numa memória
-//! que o VODKA mistura no present: `tela.rs`). Quem vê a imagem é o VODKA: `larp-gpu/src/capture.rs` (v0.7.2, também
-//! no build de release, sem `diagnostics`) salva um quadro como `frame-<n>.png` (metade do tamanho, RGB 8 bits) quando
-//! `LARP_CAPTURE=<pasta>` estava no ambiente ao abrir e aparece um arquivo `now` nessa pasta (lido a cada present).
-//! O loader (`sixm_loader.dll`, carregado antes do jogo) põe `LARP_CAPTURE=<mods>\sixm-cache\quadros` se ninguém pôs.
+//! Por que assim: o GTA VI 1.0.2.1 não tem REGISTER_PEDHEADSHOT e o cliente não vê a imagem do jogo (só ESCREVE a camada
+//! dele numa memória que o VODKA mistura no present: `tela.rs`).
 //!
-//! Uma foto: o Lua mostra o ped no palco e aponta a câmera para o rosto; aqui: esconde a camada do 6M (cabeçalho
-//! `visible` = 0, para a tela não sair na foto), espera 3 presents, cria `now`, espera mais 6 presents, mostra a camada
-//! de novo, espera o `frame-<n>.png` novo, recorta o meio (o rosto) e reduz para 160x160.
-//! NÃO MEDIDO no jogo: o enquadramento (altura do rosto, distância; `Config.palco.rosto` no rp-base) e se o VODKA do
-//! jogador tem a captura ligada (variável posta tarde demais = nunca salva: a foto falha com o motivo e a grade fica
-//! sem foto). Saída em HDR (não 8 bits): o VODKA não salva ("capture: picture not saved"); a foto falha por tempo.
-//! Efeito colateral do LARP_CAPTURE: o VODKA também salva os quadros de número potência de 2 (1, 2, 4, ... ~18 numa
-//! hora); `iniciar` e cada foto apagam os `frame-*.png` da NOSSA pasta.
+//! v159 (caminho principal): o VODKA do 6M (patch `port/patches/0003-6m-face-photo.patch`) lê UM quadro quando o cliente
+//! pede, no bloco `V2_OFF + FOTO_OFF` da memória da camada: recorte (frações do quadro) e tamanho de saída; o VODKA lê o
+//! back buffer ANTES de desenhar a nossa camada (a tela não sai na foto, nada some), converte (8/10 bits, meia-precisão
+//! HDR) e escreve RGBA8 na área da imagem v1 (sem uso com a troca tripla). Nunca nos primeiros 600 presents (carregando).
+//! Sem o patch (VODKA antigo: `+52` nunca vira 1) não há foto: a grade fica "NO PHOTO YET" e o ped aparece ao vivo.
+//!
+//! v157 (só com opt-in): a captura do próprio VODKA (`LARP_CAPTURE` + arquivo `now`). MEDIDO no v158c: com
+//! `LARP_CAPTURE` posto no boot o VODKA salvou frame-1..512 durante o carregamento e o jogo fechou ~1,4 s depois do
+//! frame-512 (suspeito principal). Agora o loader só põe `LARP_CAPTURE` com `mods\sixm-captura-vodka.txt`.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -29,6 +26,80 @@ pub const RECORTE: f32 = 0.56;
 pub const PASTA_NOSSA: &str = "quadros";
 
 static ESCONDER: AtomicBool = AtomicBool::new(false);
+/// v159: base da memória da camada (0 = sem a parte v2) e o VODKA lendo pela troca tripla.
+static CAMADA: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static V2: AtomicBool = AtomicBool::new(false);
+
+/// v159: o bloco do pedido de foto, relativo ao começo da parte v2 (`tela::V2_OFF`); igual ao patch 0003.
+pub const FOTO_OFF: usize = 1024;
+pub const FOTO_MAGIC: u32 = 0x4F54_4F46; // "FOTO"
+/// O VODKA só atende depois disto (o pedido também só sai com a tela de personagem aberta).
+pub const FOTO_PRESENTS_MIN: u64 = 700;
+
+pub fn anotar_camada(base: usize) {
+    CAMADA.store(base, Ordering::Release);
+}
+pub fn anotar_v2(sim: bool) {
+    V2.store(sim, Ordering::Release);
+}
+
+/// Recorte quadrado no meio do quadro (`frac` da altura), em frações: [x0, y0, x1, y1].
+pub fn recorte_centro(w: u32, h: u32, frac: f32) -> Option<[f32; 4]> {
+    if w == 0 || h == 0 || !(0.05..=1.0).contains(&frac) {
+        return None;
+    }
+    let lado = (h as f32 * frac).min(w as f32);
+    let (fx, fy) = (lado / w as f32 / 2.0, lado / h as f32 / 2.0);
+    Some([0.5 - fx, 0.5 - fy, 0.5 + fx, 0.5 + fy])
+}
+
+/// Escreve o pedido no bloco (`bloco` = começo do bloco de foto). Devolve o número do pedido.
+///
+/// # Safety
+/// `bloco` aponta para 64 bytes graváveis, alinhados a 4.
+pub unsafe fn foto_pedir(bloco: *mut u8, recorte: [f32; 4], w: u32, h: u32) -> u32 {
+    let rd = |o: usize| unsafe { std::ptr::read_volatile(bloco.add(o) as *const u32) };
+    let wr = |o: usize, v: u32| unsafe { std::ptr::write_volatile(bloco.add(o) as *mut u32, v) };
+    let pedido = rd(4).max(rd(8)).wrapping_add(1).max(1);
+    for (i, c) in recorte.iter().enumerate() {
+        wr(16 + i * 4, c.to_bits());
+    }
+    wr(32, w);
+    wr(36, h);
+    wr(0, FOTO_MAGIC);
+    // o número por último: o VODKA só lê o resto depois de ver um número novo
+    unsafe { (*(bloco.add(4) as *const std::sync::atomic::AtomicU32)).store(pedido, Ordering::Release) };
+    pedido
+}
+
+/// A resposta do VODKA ao `pedido`: None = ainda não; Some(status) (0 = a imagem está na área v1).
+///
+/// # Safety
+/// Como `foto_pedir`.
+pub unsafe fn foto_resposta(bloco: *const u8, pedido: u32) -> Option<u32> {
+    let feito = unsafe { (*(bloco.add(8) as *const std::sync::atomic::AtomicU32)).load(Ordering::Acquire) };
+    (feito == pedido).then(|| unsafe { std::ptr::read_volatile(bloco.add(12) as *const u32) })
+}
+
+/// O VODKA tem o patch 0003 (escreve 1 em `+52` ao abrir a memória)?
+fn vodka_tira_foto() -> Option<usize> {
+    let base = CAMADA.load(Ordering::Acquire);
+    if base == 0 || !V2.load(Ordering::Acquire) {
+        return None;
+    }
+    let bloco = base + crate::tela::V2_OFF + FOTO_OFF;
+    // SAFETY: dentro da vista (a parte v2 está mapeada quando CAMADA != 0).
+    (unsafe { std::ptr::read_volatile((bloco + 52) as *const u32) } == 1).then_some(base)
+}
+
+fn status_txt(s: u32) -> &'static str {
+    match s {
+        1 => "the game image format is not handled",
+        2 => "VODKA could not read the frame back",
+        3 => "bad photo request",
+        _ => "unknown VODKA answer",
+    }
+}
 static PRESENTS: AtomicU64 = AtomicU64::new(0);
 static PASTA: Mutex<Option<PathBuf>> = Mutex::new(None);
 
@@ -102,6 +173,14 @@ pub fn iniciar(dir: &Path) -> Vec<String> {
     if let Ok(mut p) = PASTA.lock() {
         *p = Some(r);
     }
+    // v159: quadros que o v158c deixou na nossa pasta (LARP_CAPTURE no boot) saem sempre
+    let nossa_pasta = dir.join("sixm-cache").join(PASTA_NOSSA);
+    if pasta_quadros().as_deref() != Some(nossa_pasta.as_path()) && nossa_pasta.is_dir() {
+        for (_, f) in quadros(&nossa_pasta) {
+            let _ = std::fs::remove_file(f);
+        }
+        let _ = std::fs::remove_file(nossa_pasta.join("now"));
+    }
     match pasta_quadros() {
         Some(q) => {
             let mut apagados = 0;
@@ -114,13 +193,17 @@ pub fn iniciar(dir: &Path) -> Vec<String> {
             }
             vec![format!("rostos: fotos dos corpos OTHER pela captura do VODKA em {} ({} foto(s) guardada(s); {apagados} quadro(s) velho(s) apagado(s))", q.display(), com_foto().len())]
         }
-        None => vec!["rostos: LARP_CAPTURE nao esta no ambiente (loader antigo?): sem fotos novas; a grade OTHER mostra as que ja existem".into()],
+        None => vec![format!("rostos: fotos pelo VODKA quando a tela de personagem abrir (patch 0003; VODKA sem o patch = sem foto nova); {} foto(s) guardada(s)", com_foto().len())],
     }
 }
 
-/// Dá para tirar foto agora? (captura ligada e o VODKA desenhando a nossa camada)
+/// Dá para tirar foto agora? v159: o VODKA com o patch 0003 (passado o carregamento); ou a captura antiga com opt-in.
 pub fn disponivel() -> bool {
-    pasta_quadros().is_some() && PRESENTS.load(Ordering::Acquire) > 0 && pasta_rostos().is_some()
+    if pasta_rostos().is_none() {
+        return false;
+    }
+    let p = PRESENTS.load(Ordering::Acquire);
+    (vodka_tira_foto().is_some() && p >= FOTO_PRESENTS_MIN) || (pasta_quadros().is_some() && p > 0)
 }
 
 pub fn status(id: &str) -> Option<Status> {
@@ -194,6 +277,48 @@ fn esperar_presents(alvo: u64, ms: u64) -> bool {
 }
 
 fn tirar(id: &str) -> Result<String, String> {
+    if let Some(base) = vodka_tira_foto() {
+        return tirar_vodka(id, base);
+    }
+    tirar_captura(id)
+}
+
+/// v159: um quadro pelo VODKA (patch 0003): recorte no meio, 160x160, sem esconder a nossa tela.
+fn tirar_vodka(id: &str, base: usize) -> Result<String, String> {
+    let destino = caminho(id).ok_or("no photo folder")?;
+    // SAFETY: dentro da vista: o tamanho da saída do jogo (cabeçalho v1, escrito pelo VODKA).
+    let (w, h) = unsafe { (std::ptr::read_volatile((base + 32) as *const u32), std::ptr::read_volatile((base + 36) as *const u32)) };
+    let recorte = recorte_centro(w, h, RECORTE).ok_or("game output size unknown")?;
+    let bloco = (base + crate::tela::V2_OFF + FOTO_OFF) as *mut u8;
+    let t0 = std::time::Instant::now();
+    // SAFETY: bloco dentro da parte v2 (4096 bytes de cabeçalho; FOTO_OFF + 64 < 4096).
+    let pedido = unsafe { foto_pedir(bloco, recorte, LADO, LADO) };
+    let status = loop {
+        if let Some(s) = unsafe { foto_resposta(bloco, pedido) } {
+            break s;
+        }
+        if t0.elapsed().as_millis() > 3_000 {
+            return Err("VODKA did not answer the photo request in 3 s".into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
+    if status != 0 {
+        return Err(format!("{} (status {status})", status_txt(status)));
+    }
+    let n = (LADO * LADO * 4) as usize;
+    let mut px = vec![0u8; n];
+    // SAFETY: a área da imagem v1 (sem uso com a troca tripla) tem bem mais que 160x160x4; o VODKA já escreveu.
+    unsafe { std::ptr::copy_nonoverlapping((base + crate::tela::HEADER) as *const u8, px.as_mut_ptr(), n) };
+    let png = codificar_png(LADO, LADO, &px).ok_or("png encode")?;
+    let tmp = destino.with_extension("tmp");
+    std::fs::write(&tmp, png).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &destino).map_err(|e| e.to_string())?;
+    esquecer(id);
+    Ok(format!("foto pronta pelo VODKA (pedido {pedido}, saida {w}x{h}) em {} ms", t0.elapsed().as_millis()))
+}
+
+/// v157: pela captura do VODKA em arquivo (LARP_CAPTURE + `now`); só com opt-in (`sixm-captura-vodka.txt`).
+fn tirar_captura(id: &str) -> Result<String, String> {
     let q = pasta_quadros().ok_or("frame capture is off (LARP_CAPTURE)")?;
     let destino = caminho(id).ok_or("no photo folder")?;
     let _ = std::fs::create_dir_all(&q);
@@ -356,6 +481,26 @@ mod tests {
         assert!(recortar(4, 4, &[0; 64], 0.5).is_none(), "pequeno demais");
         // ampliar também funciona (quadro pequeno)
         assert_eq!(reduzir(lado, &r, 30).len(), 30 * 30 * 4);
+    }
+
+    #[test]
+    fn pedido_e_resposta_da_foto_pelo_vodka() {
+        let r = recorte_centro(1920, 1080, 0.5).unwrap();
+        assert!((r[1] - 0.25).abs() < 1e-6 && (r[3] - 0.75).abs() < 1e-6);
+        assert!(((r[2] - r[0]) * 1920.0 - 540.0).abs() < 1e-3, "quadrado em pixels");
+        assert!(recorte_centro(0, 10, 0.5).is_none() && recorte_centro(10, 10, 2.0).is_none());
+        let mut b = vec![0u32; 16];
+        let p = b.as_mut_ptr() as *mut u8;
+        let n = unsafe { foto_pedir(p, r, 160, 160) };
+        assert_eq!((n, b[0], b[1], b[8], b[9]), (1, FOTO_MAGIC, 1, 160, 160));
+        assert_eq!(f32::from_bits(b[4]), r[0]);
+        assert_eq!(unsafe { foto_resposta(p, n) }, None, "VODKA ainda não respondeu");
+        b[3] = 0;
+        b[2] = n; // o VODKA responde
+        assert_eq!(unsafe { foto_resposta(p, n) }, Some(0));
+        assert_eq!(unsafe { foto_pedir(p, r, 160, 160) }, 2, "o próximo pedido é outro número");
+        assert_eq!(FOTO_OFF + 64 <= crate::tela::V2_HEADER, true);
+        assert!((LADO * LADO * 4) as usize <= crate::tela::MAX_PIXELS * 4);
     }
 
     #[test]

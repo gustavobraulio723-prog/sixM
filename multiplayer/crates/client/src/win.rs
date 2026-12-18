@@ -1026,6 +1026,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
         // v157: fotos dos rostos (rostos.rs): o contador de presents do VODKA e a camada escondida durante a foto
         if let Some(l) = tela_layer.as_mut() {
             crate::rostos::anotar_presents(l.presents());
+            crate::rostos::anotar_v2(l.leitor_v2());
             l.sincronizar_esconder();
         }
         let now = Instant::now();

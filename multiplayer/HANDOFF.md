@@ -754,3 +754,12 @@ Receita (uma sessão): `cru_sonda = 30`, `cru_celular_fechar = 0`, `cru_controle
   (`larp-gpu/src/capture.rs`: `LARP_CAPTURE` + arquivo `now`), ligada pelo loader (`<mods>\sixm-cache\quadros`, desliga com
   `sixm-sem-captura.txt`). A camada do 6M some (`visible` = 0) durante a foto. Fotos em `mods\sixm-cache\rostos\<id>.png`.
 - Roupas: com corpo OTHER a loja mostra "NOT AVAILABLE"; `SixmWearItem` recusa tudo (`roupa::confere_npc`); servidor recusa.
+
+## 2026-12-18 — v159: fotos dos rostos sem LARP_CAPTURE (o v158c fechou carregando)
+- MEDIDO no v158c: com `LARP_CAPTURE` posto pelo loader no boot, o VODKA salvou frame-1..512 em `sixm-cache\quadros`
+  durante o carregamento e o jogo fechou ~1,4 s depois do frame-512 (launcher.log para sem erro). Agora o loader só põe a
+  variável com `mods\sixm-captura-vodka.txt` (opt-in); o cliente apaga os quadros velhos.
+- Caminho novo: `port/patches/0003-6m-face-photo.patch` (precisa do build do VODKA no CI, 6m-port.yml): o cliente pede UM
+  quadro no bloco `V2_OFF + 1024` da memória da camada (recorte + 160x160); o VODKA lê o back buffer antes da camada do 6M
+  (a tela não some), converte 8/10 bits ou FP16 HDR para RGBA8 e escreve na área v1. Nunca antes de 600 presents.
+  Conferido: `cargo xwin check -p larp-gpu` sem erro; conversão/redução testadas fora do VODKA. NÃO rodou no jogo.

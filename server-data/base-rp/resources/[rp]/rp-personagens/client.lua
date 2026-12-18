@@ -212,8 +212,8 @@ local function colunaGrade()
     local info = grade.status or (grade.sel and 'Loading...' or 'Click a person to see them on the right.')
     c[#c + 1] = { tipo = 'texto', texto = info, tamanho = 15, cor = grade.falhou and ERRO or CINZA, largura = 790 }
     c[#c + 1] = { tipo = 'texto', texto = grade.fotos or (podeFoto
-        and 'Photos are taken in the game the first time you look at someone (a short blink), then kept.'
-        or 'Face photos are not available in this game session (frame capture is off); you still see each person on the right.'),
+        and 'Photos are taken in the game the first time you look at someone, then kept.'
+        or 'Face photos are not available in this game session (needs the 6M VODKA update); you still see each person on the right.'),
         tamanho = 13, cor = APAGADO, largura = 790 }
     c[#c + 1] = { tipo = 'linha', espaco = 8,
         { tipo = 'botao', texto = 'USE THIS BODY', acao = 'rpp_npc_usar', largura = 404, altura = 64, raio = 6, fonte = 'forte', tamanho = 20,

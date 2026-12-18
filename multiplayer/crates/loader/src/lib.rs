@@ -36,12 +36,12 @@ unsafe extern "system" {
     fn SetEnvironmentVariableW(name: *const u16, value: *const u16) -> i32;
 }
 
-/// v157: fotos dos rostos (cliente `rostos.rs`): o VODKA salva um quadro do jogo quando `LARP_CAPTURE=<pasta>` estava no
-/// ambiente no primeiro present e aparece `now` nessa pasta (`larp-gpu/src/capture.rs`, v0.7.2). Este DLL é carregado
-/// antes do jogo (antes do primeiro present), então põe `<mods>\sixm-cache\quadros` se ninguém pôs. Efeito colateral do
-/// VODKA: salva também os quadros de número potência de 2 (o cliente apaga). Desligar: `sixm-sem-captura.txt` em mods.
+/// v157/v159: a captura de quadros em arquivo do VODKA (`LARP_CAPTURE`, `larp-gpu/src/capture.rs`) SÓ com opt-in:
+/// `mods\sixm-captura-vodka.txt`. MEDIDO no v158c: posta sempre no boot, o VODKA salvou os quadros 1, 2, 4 ... 512
+/// durante o carregamento e o jogo fechou logo depois. As fotos dos rostos agora vêm do patch 0003 do VODKA (um quadro
+/// pedido pela memória da camada), sem esta variável.
 fn ligar_captura(dir: &Path) {
-    if dir.join("sixm-sem-captura.txt").exists() {
+    if !dir.join("sixm-captura-vodka.txt").exists() {
         return;
     }
     let nome: Vec<u16> = "LARP_CAPTURE".encode_utf16().chain(Some(0)).collect();

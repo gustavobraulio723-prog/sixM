@@ -1174,6 +1174,8 @@ pub mod win {
                     };
                     crate::tripla::Escritor::new(back)
                 });
+                // v159: fotos dos rostos pelo VODKA (rostos.rs, patch 0003): só com a parte v2 mapeada
+                crate::rostos::anotar_camada(if v2.is_some() { base } else { 0 });
                 Ok(Layer { base, seq, ult: None, v2, usando_v2: false, v2_tam: (0, 0), ritmo: RitmoV1::default(), atraso: None, vis: false })
             }
         }
