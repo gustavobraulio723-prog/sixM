@@ -954,6 +954,8 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     let mut voz_estado: Option<voz::Estado> = None;
     let mut local_combat = combat::Local::default();
     let mut server_tp: Option<([f32; 3], u8)> = None;
+    // v157b: teleporte do servidor que chegou com o palco ativo (vale o último; vai quando o palco solta)
+    let mut tp_adiado: Option<[f32; 3]> = None;
     // freemode (freemode.rs / modelo.rs): ponto padrão sem teleporte do servidor; personagem genérico
     let mut nascer = crate::freemode::Relogio::default();
     // sem `modelo_jogador` escrito, conectado a um servidor = ped genérico (modelo.rs)
@@ -1341,7 +1343,11 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                         || since > Duration::from_secs(45)
                         || {
                             if crate::cru::ABERTURA_ENCERRAR.load(Ordering::Acquire) {
-                                now.duration_since(*carregando_abertura.get_or_insert(now)) > Duration::from_secs(10)
+                                // v157b: com a NOSSA câmera (tela de personagem/palco) conferida na tela, a câmera da história não
+                                // aparece mais: 1,5 s bastam (antes: sempre 10 s, ~8 s de espera à toa no v157c)
+                                let nossa = crate::camera::CINEMA_PEDIDA.load(Ordering::Acquire) && crate::camera::NA_TELA.load(Ordering::Acquire);
+                                let extra = if nossa { Duration::from_millis(1500) } else { Duration::from_secs(10) };
+                                now.duration_since(*carregando_abertura.get_or_insert(now)) > extra
                             } else {
                                 false
                             }
@@ -2437,8 +2443,17 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
         for (name, args) in &events.server_events {
             if let Some((to, _heading)) = combat::parse_teleport(name, args) {
                 if combat::posicao_de_verdade(to) {
-                    server_tp = Some((to, 0u8));
                     nascer.servidor_mandou();
+                    if crate::palco::teleporte_liberado(to) {
+                        server_tp = Some((to, 0u8));
+                        tp_adiado = None;
+                    } else {
+                        // v157b: palco da tela de personagem ativo: o teleporte para longe dele espera o palco soltar
+                        if tp_adiado.is_none() {
+                            log.line(&format!("server teleport: adiado ate o palco soltar ({:.1}, {:.1}, {:.1})", to[0], to[1], to[2]));
+                        }
+                        tp_adiado = Some(to);
+                    }
                 } else {
                     log.line(&format!("server teleport: RECUSADO para ({:.1}, {:.1}, {:.1}): e a origem do mapa (posicao que o servidor guardou antes do jogador existir)", to[0], to[1], to[2]));
                 }
@@ -2603,7 +2618,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             }
             let semente = crate::modelo::model_hash(&cfg.name) ^ (std::process::id() as u64) << 20;
             let ms = now.duration_since(started).as_millis() as u64;
-            if let Some(p) = nascer.tick(&cfg.nascer, cfg.server.is_some(), pronto, ms, semente) {
+            if let Some(p) = nascer.tick(&cfg.nascer, cfg.server.is_some(), pronto, ms, semente).filter(|_| !crate::palco::ativo_agora()) {
                 log.line(&format!("freemode: servidor nao mandou ponto em {} s; nascendo em {:.1} {:.1} {:.1}", cfg.nascer.espera_s, p[0], p[1], p[2]));
                 if server_tp.is_none() {
                     server_tp = Some(([p[0], p[1], p[2]], 0u8));
@@ -2611,6 +2626,11 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             }
         } else {
             jogador_desde = None;
+        }
+        if let Some(to) = tp_adiado.filter(|t| crate::palco::teleporte_liberado(*t)) {
+            log.line(&format!("server teleport: palco solto; aplicando o adiado ({:.1}, {:.1}, {:.1})", to[0], to[1], to[2]));
+            server_tp = Some((to, 0u8));
+            tp_adiado = None;
         }
         if let (Some((to, tries)), true) = (server_tp, pos.is_some()) {
             if now >= next_tp {
@@ -2644,7 +2664,8 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 }
             }
         }
-        if cfg.server.is_some() && server_tp.is_none() {
+        // v157b: com o palco ativo a segurada do chão não age (o personagem está parado de propósito)
+        if cfg.server.is_some() && server_tp.is_none() && !crate::palco::ativo_agora() {
             let ok_sonda = *chao_sonda_ok.get_or_insert_with(|| {
                 let ok = crate::cru::conferir_hash(mem, base, crate::dev::GET_GROUND_Z.rva, crate::dev::GET_GROUND_Z.hash);
                 log.line(&format!("chao: sonda do chao (GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD) {}", if ok { "conferida" } else { "NAO bate com o exe: so segura no ponto" }));

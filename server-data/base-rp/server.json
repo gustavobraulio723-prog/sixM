@@ -30,7 +30,9 @@
     "Oliveira",
     "Reflexo"
   ],
-  "convars": {},
+  "convars": {
+    "conta_teleporte": "0"
+  },
   "game": {
     "mundo_branco": "1",
     "cru_transito": "1",

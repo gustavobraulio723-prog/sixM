@@ -283,7 +283,7 @@ int main(int argc, char** argv) {
             CHECK(cmd(chefe, "/dardinheiro " + idZe + " 1000", "Now: wallet $ 1,500, bank $ 2,000", {&ze}));
             CHECK(cmd(chefe, "/grupo " + idZe + " policia", "Group changed", {&ze}));
             CHECK(until({&ze, &chefe}, [&] { return ze.g.got("You joined: Police"); }));
-            CHECK(cmd(ze, "/meusdados", "José Souza · account #3 · passport #2 · wallet 1500 · bank 2000 · police: yes", {&chefe}));
+            CHECK(cmd(ze, "/meusdados", "José Souza · conta #3 · passaporte #2 · carteira 1500 · banco 2000 · polícia: sim", {&chefe}));
             CHECK(cmd(chefe, "/car carroteste", "Vehicle carroteste created", {&ze}));
             CHECK(until({&chefe, &ze}, [&] { return chefe.g.vehicles == 1; }));
             CHECK(cmd(chefe, "/tp 10 20 30", "Teleported to 10.0 20.0 30.0", {&ze}));
@@ -376,8 +376,55 @@ int main(int argc, char** argv) {
             CHECK(until({&chefe}, [&] { return chefe.g.got("\"banco\":2050"); }));
             CHECK(ev(chefe, "rp:inv:abrir", "[]", "Sandwich"));
             CHECK(chefe.g.got("\"qtd\":3")); // 2 iniciais + 1 recebida = água 3
-            CHECK(cmd(chefe, "/meusdados", "Ana Silva · account #1 · passport #1"));
+            CHECK(cmd(chefe, "/meusdados", "Ana Silva · conta #1 · passaporte #1"));
             CHECK(!h.logs.has("erro") && !h.logs.has("ERRO"));
+        });
+        test("palco: o servidor leva ao palco so antes de escolher; palco nunca e guardado; a ultima posicao e", &h, [&] {
+            auto conta = [&](const std::string& s) { int n = 0; for (auto& e : chefe.g.ev) n += e.find(s) != std::string::npos; return n; };
+            // ja escolheu: pedir o palco nao faz nada (nenhum teleporte para o palco depois de entrar)
+            int antes = conta("__lv:teleport [-1160.3");
+            chefe.c.sendEvent("rp:palco:pedir", "[]");
+            until({&chefe}, [] { return false; }, 600);
+            CHECK(conta("__lv:teleport [-1160.3") == antes);
+            // em pe no palco (admin /tp) e salva: a posicao do palco NAO e guardada
+            CHECK(cmd(chefe, "/tp -1160.3 -2002.8 6.9", "Teleported to"));
+            chefe.g.me.x = -1160.3f, chefe.g.me.y = -2002.8f, chefe.g.me.z = 6.9f;
+            until({&chefe}, [] { return false; }, 400);
+            CHECK(cmd(chefe, "/salvarbase", "Data saved"));
+            {
+                std::ifstream in(dados / "personagens.json");
+                std::stringstream ss;
+                ss << in.rdbuf();
+                CHECK(ss.str().find("-1160") == std::string::npos);
+            }
+            // anda para outro lugar e salva: essa e a ultima posicao
+            CHECK(cmd(chefe, "/tp 120 -1500 12", "Teleported to"));
+            chefe.g.me.x = 120.f, chefe.g.me.y = -1500.f, chefe.g.me.z = 12.f;
+            until({&chefe}, [] { return false; }, 400);
+            CHECK(cmd(chefe, "/salvarbase", "Data saved"));
+            auto arquivo = [&] {
+                std::ifstream in(dados / "personagens.json");
+                std::stringstream ss;
+                ss << in.rdbuf();
+                return ss.str();
+            };
+            CHECK(until({&chefe}, [&] { return arquivo().find("\"x\":120") != std::string::npos; }));
+            CHECK(arquivo().find("-1160") == std::string::npos);
+        });
+        chefe.c.disconnect();
+    }
+    {
+        Harness h(cfg);
+        Player chefe;
+        test("volta onde saiu; antes de escolher so o palco (pedido pela tela), nada de nascer", &h, [&] {
+            join(h, chefe, "Oliveira");
+            CHECK(until({&chefe}, [&] { return chefe.g.got("rp:personagens") && chefe.g.got("\"palco\""); }));
+            CHECK(!chefe.g.got("__lv:teleport"));
+            chefe.c.sendEvent("rp:palco:pedir", "[]");
+            CHECK(until({&chefe}, [&] { return chefe.g.got("__lv:teleport [-1160.3"); }));
+            CHECK(ev(chefe, "rp:escolherPersonagem", "[1]", "Welcome, Ana Silva."));
+            CHECK(until({&chefe}, [&] { return chefe.g.got("__lv:teleport [120"); }));
+            CHECK(chefe.g.got("rp:entrou") && chefe.g.got("\"x\":120"));
         });
         chefe.c.disconnect();
     }
