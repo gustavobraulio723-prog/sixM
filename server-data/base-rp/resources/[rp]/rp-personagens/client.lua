@@ -128,8 +128,10 @@ end
 -- v156b: abertura: véu escuro com o logotipo grande no meio por ~1,7 s; depois ele some devagar (0,8 s) e mostra o
 -- personagem no palco. (O jogo por trás não é desfocado de verdade: nenhuma nativa de desfoque da tela conferida nesta
 -- versão; o véu é nosso, por cima.)
+local palcoAtivo = false
+local palcoPedido = nil -- v157b: ponto do palco esperando a tela de verdade aparecer (carregamento e abertura acabados)
 local VEU = 'rp_personagens_veu'
-local veuFeito = false
+local veuFeito, veuDesde, veuSaiu = false, nil, false
 local function veu()
     if veuFeito then return end
     veuFeito = true
@@ -137,8 +139,26 @@ local function veu()
         { tipo = 'espaco', largura = 9000, altura = 1080, fundo = '#050404f2' },
         { tipo = 'imagem', imagem = 'logo', largura = 560, posicao = 'centro' },
     })
-    SetTimeout(1700, function() RemoveUi(VEU) end)
 end
+-- v157b: o véu conta os 1,7 s só quando a tela aparece de verdade (câmera do 6M na tela, palco ligado): antes ele começava
+-- junto com o script, ainda embaixo da tela de carregamento, e já tinha sumido quando ela saía
+CreateThread(function()
+    while true do
+        Wait(100)
+        if veuFeito and not veuSaiu then
+            local pronta = palcoAtivo or (not palcoPedido and (not temNaTela or SixmCameraOnScreen()))
+            if jogando then
+                veuSaiu = true
+            elseif pronta then
+                veuDesde = veuDesde or GetGameTimer()
+                if GetGameTimer() - veuDesde >= 1700 then
+                    veuSaiu = true
+                    RemoveUi(VEU)
+                end
+            end
+        end
+    end
+end)
 
 local function mostrar()
     if not temUi or jogando then return end
@@ -200,7 +220,6 @@ local function descer(d)
 end
 
 -- v156: palco (Config.palco no rp-base): o personagem parado num lugar e a câmera olhando para ele
-local palcoAtivo = false
 local corpoMostrado = nil
 local avisouPalco = false
 local function ligarPalco(p)
@@ -211,7 +230,6 @@ local function ligarPalco(p)
     if not (temCamera and SixmStage) then print('rp-personagens: cliente sem SixmStage/camera; palco desligado') return false end
     local a = p.personagem
     if not (numero(a.x) and numero(a.y) and numero(a.z)) then return false end
-    if not SixmStage(a.x, a.y, a.z, tonumber(a.heading) or 0.0) then print('rp-personagens: SixmStage recusado (veja "palco:" no sixm-client.log)') return false end
     -- câmera: a do config ou `distancia` m na frente dele. O heading é o do /coords (o da memória do personagem,
     -- game::read_heading_deg: graus anti-horário a partir do +x), então a frente é (cos, sen), como o carro.rs (`frente`).
     local h = math.rad(tonumber(a.heading) or 0.0)
@@ -232,15 +250,52 @@ local function ligarPalco(p)
     SixmCameraCinematic(olhar.x, olhar.y, olhar.z, { raio = math.sqrt(rx * rx + ry * ry), altura = cam.z - olhar.z,
         angulo = math.deg(math.atan(ry, rx)), giro = 0.0, fov = tonumber(p.fov) or 40.0 })
     cinema = temNaTela and SixmCameraOnScreen() or false
-    palcoAtivo = true
+    -- v157b: o personagem só vai para o palco quando a câmera do palco já está NA TELA (o carregamento e a abertura da
+    -- história acabaram): antes disso a abertura segura o corpo no lugar dela e os dois brigavam
+    palcoPedido = a
     return true
 end
+
+-- v157b: quem LEVA o personagem ao palco é o servidor (rp:palco:pedir -> SetEntityCoords: teleporte autorizado; um pulo
+-- feito só pelo cliente é recusado pelo sync do servidor, que devolvia o jogador -> o vai e volta do v157c). O cliente
+-- só congela e acerta o rumo (SixmStage).
+local previa
+local function tentarPalco()
+    if palcoAtivo or not palcoPedido or jogando or not aberta then return end
+    if temNaTela and not SixmCameraOnScreen() then return end
+    local a = palcoPedido
+    if not SixmStage(a.x, a.y, a.z, tonumber(a.heading) or 0.0) then
+        print('rp-personagens: SixmStage recusado (veja "palco:" no sixm-client.log)')
+        palcoPedido = nil
+        return
+    end
+    palcoAtivo = true
+    TriggerServerEvent('rp:palco:pedir')
+    print('rp-personagens: palco ligado (camera na tela); pedido ao servidor para levar o personagem')
+    previa()
+end
+local ultimoPedidoPalco = 0
+CreateThread(function()
+    while true do
+        Wait(300)
+        tentarPalco()
+        -- longe do palco (a troca Jason/Lucia pode pôr o corpo em outro lugar): pede ao servidor de novo, no máximo a cada 3 s
+        if palcoAtivo and palcoPedido and GetGameTimer() - ultimoPedidoPalco > 3000 then
+            local c, a = GetEntityCoords(PlayerPedId()), palcoPedido
+            local dx, dy, dz = c.x - a.x, c.y - a.y, c.z - a.z
+            if dx * dx + dy * dy + dz * dz > 2.5 * 2.5 then
+                ultimoPedidoPalco = GetGameTimer()
+                TriggerServerEvent('rp:palco:pedir')
+            end
+        end
+    end
+end)
 
 local function acharSel()
     for _, p in ipairs(estado.lista) do if p.id == estado.sel then return p end end
 end
 -- no palco o corpo (Jason/Lucia) e a roupa salva seguem o personagem escolhido / o corpo escolhido na criação
-local function previa()
+previa = function()
     if not palcoAtivo then return end
     local sexo, id
     if estado.modo == 'selecao' then
@@ -269,9 +324,10 @@ RegisterNetEvent('rp:personagens', function(d)
         TriggerEvent('chat:addMessage', { args = { 'Base', 'This client has no native screens; update multiSIX.' } })
         return
     end
-    if not palcoAtivo and not ligarPalco(d.palco) then ligarCinema(d.camera) end
+    if not palcoAtivo and not palcoPedido and not ligarPalco(d.palco) then ligarCinema(d.camera) end
     previa()
     mostrar()
+    tentarPalco()
 end)
 
 RegisterNetEvent('rp:entrou', function(d)
@@ -284,8 +340,8 @@ RegisterNetEvent('rp:entrou', function(d)
     if palcoAtivo and SixmStageRelease then
         local p = d.pos
         if type(p) == 'table' then SixmStageRelease(p.x, p.y, p.z, p.heading) else SixmStageRelease() end
-        palcoAtivo = false
     end
+    palcoAtivo, palcoPedido = false, nil
     descer(d)
 end)
 

@@ -1,5 +1,6 @@
 -- Escolha e criação de personagem, nascer e guardar posição.
 Personagens = {}
+local pedidosPalco = {} -- v157b: [src] = hora do último 'rp:palco:pedir' atendido
 
 local function listaDa(usuario)
     local l = {}
@@ -50,14 +51,23 @@ function Personagens.mandarLista(src, erro)
         camera = (cam and cam.ligada) and cam or nil, palco = Personagens.palco() })
 end
 
--- guarda a posição atual (nunca a do limbo)
+-- v157b: perto do palco da tela de personagem (nunca é guardado: lá ninguém está jogando de verdade)
+function Personagens.noPalco(pos)
+    local p = Config.palco
+    local a = p and p.ligado and p.personagem
+    return type(a) == 'table' and type(a.x) == 'number' and Regras.distancia(pos, a) < 15.0
+end
+
+-- guarda a posição atual (nunca a do limbo, nunca a do palco, só de quem já escolheu o personagem)
 function Personagens.guardarPosicao(src)
+    local o = Core.online[src]
     local p = Core.personagem(src)
-    if not p then return end
+    if not p or not o or not o.personagem then return end
     local ped = GetPlayerPed(src)
     if not ped or ped == 0 or not DoesEntityExist(ped) then return end
     local c = GetEntityCoords(ped)
     local pos = { x = c.x, y = c.y, z = c.z, heading = GetEntityHeading(ped) }
+    if Personagens.noPalco(pos) then return end
     if Regras.posicaoBoa(pos, Config.limboZ) then
         p.posicao = pos
         DB.marcar('personagens')
@@ -139,8 +149,23 @@ for _, id in ipairs(GetPlayers()) do chegou(tonumber(id)) end -- recurso reinici
 AddEventHandler('playerDropped', function()
     local src = source
     Personagens.guardarPosicao(src)
+    pedidosPalco[src] = nil
     Core.online[src] = nil
     DB.salvar()
+end)
+
+-- v157b: a tela de personagem pede para levar o jogador ao palco (só antes de escolher; no máximo a cada 2 s). O teleporte
+-- sai daqui (autorizado pelo sync do servidor), nunca só do cliente.
+RegisterNetEvent('rp:palco:pedir', function()
+    local src = source
+    local o = Core.online[src]
+    local palco = Personagens.palco()
+    if not o or o.personagem or not palco then return end
+    local agora = GetGameTimer and GetGameTimer() or os.time() * 1000
+    if pedidosPalco[src] and agora - pedidosPalco[src] < 2000 then return end
+    pedidosPalco[src] = agora
+    local a = palco.personagem
+    SetEntityCoords(GetPlayerPed(src), a.x, a.y, a.z)
 end)
 
 RegisterNetEvent('rp:pedirPersonagens', function()

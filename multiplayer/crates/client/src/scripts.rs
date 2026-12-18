@@ -2042,6 +2042,8 @@ mod tests {
             function SixmStage(x, y, z, h) chamadas[#chamadas + 1] = ('palco %.1f %.1f %.1f %.0f'):format(x, y, z, h) return true end
             function SixmStageRelease(x, y, z) chamadas[#chamadas + 1] = ('solta %.1f %.1f %.1f'):format(x or 0, y or 0, z or 0) return true end
             function SixmSetProtagonist(v) chamadas[#chamadas + 1] = 'corpo ' .. v return true end
+            naTela = false
+            function SixmCameraOnScreen() return naTela end
             AddEventHandler('rp:roupas:previa', function(id) chamadas[#chamadas + 1] = 'roupa ' .. id end)";
         let novo = || {
             let mut s = Scripts::default();
@@ -2060,7 +2062,15 @@ mod tests {
         s.server_event("rp:personagens", &format!(r#"[{{{lista},"palco":{{"personagem":{{"x":100.0,"y":200.0,"z":30.0,"heading":0.0}},"distancia":3.0,"altura":0.5,"lado":0.0,"fov":40}}}}]"#));
         let out = s.poll();
         assert!(out.logs.iter().all(|l| !l.contains("rro")), "{:?}", out.logs);
+        // v157b: a câmera do palco ainda não está na tela (carregando / abertura): o personagem NÃO vai para o palco ainda
+        assert!(chamadas(&s).is_empty(), "{:?}", chamadas(&s));
+        assert!(!out.server_events.iter().any(|(n, _)| n == "rp:palco:pedir"));
+        s.runtimes[0].eval("naTela = true").unwrap();
+        s.server_event("rp:personagens", &format!(r#"[{{{lista},"palco":{{"personagem":{{"x":100.0,"y":200.0,"z":30.0,"heading":0.0}},"distancia":3.0,"altura":0.5,"lado":0.0,"fov":40}}}}]"#));
+        let out2 = s.poll();
         assert_eq!(chamadas(&s), ["palco 100.0 200.0 30.0 0", "corpo M", "roupa 7"]);
+        assert!(out2.server_events.iter().any(|(n, _)| n == "rp:palco:pedir"), "quem leva é o servidor: {:?}", out2.server_events);
+        assert!(out2.camera.is_empty(), "a câmera do palco já foi pedida uma vez");
         // heading 0 (o do /coords: 0 = +x): câmera 3 m a leste, olhando para ele (órbita parada: giro 0, ângulo 0 = leste)
         match &out.camera[..] {
             [crate::camera::Pedido::Cinematica(o)] => {

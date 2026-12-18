@@ -16,8 +16,10 @@ use crate::dev::{FREEZE_ENTITY_POSITION, GET_ENTITY_COORDS, PLAYER_PED_ID, SET_C
 
 pub const TODAS: [Nat; 4] = [PLAYER_PED_ID, GET_ENTITY_COORDS, SET_COORDS_HEADING_DEFERRED, FREEZE_ENTITY_POSITION];
 
-/// Longe do palco mais que isto (m): leva de volta (a troca Jason/Lucia pode pôr o corpo novo em outro lugar).
-pub const LONGE_M: f32 = 0.75;
+/// v157b: o cliente só acerta o lugar/rumo com o personagem a até tanto do palco (m). Mais longe, quem leva é o SERVIDOR
+/// (`rp:palco:pedir` -> SetEntityCoords, teleporte autorizado): um pulo grande feito só pelo cliente é recusado pelo sync
+/// autoritativo do servidor, que acaba mandando o jogador de volta ("preso nas correcoes") -- a briga do v157c.
+pub const PERTO_M: f32 = 2.0;
 /// Confere a distância a cada tanto.
 pub const CONFERE_MS: u64 = 400;
 /// Depois de soltar, manda o "solto" por tanto tempo (vários scripts).
@@ -81,11 +83,17 @@ impl Palco {
         if self.alvo != Some(p) {
             self.levado = false;
         }
+        if let Ok(mut a) = ALVO.lock() {
+            *a = Some(p.pos);
+        }
         self.alvo = Some(p);
         self.soltando = None;
     }
 
     pub fn soltar(&mut self, destino: Option<Ponto>, agora: u64) {
+        if let Ok(mut a) = ALVO.lock() {
+            *a = None;
+        }
         if self.alvo.take().is_some() || destino.is_some() {
             self.soltando = Some((agora, destino, 0));
         }
@@ -104,20 +112,14 @@ impl Palco {
     pub fn passo(&mut self, agora: u64, pos: Option<[f32; 3]>, rumo: Option<f32>) -> Passo {
         if let Some(a) = self.alvo {
             let mut levar = None;
-            if !self.levado {
+            let perto = pos.is_some_and(|p| ((p[0] - a.pos[0]).powi(2) + (p[1] - a.pos[1]).powi(2) + (p[2] - a.pos[2]).powi(2)).sqrt() <= PERTO_M);
+            if !self.levado && perto && agora >= self.conferido {
+                // já está no palco (o servidor levou): acerta o rumo, uma vez (e de novo só para conferir a conversão)
                 levar = Some(a);
                 self.levado = true;
-                self.conferido = agora;
+                self.conferido = agora + CONFERE_MS;
                 if !self.calibrado {
                     self.conferir_rumo = Some(agora + CONFERE_HEADING_MS);
-                }
-            } else if agora >= self.conferido + CONFERE_MS {
-                self.conferido = agora;
-                if let Some(p) = pos {
-                    let d = ((p[0] - a.pos[0]).powi(2) + (p[1] - a.pos[1]).powi(2) + (p[2] - a.pos[2]).powi(2)).sqrt();
-                    if d > LONGE_M {
-                        levar = Some(a);
-                    }
                 }
             }
             if let (Some(t), Some(r)) = (self.conferir_rumo, rumo) {
@@ -158,6 +160,22 @@ impl Palco {
 pub const HORA_PALCO: (u64, u64) = (13, 0);
 pub const CONFERE_HORA_MS: u64 = 1000;
 pub static ATIVO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// v157b: o ponto do palco enquanto ele está ativo (win.rs: teleporte do servidor para longe dele espera o palco soltar;
+/// o nascer padrão e a segurada do chão não agem).
+pub static ALVO: std::sync::Mutex<Option<[f32; 3]>> = std::sync::Mutex::new(None);
+
+/// v157b: um teleporte do servidor para `to` pode ser feito agora? Com o palco ativo, só se for para o próprio palco (perto).
+pub fn teleporte_liberado(to: [f32; 3]) -> bool {
+    match ALVO.lock().ok().and_then(|a| *a) {
+        Some(a) => ((to[0] - a[0]).powi(2) + (to[1] - a[1]).powi(2) + (to[2] - a[2]).powi(2)).sqrt() <= 10.0,
+        None => true,
+    }
+}
+
+/// v157b: palco ativo (o mesmo que `ALVO` com ponto).
+pub fn ativo_agora() -> bool {
+    ALVO.lock().ok().is_some_and(|a| a.is_some())
+}
 
 /// Precisa mexer na hora? (hora, minuto do jogo) fora de 12:00..14:00.
 pub fn hora_fora(h: i32, m: i32) -> bool {
@@ -344,36 +362,43 @@ mod tests {
     }
 
     #[test]
-    fn segura_leva_de_volta_e_solta() {
+    fn segura_so_acerta_perto_e_solta() {
+        // v157b: o cliente nunca puxa o personagem de longe (o servidor leva); perto do palco acerta o rumo uma vez
         let a = ponto(100.0, 200.0, 30.0, 45.0).unwrap();
         let mut p = Palco::default();
         assert_eq!(p.passo(0, None, None), Passo::Nada);
         p.por(a);
-        assert_eq!(p.passo(10, Some([0.0; 3]), None), Passo::Segura { levar: Some((a, 315.0)) }, "primeiro tick leva (45 - 90)");
-        assert_eq!(p.passo(20, Some([0.0; 3]), None), Passo::Segura { levar: None }, "só congela até a próxima conferência");
+        assert!(!teleporte_liberado([-1038.3, -1370.8, 3.4]), "com palco: teleporte para longe espera");
+        assert!(teleporte_liberado([100.5, 200.0, 30.0]), "para o palco: pode");
+        assert_eq!(p.passo(10, Some([-1038.3, -1370.8, 3.4]), None), Passo::Segura { levar: None }, "longe: não puxa (o servidor leva)");
+        assert_eq!(p.passo(20, None, None), Passo::Segura { levar: None }, "sem posição: não puxa");
+        assert_eq!(p.passo(30, Some([100.4, 200.3, 30.0]), None), Passo::Segura { levar: Some((a, 315.0)) }, "perto: acerta o rumo (45 - 90)");
+        assert_eq!(p.passo(40, Some([100.0, 200.0, 30.0]), None), Passo::Segura { levar: None }, "uma vez só");
         // rumo conferido na memória: bate -> calibrado
-        assert_eq!(p.passo(10 + CONFERE_HEADING_MS, Some([100.0, 200.0, 30.0]), Some(47.0)), Passo::Segura { levar: None });
+        p.passo(30 + CONFERE_HEADING_MS, Some([100.0, 200.0, 30.0]), Some(47.0));
         assert!(p.notas.iter().any(|n| n.contains("conferido")));
-        assert_eq!(p.passo(720 + CONFERE_MS, Some([100.2, 200.0, 30.0]), None), Passo::Segura { levar: None }, "perto: fica");
-        assert_eq!(p.passo(720 + 2 * CONFERE_MS, Some([150.0, 200.0, 30.0]), None), Passo::Segura { levar: Some((a, 315.0)) }, "a troca de corpo tirou do lugar");
+        for t in (1000..20_000).step_by(100) {
+            assert_eq!(p.passo(t, Some([150.0, 200.0, 30.0]), None), Passo::Segura { levar: None }, "nunca re-teleporta a cada 0,4 s");
+        }
         let nascer = ponto(-59.35, -1873.96, 5.0, 90.0).unwrap();
-        p.soltar(Some(nascer), 5000);
-        assert!(!p.ativo());
-        assert_eq!(p.passo(5001, None, None), Passo::Solta { levar: None }, "primeiro só solta");
-        assert_eq!(p.passo(5002, None, None), Passo::Solta { levar: Some((nascer, 0.0)) }, "depois leva ao ponto de nascer");
-        assert_eq!(p.passo(5003, None, None), Passo::Solta { levar: None });
-        assert_eq!(p.passo(5000 + SOLTA_MS, None, None), Passo::Nada);
+        p.soltar(Some(nascer), 50_000);
+        assert!(!p.ativo() && teleporte_liberado([-1038.3, -1370.8, 3.4]), "solto: teleportes liberados");
+        assert_eq!(p.passo(50_001, None, None), Passo::Solta { levar: None }, "primeiro só solta");
+        assert_eq!(p.passo(50_002, None, None), Passo::Solta { levar: Some((nascer, 0.0)) }, "depois leva ao ponto de nascer");
+        assert_eq!(p.passo(50_003, None, None), Passo::Solta { levar: None });
+        assert_eq!(p.passo(50_000 + SOLTA_MS, None, None), Passo::Nada);
         // soltar sem palco nem destino: nada
         let mut q = Palco::default();
         q.soltar(None, 0);
         assert_eq!(q.passo(1, None, None), Passo::Nada);
-        // rumo errado na memória: tenta a próxima conversão (+90) e leva de novo
+        // rumo errado na memória: tenta a próxima conversão (+90) e acerta de novo (perto)
         let mut r = Palco::default();
-        let b = ponto(1975.79, 1963.44, 22.93, 257.7).unwrap();
+        let b = ponto(-1160.30, -2002.82, 6.88, 45.0).unwrap();
         r.por(b);
-        assert!(matches!(r.passo(0, None, None), Passo::Segura { levar: Some((_, h)) } if (h - 167.7).abs() < 0.01));
-        r.passo(CONFERE_HEADING_MS, Some(b.pos), Some(77.7));
-        assert!(matches!(r.passo(CONFERE_HEADING_MS + 1, Some(b.pos), None), Passo::Segura { levar: Some((_, h)) } if (h - 347.7).abs() < 0.01));
+        assert!(matches!(r.passo(0, Some(b.pos), None), Passo::Segura { levar: Some((_, h)) } if (h - 315.0).abs() < 0.01));
+        r.passo(CONFERE_HEADING_MS, Some(b.pos), Some(225.0));
+        assert!(matches!(r.passo(CONFERE_HEADING_MS + CONFERE_MS, Some(b.pos), None), Passo::Segura { levar: Some((_, h)) } if (h - 135.0).abs() < 0.01));
+        r.soltar(None, 99_000);
         assert_eq!(dif_angulo(350.0, 10.0), -20.0);
         assert!(hora_fora(22, 0) && hora_fora(3, 30) && !hora_fora(12, 0) && !hora_fora(13, 59) && !hora_fora(99, 0));
     }

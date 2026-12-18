@@ -1784,7 +1784,12 @@ void Server::handleAccount(Client& c, uint8_t op, const std::string& body) {
         accounts_.touch();
         log(c.name + " carregou o personagem \"" + ch->name + "\" (#" + std::to_string(id) + ")");
         sendAccount(c, op, json{{"ok", true}, {"character", AccountStore::toJson(*ch)}});
-        if (ch->hasPosition && !auth_.inVoid(ch->z)) teleportPlayer(c.id, ch->x, ch->y, ch->z, ch->heading);
+        // v157b: servidor com tela de personagem própria (ex.: base RP: convar "conta_teleporte" = "0") não leva o jogador
+        // ao personagem da conta da plataforma: quem decide onde ele nasce é o recurso (senão: teleporte antes da escolha)
+        auto ct = cfg_.convars.find("conta_teleporte");
+        bool levar = ct == cfg_.convars.end() || ct->second != "0";
+        if (!levar) {}
+        else if (ch->hasPosition && !auth_.inVoid(ch->z)) teleportPlayer(c.id, ch->x, ch->y, ch->z, ch->heading);
         else if (SpawnPoint sp; res_ && res_->randomSpawn(sp)) teleportPlayer(c.id, sp.x, sp.y, sp.z, sp.heading);
         if (res_) res_->trigger("characterLoaded", json::array({c.id, id, ch->name}), c.id);
         return;
