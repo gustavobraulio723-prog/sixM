@@ -1700,6 +1700,14 @@ mod tests {
         let out = s.poll();
         assert!(out.logs.iter().all(|l| !l.contains("rro")), "{:?}", out.logs);
         assert_eq!(crate::roupa::fila_para_teste(), [crate::roupa::Pedido::Tirar(0x0BAD_F00D), crate::roupa::Pedido::Vestir(0x5A25_A67E)]);
+        // v147: a camiseta que o personagem já veste (mesma categoria do catálogo, que o servidor não conhece) sai;
+        // a calça (outra categoria), o corpo (fora do catálogo) e a própria peça nova ficam
+        crate::roupa::guardar_usando(&[0x44E2_1C90_F318_83A7, 0x44E2_1C90_C04C_0DEC, 0x44E2_1C90_9D58_B3A0, 0x44E2_1C90_5A25_A67E]);
+        s.server_event("rp:roupas:aplicar", r#"[{"tirar":[],"vestir":["5A25A67E"]}]"#);
+        let out = s.poll();
+        assert!(out.logs.iter().all(|l| !l.contains("rro")), "{:?}", out.logs);
+        assert_eq!(crate::roupa::fila_para_teste(), [crate::roupa::Pedido::Tirar(0xC04C_0DEC), crate::roupa::Pedido::Vestir(0x5A25_A67E)]);
+        crate::roupa::limpar_usando_para_teste();
         // Esc fecha
         s.input(&Key::Escape, false, 1920.0, &mut f);
         s.poll();
