@@ -600,6 +600,9 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
         log.line("camera: camera = 0; pedidos de camera dos scripts so viram linha de log");
     }
     // Animações dos scripts por cenário (cena.rs, v134): conferidas na imagem aqui, rodam do gancho de scripts.
+    for l in crate::protagonista::vivo::iniciar(mem, base) {
+        log.line(&l);
+    }
     for l in crate::cena::vivo::iniciar(mem, base) {
         log.line(&l);
     }
@@ -1284,16 +1287,21 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                         (Some(_), Some((fw, fh, px))) => {
                             cv.clear(); // loadscreen HTML do servidor (a página desenha o fundo inteiro)
                             crate::nui_html::composite(&mut cv.px, cv.w, cv.h, px, *fw, *fh);
+                            // v136: entrega só o retângulo que mudou desde o último quadro
+                            if let Some(r) = cv.diferenca(&carregando_antes) {
+                                layer.publish(Some(cv), false, Some(r));
+                            }
+                            carregando_antes.clear();
+                            carregando_antes.extend_from_slice(&cv.px);
                         }
-                        _ => carregando.draw(cv, fonts, now),
+                        _ => {
+                            // v137: a parte parada fica guardada; a cada quadro só a barra, a % e o relógio (bem pequenos)
+                            carregando_antes.clear();
+                            if let Some(r) = carregando.draw_rapido(cv, fonts, now) {
+                                layer.publish(Some(cv), false, Some(r));
+                            }
+                        }
                     }
-                    // v136: entrega só o retângulo que mudou desde o último quadro (o fundo de 20 MB não vai de novo)
-                    match cv.diferenca(&carregando_antes) {
-                        Some(r) => layer.publish(Some(cv), false, Some(r)),
-                        None => {}
-                    }
-                    carregando_antes.clear();
-                    carregando_antes.extend_from_slice(&cv.px);
                     tela_canvas_limpa = false; // a tela de carregamento pinta a imagem inteira
                 }
             }
@@ -1622,6 +1630,9 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             } else {
                 log.line("camera: toque de S/W pulado: a janela do jogo nao esta na frente");
             }
+        }
+        for l in crate::protagonista::vivo::drenar() {
+            log.line(&l);
         }
         for l in crate::cena::vivo::drenar() {
             log.line(&l);

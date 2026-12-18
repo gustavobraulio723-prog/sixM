@@ -9,6 +9,7 @@ pub mod armas;
 pub use sixm_update as atualizar;
 pub mod autosave;
 pub mod opcoes;
+pub mod protagonista;
 pub mod primeira;
 pub mod proprio;
 pub mod servidor_cfg;

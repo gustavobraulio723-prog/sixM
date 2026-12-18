@@ -200,6 +200,8 @@ unsafe extern "system" fn detour(a: usize, b: usize, c: usize, d: usize) -> u64 
         timed(18, || crate::camera::vivo::script_tick(base));
         // cena.rs (v134): animações por cenário, como a câmera, no tick do script real
         timed(19, || crate::cena::vivo::script_tick(base));
+        // v137: troca Jason/Lucia (precisa de thread de script de verdade, como a câmera)
+        timed(19, || crate::protagonista::vivo::script_tick(base));
     }
     // SAFETY: the trampoline holds the original first bytes and jumps back into the function.
     let original: unsafe extern "system" fn(usize, usize, usize, usize) -> u64 =
@@ -234,6 +236,7 @@ pub fn modulos(base: u64, a: u64) {
     timed(16, || crate::primeira::vivo::script_tick(base));
     timed(18, || crate::camera::vivo::script_tick(base));
     timed(19, || crate::cena::vivo::script_tick(base));
+    timed(19, || crate::protagonista::vivo::script_tick(base));
 }
 
 fn abs_jump(to: u64) -> [u8; 14] {

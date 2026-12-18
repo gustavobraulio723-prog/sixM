@@ -421,6 +421,8 @@ pub const DEVOLVE_MS: u64 = 4_000;
 pub const SCRIPTS_MAX: usize = 6;
 /// Recriações por pedido de cinema (depois só religa o render).
 pub const RECRIAR_MAX: u8 = 2;
+/// v137: vezes que a cinemática renasce depois de sumir (o script dono acabou).
+pub const RENASCER_MAX: u8 = 4;
 /// Conferências seguidas com a tela fora da nossa câmera (órbita) antes de recriar a câmera.
 pub const FALHAS_MAX: u8 = 3;
 
@@ -454,6 +456,10 @@ pub struct Plano {
     recriadas: u8,
     /// Scripts (handlers) em que nenhum tipo de câmera foi aceito: não tenta de novo neles.
     handlers_ruins: Vec<u64>,
+    /// v137: script onde a câmera atual nasceu (se ela some porque o script acabou, a próxima nasce em outro).
+    script_cam: u64,
+    /// v137: quantas vezes a cinemática foi recriada depois de sumir.
+    renasceu: u8,
     /// Pedido de flash (lido e zerado por `tomar_flash`).
     flash: bool,
     /// IS_GAMEPLAY_CAM_RENDERING conferida na imagem (liga a conferência da volta da câmera do jogo).
@@ -465,7 +471,7 @@ pub struct Plano {
 
 impl Plano {
     pub fn novo(cfg: Config) -> Plano {
-        Plano { cfg, estado: Estado::Livre, fila: Vec::new(), recusados: Vec::new(), aceito: None, foco: false, esperou_abertura: false, recriadas: 0, handlers_ruins: Vec::new(), flash: false, tem_gameplay: false,
+        Plano { cfg, estado: Estado::Livre, fila: Vec::new(), recusados: Vec::new(), aceito: None, foco: false, esperou_abertura: false, recriadas: 0, handlers_ruins: Vec::new(), script_cam: 0, renasceu: 0, flash: false, tem_gameplay: false,
             #[cfg(test)]
             espera_teste: None,
         }
@@ -487,6 +493,9 @@ impl Plano {
     }
 
     pub fn pedir(&mut self, p: Pedido) -> String {
+        if matches!(p, Pedido::Cinematica(_)) && !matches!(self.estado, Estado::Rodando { .. }) {
+            self.renasceu = 0;
+        }
         if !matches!(p, Pedido::Cinematica(_)) {
             self.recriadas = 0;
         }
@@ -717,6 +726,7 @@ impl Plano {
             // só é recusa do TIPO quando outro tipo deu certo no mesmo script
             self.recusados.extend(falhos);
             self.handlers_ruins.clear();
+            self.script_cam = h;
             self.aceito = Some(tipo);
             let o = celulas(q.olha);
             j.chamar(POINT_CAM_AT_COORD, &[cam as u32 as u64, o[0], o[1]]);
@@ -743,6 +753,18 @@ impl Plano {
         if agora.saturating_sub(ultima_existe) >= CONFERE_MS {
             ultima_existe = agora;
             if j.chamar(DOES_CAM_EXIST, &[cam as u32 as u64])[0] & 0xFF == 0 {
+                // v137 (medido no v136c: a câmera de fundo nasceu num script que acabou 0,5 s depois e a tela de
+                // personagem ficou com a vista da história): a cinemática renasce em OUTRO script (até RENASCER_MAX).
+                if let Modo::Orbita(o) = &modo {
+                    if self.renasceu < RENASCER_MAX {
+                        self.renasceu += 1;
+                        if self.script_cam != 0 && !self.handlers_ruins.contains(&self.script_cam) {
+                            self.handlers_ruins.push(self.script_cam);
+                        }
+                        log.push(format!("camera: {cam:#x} sumiu (o script dono acabou); a cinematica renasce em outro script ({}/{RENASCER_MAX})", self.renasceu));
+                        return Estado::Criando { pedido: Pedido::Cinematica(o.clone()), desde: agora, esperas: 0 };
+                    }
+                }
                 log.push(format!("camera: {cam:#x} sumiu (o script dono acabou?); limpando"));
                 j.chamar(RENDER_SCRIPT_CAMS, &[0, 0, 0, 1, 0, 0]);
                 self.limpar(j, None, log);
@@ -1465,9 +1487,21 @@ mod tests {
         let mut j = Falso { handler: 1, aceitos: vec![joaat("DEFAULT_SCRIPTED_CAMERA")], ..Default::default() };
         p.pedir(lua("cinematica", r#"{"x":0,"y":0,"z":0}"#));
         p.tick(0, &mut j);
-        j.cams.clear(); // o script dono acabou
-        let l = p.tick(CONFERE_MS + 5, &mut j);
-        assert!(l.iter().any(|l| l.contains("sumiu")), "{l:?}");
+        // v137: a cinemática renasce em outro script até RENASCER_MAX; depois limpa
+        let mut t = 0;
+        for i in 0..RENASCER_MAX {
+            j.cams.clear(); // o script dono acabou
+            t += CONFERE_MS + 5;
+            let l = p.tick(t, &mut j);
+            assert!(l.iter().any(|l| l.contains("renasce")), "{l:?}");
+            j.handler += 1; // outro script
+            t += 5;
+            let l = p.tick(t, &mut j);
+            assert!(l.iter().any(|l| l.contains("criada")), "volta {i}: {l:?}");
+        }
+        j.cams.clear();
+        let l = p.tick(t + CONFERE_MS + 5, &mut j);
+        assert!(l.iter().any(|l| l.contains("limpando")), "{l:?}");
         assert!(!j.render && !j.foco && !p.ocupado());
     }
 

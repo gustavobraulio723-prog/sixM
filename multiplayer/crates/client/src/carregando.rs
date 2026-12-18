@@ -314,6 +314,8 @@ pub struct Loading {
     done_at: Option<Instant>,
     finished: bool,
     background: Option<(u32, u32, bool, Vec<u8>)>,
+    /// v137: a imagem parada (tudo menos barra, % e relógio) e a chave do que ela mostra.
+    base: Option<(String, Vec<u8>)>,
     /// Texto do servidor enquanto a entrada espera (deferrals.update), mostrado no quadro da direita.
     pub servidor_diz: String,
 }
@@ -331,6 +333,7 @@ impl Loading {
             done_at: None,
             finished: false,
             background: None,
+            base: None,
             servidor_diz: String::new(),
         }
     }
@@ -455,9 +458,96 @@ impl Loading {
     }
 
     /// Desenha a tela inteira em `cv` (do tamanho da saída do jogo).
+    /// Desenha a tela inteira (usado nos testes e no fim, quando some).
     pub fn draw(&mut self, cv: &mut Canvas, fonts: &mut Fonts, now: Instant) {
+        self.pintar(cv, fonts, now, true, true);
+        let o = self.opacity(now).clamp(0.0, 1.0);
+        if o < 1.0 {
+            for p in cv.px.iter_mut() {
+                *p = (f32::from(*p) * o).round() as u8;
+            }
+        }
+    }
+
+    /// O que a parte parada da tela mostra: mudou, refaz a imagem parada inteira.
+    fn chave(&self, w: u32, h: u32, now: Instant) -> String {
+        let info = self.info.clone().unwrap_or_default();
+        let dica = self.stage == Stage::Mapa && now.saturating_duration_since(self.started) > Duration::from_secs(25);
+        format!(
+            "{w}x{h}|{:?}|{}|{}|{}|{}|{}|{}|{:?}|{}/{}|{}|{}",
+            self.stage, self.servidor_diz, info.title, info.name, info.text, info.description, self.image.is_some(),
+            info.rules, info.players, info.max_players, dica, self.stage >= Stage::Personagem
+        )
+    }
+
+    /// v137: tela a 60 quadros. A parte parada fica pronta numa imagem guardada; a cada quadro só a barra, a % e o
+    /// relógio são apagados (copiando da imagem guardada) e pintados de novo. Devolve o retângulo que mudou (None =
+    /// nada). Sumindo no fim: a tela inteira, como antes.
+    pub fn draw_rapido(&mut self, cv: &mut Canvas, fonts: &mut Fonts, now: Instant) -> Option<(u32, u32, u32, u32)> {
         let (w, h) = (cv.w, cv.h);
-        cv.px.copy_from_slice(self.background(w, h));
+        if self.opacity(now) < 1.0 {
+            self.base = None;
+            self.draw(cv, fonts, now);
+            return Some((0, 0, w, h));
+        }
+        let k = self.chave(w, h, now);
+        let pronta = matches!(&self.base, Some((bk, px)) if *bk == k && px.len() == cv.px.len());
+        if !pronta {
+            self.pintar(cv, fonts, now, true, false);
+            self.base = Some((k, cv.px.clone()));
+            self.pintar(cv, fonts, now, false, true);
+            return Some((0, 0, w, h));
+        }
+        let rs = self.areas_moveis(w, h, fonts);
+        if let Some((_, base)) = &self.base {
+            let row = w as usize * 4;
+            for &(x, y, rw, rh) in &rs {
+                for j in y as usize..(y + rh) as usize {
+                    let a = j * row + x as usize * 4;
+                    let b = a + rw as usize * 4;
+                    cv.px[a..b].copy_from_slice(&base[a..b]);
+                }
+            }
+        }
+        self.pintar(cv, fonts, now, false, true);
+        rs.into_iter().reduce(|a, b| crate::tela::union(Some(a), Some(b)).unwrap_or(a))
+    }
+
+    /// Retângulos da barra, da % e do relógio (com folga), dentro da tela.
+    fn areas_moveis(&self, w: u32, h: u32, fonts: &mut Fonts) -> Vec<(u32, u32, u32, u32)> {
+        let s = h as f32 / 1080.0;
+        let px = |v: f32| (v * s).round().max(8.0) as u16;
+        let right = (320.0 * s).round();
+        let x = (48.0 * s).round();
+        let bottom = h as f32 - (44.0 * s).round();
+        let col_w = w as f32 - x * 2.0 - right - (40.0 * s).round();
+        let bar_h = (4.0 * s).round().max(2.0);
+        let bar_y = bottom - bar_h;
+        let step_px = px(22.0);
+        let y = bar_y - 12.0 * s - f32::from(step_px) * 1.2;
+        let pw = fonts.width(Face::Body, px(18.0), "100%") + 8.0 * s;
+        let qx = w as f32 - (48.0 * s).round() - right;
+        let qy = bottom - (150.0 * s).round();
+        let tw = fonts.width(Face::Body, px(17.0), "999:59") + 8.0 * s;
+        let f = |x: f32, y: f32, rw: f32, rh: f32| {
+            let (x0, y0) = ((x - 2.0).max(0.0) as u32, (y - 2.0).max(0.0) as u32);
+            let x1 = ((x + rw + 2.0).ceil() as u32).min(w);
+            let y1 = ((y + rh + 2.0).ceil() as u32).min(h);
+            (x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0))
+        };
+        vec![
+            f(x, bar_y, col_w, bar_h),
+            f(x + col_w - pw, y, pw, f32::from(px(18.0)) * 1.6 + 3.0 * s),
+            f(qx + 22.0 * s, qy + 104.0 * s, tw, f32::from(px(17.0)) * 1.6),
+        ]
+    }
+
+    /// `parado`: fundo, textos, quadros e o trilho da barra. `movel`: o enchimento da barra, a % e o relógio.
+    fn pintar(&mut self, cv: &mut Canvas, fonts: &mut Fonts, now: Instant, parado: bool, movel: bool) {
+        let (w, h) = (cv.w, cv.h);
+        if parado {
+            cv.px.copy_from_slice(self.background(w, h));
+        }
         let s = h as f32 / 1080.0;
         let px = |v: f32| (v * s).round().max(8.0) as u16;
         let acc = self.accent();
@@ -470,8 +560,10 @@ impl Loading {
         // logo 6M no canto
         let lx = (48.0 * s).round();
         let ly = (36.0 * s).round();
-        let after = fonts.draw(cv, Face::Cond, px(40.0), lx, ly, "multi", white, false);
-        fonts.draw(cv, Face::Cond, px(40.0), after + 4.0 * s, ly, "SIX", acc, false);
+        if parado {
+            let after = fonts.draw(cv, Face::Cond, px(40.0), lx, ly, "multi", white, false);
+            fonts.draw(cv, Face::Cond, px(40.0), after + 4.0 * s, ly, "SIX", acc, false);
+        }
 
         let right = (320.0 * s).round();
         let x = (48.0 * s).round();
@@ -480,6 +572,7 @@ impl Loading {
 
         // quadro da direita: jogadores e endereço
         let (qx, qy) = (w as f32 - (48.0 * s).round() - right, bottom - (150.0 * s).round());
+        if parado {
         cv.rect(qx, qy, right, (150.0 * s).round(), 4.0 * s, panel);
         fonts.draw(cv, Face::Cond, px(22.0), qx + 22.0 * s, qy + 20.0 * s, "JOGADORES", white, false);
         let pl = if info.max_players > 0 { format!("{}/{}", info.players, info.max_players) } else { info.players.to_string() };
@@ -494,12 +587,15 @@ impl Loading {
             "Aguardando o jogo".to_string()
         };
         fonts.draw(cv, Face::Body, px(17.0), qx + 22.0 * s, qy + 76.0 * s, &estado, soft, false);
+        }
+        if movel {
         let tempo = now.saturating_duration_since(self.started).as_secs();
         let t = format!("{}:{:02}", tempo / 60, tempo % 60);
         fonts.draw(cv, Face::Body, px(17.0), qx + 22.0 * s, qy + 104.0 * s, &t, softer, false);
+        }
 
         // regras, acima do quadro de jogadores
-        if !info.rules.is_empty() {
+        if parado && !info.rules.is_empty() {
             let rw = right - 44.0 * s;
             let top_limit = 120.0 * s;
             let rpx = px(16.0);
@@ -535,17 +631,24 @@ impl Loading {
         // coluna da esquerda, de baixo para cima: barra, etapa, mensagem, nome
         let bar_h = (4.0 * s).round().max(2.0);
         let bar_y = bottom - bar_h;
-        cv.rect(x, bar_y, col_w, bar_h, bar_h / 2.0, Rgba(255, 255, 255, 0.22));
+        if parado {
+            cv.rect(x, bar_y, col_w, bar_h, bar_h / 2.0, Rgba(255, 255, 255, 0.22));
+        }
         let fill = col_w * self.shown.clamp(0.0, 1.0);
-        if fill > 0.5 {
+        if movel && fill > 0.5 {
             cv.rect(x, bar_y, fill, bar_h, bar_h / 2.0, acc);
         }
         let step_px = px(22.0);
         let mut y = bar_y - 12.0 * s - f32::from(step_px) * 1.2;
+        if movel {
+            let pct = format!("{}%", (self.shown.clamp(0.0, 1.0) * 100.0) as u32);
+            let pw = fonts.width(Face::Body, px(18.0), &pct);
+            fonts.draw(cv, Face::Body, px(18.0), x + col_w - pw, y + 3.0 * s, &pct, soft, false);
+        }
+        if !parado {
+            return;
+        }
         fonts.draw(cv, Face::Body, step_px, x, y, self.stage.label(), white, true);
-        let pct = format!("{}%", (self.shown.clamp(0.0, 1.0) * 100.0) as u32);
-        let pw = fonts.width(Face::Body, px(18.0), &pct);
-        fonts.draw(cv, Face::Body, px(18.0), x + col_w - pw, y + 3.0 * s, &pct, soft, false);
         if self.stage == Stage::Mapa && now.saturating_duration_since(self.started) > Duration::from_secs(25) {
             // o jogo pede uma tecla no fim do carregamento e a tela cobre o aviso; as teclas passam para o jogo
             y -= 30.0 * s;
@@ -579,14 +682,6 @@ impl Loading {
         fonts.draw(cv, Face::Cond, npx, x, y, &name, white, true);
         y -= 6.0 * s + f32::from(px(22.0)) * 1.2;
         spaced(fonts, cv, px(22.0), x, y, "ENTRANDO NO SERVIDOR", 2.0 * s, acc);
-
-        // sumindo no fim
-        let o = self.opacity(now).clamp(0.0, 1.0);
-        if o < 1.0 {
-            for p in cv.px.iter_mut() {
-                *p = (f32::from(*p) * o).round() as u8;
-            }
-        }
     }
 }
 

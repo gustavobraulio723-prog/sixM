@@ -648,6 +648,9 @@ pub mod win {
     pub struct Layer {
         base: usize,
         seq: u64,
+        /// v137: o último retângulo entregue e quantos presents o VODKA tinha visto. Se entregamos de novo antes do
+        /// VODKA desenhar um quadro, o retângulo novo inclui o anterior (senão a mudança anterior se perdia: piscava).
+        ult: Option<((u32, u32, u32, u32), u64)>,
     }
 
     impl Layer {
@@ -670,7 +673,7 @@ pub mod win {
                 std::ptr::write_volatile((base + 4) as *mut u32, VERSION);
                 std::ptr::write_volatile(base as *mut u32, MAGIC);
                 let seq = std::ptr::read_volatile((base + 8) as *const u64) & !1;
-                Ok(Layer { base, seq })
+                Ok(Layer { base, seq, ult: None })
             }
         }
 
@@ -703,6 +706,12 @@ pub mod win {
                     // tamanho novo: tudo
                     let same = self.u32_at(16) == cv.w && self.u32_at(20) == cv.h;
                     let (x, y, w, h) = part.filter(|_| same).unwrap_or((0, 0, cv.w, cv.h));
+                    let vistos = self.presents();
+                    let (x, y, w, h) = match self.ult {
+                        Some((r, p)) if same && p == vistos => crate::tela::union(Some((x, y, w, h)), Some(r)).unwrap_or((x, y, w, h)),
+                        _ => (x, y, w, h),
+                    };
+                    self.ult = Some(((x, y, w, h), vistos));
                     let (x, y) = (x.min(cv.w), y.min(cv.h));
                     let (w, h) = (w.min(cv.w - x), h.min(cv.h - y));
                     self.seq += 1; // ímpar: escrevendo
@@ -728,6 +737,7 @@ pub mod win {
                     self.put_u32(24, 1);
                 }
                 _ => {
+                    self.ult = None;
                     self.put_u32(28, 0);
                     self.put_u32(24, 0);
                 }

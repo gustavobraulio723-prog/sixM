@@ -200,6 +200,8 @@ end)
 
 RegisterNetEvent('rp:entrou', function(d)
     jogando = true
+    -- multiSIX v137: masculino = Jason, feminino = Lucia (troca do protagonista do jogo)
+    if SixmSetProtagonist and type(d) == 'table' then SixmSetProtagonist(d.sexo == 'F' and 'F' or 'M') end
     fechar()
     descer(type(d) == 'table' and d or {})
 end)

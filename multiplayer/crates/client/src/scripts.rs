@@ -512,6 +512,8 @@ function SixmScenarioPlaying() return __cena_tocando() end
 function SixmScenarioAvailable() return __cena_ok() end
 -- v130: true so com a NOSSA camera conferida na tela (a ultima conferencia, a cada 1 s, viu a camera de cinema)
 function SixmCameraOnScreen() return __cam_tela() end
+-- v137: 'M'/'jason' ou 'F'/'lucia' (o sexo do personagem); true se o pedido foi aceito
+function SixmSetProtagonist(v) return __protagonista(tostring(v or '')) end
 local function _camargs(x, y, z, o)
     if type(x) == 'table' then o, x, y, z = y, x.x, x.y, x.z end
     local t = {}
@@ -916,6 +918,7 @@ impl Runtime {
         g.set("__cena_parar", lua.create_function(|_, ()| Ok(crate::cena::pedir(crate::cena::Pedido::Parar)))?)?;
         g.set("__cena_tocando", lua.create_function(|_, ()| Ok(crate::cena::tocando()))?)?;
         g.set("__cena_ok", lua.create_function(|_, ()| Ok(crate::cena::pronto()))?)?;
+        g.set("__protagonista", lua.create_function(|_, v: String| Ok(crate::protagonista::alvo_de(&v).is_some_and(crate::protagonista::pedir)))?)?;
         g.set("__cam_tela", lua.create_function(|_, ()| Ok(crate::camera::NA_TELA.load(std::sync::atomic::Ordering::Acquire)))?)?;
         self.guarded(|lua| lua.load(PLATFORM_PRELUDE).set_name("=multisix-platform").exec())?;
         shared.borrow_mut().luas.insert(self.name.clone(), self.lua.clone());
