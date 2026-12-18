@@ -396,6 +396,9 @@ fn run(generation: u32) -> bool {
     if let Some(l) = crate::autosave::vivo::restaurar() {
         log.line(&l);
     }
+    if let Some(l) = crate::opcoes::vivo::restaurar(&mem) {
+        log.line(&l);
+    }
     for l in crate::proprio::vivo::restaurar_fade() {
         log.line(&l);
     }
@@ -891,6 +894,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     let mut perf_lines = log.lines;
     let mut flash_desenhando = false;
     let mut ui_rapida = false;
+    let mut opcoes_proximo = Instant::now();
     let mut posicao_enviada = Instant::now();
     let mut tela_publicada: Vec<u8> = Vec::new(); // v136: a última imagem entregue inteira (telas com página HTML)
     let mut carregando_antes: Vec<u8> = Vec::new(); // a última imagem da tela de carregamento entregue (para mandar só o que mudou)
@@ -1747,6 +1751,13 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             }
         }
 
+        // v137: HUD do jogo desligado pelas opções de interface (barra de vida, avisos da história, marcadores...)
+        if pos.is_some() && now >= opcoes_proximo {
+            opcoes_proximo = now + Duration::from_millis(250);
+            for l in crate::opcoes::vivo::tick(mem, base) {
+                log.line(&l);
+            }
+        }
         if autosave_pronto {
             if pos.is_some() && !hook::installed() {
                 if let Err(e) = hook::install(base) {
