@@ -118,6 +118,10 @@ main,.foot{position:relative;z-index:1}
 .modes{position:relative;overflow:hidden;background:#000}
 .modes-track{display:flex;width:max-content;height:100vh;height:100svh}
 .mode{position:relative;width:100vw;height:100%;flex:none;overflow:hidden}
+@media (min-width:900px){.mode{width:72vw}.mode+.mode{border-left:1px solid rgba(201,162,77,.25)}}
+.modes-prog{position:absolute;z-index:3;left:var(--pad);right:var(--pad);bottom:26px;height:2px;background:rgba(255,255,255,.14);pointer-events:none}
+.modes-prog i{display:block;height:100%;background:var(--gold);transform-origin:left center;transform:scaleX(0)}
+.no-pin .modes-prog{display:none}
 .mode-img{position:absolute;inset:0 -12%;}
 .mode-img img{width:100%;height:100%;object-fit:cover;object-position:50% 22%}
 .mode::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,rgba(0,0,0,.86) 0,rgba(0,0,0,.35) 46%,rgba(0,0,0,.05) 75%),linear-gradient(180deg,rgba(0,0,0,.55) 0,rgba(0,0,0,0) 25%,rgba(0,0,0,0) 65%,rgba(0,0,0,.85) 100%)}

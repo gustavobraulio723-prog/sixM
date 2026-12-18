@@ -283,7 +283,8 @@
     var dist = function () { return track.scrollWidth - window.innerWidth; };
     var tween = G.to(track, {
       x: function () { return -dist(); }, ease: 'none',
-      scrollTrigger: { trigger: '.modes', start: 'top top', end: function () { return '+=' + dist(); }, pin: true, pinType: lenis ? 'transform' : 'fixed', scrub: 0.6, invalidateOnRefresh: true, anticipatePin: 1 }
+      scrollTrigger: { trigger: '.modes', start: 'top top', end: function () { return '+=' + Math.round(dist() * 0.55); }, pin: true, pinType: lenis ? 'transform' : 'fixed', scrub: 0.6, invalidateOnRefresh: true, anticipatePin: 1,
+        onUpdate: function (s) { var b = $('.modes-prog i'); if (b) b.style.transform = 'scaleX(' + s.progress.toFixed(3) + ')'; } }
     });
     $$('.mode').forEach(function (m) {
       G.fromTo($('.mode-img', m), { xPercent: -7 }, { xPercent: 7, ease: 'none', scrollTrigger: { trigger: m, containerAnimation: tween, start: 'left right', end: 'right left', scrub: true } });
