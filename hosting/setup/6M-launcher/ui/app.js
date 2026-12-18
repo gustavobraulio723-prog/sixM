@@ -8,6 +8,8 @@ const wv = window.chrome && window.chrome.webview;
 const qs = new URLSearchParams(location.search);
 const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const L = window.I18N || {t: (k) => k, set: () => false, apply() {}, lang: 'en', LANGS: []};
+const t = L.t;
 function send(cmd, o) {
   const m = Object.assign({cmd}, o || {});
   if (wv) wv.postMessage(m);
@@ -36,13 +38,13 @@ document.querySelectorAll('[data-win]').forEach((b) => b.addEventListener('click
 const POOL = ['costa', 'morro', 'drift', 'baixada', 'livre', 'capital', 'distrito', 'folhas', 'palmas', 'por-do-sol', 'porto', 'trilhas'];
 const hash = (s) => { let h = 2166136261; for (const c of String(s)) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0; return h; };
 const imgOf = (r) => (r && r.img) || POOL[hash(r ? r.name + r.key : '') % POOL.length];
-const CATS = [['rp', 'Roleplay', /(^|\W)(rp|roleplay|role-play)(\W|$)/i], ['race', 'Corrida', /(race|corrida|drift|racing)/i],
-  ['free', 'Freeroam', /(freeroam|free roam|livre|sandbox)/i], ['pvp', 'PVP', /(pvp|deathmatch|(^|\W)dm(\W|$)|tdm|combate)/i]];
+const CATS = [['rp', 'cat_rp', /(^|\W)(rp|roleplay|role-play)(\W|$)/i], ['race', 'cat_race', /(race|corrida|drift|racing|course)/i],
+  ['free', 'cat_free', /(freeroam|free roam|livre|sandbox)/i], ['pvp', 'cat_pvp', /(pvp|deathmatch|(^|\W)dm(\W|$)|tdm|combate)/i]];
 function catOf(r) {
   for (const t of r.tags || []) for (const c of CATS) if (c[2].test(t)) return c;
   return null;
 }
-const catLabel = (r) => { const c = catOf(r); return c ? c[1] : ((r.tags && r.tags[0]) || 'Servidor'); };
+const catLabel = (r) => { const c = catOf(r); return c ? t(c[1]) : ((r.tags && r.tags[0]) || t('cat_server')); };
 const pingLevel = (r) => r.online !== 1 || r.ms < 0 ? 0 : r.ms < 40 ? 4 : r.ms < 80 ? 3 : r.ms < 150 ? 2 : 1;
 const pct = (r) => r.max > 0 ? clamp(r.players / r.max, 0, 1) : 0;
 
@@ -66,7 +68,7 @@ function listRows() {
   if (U.tab !== 'hist') rows = rows.slice().sort((a, b) => {
     if (a.fav !== b.fav) return b.fav - a.fav;
     if (U.sort === 'ping') return (a.online === 1 && a.ms >= 0 ? a.ms : 1e9) - (b.online === 1 && b.ms >= 0 ? b.ms : 1e9);
-    if (U.sort === 'name') return a.name.localeCompare(b.name, 'pt');
+    if (U.sort === 'name') return a.name.localeCompare(b.name, L.lang);
     return (b.players - a.players) || (b.online - a.online);
   });
   return rows;
@@ -132,13 +134,13 @@ function setBg(name) {
 
 // ---------------------------------------------------------------- botão principal (ação real do launcher)
 function action() {
-  if (!S) return {label: 'Aguarde', enabled: false, play: false};
+  if (!S) return {label: t('act_wait'), enabled: false, play: false};
   const a = S.action || {};
-  if (a.kind === 4) return {label: 'Jogar', enabled: true, play: true};
-  const map = {3: S.st === 'update' ? 'Atualizar' : S.st === 'repair' ? 'Reparar' : 'Instalar', 2: 'Localizar', 1: 'Verificar'};
-  if (map[a.kind]) return {label: map[a.kind], enabled: !!a.enabled, play: false, hint: a.hint};
-  if (S.launching) return {label: 'Abrindo', enabled: false, play: false};
-  return {label: S.st === 'ready' ? 'Jogar' : 'Aguarde', enabled: false, play: false};
+  if (a.kind === 4) return {label: t('act_play'), enabled: true, play: true};
+  const map = {3: S.st === 'update' ? 'act_update' : S.st === 'repair' ? 'act_repair' : 'act_install', 2: 'act_locate', 1: 'act_verify'};
+  if (map[a.kind]) return {label: t(map[a.kind]), enabled: !!a.enabled, play: false, hint: a.hint};
+  if (S.launching) return {label: t('act_opening'), enabled: false, play: false};
+  return {label: t(S.st === 'ready' ? 'act_play' : 'act_wait'), enabled: false, play: false};
 }
 function doPlay(key) {
   if (!key) return;
@@ -147,8 +149,8 @@ function doPlay(key) {
 
 // ---------------------------------------------------------------- INÍCIO
 const sig = {};
-const CHIPS_HOME = [['all', 'Todos'], ['rp', 'Roleplay'], ['race', 'Corrida'], ['free', 'Freeroam'], ['pvp', 'PVP']];
-function chipsHTML(list, cur) { return list.map(([k, l]) => `<button class="chip" data-f="${k}" aria-pressed="${k === cur}">${l}</button>`).join(''); }
+const CHIPS_HOME = [['all', 'chip_all'], ['rp', 'cat_rp'], ['race', 'cat_race'], ['free', 'cat_free'], ['pvp', 'cat_pvp']];
+function chipsHTML(list, cur) { return list.map(([k, l]) => `<button class="chip" data-f="${k}" aria-pressed="${k === cur}">${esc(t(l))}</button>`).join(''); }
 $('h-chips').addEventListener('click', (e) => { const b = e.target.closest('[data-f]'); if (b) { U.filter = b.dataset.f; sig.tiles = ''; $('tiles').classList.add('flip'); render(); } });
 
 function fitTitle(el, max, width) { // diminui o título até caber (nomes longos de servidor)
@@ -163,27 +165,26 @@ document.fonts && document.fonts.ready.then(() => { sig.hero = sig.hero ? '#' : 
 function retrigger(el, cls) { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
 
 function tileHTML(r, i, cur) {
-  return `<li><button class="tile" data-key="${esc(r.key)}"${cur ? ' aria-current="true"' : ''} style="--n:${i}"><img src="plus-a/img/${imgOf(r)}-tile.jpg" width="272" height="172" alt=""><span class="in"><span class="tag">${esc(catLabel(r))}</span>${r.fav ? `<span class="fav" aria-label="Favorito">${I.star}</span>` : ''}<h3>${esc(r.name)}</h3><span class="meta num"><span>${I.users}${r.players}/${r.max}</span><i class="cap" style="--p:${pct(r).toFixed(2)}"></i><span>${I.ping}${r.online === 1 && r.ms >= 0 ? r.ms + ' ms' : 'Offline'}</span></span></span></button></li>`;
+  return `<li><button class="tile" data-key="${esc(r.key)}"${cur ? ' aria-current="true"' : ''} style="--n:${i}"><img src="plus-a/img/${imgOf(r)}-tile.jpg" width="272" height="172" alt=""><span class="in"><span class="tag">${esc(catLabel(r))}</span>${r.fav ? `<span class="fav" aria-label="${esc(t('fav'))}">${I.star}</span>` : ''}<h3>${esc(r.name)}</h3><span class="meta num"><span>${I.users}${r.players}/${r.max}</span><i class="cap" style="--p:${pct(r).toFixed(2)}"></i><span>${I.ping}${r.online === 1 && r.ms >= 0 ? r.ms + ' ms' : esc(t('x_offline'))}</span></span></span></button></li>`;
 }
 function renderHome() {
   const rows = homeRows(), f = featured(rows);
   const act = action();
   // destaque
-  const hk = f ? JSON.stringify([f.key, f.name, f.desc]) : 'none';
+  const hk = (f ? JSON.stringify([f.key, f.name, f.desc]) : 'none') + L.lang;
   if (hk !== sig.hero) {
     const first = !sig.hero;
     sig.hero = hk;
-    const t = $('h-title');
-    t.textContent = f ? f.name : 'Nenhum servidor';
+    $('h-title').textContent = f ? f.name : t('home_none');
     fitTitle($('t'), 164, 1060);
-    $('h-lede').textContent = f ? (f.desc || `Servidor multiSIX em ${f.key}. Entre e jogue com quem já está lá.`) : 'A lista de servidores está vazia. Confira sua conexão ou conecte por IP em Servidores.';
+    $('h-lede').textContent = f ? (f.desc || t('home_lede_default', f.key)) : t('home_lede_empty');
     if (!first) retrigger($('hero'), 'swap');
     setBg(f ? imgOf(f) : 'costa');
   }
-  $('h-kicker').textContent = f && f.key === (S && S.lastServer) ? 'Último servidor' : 'Servidor em destaque';
+  $('h-kicker').textContent = t(f && f.key === (S && S.lastServer) ? 'home_last' : 'home_featured');
   $('h-pl').innerHTML = f ? `${f.players}<small>/${f.max}</small>` : '0<small>/0</small>';
   $('h-ms').innerHTML = f && f.online === 1 && f.ms >= 0 ? `${f.ms}<small> ms</small>` : (f && f.online === 0 ? 'OFF' : '—');
-  $('h-x').textContent = f ? (f.password ? 'Senha' : f.online === 0 ? 'Offline' : 'Aberto') : '—';
+  $('h-x').textContent = f ? t(f.password ? 'x_password' : f.online === 0 ? 'x_offline' : 'x_open') : '—';
   $('h-xs').textContent = f ? ((f.tags || []).slice(0, 2).join(', ') || catLabel(f)) : '—';
   const play = $('h-play');
   $('h-playlbl').textContent = act.label;
@@ -194,22 +195,22 @@ function renderHome() {
   fav.setAttribute('aria-pressed', f && f.fav ? 'true' : 'false');
   fav.disabled = !f;
   // trilho
-  const chipsSig = U.filter;
+  const chipsSig = U.filter + L.lang;
   if (chipsSig !== sig.chips) { sig.chips = chipsSig; $('h-chips').innerHTML = chipsHTML(CHIPS_HOME, U.filter); }
   let i = Math.max(0, rows.findIndex((r) => f && r.key === f.key));
   // como no mockup: o selecionado abre largo; mostra 5 cartões a partir dele (ou o fim da lista)
   const start = clamp(i, 0, Math.max(0, rows.length - 5));
   const vis = rows.slice(start, start + 5);
-  const ts = JSON.stringify(vis.map((r) => [r.key, r.name, r.players, r.max, r.ms, r.online, r.fav, f && r.key === f.key]));
+  const ts = JSON.stringify(vis.map((r) => [r.key, r.name, r.players, r.max, r.ms, r.online, r.fav, f && r.key === f.key])) + L.lang;
   if (ts !== sig.tiles) {
     sig.tiles = ts;
     $('tiles').innerHTML = vis.length ? vis.map((r, n) => tileHTML(r, n, f && r.key === f.key)).join('')
-      : `<li class="empty-rail">${S && S.rows && S.rows.length ? 'Nenhum servidor nesse filtro.' : 'Procurando servidores…'}</li>`;
+      : `<li class="empty-rail">${esc(t(S && S.rows && S.rows.length ? 'rail_empty_filter' : 'rail_searching'))}</li>`;
   }
   // rodapé
   const on = baseRows().filter((r) => r.online === 1 && !r.direct).length;
   $('h-ver').innerHTML = S && S.st !== 'ready' && S.status ? `<span class="status-dot"></span>${esc(S.status)}`
-    : `${on} ${on === 1 ? 'servidor online' : 'servidores online'}`;
+    : esc(t(on === 1 ? 'foot_online1' : 'foot_online', on));
 }
 $('tiles').addEventListener('click', (e) => { const t = e.target.closest('.tile'); if (t) select(t.dataset.key); });
 $('tiles').addEventListener('dblclick', (e) => { const t = e.target.closest('.tile'); if (t) doPlay(t.dataset.key); });
@@ -224,9 +225,14 @@ function toggleFav(key) {
 }
 
 // ---------------------------------------------------------------- notícias (remoto, com cópia local)
+// cada notícia pode trazer o texto de outro idioma: {"title","text","label", "en": {"title","text","label"}, "fr": {...}}
+let newsList = [];
 function renderNews(list) {
-  $('news').innerHTML = (list || []).slice(0, 2).map((n) =>
-    `<a${n.url ? ` data-url="${esc(n.url)}"` : ''}><time>${esc(n.label || n.date || '')}</time><span><b>${esc(n.title)}</b><p>${esc(n.text)}</p></span></a>`).join('');
+  if (list) newsList = list;
+  $('news').innerHTML = (newsList || []).slice(0, 2).map((n0) => {
+    const n = Object.assign({}, n0, n0[L.lang] || (L.lang !== 'pt' && n0.en) || {});
+    return `<a${n.url ? ` data-url="${esc(n.url)}"` : ''}><time>${esc(n.label || n.date || '')}</time><span><b>${esc(n.title)}</b><p>${esc(n.text)}</p></span></a>`;
+  }).join('');
 }
 $('news').addEventListener('click', (e) => { const a = e.target.closest('[data-url]'); if (a) send('openUrl', {url: a.dataset.url}); });
 (function loadNews() {
@@ -240,7 +246,7 @@ $('news').addEventListener('click', (e) => { const a = e.target.closest('[data-u
 })();
 
 // ---------------------------------------------------------------- SERVIDORES (lista vertical)
-const CHIPS_SV = [['all', 'Todos'], ['fav', 'Favoritos'], ['hist', 'Histórico'], ['rp', 'Roleplay'], ['race', 'Corrida'], ['free', 'Freeroam'], ['pvp', 'PVP']];
+const CHIPS_SV = [['all', 'chip_all'], ['fav', 'nav_fav'], ['hist', 'nav_hist'], ['rp', 'cat_rp'], ['race', 'cat_race'], ['free', 'cat_free'], ['pvp', 'cat_pvp']];
 function placeKnob(seg) {
   const on = seg.querySelector('[aria-pressed=true]'), k = seg.querySelector('.knob');
   if (on && k) { k.style.width = on.offsetWidth + 'px'; k.style.transform = `translateX(${on.offsetLeft}px)`; }
@@ -259,8 +265,8 @@ function rowHTML(r, i, cur) {
   const tags = [];
   tags.push(`<span>${esc(catLabel(r))}</span>`);
   (r.tags || []).filter((t) => t.toLowerCase() !== catLabel(r).toLowerCase()).slice(0, 3).forEach((t) => tags.push(`<span>${esc(t)}</span>`));
-  if (r.password) tags.push('<span class="lock">Senha</span>');
-  if (r.online === 0) tags.push('<span class="lock">Offline</span>');
+  if (r.password) tags.push(`<span class="lock">${esc(t('x_password'))}</span>`);
+  if (r.online === 0) tags.push(`<span class="lock">${esc(t('x_offline'))}</span>`);
   const p = pct(r);
   return `<div class="srow" role="button" tabindex="-1" data-key="${esc(r.key)}"${cur ? ' aria-current="true"' : ''} style="--n:${Math.min(i, 12)}">
 <span class="ix num">${String(i + 1).padStart(2, '0')}</span>
@@ -268,44 +274,44 @@ function rowHTML(r, i, cur) {
 <span class="nm"><h3>${esc(r.name)}</h3><span class="tg">${tags.join('')}</span></span>
 <span class="pl"><b class="num">${r.players}<small>/${r.max || '—'}</small></b><span class="meter${p > .92 ? ' full' : ''}"><i style="--p:${p.toFixed(3)}"></i></span></span>
 <span class="png num${r.online === 1 ? '' : ' off'}"><span class="bars" data-l="${pingLevel(r)}"><i></i><i></i><i></i><i></i></span>${r.online === 1 && r.ms >= 0 ? r.ms + ' ms' : r.online === 0 ? 'off' : '…'}</span>
-<button class="star${r.fav ? ' on' : ''}" data-fav="${esc(r.key)}" aria-label="Favorito">${I.star}</button>
-<button class="go" data-play="${esc(r.key)}">Jogar ${I.arrow}</button></div>`;
+<button class="star${r.fav ? ' on' : ''}" data-fav="${esc(r.key)}" aria-label="${esc(t('fav'))}">${I.star}</button>
+<button class="go" data-play="${esc(r.key)}">${esc(t('act_play'))} ${I.arrow}</button></div>`;
 }
 function renderServers() {
   const rows = listRows();
   const f = rows.find((r) => r.key === (U.sel || (S && S.selKey))) || rows[0] || null;
   const on = baseRows().filter((r) => r.online === 1 && !r.direct);
-  $('sv-count').innerHTML = `<b>${on.length}</b> online · ${on.reduce((a, r) => a + r.players, 0)} jogando`;
-  const cs = U.tab;
+  $('sv-count').innerHTML = t('sv_count', on.length, on.reduce((a, r) => a + r.players, 0));
+  const cs = U.tab + L.lang;
   if (cs !== sig.svchips) { sig.svchips = cs; $('sv-chips').innerHTML = chipsHTML(CHIPS_SV, U.tab); }
   placeKnob($('sv-sort'));
-  const ls = JSON.stringify([U.tab, U.sort, U.q, rows.map((r) => [r.key, r.name, r.players, r.max, r.ms, r.online, r.fav, r.tags]), f && f.key]);
+  const ls = JSON.stringify([U.tab, U.sort, U.q, rows.map((r) => [r.key, r.name, r.players, r.max, r.ms, r.online, r.fav, r.tags]), f && f.key, L.lang]);
   if (ls !== sig.list) {
     const list = $('sv-list');
     const keep = list.scrollTop;
     sig.list = ls;
     list.innerHTML = rows.length ? rows.map((r, i) => rowHTML(r, i, f && r.key === f.key)).join('')
-      : `<div class="sv-empty"><b>${U.tab === 'fav' ? 'Sem favoritos' : U.tab === 'hist' ? 'Histórico vazio' : U.q ? 'Nada encontrado' : 'Procurando servidores'}</b>${U.tab === 'fav' ? 'Marque a estrela de um servidor para ele aparecer aqui.' : U.tab === 'hist' ? 'Os servidores em que você entrar aparecem aqui.' : U.q ? 'Tente outro nome ou conecte por IP ao lado.' : 'A lista chega em alguns segundos.'}</div>`;
+      : `<div class="sv-empty"><b>${esc(t(U.tab === 'fav' ? 'sv_empty_fav_t' : U.tab === 'hist' ? 'sv_empty_hist_t' : U.q ? 'sv_empty_q_t' : 'sv_empty_t'))}</b>${esc(t(U.tab === 'fav' ? 'sv_empty_fav' : U.tab === 'hist' ? 'sv_empty_hist' : U.q ? 'sv_empty_q' : 'sv_empty'))}</div>`;
     list.scrollTop = keep;
     if (!list.classList.contains('settled')) setTimeout(() => list.classList.add('settled'), 1400);
   }
-  const ss = JSON.stringify([f, action(), S && S.busy]);
+  const ss = JSON.stringify([f, action(), S && S.busy, L.lang]);
   if (ss !== sig.side) {
     sig.side = ss;
     const act = action();
     $('sv-side').innerHTML = f ? `
 <div class="pic"><img src="plus-a/img/${imgOf(f)}-wide.jpg" alt=""><div class="in"><p class="kicker">${esc(catLabel(f))}${f.version ? ' · v' + esc(f.version) : ''}</p><h2>${esc(f.name)}</h2></div></div>
-<p class="desc">${esc(f.desc || 'O dono deste servidor ainda não escreveu uma descrição.')}</p>
-<div class="grid"><div style="--n:0"><b class="num">${f.players}<small>/${f.max || '—'}</small></b><span>Jogadores</span></div>
-<div style="--n:1"><b class="num">${f.online === 1 && f.ms >= 0 ? f.ms + '<small> ms</small>' : f.online === 0 ? 'OFF' : '—'}</b><span>Ping</span></div>
-<div style="--n:2"><b>${f.password ? 'Senha' : 'Aberto'}</b><span>${esc(f.key)}</span></div></div>
+<p class="desc">${esc(f.desc || t('sv_nodesc'))}</p>
+<div class="grid"><div style="--n:0"><b class="num">${f.players}<small>/${f.max || '—'}</small></b><span>${esc(t('stat_players'))}</span></div>
+<div style="--n:1"><b class="num">${f.online === 1 && f.ms >= 0 ? f.ms + '<small> ms</small>' : f.online === 0 ? 'OFF' : '—'}</b><span>${esc(t('stat_ping'))}</span></div>
+<div style="--n:2"><b>${esc(t(f.password ? 'x_password' : 'x_open'))}</b><span>${esc(f.key)}</span></div></div>
 <div class="who">${(f.names || []).slice(0, 14).map((n, i) => `<span style="--n:${i}">${esc(n)}</span>`).join('')}</div>
 <div class="acts"><button class="play" data-play="${esc(f.key)}"${act.enabled ? '' : ' disabled'}><span>${esc(act.label)}</span><kbd>Enter</kbd></button>
-<button class="ghost" data-fav="${esc(f.key)}" aria-pressed="${f.fav}">${I.star}Favorito</button></div>
-<form class="direct" id="direct"><input name="addr" placeholder="Conectar por IP: 127.0.0.1:30120" autocomplete="off" spellcheck="false"><button>Conectar</button></form>`
-      : `<div class="sv-empty"><b>Conectar por IP</b>Digite o endereço do servidor.</div><form class="direct" id="direct"><input name="addr" placeholder="127.0.0.1:30120" autocomplete="off" spellcheck="false"><button>Conectar</button></form>`;
+<button class="ghost" data-fav="${esc(f.key)}" aria-pressed="${f.fav}">${I.star}${esc(t('fav'))}</button></div>
+<form class="direct" id="direct"><input name="addr" placeholder="${esc(t('sv_direct_ph'))}" autocomplete="off" spellcheck="false"><button>${esc(t('sv_connect'))}</button></form>`
+      : `<div class="sv-empty"><b>${esc(t('sv_direct_t'))}</b>${esc(t('sv_direct_text'))}</div><form class="direct" id="direct"><input name="addr" placeholder="127.0.0.1:30120" autocomplete="off" spellcheck="false"><button>${esc(t('sv_connect'))}</button></form>`;
   }
-  $('sv-ver').innerHTML = S && S.st !== 'ready' && S.status ? `<span class="status-dot"></span>${esc(S.status)}` : `${rows.length} na lista`;
+  $('sv-ver').innerHTML = S && S.st !== 'ready' && S.status ? `<span class="status-dot"></span>${esc(S.status)}` : esc(t('sv_inlist', rows.length));
 }
 $('p-servers').addEventListener('click', (e) => {
   const fv = e.target.closest('[data-fav]');
@@ -323,7 +329,7 @@ $('p-servers').addEventListener('submit', (e) => {
 });
 
 // ---------------------------------------------------------------- CONFIGURAÇÕES
-const SECS = [['conta', 'Conta'], ['jogo', 'Jogo'], ['voz', 'Áudio e voz'], ['teclas', 'Teclas'], ['graficos', 'Gráficos'], ['idioma', 'Idioma'], ['sobre', 'Sobre']];
+const SECS = ['conta', 'jogo', 'voz', 'teclas', 'graficos', 'idioma', 'sobre'].map((k) => [k, 'sec_' + k]);
 const LOCAL = JSON.parse(localStorage.getItem('multisix.ui') || '{}'); // preferências só da interface
 function saveLocal() { localStorage.setItem('multisix.ui', JSON.stringify(LOCAL)); applyLocal(); }
 function applyLocal() {
@@ -332,7 +338,7 @@ function applyLocal() {
   document.querySelectorAll('.bg img').forEach((i) => { i.style.animationName = LOCAL.drift === false ? 'bgIn' : ''; });
 }
 applyLocal();
-$('st-nav').insertAdjacentHTML('beforeend', SECS.map(([k, l], i) => `<li><button data-sec="${k}" style="--n:${i}"><i>${String(i + 1).padStart(2, '0')}</i><b>${l}</b></button></li>`).join(''));
+$('st-nav').insertAdjacentHTML('beforeend', SECS.map(([k, l], i) => `<li><button data-sec="${k}" style="--n:${i}"><i>${String(i + 1).padStart(2, '0')}</i><b data-i18n="${l}">${esc(t(l))}</b></button></li>`).join(''));
 $('st-nav').addEventListener('click', (e) => { const b = e.target.closest('[data-sec]'); if (b) { U.sec = b.dataset.sec; render(); } });
 const tog = (id, on, extra) => `<button class="toggle" role="switch" data-t="${id}" aria-checked="${!!on}"${extra || ''}></button>`;
 const item = (n, title, text, ctl, cls) => `<div class="item${cls ? ' ' + cls : ''}" style="--n:${n}"><div><h4>${title}</h4>${text ? `<p>${text}</p>` : ''}</div><div class="ctl">${ctl}</div></div>`;
@@ -341,7 +347,7 @@ const FMT = {
   mic: (v) => `${Math.round(v * 100)}<small>%</small>`, out: (v) => `${Math.round(v * 100)}<small>%</small>`,
   vad: (v) => `${Math.round(v)}<small> dB</small>`,
 };
-const keycap = (id, vk, name, allowNone) => `<button class="keycap${vk ? '' : ' none'}" data-k="${id}" data-none="${allowNone ? 1 : 0}">${vk ? esc(name) : 'Nenhuma'}</button>`;
+const keycap = (id, vk, name, allowNone) => `<button class="keycap${vk ? '' : ' none'}" data-k="${id}" data-none="${allowNone ? 1 : 0}">${vk ? esc(name) : esc(t('k_none'))}</button>`;
 function selBox(id, cur, list, def) {
   const items = [['', def]].concat(list.map((n) => [n, n]));
   const label = (items.find((x) => x[0] === cur) || items[0])[1];
@@ -349,43 +355,44 @@ function selBox(id, cur, list, def) {
 }
 function secHTML(k) {
   const v = (S && S.voice) || {};
-  const H = (kick, title, lede) => `<p class="kicker">${kick}</p><h2>${title}</h2><p class="lede">${lede}</p>`;
+  const H = (kick, title, lede) => `<p class="kicker">${esc(t(kick))}</p><h2>${esc(t(title))}</h2><p class="lede">${esc(t(lede))}</p>`;
+  const e = (k, ...a) => esc(t(k, ...a));
   let n = 0;
-  if (k === 'conta') return H('Conta', 'Seu perfil', 'Como você aparece para os outros jogadores nos servidores.') + `<div class="st-items">
-${item(n++, 'Nome de jogador', S && S.player && !S.playerValid ? '<span class="warn">Use 3 a 20 caracteres: letras, números, espaço, - e _.</span>' : 'Aparece no chat, na lista de jogadores e para a polícia do servidor.',
-    `<input class="field" id="f-name" maxlength="20" value="${esc(S ? S.player : '')}" placeholder="Seu nome" spellcheck="false">`)}
-${item(n++, 'Personagens', S ? (S.chars ? `${S.chars} ${S.chars === 1 ? 'personagem' : 'personagens'}${S.charName ? ' · escolhido: ' + esc(S.charName) : ''}` : 'Nenhum personagem ainda. Crie um antes de entrar.') : '', '<button class="btn" data-cmd="native" data-page="characters">Gerenciar</button>')}
-${item(n++, 'Mostrar no Discord', S && !S.discordConfigured ? 'O Discord ainda não foi configurado neste launcher.' : 'Mostra o servidor em que você está jogando no seu perfil.', tog('showDiscord', S && S.showDiscord))}</div>`;
-  if (k === 'jogo') return H('Jogo', 'GTA VI e cliente', 'O multiSIX só abre com o GTA VI original instalado e íntegro.') + `<div class="st-items">
-${item(n++, 'Pasta do GTA VI', `${esc(S ? S.gameChip : '')}<div class="path">${esc((S && S.gamePath) || 'Não definida')}</div>`, '<button class="btn" data-cmd="locate">Localizar</button><button class="btn" data-cmd="verify">Verificar</button>')}
-${item(n++, 'Pasta do cliente multiSIX', `Versão disponível: ${esc((S && S.clientVersion) || '—')}${S && S.installSize ? ' · ' + esc(S.installSize) : ''}<div class="path">${esc((S && S.installDir) || '—')}</div>`, '<button class="btn" data-cmd="chdir">Alterar</button><button class="btn" data-cmd="opendir">Abrir</button>')}
-${item(n++, 'Reparar arquivos', 'Confere todos os arquivos do cliente e baixa de novo o que estiver faltando ou alterado.', `<button class="btn gold" data-cmd="install"${S && S.busy ? ' disabled' : ''}>Reparar</button>`)}</div>`;
-  if (k === 'voz') return H('Áudio e voz', 'Chat de voz', 'Vale na hora, mesmo com o jogo aberto.') + `<div class="st-items">
-${item(n++, 'Chat de voz', 'Liga ou desliga o microfone e as vozes dos outros jogadores.', tog('v-enabled', v.enabled))}
-${item(n++, 'Modo do microfone', v.ptt ? 'Aperte e segure a tecla de falar.' : 'Abre sozinho quando você fala acima da sensibilidade.', `<div class="seg" data-seg="ptt"><i class="knob"></i><button data-v="1" aria-pressed="${!!v.ptt}">Apertar para falar</button><button data-v="0" aria-pressed="${!v.ptt}">Automático</button></div>`, v.enabled ? '' : 'dis')}
-${item(n++, 'Microfone', S && S.audioError ? esc(S.audioError) : 'Dispositivo de entrada.', selBox('input', v.input || '', (S && S.inputs) || [], 'Padrão do Windows'), v.enabled ? '' : 'dis')}
-${item(n++, 'Saída', 'Onde as vozes tocam.', selBox('output', v.output || '', (S && S.outputs) || [], 'Padrão do Windows'), v.enabled ? '' : 'dis')}
-${item(n++, 'Volume do microfone', '', range('mic', v.mic == null ? 1 : v.mic, 0, 2, .01, FMT.mic), v.enabled ? '' : 'dis')}
-${item(n++, 'Volume das vozes', '', range('out', v.out == null ? 1 : v.out, 0, 2, .01, FMT.out), v.enabled ? '' : 'dis')}
-${item(n++, 'Sensibilidade', 'Modo automático: o microfone abre acima deste nível.', range('vad', v.vad == null ? -45 : v.vad, -70, -10, 1, FMT.vad), v.enabled && !v.ptt ? '' : 'dis')}</div>`;
-  if (k === 'teclas') return H('Teclas', 'Controles de voz', 'Clique na tecla e aperte a nova. Esc cancela, Backspace limpa.') + `<div class="st-items">
-${item(n++, 'Falar', 'Segure para falar (modo apertar para falar).', keycap('pttKey', v.pttKey, v.pttName, false))}
-${item(n++, 'Trocar alcance', 'Sussurrar, normal e gritar.', keycap('rangeKey', v.rangeKey, v.rangeName, true))}
-${item(n++, 'Mutar microfone', 'Liga e desliga o seu microfone.', keycap('muteKey', v.muteKey, v.muteName, true))}
-${item(n++, 'Alcance inicial', '', `<div class="seg" data-seg="range"><i class="knob"></i>${['Sussurrar', 'Normal', 'Gritar'].map((l, i) => `<button data-v="${i}" aria-pressed="${(v.range == null ? 1 : v.range) === i}">${l}</button>`).join('')}</div>`)}</div>`;
-  if (k === 'graficos') return H('Gráficos', 'Visual do launcher', 'Os gráficos do jogo seguem as opções do próprio GTA VI. Aqui você ajusta esta janela.') + `<div class="st-items">
-${item(n++, 'Animações', 'Entradas, transições e movimentos da interface.', tog('l-anim', !LOCAL.reduce))}
-${item(n++, 'Fundo em movimento', 'A foto do servidor anda devagar ao fundo.', tog('l-drift', LOCAL.drift !== false))}
-${item(n++, 'Textura de filme', 'O grão leve por cima da tela.', tog('l-grain', LOCAL.grain !== false))}
-${item(n++, 'Janela de chat antiga', 'Abre também o 6M-chat.exe junto com o jogo (sixm.ini, chat_janela).', tog('ini-chat_janela', S && S.ini && S.ini.chat_janela), S && S.ini && !S.ini.found ? 'dis' : '')}</div>`;
-  if (k === 'idioma') return H('Idioma', 'Idioma', 'O multiSIX está em português. Outros idiomas chegam depois.') + `<div class="st-items" style="border:0;padding-top:8px"><div class="langs" style="animation:fadeUp .55s var(--ease) .12s both">
-<button class="lang" aria-pressed="true"><b>Português</b><span>Brasil</span></button><button class="lang" disabled><b>English</b><span>Em breve</span></button><button class="lang" disabled><b>Español</b><span>Em breve</span></button></div></div>`;
-  if (k === 'sobre') return H('Sobre', 'multiSIX', 'Projeto independente. Não afiliado a nenhuma empresa de jogos.') + `<div class="st-items">
-${item(n++, 'Versões', '', `<span class="about-big">Launcher<small>${esc(S ? S.launcherVersion : '')}</small></span><span class="about-big" style="margin-left:24px">Cliente<small>${esc((S && S.clientVersion) || '—')}</small></span>`)}
-${item(n++, 'Lista de servidores', 'Busca a lista e o ping de novo agora.', '<button class="btn" data-cmd="refresh">Atualizar</button>')}
-${item(n++, 'Arquivo de configuração', 'launcher.config.json, ao lado do 6M.exe.', '<button class="btn" data-cmd="opencfg">Abrir</button>')}
-${item(n++, 'Modo de investigação', 'Grava sixm-probe.bin para ajudar a achar erros (sixm.ini, probe). Deixe desligado.', tog('ini-probe', S && S.ini && S.ini.probe), S && S.ini && !S.ini.found ? 'dis' : '')}
-${item(n++, 'Meu servidor', 'Abrir um servidor neste PC.', '<button class="btn" data-cmd="native" data-page="host">Abrir</button>')}</div>`;
+  if (k === 'conta') return H('sec_conta', 'conta_title', 'conta_lede') + `<div class="st-items">
+${item(n++, e('name_t'), S && S.player && !S.playerValid ? `<span class="warn">${e('name_bad')}</span>` : e('name_help'),
+    `<input class="field" id="f-name" maxlength="20" value="${esc(S ? S.player : '')}" placeholder="${e('name_ph')}" spellcheck="false">`)}
+${item(n++, e('chars_t'), S ? (S.chars ? e(S.chars === 1 ? 'chars_n1' : 'chars_n', S.chars) + (S.charName ? e('chars_sel', S.charName) : '') : e('chars_none')) : '', `<button class="btn" data-cmd="native" data-page="characters">${e('manage')}</button>`)}
+${item(n++, e('discord_t'), e(S && !S.discordConfigured ? 'discord_off' : 'discord_on'), tog('showDiscord', S && S.showDiscord))}</div>`;
+  if (k === 'jogo') return H('sec_jogo', 'jogo_title', 'jogo_lede') + `<div class="st-items">
+${item(n++, e('gta_folder'), `${esc(S ? S.gameChip : '')}<div class="path">${esc((S && S.gamePath) || t('notset'))}</div>`, `<button class="btn" data-cmd="locate">${e('act_locate')}</button><button class="btn" data-cmd="verify">${e('act_verify')}</button>`)}
+${item(n++, e('client_folder'), `${e('client_ver', (S && S.clientVersion) || '—')}${S && S.installSize ? ' · ' + esc(S.installSize) : ''}<div class="path">${esc((S && S.installDir) || '—')}</div>`, `<button class="btn" data-cmd="chdir">${e('change')}</button><button class="btn" data-cmd="opendir">${e('open')}</button>`)}
+${item(n++, e('repair_t'), e('repair_text'), `<button class="btn gold" data-cmd="install"${S && S.busy ? ' disabled' : ''}>${e('act_repair')}</button>`)}</div>`;
+  if (k === 'voz') return H('sec_voz', 'voz_title', 'voz_lede') + `<div class="st-items">
+${item(n++, e('voz_title'), e('voz_toggle_text'), tog('v-enabled', v.enabled))}
+${item(n++, e('mic_mode'), e(v.ptt ? 'ptt_text' : 'auto_text'), `<div class="seg" data-seg="ptt"><i class="knob"></i><button data-v="1" aria-pressed="${!!v.ptt}">${e('ptt')}</button><button data-v="0" aria-pressed="${!v.ptt}">${e('auto')}</button></div>`, v.enabled ? '' : 'dis')}
+${item(n++, e('mic'), S && S.audioError ? esc(S.audioError) : e('mic_text'), selBox('input', v.input || '', (S && S.inputs) || [], t('win_default')), v.enabled ? '' : 'dis')}
+${item(n++, e('out_t'), e('out_text'), selBox('output', v.output || '', (S && S.outputs) || [], t('win_default')), v.enabled ? '' : 'dis')}
+${item(n++, e('mic_vol'), '', range('mic', v.mic == null ? 1 : v.mic, 0, 2, .01, FMT.mic), v.enabled ? '' : 'dis')}
+${item(n++, e('out_vol'), '', range('out', v.out == null ? 1 : v.out, 0, 2, .01, FMT.out), v.enabled ? '' : 'dis')}
+${item(n++, e('sens'), e('sens_text'), range('vad', v.vad == null ? -45 : v.vad, -70, -10, 1, FMT.vad), v.enabled && !v.ptt ? '' : 'dis')}</div>`;
+  if (k === 'teclas') return H('sec_teclas', 'keys_title', 'keys_lede') + `<div class="st-items">
+${item(n++, e('k_talk'), e('k_talk_text'), keycap('pttKey', v.pttKey, v.pttName, false))}
+${item(n++, e('k_range'), e('k_range_text'), keycap('rangeKey', v.rangeKey, v.rangeName, true))}
+${item(n++, e('k_mute'), e('k_mute_text'), keycap('muteKey', v.muteKey, v.muteName, true))}
+${item(n++, e('k_start_range'), '', `<div class="seg" data-seg="range"><i class="knob"></i>${['r_whisper', 'r_normal', 'r_shout'].map((l, i) => `<button data-v="${i}" aria-pressed="${(v.range == null ? 1 : v.range) === i}">${e(l)}</button>`).join('')}</div>`)}</div>`;
+  if (k === 'graficos') return H('sec_graficos', 'gfx_title', 'gfx_lede') + `<div class="st-items">
+${item(n++, e('anim_t'), e('anim_text'), tog('l-anim', !LOCAL.reduce))}
+${item(n++, e('drift_t'), e('drift_text'), tog('l-drift', LOCAL.drift !== false))}
+${item(n++, e('grain_t'), e('grain_text'), tog('l-grain', LOCAL.grain !== false))}
+${item(n++, e('chatwin_t'), e('chatwin_text'), tog('ini-chat_janela', S && S.ini && S.ini.chat_janela), S && S.ini && !S.ini.found ? 'dis' : '')}</div>`;
+  if (k === 'idioma') return H('sec_idioma', 'sec_idioma', 'lang_lede') + `<div class="st-items" style="border:0;padding-top:8px"><div class="langs" style="animation:fadeUp .55s var(--ease) .12s both">
+${L.LANGS.map(([c, name]) => `<button class="lang" data-lang="${c}" aria-pressed="${c === L.lang}"><b>${esc(name)}</b><span>${c === 'en' ? e('lang_default') : c === 'pt' ? 'Brasil' : 'France'}</span></button>`).join('')}</div></div>`;
+  if (k === 'sobre') return H('sec_sobre', 'multiSIX', 'about_lede') + `<div class="st-items">
+${item(n++, e('versions'), '', `<span class="about-big">Launcher<small>${esc(S ? S.launcherVersion : '')}</small></span><span class="about-big" style="margin-left:24px">${e('ver_client')}<small>${esc((S && S.clientVersion) || '—')}</small></span>`)}
+${item(n++, e('srvlist_t'), e('srvlist_text'), `<button class="btn" data-cmd="refresh">${e('refresh')}</button>`)}
+${item(n++, e('cfg_t'), e('cfg_text'), `<button class="btn" data-cmd="opencfg">${e('open')}</button>`)}
+${item(n++, e('probe_t'), e('probe_text'), tog('ini-probe', S && S.ini && S.ini.probe), S && S.ini && !S.ini.found ? 'dis' : '')}
+${item(n++, e('myserver_t'), e('myserver_text'), `<button class="btn" data-cmd="native" data-page="host">${e('open')}</button>`)}</div>`;
   return '';
 }
 let capturing = null, dragging = null;
@@ -395,7 +402,7 @@ function renderSettings() {
   const ix = SECS.findIndex((x) => x[0] === U.sec);
   const nb = navBtns[ix];
   if (nb) $('st-ind').style.transform = `translateY(${nb.parentElement.offsetTop}px)`;
-  const s2 = S ? JSON.stringify([S.player, S.playerValid, S.chars, S.charName, S.showDiscord, S.closeOnPlay, S.smoothStart, S.discordConfigured, S.gameChip, S.gamePath, S.installDir, S.clientVersion, S.busy, S.voice, S.inputs, S.outputs, S.audioError, S.ini, S.launcherVersion]) : '';
+  const s2 = S ? JSON.stringify([L.lang, S.player, S.playerValid, S.chars, S.charName, S.showDiscord, S.closeOnPlay, S.smoothStart, S.discordConfigured, S.gameChip, S.gamePath, S.installDir, S.clientVersion, S.busy, S.voice, S.inputs, S.outputs, S.audioError, S.ini, S.launcherVersion]) : '';
   if (U.sec !== sig.sec || (s2 !== sig.settings && !capturing && !dragging && !document.activeElement.matches('#st-body input') && !$('st-body').querySelector('.sel.open'))) {
     const changed = U.sec !== sig.sec;
     sig.sec = U.sec; sig.settings = s2;
@@ -406,15 +413,17 @@ function renderSettings() {
     body.querySelectorAll('.seg').forEach(placeKnob);
     if (U.sec === 'voz' && S && !(S.inputs || []).length && !sig.devAsked) { sig.devAsked = true; send('devices'); }
   }
-  $('st-ver').textContent = S ? `Launcher ${S.launcherVersion} · cliente ${S.clientVersion || '—'}` : '';
+  $('st-ver').textContent = S ? t('st_ver', S.launcherVersion, S.clientVersion || '—') : '';
 }
 const body = $('st-body');
 body.addEventListener('click', (e) => {
-  const t = e.target.closest('[data-t]');
-  if (t) {
-    const on = t.getAttribute('aria-checked') !== 'true';
-    t.setAttribute('aria-checked', on);
-    const id = t.dataset.t;
+  const lg = e.target.closest('[data-lang]');
+  if (lg) { setLang(lg.dataset.lang); return; }
+  const tg = e.target.closest('[data-t]');
+  if (tg) {
+    const on = tg.getAttribute('aria-checked') !== 'true';
+    tg.setAttribute('aria-checked', on);
+    const id = tg.dataset.t;
     if (id === 'showDiscord' || id === 'closeOnPlay' || id === 'smoothStart') send('setBool', {key: id, value: on});
     else if (id === 'v-enabled') send('voice', {enabled: on});
     else if (id.startsWith('ini-')) send('ini', {key: id.slice(4), value: on});
@@ -474,7 +483,7 @@ function moveRange(e) {
 const MOUSE_VK = {1: 4, 3: 5, 4: 6};
 function startCapture(k) {
   if (capturing) capturing.classList.remove('wait');
-  capturing = k; k.classList.add('wait'); k.textContent = 'Aperte uma tecla…';
+  capturing = k; k.classList.add('wait'); k.textContent = t('k_press');
 }
 function finishCapture(vk) {
   const k = capturing; capturing = null;
@@ -507,20 +516,20 @@ function renderConnect() {
   const L = S.launching;
   let steps, cur, p;
   if (L) {
-    steps = [['Conferindo o jogo', ''], ['Versão do servidor', ''], ['Abrindo o GTA VI', ''], ['Entrando na cidade', '']];
+    steps = [[t('step_game'), ''], [t('step_version'), ''], [t('step_open'), ''], [t('step_city'), '']];
     cur = clamp(S.launchStep - 1, 0, 3);
     p = [6, 30, 70, 92][cur];
-    $('c-kicker').textContent = 'Entrando em';
+    $('c-kicker').textContent = t('c_joining');
     $('c-name').textContent = S.launchTarget || '';
     $('c-file').textContent = S.launchKey || '—';
     $('c-rate').textContent = '—';
     $('c-eta').textContent = '—';
   } else {
     const ph = S.progPhase || 1;
-    steps = [['Conferindo o GTA VI', ph === 1 ? S.progBytes : ''], ['Conferindo arquivos', ph === 2 ? S.progBytes : ''], ['Baixando arquivos', ph === 3 ? S.progBytes : ''], ['Pronto para jogar', '']];
+    steps = [[t('up_gta'), ph === 1 ? S.progBytes : ''], [t('up_files'), ph === 2 ? S.progBytes : ''], [t('up_download'), ph === 3 ? S.progBytes : ''], [t('up_ready'), '']];
     cur = ph - 1;
     p = Math.round((S.prog || 0) * 100);
-    $('c-kicker').textContent = ph === 1 ? 'Conferindo' : 'Atualizando';
+    $('c-kicker').textContent = t(ph === 1 ? 'c_checking' : 'c_updating');
     $('c-name').textContent = ph === 1 ? 'GTA VI' : 'multiSIX';
     $('c-file').textContent = S.progFile || '—';
     $('c-rate').textContent = S.progRate || '—';
@@ -541,7 +550,7 @@ $('c-cancel').addEventListener('click', () => send('cancel'));
 // ---------------------------------------------------------------- ENTRANDO NO SERVIDOR (caixinha por cima do launcher)
 // O 6M.exe segura o launcher na tela até a janela do jogo existir e o cliente do 6M estar de pé; aí o jogo vem
 // para a frente e o launcher fecha. Erro: aparece aqui mesmo, com Tentar de novo / Fechar.
-const JOIN_STEPS = ['Conferindo o jogo', 'Conferindo o jogo', 'Versão do servidor', 'Abrindo o GTA VI', 'Conectando ao servidor', 'Entrando'];
+const JOIN_STEPS = ['step_game', 'step_game', 'step_version', 'step_open', 'step_connect', 'step_enter'];
 const JOIN_PCT = [4, 10, 22, 40, 72, 100];
 let joinSig = '';
 function joinOpen() { return !$('join').hidden; }
@@ -552,17 +561,17 @@ function renderJoin() {
   box.hidden = !on;
   if (!on) { joinSig = ''; return; }
   const st = clamp(S.launchStep || 0, 0, 5);
-  const sig = JSON.stringify([err || '', err ? -1 : st, S.launchTarget]);
+  const sig = JSON.stringify([err || '', err ? -1 : st, S.launchTarget, L.lang]);
   if (sig === joinSig) return;
   joinSig = sig;
   box.firstElementChild.classList.toggle('err', !!err);
-  $('j-kicker').textContent = err ? 'Não deu para entrar' : 'Conectando';
+  $('j-kicker').textContent = t(err ? 'j_fail' : 'j_connecting');
   $('j-name').textContent = S.launchTarget || S.launchKey || '';
-  $('j-step').textContent = err || JOIN_STEPS[st] + '…';
+  $('j-step').textContent = err || t(JOIN_STEPS[st]) + '…';
   $('j-bar').style.setProperty('--p', ((err ? 100 : JOIN_PCT[st]) / 100).toFixed(3));
   $('j-acts').innerHTML = err
-    ? '<button class="btn gold" data-j="retry">Tentar de novo</button><button class="btn" data-j="close">Fechar</button>'
-    : '<button class="btn" data-j="cancel">Cancelar <kbd>Esc</kbd></button>';
+    ? `<button class="btn gold" data-j="retry">${esc(t('retry'))}</button><button class="btn" data-j="close">${esc(t('close'))}</button>`
+    : `<button class="btn" data-j="cancel">${esc(t('cancel'))} <kbd>Esc</kbd></button>`;
 }
 $('join').addEventListener('click', (e) => {
   const b = e.target.closest('[data-j]'); if (!b) return;
@@ -578,17 +587,17 @@ function renderModal() {
   const v = $('veil');
   let key = '', html = '';
   if (S && S.wantPassword) {
-    key = 'pw:' + S.pwTarget;
-    html = `<form class="sheet" id="m-pw"><p class="kicker">Servidor protegido</p><h2>Senha</h2><p>${esc(S.pwTarget)} pede senha para entrar. Ela fica só na memória.</p>
-<input class="field" type="password" name="pw" placeholder="Senha do servidor" autocomplete="off"><div class="acts"><button class="btn gold">Entrar</button><button type="button" class="btn" data-m="pwcancel">Cancelar</button></div></form>`;
+    key = 'pw:' + S.pwTarget + L.lang;
+    html = `<form class="sheet" id="m-pw"><p class="kicker">${esc(t('pw_kicker'))}</p><h2>${esc(t('x_password'))}</h2><p>${esc(t('pw_text', S.pwTarget))}</p>
+<input class="field" type="password" name="pw" placeholder="${esc(t('pw_ph'))}" autocomplete="off"><div class="acts"><button class="btn gold">${esc(t('join_btn'))}</button><button type="button" class="btn" data-m="pwcancel">${esc(t('cancel'))}</button></div></form>`;
   } else if (S && S.wantFirstRun) {
-    key = 'first';
-    html = `<div class="sheet"><p class="kicker">Primeira vez</p><h2>Onde está o GTA VI?</h2><p>Para jogar online você precisa do GTA VI original instalado. Escolha a pasta do jogo (a que tem ${esc(S.gameExe || 'o executável')}).\nDá para mudar depois em Configurações.</p>
-<div class="acts"><button class="btn gold" data-m="locate">Escolher pasta</button><button class="btn" data-m="later">Agora não</button></div></div>`;
+    key = 'first' + L.lang;
+    html = `<div class="sheet"><p class="kicker">${esc(t('first_kicker'))}</p><h2>${esc(t('first_title'))}</h2><p>${esc(t('first_text', S.gameExe || t('first_exe')))}</p>
+<div class="acts"><button class="btn gold" data-m="locate">${esc(t('first_pick'))}</button><button class="btn" data-m="later">${esc(t('not_now'))}</button></div></div>`;
   } else if (S && S.error) {
-    key = 'err:' + S.error;
-    const extra = S.st === 'gameMissing' ? '<button class="btn" data-m="locate2">Localizar GTA VI</button>' : S.st === 'error' || S.st === 'gameInvalid' ? '<button class="btn" data-m="verify">Tentar de novo</button>' : '';
-    html = `<div class="sheet err"><p class="kicker">Atenção</p><h2>Algo deu errado</h2><p>${esc(S.error)}</p><div class="acts"><button class="btn gold" data-m="ok">Entendi</button>${extra}</div></div>`;
+    key = 'err:' + S.error + L.lang;
+    const extra = S.st === 'gameMissing' ? `<button class="btn" data-m="locate2">${esc(t('locate_gta'))}</button>` : S.st === 'error' || S.st === 'gameInvalid' ? `<button class="btn" data-m="verify">${esc(t('retry'))}</button>` : '';
+    html = `<div class="sheet err"><p class="kicker">${esc(t('err_kicker'))}</p><h2>${esc(t('err_title'))}</h2><p>${esc(S.error)}</p><div class="acts"><button class="btn gold" data-m="ok">${esc(t('ok'))}</button>${extra}</div></div>`;
   }
   if (key === modalKey) return;
   modalKey = key;
@@ -625,13 +634,41 @@ function renderToast() {
 // ---------------------------------------------------------------- topo: conta e busca
 function renderTop() {
   const n = (S && S.player) || '';
-  $('uname').textContent = n || 'Definir nome';
+  $('uname').textContent = n || t('top_setname');
   $('av').textContent = n ? n[0].toUpperCase() : '?';
-  $('ustate').textContent = !S ? '' : S.gameOk === 2 ? 'GTA VI com problema' : n ? 'Online' : 'Sem nome';
+  $('ustate').textContent = !S ? '' : t(S.gameOk === 2 ? 'top_gamebad' : n ? 'top_online' : 'top_noname');
 }
 const q = $('q');
 q.addEventListener('input', () => { U.q = q.value; if (U.page !== 'servers') go('servers', {tab: 'all'}); else { sig.list = ''; render(); } });
 q.addEventListener('keydown', (e) => { if (e.key === 'Escape') { q.value = ''; U.q = ''; q.blur(); render(); } });
+
+// ---------------------------------------------------------------- idioma (en padrão, pt, fr): seletor no topo e em Configurações > Idioma
+const langBtn = $('lang-cur'), langList = $('lang-list'), langPick = $('langpick');
+function renderLangPick() {
+  const cur = L.LANGS.find((x) => x[0] === L.lang) || L.LANGS[0];
+  if (langBtn && cur) langBtn.textContent = cur[2];
+  if (langList) langList.innerHTML = L.LANGS.map(([c, name, short]) => `<li><button type="button" role="menuitemradio" data-lang="${c}" aria-checked="${c === L.lang}"><b>${short}</b>${esc(name)}</button></li>`).join('');
+}
+function applyLang(c) { // troca os textos da página (sem avisar o 6M.exe)
+  L.set(c);
+  renderLangPick();
+  renderNews();
+  for (const k in sig) sig[k] = '';
+  sig.hero = sig.hero ? '#' : '';
+  modalKey = '!';
+  joinSig = '';
+  render();
+}
+function setLang(c) { // escolha do jogador: a página muda na hora e o 6M.exe grava (launcher + sixm.ini do jogo)
+  applyLang(c);
+  send('lang', {code: L.lang});
+}
+if (langBtn) {
+  langBtn.addEventListener('click', (e) => { e.stopPropagation(); const open = !langPick.classList.contains('open'); langPick.classList.toggle('open', open); langBtn.setAttribute('aria-expanded', open); });
+  langList.addEventListener('click', (e) => { const b = e.target.closest('[data-lang]'); if (b) { setLang(b.dataset.lang); langPick.classList.remove('open'); langBtn.setAttribute('aria-expanded', false); } });
+  document.addEventListener('mousedown', (e) => { if (!e.target.closest('#langpick')) { langPick.classList.remove('open'); langBtn.setAttribute('aria-expanded', false); } });
+}
+renderLangPick();
 
 // ---------------------------------------------------------------- teclado
 function moveSel(d) {
@@ -653,6 +690,7 @@ addEventListener('keydown', (e) => {
     return;
   }
   if (e.key === 'Escape') {
+    if (langPick && langPick.classList.contains('open')) { langPick.classList.remove('open'); return; }
     if (!$('veil').hidden) { const c = $('veil').querySelector('[data-m=pwcancel],[data-m=later],[data-m=ok]'); if (c) c.click(); return; }
     if (U.page === 'connect') { send('cancel'); return; }
     if (typing) return;
@@ -698,6 +736,7 @@ function render() {
 function onState(st) {
   const firstState = !S;
   S = st;
+  if (S.lang && S.lang !== L.lang) applyLang(S.lang);
   if (firstState && !U.sel) U.sel = S.selKey || S.homeKey || '';
   if (U.sel && !baseRows().some((r) => r.key === U.sel)) U.sel = S.homeKey || '';
   // telas de progresso: verificação/instalação/abertura do jogo (depois da abertura)

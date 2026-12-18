@@ -1,4 +1,8 @@
 [
-  {"date": "2026-12-17", "label": "17 dez", "title": "Launcher novo", "text": "Visual novo, lista de servidores, configurações e tela de abertura animada."},
-  {"date": "2026-12-17", "label": "17 dez", "title": "NUI mais rápida", "text": "As telas dentro do jogo agora rodam a 60 quadros por segundo."}
+  {"date": "2026-12-17", "label": "17 dez", "title": "Launcher novo", "text": "Visual novo, lista de servidores, configurações e tela de abertura animada.",
+   "en": {"label": "Dec 17", "title": "New launcher", "text": "New look, server list, settings and an animated opening screen."},
+   "fr": {"label": "17 déc", "title": "Nouveau launcher", "text": "Nouveau look, liste des serveurs, paramètres et écran d’ouverture animé."}},
+  {"date": "2026-12-17", "label": "17 dez", "title": "NUI mais rápida", "text": "As telas dentro do jogo agora rodam a 60 quadros por segundo.",
+   "en": {"label": "Dec 17", "title": "Faster NUI", "text": "In-game screens now run at 60 frames per second."},
+   "fr": {"label": "17 déc", "title": "NUI plus rapide", "text": "Les écrans en jeu tournent désormais à 60 images par seconde."}}
 ]
