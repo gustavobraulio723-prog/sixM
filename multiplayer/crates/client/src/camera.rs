@@ -342,7 +342,8 @@ pub trait Jogo {
 #[derive(Clone, Debug, PartialEq)]
 enum Modo {
     Orbita(Orbita),
-    Descida { d: Descida, alvo: V3, plano: usize },
+    /// `corte`: t (ms) do último corte de plano (tremor); `solta`: t em que solta a câmera (depois do flash subir).
+    Descida { d: Descida, alvo: V3, plano: usize, corte: u64, solta: Option<u64> },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -365,6 +366,39 @@ pub const CONFERE_MS: u64 = 1_000;
 /// v130: no fim da descida o personagem tem que estar a até SEGURA_DIST m do alvo; senão segura o último plano até SEGURA_MS.
 pub const SEGURA_DIST: f32 = 30.0;
 pub const SEGURA_MS: u64 = 6_000;
+/// v131: tremor quando a descida bate num plano novo: dura TREMOR_MS e some com e^(-t/85 ms). Mexe só no ponto para onde a
+/// câmera olha (balança o ângulo ~0,35° no começo em qualquer altura: deslocamento = 0,6% da altura do plano).
+pub const TREMOR_MS: u64 = 420;
+pub fn tremor(dt_ms: u64, altura: f32) -> V3 {
+    if dt_ms >= TREMOR_MS {
+        return [0.0; 3];
+    }
+    let t = dt_ms as f32 / 1000.0;
+    let a = (altura * 0.006).clamp(0.05, 6.0) * (-(dt_ms as f32) / 85.0).exp();
+    let w = std::f32::consts::TAU;
+    [a * (w * 21.0 * t).sin(), a * 0.6 * (w * 29.0 * t + 1.3).sin(), a * 0.8 * (w * 24.5 * t + 0.4).cos()]
+}
+/// v131: flash na troca para a câmera do personagem: a câmera solta FLASH_PICO_MS depois do flash começar (no pico do branco),
+/// com no máximo FLASH_SUAVE_MS de transição.
+pub const FLASH_PICO_MS: u64 = 75;
+pub const FLASH_SUAVE_MS: u32 = 300;
+/// Brilho do flash (0..1) t ms depois de começar: sobe rápido (75 ms, suave), cai em curva (~400 ms). 0 depois de FLASH_MS.
+pub const FLASH_MS: u64 = 520;
+pub fn flash_alfa(t_ms: u64) -> f32 {
+    const PICO: f32 = 0.9;
+    let t = t_ms as f32;
+    if t_ms >= FLASH_MS {
+        0.0
+    } else if t < FLASH_PICO_MS as f32 {
+        let x = t / FLASH_PICO_MS as f32;
+        PICO * x * x * (3.0 - 2.0 * x)
+    } else {
+        PICO * (-(t - FLASH_PICO_MS as f32) / 120.0).exp()
+    }
+}
+/// v131: hora em que o flash começou (o win.rs desenha na camada por cima do jogo).
+pub static FLASH_DESDE: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
 /// Scripts diferentes tentados para criar a câmera antes de desistir.
 pub const SCRIPTS_MAX: usize = 6;
 /// Recriações por pedido de cinema (depois só religa o render).
@@ -397,6 +431,8 @@ pub struct Plano {
     recriadas: u8,
     /// Scripts (handlers) em que nenhum tipo de câmera foi aceito: não tenta de novo neles.
     handlers_ruins: Vec<u64>,
+    /// Pedido de flash (lido e zerado por `tomar_flash`).
+    flash: bool,
     /// Só testes: no lugar de ESPERAR_ABERTURA (estático, os testes rodam em paralelo).
     #[cfg(test)]
     espera_teste: Option<bool>,
@@ -404,7 +440,7 @@ pub struct Plano {
 
 impl Plano {
     pub fn novo(cfg: Config) -> Plano {
-        Plano { cfg, estado: Estado::Livre, fila: Vec::new(), recusados: Vec::new(), aceito: None, foco: false, esperou_abertura: false, recriadas: 0, handlers_ruins: Vec::new(),
+        Plano { cfg, estado: Estado::Livre, fila: Vec::new(), recusados: Vec::new(), aceito: None, foco: false, esperou_abertura: false, recriadas: 0, handlers_ruins: Vec::new(), flash: false,
             #[cfg(test)]
             espera_teste: None,
         }
@@ -487,7 +523,7 @@ impl Plano {
             Pedido::Descida(d) => {
                 let alvo = d.alvo.or_else(|| Self::posicao_do_jogador(j))?;
                 let (_, q) = descida_em(d, alvo, 0)?;
-                Some((Modo::Descida { d: d.clone(), alvo, plano: usize::MAX }, q, d.fov, alvo))
+                Some((Modo::Descida { d: d.clone(), alvo, plano: usize::MAX, corte: 0, solta: None }, q, d.fov, alvo))
             }
             Pedido::Parar { .. } => None,
         }
@@ -577,6 +613,11 @@ impl Plano {
         log
     }
 
+    /// O flash da troca de câmera foi pedido neste tick (zera).
+    pub fn tomar_flash(&mut self) -> bool {
+        std::mem::take(&mut self.flash)
+    }
+
     fn esperar_abertura(&self) -> bool {
         #[cfg(test)]
         if let Some(v) = self.espera_teste {
@@ -654,35 +695,50 @@ impl Plano {
         }
         let (q, modo) = match modo {
             Modo::Orbita(o) => (orbita_em(&o, t), Modo::Orbita(o)),
-            Modo::Descida { d, alvo, plano } => match descida_em(&d, alvo, t) {
-                Some((i, q)) if t < DESCIDA_MAX_MS => {
-                    if i != plano {
-                        log.push(format!("camera: descida plano {}/{} altura {:.0} m (t {} ms)", i + 1, d.alturas.len(), d.alturas[i], t));
-                    }
-                    (q, Modo::Descida { d, alvo, plano: i })
-                }
-                _ => {
-                    // v130: só desce até o personagem com ele de fato no alvo (o teleporte do servidor pode chegar depois do
-                    // fim dos planos). Fora (> SEGURA_DIST m ou sem posição): segura o último plano até SEGURA_MS a mais.
-                    let fim = duracao_descida(&d);
-                    let longe = Self::posicao_do_jogador(j).is_none_or(|p| dist(p, alvo) > SEGURA_DIST);
-                    if longe && t < fim + SEGURA_MS {
-                        if plano != usize::MAX {
-                            log.push(format!("camera: descida no fim, mas o personagem ainda nao esta no alvo; seguro o ultimo plano (ate {} ms)", SEGURA_MS));
+            Modo::Descida { d, alvo, plano, corte, solta } => {
+                let fim = duracao_descida(&d);
+                let ultimo = || descida_em(&d, alvo, fim.saturating_sub(1)).map(|(_, q)| q).unwrap_or(Quadro { pos: [alvo[0], alvo[1] - 20.0, alvo[2] + 35.0], olha: alvo });
+                match (solta, descida_em(&d, alvo, t)) {
+                    // v131: flash subindo; a câmera solta no pico (o corte para a câmera do jogo fica embaixo do branco)
+                    (Some(s), _) => {
+                        if t >= s {
+                            log.push(format!("camera: flash no pico; solto a camera ({} ms de transicao)", d.suave_ms.min(FLASH_SUAVE_MS)));
+                            self.soltar(j, cam, d.suave_ms.min(FLASH_SUAVE_MS), agora, log);
+                            return std::mem::replace(&mut self.estado, Estado::Livre);
                         }
-                        let q = descida_em(&d, alvo, fim.saturating_sub(1)).map(|(_, q)| q).unwrap_or(Quadro { pos: [alvo[0], alvo[1] - 20.0, alvo[2] + 35.0], olha: alvo });
-                        (q, Modo::Descida { d, alvo, plano: usize::MAX })
-                    } else {
-                        log.push(format!(
-                            "camera: descida terminou ({} ms); {}",
-                            t,
-                            if longe { "o personagem NAO chegou no alvo no limite; solto mesmo assim" } else { "personagem conferido no alvo; chegando nele" }
-                        ));
-                        self.soltar(j, cam, d.suave_ms, agora, log);
-                        return std::mem::replace(&mut self.estado, Estado::Livre);
+                        (ultimo(), Modo::Descida { d, alvo, plano, corte, solta })
+                    }
+                    (None, Some((i, mut q))) if t < DESCIDA_MAX_MS => {
+                        let mut corte = corte;
+                        if i != plano {
+                            corte = t;
+                            log.push(format!("camera: descida plano {}/{} altura {:.0} m (t {} ms); tremor", i + 1, d.alturas.len(), d.alturas[i], t));
+                        }
+                        let tr = tremor(t.saturating_sub(corte), d.alturas[i]);
+                        q.olha = [q.olha[0] + tr[0], q.olha[1] + tr[1], q.olha[2] + tr[2]];
+                        (q, Modo::Descida { d, alvo, plano: i, corte, solta: None })
+                    }
+                    (None, _) => {
+                        // v130: só desce até o personagem com ele de fato no alvo (o teleporte do servidor pode chegar depois do
+                        // fim dos planos). Fora (> SEGURA_DIST m ou sem posição): segura o último plano até SEGURA_MS a mais.
+                        let longe = Self::posicao_do_jogador(j).is_none_or(|p| dist(p, alvo) > SEGURA_DIST);
+                        if longe && t < fim + SEGURA_MS {
+                            if plano != usize::MAX {
+                                log.push(format!("camera: descida no fim, mas o personagem ainda nao esta no alvo; seguro o ultimo plano (ate {} ms)", SEGURA_MS));
+                            }
+                            (ultimo(), Modo::Descida { d, alvo, plano: usize::MAX, corte, solta: None })
+                        } else {
+                            log.push(format!(
+                                "camera: descida terminou ({} ms); {}; flash",
+                                t,
+                                if longe { "o personagem NAO chegou no alvo no limite; solto mesmo assim" } else { "personagem conferido no alvo; chegando nele" }
+                            ));
+                            self.flash = true;
+                            (ultimo(), Modo::Descida { d, alvo, plano, corte, solta: Some(t + FLASH_PICO_MS) })
+                        }
                     }
                 }
-            },
+            }
         };
         Self::mover(j, cam, q);
         // v130: a tela é conferida a cada CONFERE_MS (antes só uma vez, 500 ms depois de criar). MEDIDO no v129c: a câmera nasce
@@ -843,6 +899,11 @@ pub mod vivo {
         }
         ULTIMO_MS.store(agora, Ordering::Relaxed);
         let linhas = v.plano.tick(agora, &mut Real { base });
+        if v.plano.tomar_flash() {
+            if let Ok(mut f) = super::FLASH_DESDE.lock() {
+                *f = Some(Instant::now());
+            }
+        }
         if v.log.len() < 512 {
             v.log.extend(linhas);
         }
@@ -1201,7 +1262,10 @@ mod tests {
             assert!(log.iter().any(|l| l.contains(&format!("descida plano {n}/3"))), "{log:?}");
         }
         assert!(log.iter().any(|l| l.contains("descida terminou")));
-        assert!(log.iter().any(|l| l.contains("transicao 900 ms")));
+        assert!(log.iter().any(|l| l.contains("transicao 300 ms")), "embaixo do flash a transicao e curta: {log:?}");
+        let i_flash = log.iter().position(|l| l.contains("; flash")).unwrap();
+        let i_solta = log.iter().position(|l| l.contains("flash no pico")).unwrap();
+        assert!(i_flash < i_solta);
         assert!(j.cams.is_empty() && !j.render && !j.foco, "tudo solto no fim: {log:?}");
         assert!(!p.ocupado());
     }
@@ -1218,6 +1282,55 @@ mod tests {
         p.tick(10, &mut j);
         assert_eq!(p.estado_txt(), "descida");
         assert!((j.pos_cam[2] - 907.0).abs() < 0.01 && j.pos_cam[0] == 5.0);
+    }
+
+    #[test]
+    fn tremor_pequeno_e_some() {
+        let a0 = dist(tremor(10, 900.0), [0.0; 3]);
+        assert!(a0 > 0.5 && a0 < 7.0, "{a0}");
+        // ~0,35 grau na altura do plano
+        assert!((tremor(5, 35.0)[0].abs() + tremor(5, 35.0)[2].abs()) / 35.0 < 0.02);
+        assert!(dist(tremor(300, 900.0), [0.0; 3]) < 0.2 * 5.4);
+        assert_eq!(tremor(TREMOR_MS, 900.0), [0.0; 3]);
+        for dt in (0..TREMOR_MS).step_by(7) {
+            assert!(tremor(dt, 320.0).iter().all(|v| v.is_finite()));
+        }
+    }
+
+    #[test]
+    fn flash_sobe_rapido_e_cai_suave() {
+        assert_eq!(flash_alfa(0), 0.0);
+        assert!(flash_alfa(FLASH_PICO_MS) > 0.85);
+        assert!(flash_alfa(40) < flash_alfa(FLASH_PICO_MS));
+        let mut ant = flash_alfa(FLASH_PICO_MS);
+        for t in (FLASH_PICO_MS + 10..FLASH_MS).step_by(10) {
+            let a = flash_alfa(t);
+            assert!(a < ant && a >= 0.0);
+            ant = a;
+        }
+        assert!(flash_alfa(FLASH_MS - 1) < 0.05 && flash_alfa(FLASH_MS) == 0.0);
+    }
+
+    #[test]
+    fn descida_treme_a_cada_plano_e_pede_flash() {
+        let mut p = plano();
+        let mut j = Falso { handler: 1, aceitos: vec![joaat("DEFAULT_SCRIPTED_CAMERA")], jogador: Some([50.0, 60.0, 4.0]), ..Default::default() };
+        p.pedir(lua("descida", r#"{"x":50,"y":60,"z":4,"alturas":[800,200],"primeiro":600,"passo":500,"suave":900}"#));
+        let mut log = Vec::new();
+        let mut flash = 0;
+        let mut olhares = Vec::new();
+        let mut t = 0;
+        while t < 2500 {
+            log.extend(p.tick(t, &mut j));
+            flash += p.tomar_flash() as u32;
+            if let Some(f) = j.feitas.iter().rev().find(|f| f.0 == "POINT_CAM_AT_COORD") {
+                olhares.push(vetor(f.1[1], f.1[2]));
+            }
+            t += 16;
+        }
+        assert_eq!(log.iter().filter(|l| l.contains("tremor")).count(), 2, "{log:?}");
+        assert!(olhares.iter().any(|o| dist(*o, [50.0, 60.0, 4.0]) > 0.5), "o olhar balanca no corte");
+        assert_eq!(flash, 1);
     }
 
     #[test]

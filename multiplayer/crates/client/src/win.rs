@@ -885,10 +885,12 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     let mut perf_prev = Instant::now();
     let (mut perf_work_ms, mut perf_worst_ms, mut perf_iters) = (0f64, 0f64, 0u64);
     let mut perf_lines = log.lines;
+    let mut flash_desenhando = false;
     loop {
         // Main-loop work of the previous iteration = time since its start minus the sleep.
         let t_loop = Instant::now();
-        std::thread::sleep(TICK);
+        // v131: com o flash da câmera na tela o laço anda a ~100/s para a curva do branco sair suave
+        std::thread::sleep(if flash_desenhando { Duration::from_millis(8) } else { TICK });
         let now = Instant::now();
         {
             let work = t_loop.duration_since(perf_prev).as_secs_f64() * 1000.0;
@@ -1295,7 +1297,42 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             } else {
                 Vec::new()
             };
-            if !carregando.active() && (resized || tela_chat.needs_draw(now) || !tags.is_empty() || tela_tags_area.is_some() || scripts.screens.dirty || html_dirty) {
+            // v131: flash da troca para a câmera do personagem (camera.rs pede, aqui desenha por cima de tudo)
+            let flash_t = crate::camera::FLASH_DESDE.lock().ok().and_then(|f| *f).map(|t| now.saturating_duration_since(t).as_millis() as u64);
+            match flash_t {
+                Some(ft) if ft < crate::camera::FLASH_MS && !carregando.active() => {
+                    let cv = match tela_canvas.as_mut() {
+                        Some(c) if c.w == w && c.h == h => c,
+                        _ => tela_canvas.insert(crate::tela::Canvas::new(w, h)),
+                    };
+                    cv.set_clip(None);
+                    cv.fill(crate::tela::Rgba(255, 249, 238, crate::camera::flash_alfa(ft)));
+                    layer.publish(Some(cv), false, None);
+                    if !flash_desenhando {
+                        log.line("camera: flash na tela");
+                    }
+                    flash_desenhando = true;
+                    camada_velha = true;
+                    tela_canvas_limpa = false;
+                }
+                Some(_) => {
+                    if let Ok(mut f) = crate::camera::FLASH_DESDE.lock() {
+                        *f = None;
+                    }
+                    if flash_desenhando {
+                        if let Some(cv) = tela_canvas.as_mut() {
+                            cv.clear();
+                        }
+                        layer.publish(None, false, None);
+                        scripts.screens.invalidate();
+                        tela_chat.dirty = true;
+                    }
+                    flash_desenhando = false;
+                    camada_velha = true;
+                }
+                None => {}
+            }
+            if !flash_desenhando && !carregando.active() && (resized || tela_chat.needs_draw(now) || !tags.is_empty() || tela_tags_area.is_some() || scripts.screens.dirty || html_dirty) {
                 html_dirty = false;
                 let novo = !matches!(tela_canvas.as_ref(), Some(c) if c.w == w && c.h == h);
                 let cv = match tela_canvas.as_mut() {

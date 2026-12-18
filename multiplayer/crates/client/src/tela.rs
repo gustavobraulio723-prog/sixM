@@ -43,6 +43,15 @@ impl Canvas {
         self.px.fill(0);
     }
 
+    /// v131: a imagem toda com uma cor só (flash). Rápido: escreve o pixel pré-multiplicado direto, sem misturar.
+    pub fn fill(&mut self, c: Rgba) {
+        let a = c.3.clamp(0.0, 1.0);
+        let p = [(c.0 as f32 * a) as u8, (c.1 as f32 * a) as u8, (c.2 as f32 * a) as u8, (a * 255.0) as u8];
+        for px in self.px.chunks_exact_mut(4) {
+            px.copy_from_slice(&p);
+        }
+    }
+
     /// Limpa só o retângulo (x, y, w, h) (v120c: a camada inteira em 3440x1440 são 20 MB por quadro).
     pub fn clear_rect(&mut self, r: (u32, u32, u32, u32)) {
         let (x, y) = (r.0.min(self.w), r.1.min(self.h));
