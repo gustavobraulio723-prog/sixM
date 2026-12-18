@@ -78,3 +78,48 @@ Copiar o `sixm-core.bin` novo para `VODKA\mods`. No `sixm.ini`: `puppets = 1`, `
 3. Entrar num carro você mesmo (`N carro stanierg2`), dirigir. No log: `carro: mandando: num stanierg2 assento -1
    (motorista), rot ...`. Pular a pé e mirar: `mandando: a pe, corpo pulo` / `mira`. Mandar o log.
 
+
+## v140 (2026-12-17): pendentes, sem chave, sem rastreador, combustível, GET_CLOSEST_VEHICLE, estado — NADA rodou no jogo
+
+Fontes: `/home/claude/pesquisa-geral.md` (itens 1, 2, 8, 10 do top 10). ReVIved-MP e VI:MP são GPL: daqui só os fatos.
+Tudo conferido por nós no exe e95020b2… (objdump, 2026-12-17); RVA/hash de natives batem na VISE e no NativeDB do ViceHook.
+
+**Tabela de veículos pendentes (`carro_pendentes`, padrão 1).** ReVIved `docs/findings/a106-pending-set-overflow.md`:
+gerente `[base+0x99AAD30]`, veículos em +0x3290 `{u32 cap 100, u32 contagem, u32 ids[100]}`; o 101º escreve em cima da
+trava e o jogo trava 30 s e fecha. Conferido: 0x03F302F0 grava 0x64 em +0x3290; a pós-criação 0x00EE2BF0 termina com
+`remove([0x99AAD30], veículo)` = 0x03F30D40 (22 primeiros bytes conferidos antes de chamar). O que fazemos (como o VI:MP
+`pendingguard.h`): não criamos carro com 60+ na tabela (espera, linha a cada 5 s); um carro nosso ainda na tabela 3 s
+depois de aparecer, ou antes de apagar, sai com o remove do jogo. **A pós-criação 0x00EE2BF0 NÃO é chamada**: ela recebe os
+params do spawner do jogo (lê params+0x264/+0x644/+0x6C4) e nós não temos esse bloco; e o insert (`CREATE_VEHICLE_FROM_PARAMS`
+0x02363CB0) só tem um chamador, dentro do spawner do jogo 0x00C2F900, o mesmo caminho que roda a pós-criação. Ou seja: os
+nossos carros (async) provavelmente já saem da tabela sozinhos; a guarda é a rede de segurança. Objeto do carro:
+0x00C51680(&ref) (bytes conferidos), id em +0x9C (`id & 0x3E0000 == 0x40000`).
+
+**Sem chave / sem rastreador (`carro_sem_chave`, `carro_sem_rastreador`).** Kerosene (MIT) `research/vehicles/NOTES.md:140-204`
+(visto no jogo por eles): SET_VEHICLE_DOORS_LOCKED(v,1) + 0xE0EF4FFB6A7C23C7(v,0) + 0xEF7185CF3B34C7C6(v,0) em 0, 1 e 4 s
+(com `carro_trancar` escolhido não destrancamos); 0xBAF45734DD937C4E(v, item) com os 5 rastreadores + "tracker" em 0 e 4 s.
+Só nos carros nossos e do servidor (não nas cópias dos carros de outros jogadores).
+
+**GET_CLOSEST_VEHICLE (`carro_procurar_perto`).** Kerosene `research/visuals/NOTES.md:33-36`: crash 0xC0000005 logo depois do
+load. Nosso uso é só o plano B para achar o carro recém-criado quando a tarefa não diz; agora só 10 s depois do personagem
+existir (o relógio volta a zero quando PLAYER_PED_ID some, como num load) e 1 s depois do pedido. Antes disso só a tarefa.
+
+**Combustível (`combustivel.rs`, sem chave de ini).** `SixmGetVehicleFuel()` -> fração 0..1, capacidade (nil fora de carro);
+`SixmSetVehicleFuel(f)`; `SixmSetVehicleMinFuel(f)` (1.0 = infinito, 0.0 = normal). Kerosene `src/fuel.cpp` (visto no jogo).
+
+**Estado do carro (`carro_estado`, só com `carros_jogadores = 1`).** O motorista manda, no fim da extensão do estado
+(`estado.rs`, 11 bytes depois do bloco do carro, total 48 ≤ 64 = `kMaxExt`), portas abertas/quebradas, pneus, janelas,
+lataria e motor (0..250) e o preset (componente de aparência 0x04E68150(id) +0x2E4, VI:MP `vehsync.h:20-25`). O servidor
+não lê estes bytes (guarda e repassa): nada muda nele, e clientes v139 ignoram o fim. Quem tem a cópia: preset uma vez logo
+depois de criar (Kerosene: só pega num carro novo), e a cada 0,5 s, se mudou, conserta/aplica o que difere (VI:MP `vehsync.h:279-318`).
+Portas abertas/fechadas só depois do boneco sentado. Falta (não feito): luzes, sirene, buzina, rádio, peças avulsas (evento 19
+do ReVIved), e estado dos veículos do servidor (`carros_remotos`: o protocolo lv não tem campo para isso).
+
+### Linhas do log para olhar
+- `carro: pendentes: ligado (...)` e `carro: pendentes: tabela agora N de 100` (no começo).
+- `carro: pendentes: N veiculos nao terminados ... espera` / `espaco de novo` / `... tirado com 0x03F30D40`.
+- `carro: 0x..:0x.. sem chave: ... ; status da tranca N` — dizer se o carro liga sem "Clone Key" e se some o ícone de rastreador.
+- `carro: GET_CLOSEST_VEHICLE adiado: ...`.
+- `combustivel: carro com X de Y (Z%)`, `combustivel: _SET_PETROL_LEVEL_FRACTION(...)`.
+- `carro: estado do carro que dirigimos: ...`, `carro: _APPLY_VEHICLE_PRESET_BY_HASH(...) ... lido depois`,
+  `carro: estado do carro do jogador N: K chamada(s) ...`.

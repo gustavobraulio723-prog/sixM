@@ -768,7 +768,7 @@ mod tests {
     fn ext(x: f32, motorista: bool) -> crate::estado::Ext {
         crate::estado::Ext {
             corpo: 0,
-            carro: Some(crate::estado::Carro { modelo: 0xABCD, assento: -1, motorista, pos: [x, 0.0, 0.0], rot: [0.0; 3], vel: [0.0; 3] }),
+            carro: Some(crate::estado::Carro { modelo: 0xABCD, assento: -1, motorista, pos: [x, 0.0, 0.0], rot: [0.0; 3], vel: [0.0; 3], estado: None }),
         }
     }
 

@@ -517,6 +517,13 @@ function SixmCameraOnScreen() return __cam_tela() end
 function SixmGetHealth() return __vida_ler() end
 -- v139: dano (positivo) ou cura (negativo) na escala 0..200, aplicado no jogo
 function SixmDamage(n) return __vida_dano(tonumber(n) or 0) end
+-- v140: combustivel do carro em que o jogador esta (combustivel.rs): fracao 0..1 e capacidade do tanque; nil fora de
+-- carro ou antes da primeira leitura (a primeira chamada liga a leitura, a cada 0,5 s, por 10 s depois da ultima chamada)
+function SixmGetVehicleFuel() return __comb_ler() end
+-- v140: enche o tanque ate a fracao 0..1 (posto de gasolina); true se o pedido foi aceito
+function SixmSetVehicleFuel(f) return __comb_por(tonumber(f) or -1) end
+-- v140: piso do tanque 0..1 (1.0 = combustivel infinito, 0.0 = normal)
+function SixmSetVehicleMinFuel(f) return __comb_min(tonumber(f) or -1) end
 function SixmSetProtagonist(v) return __protagonista(tostring(v or '')) end
 local function _camargs(x, y, z, o)
     if type(x) == 'table' then o, x, y, z = y, x.x, x.y, x.z end
@@ -923,6 +930,9 @@ impl Runtime {
         g.set("__cena_tocando", lua.create_function(|_, ()| Ok(crate::cena::tocando()))?)?;
         g.set("__cena_ok", lua.create_function(|_, ()| Ok(crate::cena::pronto()))?)?;
         g.set("__vida_ler", lua.create_function(|_, ()| { let r = crate::vida::ler(); Ok((r.map(|x| x.0), r.map(|x| x.1))) })?)?;
+        g.set("__comb_ler", lua.create_function(|_, ()| { let r = crate::combustivel::ler(); Ok((r.map(|x| x.0), r.map(|x| x.1))) })?)?;
+        g.set("__comb_por", lua.create_function(|_, f: f64| Ok(crate::combustivel::por(f)))?)?;
+        g.set("__comb_min", lua.create_function(|_, f: f64| Ok(crate::combustivel::minimo(f)))?)?;
         g.set("__vida_dano", lua.create_function(|_, n: f64| Ok(n.is_finite() && crate::vida::danificar(n.round() as i32)))?)?;
         g.set("__protagonista", lua.create_function(|_, v: String| Ok(crate::protagonista::alvo_de(&v).is_some_and(crate::protagonista::pedir)))?)?;
         g.set("__cam_tela", lua.create_function(|_, ()| Ok(crate::camera::NA_TELA.load(std::sync::atomic::Ordering::Acquire)))?)?;
@@ -1486,6 +1496,16 @@ mod tests {
         s.server_event("base6m:identidade", r#"[{"id":4}]"#);
         s.poll();
         assert!(s.screens.is_empty() && !s.screens.focused());
+    }
+
+    #[test]
+    fn combustivel_fora_do_jogo() {
+        // v140: sem o jogo (testes) a leitura é nil e os pedidos são recusados (fora de 0..1 também)
+        let mut s = one(
+            "local f, c = SixmGetVehicleFuel(); print(tostring(f) .. ' ' .. tostring(c) .. ' ' .. tostring(SixmSetVehicleFuel(0.5)) .. ' ' .. tostring(SixmSetVehicleMinFuel(2)))",
+        );
+        let out = s.poll();
+        assert!(out.logs.iter().any(|l| l.contains("nil nil false false")), "{:?}", out.logs);
     }
 
     #[test]

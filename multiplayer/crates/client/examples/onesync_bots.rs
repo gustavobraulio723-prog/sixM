@@ -98,7 +98,7 @@ fn main() {
             let vel = [(b.pos[0] - prev[0]) * 20.0, (b.pos[1] - prev[1]) * 20.0, 0.0];
             let ext = if t < t1 {
                 b.car = Some(b.pos);
-                Ext { corpo: 0, carro: Some(Carro { modelo: 0x1234_5678, assento: -1, motorista: true, pos: b.pos, rot: [0.0, 0.0, a], vel }) }
+                Ext { corpo: 0, carro: Some(Carro { modelo: 0x1234_5678, assento: -1, motorista: true, pos: b.pos, rot: [0.0, 0.0, a], vel, estado: None }) }
             } else {
                 Ext::default()
             };
