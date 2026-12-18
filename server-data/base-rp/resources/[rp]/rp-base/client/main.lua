@@ -102,7 +102,10 @@ local function desenharHud()
     -- em cima à direita: voz, carteira, banco, hora
     local topo = { tipo = 'linha', posicao = 'topo-direita', x = -56, y = 34, espaco = 26 }
     if d and not aberto then -- com inventário/banco aberto o HUD some (como no design)
-        local vida = math.floor(math.max(0, math.min(100, (tonumber(d.vida) or 0) / (tonumber(d.vidaMax) or 200) * 100)) + 0.5)
+        -- multiSIX: a vida mostrada e a do jogo (SixmGetHealth, 0..200); sem ela, a do servidor
+        local vj = SixmGetHealth and SixmGetHealth() or nil
+        local vida = vj and math.floor(vj / 2 + 0.5)
+            or math.floor(math.max(0, math.min(100, (tonumber(d.vida) or 0) / (tonumber(d.vidaMax) or 200) * 100)) + 0.5)
         local fome, sede, colete = math.floor(tonumber(d.fome) or 0), math.floor(tonumber(d.sede) or 0), math.floor(tonumber(d.colete) or 0)
         local function cor(v) return v <= 20 and ERRO or nil end
         baixo[#baixo + 1] = { tipo = 'linha', espaco = 12,
@@ -417,6 +420,24 @@ RegisterNetEvent('rp:entrou', function(d)
     desenharHud()
     desenharAvisos()
     desenharDica()
+end)
+-- multiSIX: dano/cura dos scripts entra no personagem do jogo
+RegisterNetEvent('rp:vidaMudar', function(n)
+    if SixmDamage then SixmDamage(tonumber(n) or 0) end
+end)
+-- a vida do jogo muda (tiro, queda, comida): o HUD acompanha e o servidor guarda
+CreateThread(function()
+    local ultima = nil
+    while true do
+        Wait(250)
+        local v = SixmGetHealth and SixmGetHealth() or nil
+        if v and v ~= ultima then
+            local antes = ultima
+            ultima = v
+            if jogando then desenharHud() end
+            if antes == nil or math.abs(v - antes) >= 2 then TriggerServerEvent('rp:vidaJogo', v) end
+        end
+    end
 end)
 RegisterNetEvent('rp:hud', function(d)
     hudDados = type(d) == 'table' and d or hudDados

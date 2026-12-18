@@ -34,7 +34,7 @@ local function dica(t) return { tipo = 'texto', texto = t, tamanho = 15, cor = '
 local function cartao(i, p)
     local meta = { tipo = 'linha', espaco = 18,
         { tipo = 'texto', texto = ('%d ANOS'):format(tonumber(p.idade) or 0), fonte = 'forte', tamanho = 13, cor = SUAVE },
-        { tipo = 'texto', texto = p.sexo == 'F' and 'FEMININO' or 'MASCULINO', fonte = 'forte', tamanho = 13, cor = SUAVE },
+        { tipo = 'texto', texto = p.sexo == 'F' and 'LUCIA' or 'JASON', fonte = 'forte', tamanho = 13, cor = SUAVE },
         { tipo = 'texto', texto = dinheiro(p.dinheiro), fonte = 'forte', tamanho = 13, cor = SUAVE },
     }
     for _, g in ipairs(type(p.grupos) == 'table' and p.grupos or {}) do
@@ -81,9 +81,9 @@ local function formulario()
     f[#f + 1] = { tipo = 'entrada', id = 'sobrenome', dica = 'Ex.: Moura', max = 20, altura = 56, fundo = '#ffffff12', tamanho = 20 }
     f[#f + 1] = { tipo = 'linha', espaco = 8,
         { tipo = 'entrada', id = 'idade', dica = 'Idade', max = 2, largura = 110, altura = 56, fundo = '#ffffff12', tamanho = 20, acao = 'rpp_criar' },
-        { tipo = 'botao', texto = 'MASCULINO', acao = 'rpp_sexo', dados = { s = 'M' }, largura = 160, altura = 56, fonte = 'forte', tamanho = 15,
+        { tipo = 'botao', texto = 'JASON', acao = 'rpp_sexo', dados = { s = 'M' }, largura = 160, altura = 56, fonte = 'forte', tamanho = 15,
             fundo = estado.sexo == 'M' and '#d9ad55' or '#ffffff12', cor = estado.sexo == 'M' and '#0d0b08' or BRANCO },
-        { tipo = 'botao', texto = 'FEMININO', acao = 'rpp_sexo', dados = { s = 'F' }, largura = 160, altura = 56, fonte = 'forte', tamanho = 15,
+        { tipo = 'botao', texto = 'LUCIA', acao = 'rpp_sexo', dados = { s = 'F' }, largura = 160, altura = 56, fonte = 'forte', tamanho = 15,
             fundo = estado.sexo == 'F' and '#d9ad55' or '#ffffff12', cor = estado.sexo == 'F' and '#0d0b08' or BRANCO },
     }
     if estado.erro then f[#f + 1] = { tipo = 'texto', texto = estado.erro, cor = ERRO, tamanho = 16 } end

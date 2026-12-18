@@ -600,6 +600,9 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
         log.line("camera: camera = 0; pedidos de camera dos scripts so viram linha de log");
     }
     // Animações dos scripts por cenário (cena.rs, v134): conferidas na imagem aqui, rodam do gancho de scripts.
+    for l in crate::vida::vivo::iniciar(mem, base) {
+        log.line(&l);
+    }
     for l in crate::protagonista::vivo::iniciar(mem, base) {
         log.line(&l);
     }
@@ -1630,6 +1633,9 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             } else {
                 log.line("camera: toque de S/W pulado: a janela do jogo nao esta na frente");
             }
+        }
+        for l in crate::vida::vivo::drenar() {
+            log.line(&l);
         }
         for l in crate::protagonista::vivo::drenar() {
             log.line(&l);

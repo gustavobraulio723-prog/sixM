@@ -21,6 +21,17 @@ function Status.hud(src)
     }
 end
 
+-- a vida que o jogo do jogador mostra (0..200), para salvar no personagem
+RegisterNetEvent('rp:vidaJogo', function(v)
+    local src = source
+    local p = Core.personagem(src)
+    v = tonumber(v)
+    if p and v and v >= 0 and v <= 200 then
+        p.vida = math.floor(v)
+        DB.marcar('personagens')
+    end
+end)
+
 function Status.mandar(src, forcar)
     local h = Status.hud(src)
     if not h then return end
@@ -40,7 +51,8 @@ function Status.cair()
             p.fome, p.sede = novo.fome, novo.sede
             DB.marcar('personagens')
             if dano and not IsEntityDead(GetPlayerPed(src)) then
-                ApplyDamageToPed(GetPlayerPed(src), Config.status.danoZerado)
+                -- multiSIX: a vida do jogo e a verdade; o dano entra no personagem do jogador (o HUD le de la)
+                TriggerClientEvent('rp:vidaMudar', src, Config.status.danoZerado)
                 Core.notificar(src, 'aviso', p.fome == 0 and 'Você está com muita fome.' or 'Você está com muita sede.')
             end
         end
@@ -54,9 +66,7 @@ function Status.consumir(src, efeito)
     p.fome, p.sede = novo.fome, novo.sede
     DB.marcar('personagens')
     if efeito.vida then
-        local ped = GetPlayerPed(src)
-        local max = GetEntityMaxHealth(ped)
-        SetEntityHealth(ped, math.min(max and max > 0 and max or 200, GetEntityHealth(ped) + efeito.vida))
+        TriggerClientEvent('rp:vidaMudar', src, -efeito.vida) -- cura no jogo (negativo = cura)
     end
     Status.mandar(src)
 end

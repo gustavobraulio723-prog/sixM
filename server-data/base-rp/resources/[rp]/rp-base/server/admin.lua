@@ -132,6 +132,7 @@ local function vidaCheia(alvo)
     local ped = GetPlayerPed(alvo)
     local max = GetEntityMaxHealth(ped)
     SetEntityHealth(ped, max and max > 0 and max or 200)
+    TriggerClientEvent('rp:vidaMudar', alvo, -200) -- multiSIX: cura no personagem do jogo
 end
 
 RegisterCommand('curar', function(src, args)

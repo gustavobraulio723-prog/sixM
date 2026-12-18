@@ -10,6 +10,7 @@ pub use sixm_update as atualizar;
 pub mod autosave;
 pub mod opcoes;
 pub mod protagonista;
+pub mod vida;
 pub mod primeira;
 pub mod proprio;
 pub mod servidor_cfg;
