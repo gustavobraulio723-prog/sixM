@@ -1,17 +1,17 @@
 {
   "manifestVersion": 2,
   "channel": "stable",
-  "version": "2026.12.17.2349",
+  "version": "2026.12.18.0034",
   "baseUrl": "https://raw.githubusercontent.com/gustavobraulio723-prog/sixM/main/hosting/setup/",
   "launcher": "6M-launcher/6M.exe",
   "bootstrapper": "6M-Setup.exe",
   "gameExecutable": "game_scarlett_master.exe",
-  "clientBuild": "137517c0d6d6",
+  "clientBuild": "7cfcbe416e06",
   "files": [
     {
       "path": "6M-Setup.exe",
       "size": 2654720,
-      "sha256": "4ec100e172bed42512e7a02e772a193c336e3c63e231358c5b6829ee1725e083"
+      "sha256": "5e50f390a59c56c141bac5a4084fd23bc9b67db29e7faa218cb66406c6af3a00"
     },
     {
       "path": "LEIA-ME-6M.txt",
@@ -41,7 +41,7 @@
     {
       "path": "6M-launcher/6M.exe",
       "size": 4187136,
-      "sha256": "d18454fbb01513c4bdf1c8203f072d29c36ec90b4d9384044cd93d83e7961495"
+      "sha256": "adf051f9cd661d3764d0b51182ada139eee85bbdcf1ecaf45f1aadc5dbec056d"
     },
     {
       "path": "6M-launcher/WebView2Loader.dll",
@@ -307,12 +307,12 @@
     {
       "path": "mods/multisix-nui.exe",
       "size": 1160192,
-      "sha256": "e1ffa88e9f614e4058f148adb03c24a5cb2732cec9b3df33c5c0f66d213364ff"
+      "sha256": "2895cb079e642654a1c92b852a44de91031db8b47427ccdffbd539ffd765a4ff"
     },
     {
       "path": "mods/sixm-core.bin",
-      "size": 39135232,
-      "sha256": "137517c0d6d62107cf54ac88e47a43990007cb5c2fda117ed04c9cc3893316db"
+      "size": 39273472,
+      "sha256": "7cfcbe416e06813769915bc4ff23d8ca524425a316c8f408e6cd4e6384e24d82"
     },
     {
       "path": "mods/sixm.ini",
@@ -328,7 +328,7 @@
     {
       "path": "mods/sixm_voice.dll",
       "size": 1778176,
-      "sha256": "aee8f33d048508768d197eb25f0bb5eb89c5deebe5452cd34421d426a2b02df0"
+      "sha256": "7220c2ca01a18298f30a7596b5ef8dd020c9f027cd25e4a4c95e152a0ae53593"
     }
   ]
 }
