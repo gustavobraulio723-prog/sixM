@@ -397,7 +397,6 @@ local function ligarPalco(p)
     if not (temCamera and SixmStage) then print('rp-personagens: cliente sem SixmStage/camera; palco desligado') return false end
     local a = p.personagem
     if not (numero(a.x) and numero(a.y) and numero(a.z)) then return false end
-    if not SixmStage(a.x, a.y, a.z, tonumber(a.heading) or 0.0) then print('rp-personagens: SixmStage recusado (veja "palco:" no sixm-client.log)') return false end
     palcoCfg = p
     cameraPalco(true)
     cinema = temNaTela and SixmCameraOnScreen() or false
@@ -585,7 +584,7 @@ end
 
 -- botão TAKE MISSING PHOTOS: os da página sem foto, um por um (cada um aparece no palco antes)
 local function fotosDaPagina()
-    if not grade or fotografando then return end
+    if not grade or fotografando or not palcoAtivo then return end
     local faltam = {}
     for _, m in ipairs((paginaAtual())) do if not m.foto then faltam[#faltam + 1] = m.id end end
     local volta = grade.sel

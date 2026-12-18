@@ -2181,7 +2181,9 @@ mod tests {
             function SixmStagePedStatus(id) return 'ready' end
             function SixmSetPlayerModel(id) chamadas[#chamadas + 1] = 'vira ' .. id; ativo = id return true end
             function SixmGetPlayerModel() return ativo end
-            function SixmPedPhotoAvailable() return false end";
+            function SixmPedPhotoAvailable() return false end
+            naTela = false
+            function SixmCameraOnScreen() return naTela end";
         let mut s = Scripts::default();
         s.start(vec![Loaded { name: "rp-personagens".into(), scripts: vec![("espia.lua".into(), espia.into()), ("client.lua".into(), rd("rp-personagens/client.lua"))] }]);
         s.poll();
@@ -2198,7 +2200,15 @@ mod tests {
         let out = s.poll();
         assert!(out.logs.iter().all(|l| !l.contains("rro") && !l.contains("SetUi(")), "{:?}", out.logs);
         s.runtimes[0].nui("rpp_npc", &json!({"dados": {"id": "a_f_x_aa_swampfolk_casual_mixed_low_00"}})).unwrap();
-        s.poll();
+        let out = s.poll();
+        // v157b: a câmera do palco ainda não está na tela: nada no palco e nenhum pedido ao servidor
+        assert!(!chamadas(&s).iter().any(|c| c.starts_with("npc ")), "{:?}", chamadas(&s));
+        assert!(!out.server_events.iter().any(|(n, _)| n == "rp:palco:pedir"));
+        // a câmera chegou: o palco liga (o servidor leva o jogador) e o ped escolhido aparece
+        s.runtimes[0].eval("naTela = true").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        let out = s.poll();
+        assert!(out.server_events.iter().any(|(n, _)| n == "rp:palco:pedir"), "{:?}", out.server_events);
         assert!(chamadas(&s).contains(&"npc a_f_x_aa_swampfolk_casual_mixed_low_00".to_string()), "{:?}", chamadas(&s));
         std::thread::sleep(std::time::Duration::from_millis(450));
         s.poll();
