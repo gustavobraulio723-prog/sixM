@@ -25,7 +25,7 @@ function dotTexture() {
 export function mountEmblem(canvas, opts = {}) {
   const reduced = !!opts.reduced;
   const renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
   renderer.outputColorSpace = SRGBColorSpace;
   renderer.toneMapping = ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
@@ -55,7 +55,7 @@ export function mountEmblem(canvas, opts = {}) {
   const shapes = [];
   for (const p of data.paths) shapes.push(...SVGLoader.createShapes(p));
   const geo = new ExtrudeGeometry(shapes, {
-    depth: 14, bevelEnabled: true, bevelThickness: 3.2, bevelSize: 2.2, bevelSegments: 6, curveSegments: 24
+    depth: 14, bevelEnabled: true, bevelThickness: 3.2, bevelSize: 2.2, bevelSegments: 4, curveSegments: 14
   });
   geo.computeBoundingBox();
   const bb = geo.boundingBox;
@@ -65,15 +65,15 @@ export function mountEmblem(canvas, opts = {}) {
   mono.scale.set(s, -s, s); // SVG y points down
 
   // a thin gold ring around it, like a coin edge seen in perspective
-  const ring = new Mesh(new TorusGeometry(2.05, 0.011, 16, 220), gold);
-  const ring2 = new Mesh(new TorusGeometry(2.3, 0.006, 12, 220), gold);
+  const ring = new Mesh(new TorusGeometry(2.05, 0.011, 8, 160), gold);
+  const ring2 = new Mesh(new TorusGeometry(2.3, 0.006, 6, 160), gold);
 
   const emblem = new Group();
   emblem.add(mono, ring, ring2);
   scene.add(emblem);
 
   // dust: gold particles drifting slowly in depth
-  const N = window.innerWidth < 700 ? 260 : 620;
+  const N = window.innerWidth < 700 ? 200 : 480;
   const pos = new Float32Array(N * 3);
   const seed = new Float32Array(N);
   for (let i = 0; i < N; i++) {

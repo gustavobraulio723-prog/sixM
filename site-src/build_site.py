@@ -4,14 +4,20 @@
   site-src/landing.html  -> site/index.html   (logo paths injected from design/plus-a/logo/multisix-logo.svg)
   site-src/docs/*.md     -> site/docs/<slug>.html + site/assets/docs-search.json
   site-src/404.html      -> site/404.html
+  site-src/assets/**     -> site/assets/b/<name>.<hash>.<ext>  (minified with esbuild, cached forever by vercel.json)
+  design/ouro/img/manifest.json (from site-src/tools/process_images.py) -> <picture> tags for {{IMG:slot|class|sizes|loading}}
 
-Run from anywhere:  python3 site-src/build_site.py
-Needs: python-markdown, pygments.  Vercel only copies site/ (see vercel.json); it does not run this script,
+Run from anywhere:  python3 site-src/build_site.py   (ESBUILD=/path/to/esbuild if it is not at the default path)
+Needs: python-markdown, pygments, esbuild.  Vercel only copies site/ (see vercel.json); it does not run this script,
 so commit the generated files.
 """
+import hashlib
 import html
 import json
+import os
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import markdown
@@ -40,6 +46,87 @@ TITLES = {s: t for _, items in NAV for s, t in items}
 GROUP_OF = {s: g for g, items in NAV for s, _ in items}
 
 
+ASSETS = SRC / "assets"
+BUILT = SITE / "assets" / "b"          # hashed, minified, cached forever (see vercel.json headers)
+IMG_MANIFEST = ROOT / "design" / "ouro" / "img" / "manifest.json"
+ESBUILD = os.environ.get("ESBUILD", "/home/claude/sitework/eb/node_modules/.bin/esbuild")
+URL = {}                                   # logical name -> /assets/b/<name>.<hash>.<ext>
+
+
+def emit(logical, data, ext):
+    """Write bytes to assets/b with a content hash in the name and remember the URL."""
+    if isinstance(data, str):
+        data = data.encode()
+    h = hashlib.sha1(data).hexdigest()[:10]
+    stem = Path(logical).stem
+    name = f"{stem}.{h}.{ext}"
+    (BUILT / name).write_bytes(data)
+    URL[logical] = f"/assets/b/{name}"
+    return URL[logical]
+
+
+def minify(text, loader):
+    if not Path(ESBUILD).exists():
+        raise SystemExit("esbuild not found: set ESBUILD=/path/to/esbuild (npm i esbuild)")
+    r = subprocess.run([ESBUILD, "--minify", f"--loader={loader}", "--target=es2018,chrome80,safari13,firefox78",
+                        "--legal-comments=none"], input=text.encode(), capture_output=True, check=True)
+    return r.stdout.decode()
+
+
+def build_assets():
+    if BUILT.exists():
+        shutil.rmtree(BUILT)
+    BUILT.mkdir(parents=True)
+    for f in sorted((ASSETS / "fonts").glob("*.woff2")):
+        emit(f"fonts/{f.name}", f.read_bytes(), "woff2")
+    shutil.copy(ASSETS / "fonts" / "OFL-archivo.txt", BUILT / "OFL-archivo.txt")
+    for css in ("site.css", "docs.css"):
+        t = (ASSETS / "css" / css).read_text()
+        t = re.sub(r"url\(\.\./fonts/([^)]+)\)", lambda m: f"url({URL['fonts/' + m.group(1)]})", t)
+        emit(f"css/{css}", minify(t, "css"), "css")
+    emit("js/emblem.js", (ASSETS / "js" / "emblem.bundle.js").read_bytes(), "js")
+    landing = (ASSETS / "js" / "landing.js").read_text().replace("/assets/js/emblem.js", URL["js/emblem.js"])
+    vendor = "\n".join((ASSETS / "vendor" / v).read_text() for v in ("gsap.min.js", "ScrollTrigger.min.js", "lenis.min.js"))
+    emit("js/landing.js", "/*! GSAP + ScrollTrigger (GreenSock standard license), Lenis (MIT) */\n" + vendor + "\n" + minify(landing, "js"), "js")
+    search = (SITE / "assets" / "docs-search.json")
+    emit("docs-search.json", search.read_bytes(), "json")
+    search.unlink()
+    docs = (ASSETS / "js" / "docs.js").read_text().replace("/assets/docs-search.json", URL["docs-search.json"])
+    emit("js/docs.js", minify(docs, "js"), "js")
+
+
+def images():
+    return json.loads(IMG_MANIFEST.read_text()) if IMG_MANIFEST.exists() else {"slots": {}, "credit": ""}
+
+
+def picture(slot, cls="", sizes="100vw", loading="lazy"):
+    m = images()["slots"][slot]
+    base = "/design/ouro/img/"
+    def srcset(lst):
+        return ", ".join(f"{base}{n} {w}w" for n, w in lst)
+    out = ["<picture>"]
+    if "portrait" in m:
+        p = m["portrait"]
+        out.append(f'<source media="{p["media"]}" type="image/avif" srcset="{srcset(p["avif"])}" sizes="100vw">')
+        out.append(f'<source media="{p["media"]}" type="image/webp" srcset="{srcset(p["webp"])}" sizes="100vw">')
+    mm = m["main"]
+    out.append(f'<source type="image/avif" srcset="{srcset(mm["avif"])}" sizes="{sizes}">')
+    out.append(f'<source type="image/webp" srcset="{srcset(mm["webp"])}" sizes="{sizes}">')
+    w, h = mm["size"]
+    c = f' class="{cls}"' if cls else ""
+    out.append(f'<img{c} src="{base}{mm["jpg"]}" width="{w}" height="{h}" alt="{html.escape(m["alt"])}" loading="{loading}" decoding="async">')
+    out.append("</picture>")
+    return "".join(out)
+
+
+def fill(t):
+    """Replace {{ASSET:x}}, {{IMG:slot|class|sizes|loading}}, {{IMGURL:slot}} and {{CREDIT}}."""
+    t = re.sub(r"\{\{ASSET:([^}]+)\}\}", lambda m: URL[m.group(1)], t)
+    t = re.sub(r"\{\{IMG:([^}]+)\}\}", lambda m: picture(*m.group(1).split("|")), t)
+    t = re.sub(r"\{\{IMGURL:([^}]+)\}\}", lambda m: "https://multisix.net/design/ouro/img/" + images()["slots"][m.group(1)]["main"]["jpg"], t)
+    return t.replace("{{CREDIT}}", html.escape(images().get("credit", "")))
+
+
 def href(slug):
     return "/docs" if slug == "index" else f"/docs/{slug}"
 
@@ -54,7 +141,7 @@ def logo_paths():
 def build_landing():
     multi, six = logo_paths()
     t = (SRC / "landing.html").read_text()
-    t = t.replace("{{MULTI_D}}", multi).replace("{{SIX_D}}", six)
+    t = fill(t.replace("{{MULTI_D}}", multi).replace("{{SIX_D}}", six))
     assert "{{" not in t
     (SITE / "index.html").write_text(t)
 
@@ -122,12 +209,13 @@ def plain(body):
     return re.sub(r"\s+", " ", html.unescape(t)).strip()
 
 
-def build_docs():
+def build_docs(prepass=False):
     tpl = (SRC / "docs-template.html").read_text()
     out_dir = SITE / "docs"
     out_dir.mkdir(parents=True, exist_ok=True)
-    for old in out_dir.glob("*.html"):
-        old.unlink()
+    if not prepass:
+        for old in out_dir.glob("*.html"):
+            old.unlink()
     search = []
     for i, slug in enumerate(ORDER):
         src = SRC / "docs" / f"{slug}.md"
@@ -151,8 +239,10 @@ def build_docs():
                 .replace("{{TOC}}", toc_html(tokens))
                 .replace("{{PAGER}}", pager)
                 .replace("{{BODY}}", body))
-        assert "{{" not in page, slug
-        (out_dir / f"{slug}.html").write_text(page)
+        if not prepass:
+            page = fill(page)
+            assert "{{" not in page, slug
+            (out_dir / f"{slug}.html").write_text(page)
         heads = []
         for t in tokens:
             for h in ([t] if t["level"] > 1 else t["children"]):
@@ -160,15 +250,20 @@ def build_docs():
                 for c in h.get("children", []):
                     heads.append({"id": c["id"], "t": html.unescape(c["name"])})
         search.append({"s": href(slug), "t": title, "g": GROUP_OF[slug], "d": desc, "h": heads, "x": plain(body)[:6000]})
-    (SITE / "assets" / "docs-search.json").write_text(json.dumps(search, ensure_ascii=False, separators=(",", ":")))
+    if prepass:
+        (SITE / "assets" / "docs-search.json").write_text(json.dumps(search, ensure_ascii=False, separators=(",", ":")))
 
 
 def build_404():
-    (SITE / "404.html").write_text((SRC / "404.html").read_text())
+    (SITE / "404.html").write_text(fill((SRC / "404.html").read_text()))
 
 
 if __name__ == "__main__":
-    build_landing()
+    # docs first writes the search index, then assets hash everything, then pages are filled with hashed URLs
+    BUILT.mkdir(parents=True, exist_ok=True)
+    build_docs(prepass=True)
+    build_assets()
     build_docs()
+    build_landing()
     build_404()
     print("built:", SITE)

@@ -1,0 +1,290 @@
+{
+ "credit": "Artwork: Rockstar Games",
+ "source": "Rockstar Games' official GTA VI artwork wallpapers (rockstargames.com media page). Logo variants are not used.",
+ "look": {
+  "tone_match": 0.8,
+  "chroma_keep": 0.14,
+  "contrast": 1.08
+ },
+ "quality": {
+  "avif": 50,
+  "webp": 72,
+  "jpg": 80
+ },
+ "slots": [
+  {
+   "id": "mode-roleplay",
+   "alt": "Jason and Lucia on a rooftop above Vice City",
+   "src": "Jason_and_Lucia_Rooftop/Jason_Lucia_Rooftop_landscape.jpg",
+   "aspect": [
+    16,
+    9
+   ],
+   "focal": [
+    0.62,
+    0.45
+   ],
+   "widths": [
+    768,
+    1280,
+    1440,
+    1920
+   ],
+   "portrait": {
+    "src": "Jason_and_Lucia_Rooftop/Jason_Lucia_Rooftop_portrait.jpg",
+    "aspect": [
+     9,
+     16
+    ],
+    "focal": [
+     0.5,
+     0.55
+    ]
+   }
+  },
+  {
+   "id": "mode-racing",
+   "alt": "Jason and Lucia by a red muscle car under palm trees",
+   "src": "Jason_and_Lucia_Lock_and_Load/Jason_Lucia_Lock_And_Load_landscape.jpg",
+   "aspect": [
+    16,
+    9
+   ],
+   "focal": [
+    0.6,
+    0.5
+   ],
+   "widths": [
+    768,
+    1280,
+    1440,
+    1920
+   ],
+   "portrait": {
+    "src": "Jason_and_Lucia_Lock_and_Load/Jason_Lucia_Lock_And_Load_portrait.jpg",
+    "aspect": [
+     9,
+     16
+    ],
+    "focal": [
+     0.5,
+     0.5
+    ]
+   }
+  },
+  {
+   "id": "mode-freeroam",
+   "alt": "Jason and Lucia on the beach at sunset",
+   "src": "Jason_and_Lucia_Beach/Jason_and_Lucia_Beach_landscape.jpg",
+   "aspect": [
+    16,
+    9
+   ],
+   "focal": [
+    0.65,
+    0.45
+   ],
+   "widths": [
+    768,
+    1280,
+    1440,
+    1920
+   ],
+   "portrait": {
+    "src": "Jason_and_Lucia_Beach/Jason_and_Lucia_Beach_portrait.jpg",
+    "aspect": [
+     9,
+     16
+    ],
+    "focal": [
+     0.55,
+     0.45
+    ]
+   }
+  },
+  {
+   "id": "mode-crews",
+   "alt": "Jason and Lucia leaving a gas station robbery",
+   "src": "Jason_and_Lucia_Robbery/Jason_and_Lucia_Robbery_landscape.jpg",
+   "aspect": [
+    16,
+    9
+   ],
+   "focal": [
+    0.62,
+    0.45
+   ],
+   "widths": [
+    768,
+    1280,
+    1440,
+    1920
+   ],
+   "portrait": {
+    "src": "Jason_and_Lucia_Robbery/Jason_and_Lucia_Robbery_portrait.jpg",
+    "aspect": [
+     9,
+     16
+    ],
+    "focal": [
+     0.5,
+     0.45
+    ]
+   }
+  },
+  {
+   "id": "mode-yours",
+   "alt": "Jason and Lucia sitting on a car in Vice City",
+   "src": "Jason_and_Lucia_01/Jason_and_Lucia_01_landscape.jpg",
+   "aspect": [
+    16,
+    9
+   ],
+   "focal": [
+    0.6,
+    0.45
+   ],
+   "widths": [
+    768,
+    1280,
+    1440,
+    1920
+   ],
+   "portrait": {
+    "src": "Jason_and_Lucia_01/Jason_and_Lucia_01_portrait.jpg",
+    "aspect": [
+     9,
+     16
+    ],
+    "focal": [
+     0.5,
+     0.45
+    ]
+   }
+  },
+  {
+   "id": "host",
+   "alt": "",
+   "src": "Postcards/Port_Gellhorn/Port_Gellhorn_Postcard_landscape.jpg",
+   "pre": {
+    "rotate": -2.8,
+    "box": [
+     0.3,
+     0.42,
+     0.81,
+     0.84
+    ]
+   },
+   "aspect": [
+    16,
+    9
+   ],
+   "focal": [
+    0.5,
+    0.5
+   ],
+   "widths": [
+    960,
+    1440
+   ]
+  },
+  {
+   "id": "community",
+   "alt": "",
+   "src": "Real_Dimez/Real_Dimez_landscape.jpg",
+   "aspect": [
+    16,
+    9
+   ],
+   "focal": [
+    0.58,
+    0.4
+   ],
+   "widths": [
+    768,
+    1280,
+    1440,
+    1920
+   ],
+   "portrait": {
+    "src": "Real_Dimez/Real_Dimez_portrait.jpg",
+    "aspect": [
+     9,
+     16
+    ],
+    "focal": [
+     0.5,
+     0.4
+    ]
+   }
+  },
+  {
+   "id": "screen-install",
+   "alt": "",
+   "src": "Postcards/Leonida_Keys/Leonida_Keys_Postcard_landscape.jpg",
+   "pre": {
+    "rotate": -2.5,
+    "box": [
+     0.19,
+     0.36,
+     0.81,
+     0.76
+    ]
+   },
+   "aspect": [
+    16,
+    10
+   ],
+   "focal": [
+    0.6,
+    0.5
+   ],
+   "widths": [
+    640,
+    960
+   ]
+  },
+  {
+   "id": "screen-loading",
+   "alt": "",
+   "src": "Postcards/Grassrivers/Grassrivers_Postcard_landscape.jpg",
+   "pre": {
+    "rotate": -2.5,
+    "box": [
+     0.19,
+     0.31,
+     0.81,
+     0.76
+    ]
+   },
+   "aspect": [
+    16,
+    10
+   ],
+   "focal": [
+    0.75,
+    0.4
+   ],
+   "widths": [
+    640,
+    960
+   ]
+  },
+  {
+   "id": "og",
+   "alt": "multiSIX",
+   "src": "Jason_and_Lucia_01/Jason_and_Lucia_01_landscape.jpg",
+   "aspect": [
+    40,
+    21
+   ],
+   "focal": [
+    0.55,
+    0.45
+   ],
+   "widths": [
+    1200
+   ]
+  }
+ ]
+}

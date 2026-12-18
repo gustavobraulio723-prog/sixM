@@ -1,0 +1,673 @@
+{
+ "credit": "Artwork: Rockstar Games",
+ "slots": {
+  "mode-roleplay": {
+   "alt": "Jason and Lucia on a rooftop above Vice City",
+   "main": {
+    "avif": [
+     [
+      "mode-roleplay-768.56a6d731.avif",
+      768
+     ],
+     [
+      "mode-roleplay-1280.4180f679.avif",
+      1280
+     ],
+     [
+      "mode-roleplay-1440.aa181797.avif",
+      1440
+     ],
+     [
+      "mode-roleplay-1920.b06a94dc.avif",
+      1920
+     ]
+    ],
+    "webp": [
+     [
+      "mode-roleplay-768.4e686694.webp",
+      768
+     ],
+     [
+      "mode-roleplay-1280.f7e406da.webp",
+      1280
+     ],
+     [
+      "mode-roleplay-1440.87c60f42.webp",
+      1440
+     ],
+     [
+      "mode-roleplay-1920.9a173d05.webp",
+      1920
+     ]
+    ],
+    "jpg": "mode-roleplay-768.b6f8176e.jpg",
+    "size": [
+     768,
+     432
+    ],
+    "aspect": [
+     16,
+     9
+    ]
+   },
+   "portrait": {
+    "avif": [
+     [
+      "mode-roleplay-p-480.c796dc65.avif",
+      480
+     ],
+     [
+      "mode-roleplay-p-720.cb62874b.avif",
+      720
+     ],
+     [
+      "mode-roleplay-p-1080.c8653879.avif",
+      1080
+     ]
+    ],
+    "webp": [
+     [
+      "mode-roleplay-p-480.c41b22db.webp",
+      480
+     ],
+     [
+      "mode-roleplay-p-720.d70d8535.webp",
+      720
+     ],
+     [
+      "mode-roleplay-p-1080.be57307e.webp",
+      1080
+     ]
+    ],
+    "jpg": "mode-roleplay-p-1080.3232658f.jpg",
+    "size": [
+     1080,
+     1920
+    ],
+    "aspect": [
+     9,
+     16
+    ],
+    "media": "(max-width: 700px) and (orientation: portrait)"
+   }
+  },
+  "mode-racing": {
+   "alt": "Jason and Lucia by a red muscle car under palm trees",
+   "main": {
+    "avif": [
+     [
+      "mode-racing-768.971dc564.avif",
+      768
+     ],
+     [
+      "mode-racing-1280.bfa30579.avif",
+      1280
+     ],
+     [
+      "mode-racing-1440.807fd9cd.avif",
+      1440
+     ],
+     [
+      "mode-racing-1920.59cbc52c.avif",
+      1920
+     ]
+    ],
+    "webp": [
+     [
+      "mode-racing-768.d318fec5.webp",
+      768
+     ],
+     [
+      "mode-racing-1280.e75f9fd3.webp",
+      1280
+     ],
+     [
+      "mode-racing-1440.2e33c0a5.webp",
+      1440
+     ],
+     [
+      "mode-racing-1920.1faded34.webp",
+      1920
+     ]
+    ],
+    "jpg": "mode-racing-768.da632cba.jpg",
+    "size": [
+     768,
+     432
+    ],
+    "aspect": [
+     16,
+     9
+    ]
+   },
+   "portrait": {
+    "avif": [
+     [
+      "mode-racing-p-480.6059cd47.avif",
+      480
+     ],
+     [
+      "mode-racing-p-720.4c142e0c.avif",
+      720
+     ],
+     [
+      "mode-racing-p-1080.60011db0.avif",
+      1080
+     ]
+    ],
+    "webp": [
+     [
+      "mode-racing-p-480.a222cff8.webp",
+      480
+     ],
+     [
+      "mode-racing-p-720.06a78b1c.webp",
+      720
+     ],
+     [
+      "mode-racing-p-1080.f5e3b3ac.webp",
+      1080
+     ]
+    ],
+    "jpg": "mode-racing-p-1080.fa795157.jpg",
+    "size": [
+     1080,
+     1920
+    ],
+    "aspect": [
+     9,
+     16
+    ],
+    "media": "(max-width: 700px) and (orientation: portrait)"
+   }
+  },
+  "mode-freeroam": {
+   "alt": "Jason and Lucia on the beach at sunset",
+   "main": {
+    "avif": [
+     [
+      "mode-freeroam-768.27c210af.avif",
+      768
+     ],
+     [
+      "mode-freeroam-1280.4f9982c8.avif",
+      1280
+     ],
+     [
+      "mode-freeroam-1440.5ea1e7c3.avif",
+      1440
+     ],
+     [
+      "mode-freeroam-1920.0f4e2035.avif",
+      1920
+     ]
+    ],
+    "webp": [
+     [
+      "mode-freeroam-768.368ba711.webp",
+      768
+     ],
+     [
+      "mode-freeroam-1280.2ea3b826.webp",
+      1280
+     ],
+     [
+      "mode-freeroam-1440.9a56a238.webp",
+      1440
+     ],
+     [
+      "mode-freeroam-1920.cc2d970c.webp",
+      1920
+     ]
+    ],
+    "jpg": "mode-freeroam-768.7816b977.jpg",
+    "size": [
+     768,
+     432
+    ],
+    "aspect": [
+     16,
+     9
+    ]
+   },
+   "portrait": {
+    "avif": [
+     [
+      "mode-freeroam-p-480.03fe9bb2.avif",
+      480
+     ],
+     [
+      "mode-freeroam-p-720.6028d961.avif",
+      720
+     ],
+     [
+      "mode-freeroam-p-1080.f01588bd.avif",
+      1080
+     ]
+    ],
+    "webp": [
+     [
+      "mode-freeroam-p-480.c6f40174.webp",
+      480
+     ],
+     [
+      "mode-freeroam-p-720.d8ce82df.webp",
+      720
+     ],
+     [
+      "mode-freeroam-p-1080.5f4ce28a.webp",
+      1080
+     ]
+    ],
+    "jpg": "mode-freeroam-p-1080.d9681cdb.jpg",
+    "size": [
+     1080,
+     1920
+    ],
+    "aspect": [
+     9,
+     16
+    ],
+    "media": "(max-width: 700px) and (orientation: portrait)"
+   }
+  },
+  "mode-crews": {
+   "alt": "Jason and Lucia leaving a gas station robbery",
+   "main": {
+    "avif": [
+     [
+      "mode-crews-768.54f2ee12.avif",
+      768
+     ],
+     [
+      "mode-crews-1280.6203144c.avif",
+      1280
+     ],
+     [
+      "mode-crews-1440.672861fd.avif",
+      1440
+     ],
+     [
+      "mode-crews-1920.471654de.avif",
+      1920
+     ]
+    ],
+    "webp": [
+     [
+      "mode-crews-768.9c4e7645.webp",
+      768
+     ],
+     [
+      "mode-crews-1280.2bf78a62.webp",
+      1280
+     ],
+     [
+      "mode-crews-1440.f4344199.webp",
+      1440
+     ],
+     [
+      "mode-crews-1920.edd1cc9f.webp",
+      1920
+     ]
+    ],
+    "jpg": "mode-crews-768.d8d20ab3.jpg",
+    "size": [
+     768,
+     432
+    ],
+    "aspect": [
+     16,
+     9
+    ]
+   },
+   "portrait": {
+    "avif": [
+     [
+      "mode-crews-p-480.83b373ad.avif",
+      480
+     ],
+     [
+      "mode-crews-p-720.f5f266d7.avif",
+      720
+     ],
+     [
+      "mode-crews-p-1080.50ad74f1.avif",
+      1080
+     ]
+    ],
+    "webp": [
+     [
+      "mode-crews-p-480.dfa2b041.webp",
+      480
+     ],
+     [
+      "mode-crews-p-720.cc1c0b3d.webp",
+      720
+     ],
+     [
+      "mode-crews-p-1080.40353e88.webp",
+      1080
+     ]
+    ],
+    "jpg": "mode-crews-p-1080.ea8c6bcb.jpg",
+    "size": [
+     1080,
+     1920
+    ],
+    "aspect": [
+     9,
+     16
+    ],
+    "media": "(max-width: 700px) and (orientation: portrait)"
+   }
+  },
+  "mode-yours": {
+   "alt": "Jason and Lucia sitting on a car in Vice City",
+   "main": {
+    "avif": [
+     [
+      "mode-yours-768.de8f7559.avif",
+      768
+     ],
+     [
+      "mode-yours-1280.f1021c32.avif",
+      1280
+     ],
+     [
+      "mode-yours-1440.bbc51b19.avif",
+      1440
+     ],
+     [
+      "mode-yours-1920.3c33440e.avif",
+      1920
+     ]
+    ],
+    "webp": [
+     [
+      "mode-yours-768.ad2fbace.webp",
+      768
+     ],
+     [
+      "mode-yours-1280.4a195385.webp",
+      1280
+     ],
+     [
+      "mode-yours-1440.85477e4f.webp",
+      1440
+     ],
+     [
+      "mode-yours-1920.6f4395da.webp",
+      1920
+     ]
+    ],
+    "jpg": "mode-yours-768.794ac21c.jpg",
+    "size": [
+     768,
+     432
+    ],
+    "aspect": [
+     16,
+     9
+    ]
+   },
+   "portrait": {
+    "avif": [
+     [
+      "mode-yours-p-480.fb68460a.avif",
+      480
+     ],
+     [
+      "mode-yours-p-720.e52c0337.avif",
+      720
+     ],
+     [
+      "mode-yours-p-1080.707058be.avif",
+      1080
+     ]
+    ],
+    "webp": [
+     [
+      "mode-yours-p-480.f37d8458.webp",
+      480
+     ],
+     [
+      "mode-yours-p-720.b00d55cb.webp",
+      720
+     ],
+     [
+      "mode-yours-p-1080.61c8c7df.webp",
+      1080
+     ]
+    ],
+    "jpg": "mode-yours-p-1080.70626df4.jpg",
+    "size": [
+     1080,
+     1920
+    ],
+    "aspect": [
+     9,
+     16
+    ],
+    "media": "(max-width: 700px) and (orientation: portrait)"
+   }
+  },
+  "host": {
+   "alt": "",
+   "main": {
+    "avif": [
+     [
+      "host-960.04e08bfc.avif",
+      960
+     ],
+     [
+      "host-1440.be59a8a3.avif",
+      1440
+     ]
+    ],
+    "webp": [
+     [
+      "host-960.b4b8c74c.webp",
+      960
+     ],
+     [
+      "host-1440.b2e26f9e.webp",
+      1440
+     ]
+    ],
+    "jpg": "host-960.5f5a69db.jpg",
+    "size": [
+     960,
+     540
+    ],
+    "aspect": [
+     16,
+     9
+    ]
+   }
+  },
+  "community": {
+   "alt": "",
+   "main": {
+    "avif": [
+     [
+      "community-768.066361a8.avif",
+      768
+     ],
+     [
+      "community-1280.c087dd9e.avif",
+      1280
+     ],
+     [
+      "community-1440.493bcda5.avif",
+      1440
+     ],
+     [
+      "community-1920.f542e97d.avif",
+      1920
+     ]
+    ],
+    "webp": [
+     [
+      "community-768.0dbdcc9d.webp",
+      768
+     ],
+     [
+      "community-1280.dfdc7124.webp",
+      1280
+     ],
+     [
+      "community-1440.dfc8fbbc.webp",
+      1440
+     ],
+     [
+      "community-1920.837107f7.webp",
+      1920
+     ]
+    ],
+    "jpg": "community-768.1098df34.jpg",
+    "size": [
+     768,
+     432
+    ],
+    "aspect": [
+     16,
+     9
+    ]
+   },
+   "portrait": {
+    "avif": [
+     [
+      "community-p-480.a3b1ce89.avif",
+      480
+     ],
+     [
+      "community-p-720.293428a9.avif",
+      720
+     ],
+     [
+      "community-p-1080.20244a0e.avif",
+      1080
+     ]
+    ],
+    "webp": [
+     [
+      "community-p-480.588ae5f6.webp",
+      480
+     ],
+     [
+      "community-p-720.4841ed6e.webp",
+      720
+     ],
+     [
+      "community-p-1080.778783bd.webp",
+      1080
+     ]
+    ],
+    "jpg": "community-p-1080.bdc2fd51.jpg",
+    "size": [
+     1080,
+     1920
+    ],
+    "aspect": [
+     9,
+     16
+    ],
+    "media": "(max-width: 700px) and (orientation: portrait)"
+   }
+  },
+  "screen-install": {
+   "alt": "",
+   "main": {
+    "avif": [
+     [
+      "screen-install-640.1f207f07.avif",
+      640
+     ],
+     [
+      "screen-install-960.dca9849b.avif",
+      960
+     ]
+    ],
+    "webp": [
+     [
+      "screen-install-640.9a5056e1.webp",
+      640
+     ],
+     [
+      "screen-install-960.f8bb4ce5.webp",
+      960
+     ]
+    ],
+    "jpg": "screen-install-960.b5509537.jpg",
+    "size": [
+     960,
+     600
+    ],
+    "aspect": [
+     16,
+     10
+    ]
+   }
+  },
+  "screen-loading": {
+   "alt": "",
+   "main": {
+    "avif": [
+     [
+      "screen-loading-640.dd91c78c.avif",
+      640
+     ],
+     [
+      "screen-loading-960.beaa1d1f.avif",
+      960
+     ]
+    ],
+    "webp": [
+     [
+      "screen-loading-640.8becaa9c.webp",
+      640
+     ],
+     [
+      "screen-loading-960.c32d794a.webp",
+      960
+     ]
+    ],
+    "jpg": "screen-loading-960.23d034d2.jpg",
+    "size": [
+     960,
+     600
+    ],
+    "aspect": [
+     16,
+     10
+    ]
+   }
+  },
+  "og": {
+   "alt": "multiSIX",
+   "main": {
+    "avif": [
+     [
+      "og-1200.653a2c98.avif",
+      1200
+     ]
+    ],
+    "webp": [
+     [
+      "og-1200.3475078a.webp",
+      1200
+     ]
+    ],
+    "jpg": "og-1200.5d0a056e.jpg",
+    "size": [
+     1200,
+     630
+    ],
+    "aspect": [
+     40,
+     21
+    ]
+   }
+  }
+ }
+}

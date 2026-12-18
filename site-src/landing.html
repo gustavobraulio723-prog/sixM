@@ -8,13 +8,16 @@
 <meta name="theme-color" content="#000000">
 <meta property="og:title" content="multiSIX — the multiplayer platform for GTA VI">
 <meta property="og:description" content="Dedicated servers, Lua resources, in-game UI and proximity voice. Launcher coming soon.">
-<meta property="og:image" content="https://multisix.net/assets/img/capital-1600.webp">
+<meta property="og:image" content="{{IMGURL:og}}">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://multisix.net/">
 <link rel="icon" href="/assets/logo/multisix-monograma.svg" type="image/svg+xml">
-<link rel="preload" href="/assets/fonts/Archivo-Italic.woff" as="font" type="font/woff" crossorigin>
-<link rel="preload" href="/assets/fonts/Archivo.woff" as="font" type="font/woff" crossorigin>
-<link rel="stylesheet" href="/assets/css/site.css">
+<link rel="preload" href="{{ASSET:fonts/Archivo-display.woff2}}" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="{{ASSET:fonts/Archivo-text.woff2}}" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="{{ASSET:css/site.css}}">
 <script>document.documentElement.classList.add('js')</script>
 </head>
 <body>
@@ -69,13 +72,15 @@
           <linearGradient id="h-faixa" x1="0" y1="0" x2="1" y2="0">
             <stop offset="0" stop-color="#fff8e6" stop-opacity="0"/><stop offset=".5" stop-color="#fff8e6" stop-opacity=".85"/><stop offset="1" stop-color="#fff8e6" stop-opacity="0"/>
           </linearGradient>
-          <clipPath id="h-sixclip"><path d="{{SIX_D}}"/></clipPath>
+          <path id="d-multi" d="{{MULTI_D}}"/>
+          <path id="d-six" d="{{SIX_D}}"/>
+          <clipPath id="h-sixclip"><use href="#d-six"/></clipPath>
           <clipPath id="h-wipe"><rect class="wipe" x="400" y="-200" width="330" height="290"/></clipPath>
         </defs>
-        <path class="lg-multi-fill" d="{{MULTI_D}}" fill="url(#h-branco)"/>
-        <path class="lg-multi-line" d="{{MULTI_D}}" fill="none" stroke="#e2b95f" stroke-width="1.6" stroke-linejoin="round"/>
+        <use class="lg-multi-fill" href="#d-multi" fill="url(#h-branco)"/>
+        <use class="lg-multi-line" href="#d-multi" fill="none" stroke="#e2b95f" stroke-width="1.6" stroke-linejoin="round"/>
         <g clip-path="url(#h-wipe)">
-          <path class="lg-six" d="{{SIX_D}}" fill="url(#h-ouro)"/>
+          <use class="lg-six" href="#d-six" fill="url(#h-ouro)"/>
           <g clip-path="url(#h-sixclip)"><rect class="lg-sheen" x="-305" y="-196" width="167" height="272" fill="url(#h-faixa)" transform="skewX(-20)"/></g>
         </g>
       </svg>
@@ -102,23 +107,23 @@
 <section class="modes" id="modes" aria-label="What you can build">
   <div class="modes-track">
     <article class="mode">
-      <div class="mode-img"><img src="/assets/img/capital-1600.webp" srcset="/assets/img/capital-800.webp 800w, /assets/img/capital-1600.webp 1600w" sizes="100vw" alt="Leonida skyline at night" loading="lazy" decoding="async"></div>
+      <div class="mode-img">{{IMG:mode-roleplay||100vw|lazy}}</div>
       <div class="mode-tx"><span class="mode-n">01</span><h2>Roleplay</h2><p>Characters, jobs, money, inventory and a whitelist. The Base RP example server ships with all of it, so you start from a working city.</p></div>
     </article>
     <article class="mode">
-      <div class="mode-img"><img src="/assets/img/drift-1600.webp" srcset="/assets/img/drift-800.webp 800w, /assets/img/drift-1600.webp 1600w" sizes="100vw" alt="A car sliding through a corner at night" loading="lazy" decoding="async"></div>
+      <div class="mode-img">{{IMG:mode-racing||100vw|lazy}}</div>
       <div class="mode-tx"><span class="mode-n">02</span><h2>Racing</h2><p>Spawn vehicles from the server, place props with a JSON map and keep score in Lua. Entities sync to everyone within range.</p></div>
     </article>
     <article class="mode">
-      <div class="mode-img"><img src="/assets/img/palmas-1600.webp" srcset="/assets/img/palmas-800.webp 800w, /assets/img/palmas-1600.webp 1600w" sizes="100vw" alt="Palm trees against a gold sunset" loading="lazy" decoding="async"></div>
+      <div class="mode-img">{{IMG:mode-freeroam||100vw|lazy}}</div>
       <div class="mode-tx"><span class="mode-n">03</span><h2>Free roam</h2><p>Drop straight into the map with your friends. No story, no cutscenes — the server decides where you spawn.</p></div>
     </article>
     <article class="mode">
-      <div class="mode-img"><img src="/assets/img/porto-1600.webp" srcset="/assets/img/porto-800.webp 800w, /assets/img/porto-1600.webp 1600w" sizes="100vw" alt="A muscle car with its lights on in a garage" loading="lazy" decoding="async"></div>
+      <div class="mode-img">{{IMG:mode-crews||100vw|lazy}}</div>
       <div class="mode-tx"><span class="mode-n">04</span><h2>Crews</h2><p>Groups and permissions, routing buckets to split the world into instances, and state bags to share data between players.</p></div>
     </article>
     <article class="mode">
-      <div class="mode-img"><img src="/assets/img/trilhas-1600.webp" srcset="/assets/img/trilhas-800.webp 800w, /assets/img/trilhas-1600.webp 1600w" sizes="100vw" alt="Light trails on a city street" loading="lazy" decoding="async"></div>
+      <div class="mode-img">{{IMG:mode-yours||100vw|lazy}}</div>
       <div class="mode-tx"><span class="mode-n">05</span><h2>Your mode</h2><p>Every game mode is just a resource: a folder with a manifest and some Lua. Write one, <code>ensure</code> it, and it is live.</p></div>
     </article>
   </div>
@@ -174,7 +179,7 @@
       <div class="mock">
         <div class="mock-top"><img src="/assets/logo/multisix-logo-flat.svg" alt="" width="92" height="33"><span class="mock-tab on">Home</span><span class="mock-tab">Servers</span><span class="mock-tab">Settings</span><span class="mock-chip">EN</span></div>
         <div class="screen s0 on">
-          <img class="screen-bg" src="/assets/img/costa-800.webp" alt="" loading="lazy">
+          {{IMG:screen-install|screen-bg|(max-width: 860px) 92vw, 52vw|lazy}}
           <div class="screen-in">
             <p class="m-kick">Launcher</p>
             <p class="m-title">Getting ready</p>
@@ -197,7 +202,7 @@
           </div>
         </div>
         <div class="screen s2">
-          <img class="screen-bg" src="/assets/img/por-do-sol-800.webp" alt="" loading="lazy">
+          {{IMG:screen-loading|screen-bg|(max-width: 860px) 92vw, 52vw|lazy}}
           <div class="screen-in">
             <p class="m-kick">Leonida Life</p>
             <p class="m-title">Welcome to the city</p>
@@ -214,7 +219,7 @@
 
 <!-- ============================ HOST ============================ -->
 <section class="host" id="host">
-  <div class="host-photo" aria-hidden="true"><img src="/assets/img/distrito-1600.webp" srcset="/assets/img/distrito-800.webp 800w, /assets/img/distrito-1600.webp 1600w" sizes="100vw" alt="" loading="lazy" decoding="async"></div>
+  <div class="host-photo" aria-hidden="true">{{IMG:host||100vw|lazy}}</div>
   <div class="host-in">
     <div class="host-tx">
       <p class="eyebrow">For server owners</p>
@@ -300,7 +305,7 @@ end)</code></pre>
 
 <!-- ============================ COMMUNITY ============================ -->
 <section class="community" id="community">
-  <div class="community-img" aria-hidden="true"><img src="/assets/img/morro-1600.webp" srcset="/assets/img/morro-800.webp 800w, /assets/img/morro-1600.webp 1600w" sizes="100vw" alt="" loading="lazy" decoding="async"></div>
+  <div class="community-img" aria-hidden="true">{{IMG:community||100vw|lazy}}</div>
   <div class="community-in">
     <p class="eyebrow">Community</p>
     <h2 class="display huge" data-lines><span>Build it</span><span>with us.</span></h2>
@@ -334,9 +339,9 @@ end)</code></pre>
       <defs>
         <clipPath id="s-wipe"><rect class="s-wipe" x="400" y="-200" width="330" height="290"/></clipPath>
       </defs>
-      <path class="s-multi-fill" d="{{MULTI_D}}" fill="url(#h-branco)"/>
-      <path class="s-multi-line" d="{{MULTI_D}}" fill="none" stroke="#e2b95f" stroke-width="1.2" stroke-linejoin="round"/>
-      <g clip-path="url(#s-wipe)"><path d="{{SIX_D}}" fill="url(#h-ouro)"/></g>
+      <use class="s-multi-fill" href="#d-multi" fill="url(#h-branco)"/>
+      <use class="s-multi-line" href="#d-multi" fill="none" stroke="#e2b95f" stroke-width="1.2" stroke-linejoin="round"/>
+      <g clip-path="url(#s-wipe)"><use href="#d-six" fill="url(#h-ouro)"/></g>
     </svg>
     <p class="sign-tx">Made for Leonida. <span>Built with the people who will play it.</span></p>
   </div>
@@ -368,13 +373,10 @@ end)</code></pre>
   </div>
   <div class="foot-legal">
     <p>multiSIX is an independent project. It is not affiliated with, endorsed or sponsored by Rockstar Games or Take-Two Interactive. Grand Theft Auto and GTA VI are trademarks of Take-Two Interactive Software, Inc. multiSIX does not distribute any game files.</p>
-    <p>© 2026 multiSIX</p>
+    <p>{{CREDIT}} · © 2026 multiSIX</p>
   </div>
 </footer>
 
-<script src="/assets/vendor/gsap.min.js" defer></script>
-<script src="/assets/vendor/ScrollTrigger.min.js" defer></script>
-<script src="/assets/vendor/lenis.min.js" defer></script>
-<script src="/assets/js/landing.js" defer></script>
+<script src="{{ASSET:js/landing.js}}" defer></script>
 </body>
 </html>
