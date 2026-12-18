@@ -194,7 +194,9 @@ struct Overlay {
 
 } // namespace
 
-Handoff gameHandoff(const std::atomic<bool>* cancel, void (*onWindow)()) {
+void hideNow() { if (g_hwnd) ShowWindow(g_hwnd, SW_HIDE); }
+
+Handoff gameHandoff(const std::atomic<bool>* cancel, void (*onStage)(int)) {
     // 1) espera a janela do jogo (até 3 min: primeira abertura pode compilar shaders antes)
     FindGame f;
     ULONGLONG t0 = GetTickCount64();
@@ -204,7 +206,7 @@ Handoff gameHandoff(const std::atomic<bool>* cancel, void (*onWindow)()) {
         Sleep(100);
         EnumWindows(eachWindow, (LPARAM)&f);
     }
-    if (onWindow) onWindow();
+    if (onStage) onStage(4);
     AllowSetForegroundWindow(f.pid); // o jogo pode pegar o foco sozinho
 
     // 2) cortina no monitor do jogo; o launcher fica por cima dela
@@ -214,20 +216,26 @@ Handoff gameHandoff(const std::atomic<bool>* cancel, void (*onWindow)()) {
     if (g_hwnd) SetWindowPos(g_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
     fade(curtain, 0, 255, 220);
 
-    // 3) espera o primeiro quadro do jogo com a camada do 6M
+    // 3) espera o cliente do 6M: imagem nossa publicada (a tela de carregamento cobre o jogo desde o 1º quadro,
+    //    win.rs) e pelo menos 2 quadros do VODKA com ela. Sem camada nenhuma em 120 s: o cliente não subiu.
     HANDLE proc = OpenProcess(SYNCHRONIZE, FALSE, f.pid);
     Overlay ov;
     ULONGLONG seenWindow = GetTickCount64(), firstPresent = 0, lastZ = 0;
+    unsigned long long presentsAtVisible = 0;
+    bool visibleSeen = false;
     Handoff res = Handoff::Ready;
     for (;;) {
         pumpMessages();
         ULONGLONG now = GetTickCount64();
         if (cancel && cancel->load()) { res = Handoff::Cancelled; break; }
         if (proc && WaitForSingleObject(proc, 0) == WAIT_OBJECT_0) { res = Handoff::GameClosed; break; }
-        if (ov.open(f.pid) && ov.presents() > 0 && !firstPresent) firstPresent = now;
-        if (firstPresent && ov.visible() && now - firstPresent > 250) break; // tela do servidor já desenhada
-        if (firstPresent && now - firstPresent > 2000) break;                // jogo rodando, sem tela de carregamento
-        if (now - seenWindow > 20000) break;                                  // sem sinal da camada: não segura mais
+        bool mapped = ov.open(f.pid);
+        unsigned long long pr = mapped ? ov.presents() : 0;
+        if (pr > 0 && !firstPresent) firstPresent = now;
+        if (mapped && ov.visible() && !visibleSeen) { visibleSeen = true; presentsAtVisible = pr; }
+        if (visibleSeen && pr >= presentsAtVisible + 2) break;            // nossa tela já está nos quadros do jogo
+        if (firstPresent && !visibleSeen && now - firstPresent > 15000) break; // cliente de pé, sem tela para cobrir
+        if (!firstPresent && now - seenWindow > 120000) { res = Handoff::NoClient; break; }
         // O VODKA põe a janela do jogo em HWND_TOPMOST quando ela ganha o foco (host.rs): a cortina e o
         // launcher voltam para cima dela enquanto esperamos (sem ativar nada).
         if (now - lastZ >= 200) {
@@ -235,16 +243,20 @@ Handoff gameHandoff(const std::atomic<bool>* cancel, void (*onWindow)()) {
             if (curtain) SetWindowPos(curtain, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             if (g_hwnd) SetWindowPos(g_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
         }
-        Sleep(50);
+        Sleep(16);
     }
     if (proc) CloseHandle(proc);
+    if (res == Handoff::Ready && onStage) onStage(5);
 
-    // 4) troca: launcher sai por trás da cortina, jogo recebe o foco, cortina se dissolve
+    // 4) troca: launcher some por trás da cortina, jogo recebe o foco, cortina se dissolve
     if (g_hwnd) {
         SetWindowPos(g_hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
-        if (res == Handoff::Ready) ShowWindowAsync(g_hwnd, SW_MINIMIZE);
+        if (res == Handoff::Ready) ShowWindowAsync(g_hwnd, SW_HIDE);
     }
-    if (res == Handoff::Ready && IsWindow(f.game)) SetForegroundWindow(f.game);
+    if (res == Handoff::Ready && IsWindow(f.game)) {
+        if (IsIconic(f.game)) ShowWindow(f.game, SW_RESTORE);
+        SetForegroundWindow(f.game);
+    }
     Sleep(60);
     pumpMessages();
     fade(curtain, 255, 0, res == Handoff::Ready ? 380 : 150);

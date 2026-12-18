@@ -177,8 +177,8 @@ pub fn decode_image(bytes: &[u8]) -> Result<Image, String> {
 }
 
 /// Tela de carregamento declarada por um recurso do servidor (`loadscreen 'arquivo'` no fxmanifest),
-/// lida do campo `loadscreen` do `/resources.json`. Sem isso o cliente não desenha camada nenhuma
-/// durante a entrada (as telas do próprio jogo, como a calibração da primeira vez, ficam visíveis).
+/// lida do campo `loadscreen` do `/resources.json`. Sem isso (v140) fica a tela nativa (info.json do servidor):
+/// a entrada é sempre coberta, as telas do próprio jogo ("aperte SHIFT", brilho da 1ª vez) não aparecem.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Loadscreen {
     pub resource: String,

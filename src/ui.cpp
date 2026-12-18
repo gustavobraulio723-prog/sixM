@@ -74,7 +74,9 @@ struct App {
     std::string progLabel, progDetail, progSpeed;
     std::string progFile, progRate, progEta, progBytes; // separados para a tela HTML de progresso
     int progPhase = 0; // 1 conferindo jogo, 2 conferindo cliente, 3 baixando
-    int launchStep = 0; // doPlay: 1 conferindo, 2 versão do servidor, 3 abrindo o jogo
+    int launchStep = 0; // doPlay: 1 conferindo, 2 versão do servidor, 3 abrindo o jogo, 4 janela do jogo, 5 cliente de pé
+    std::string launchErr; // erro da entrada, mostrado na mesma caixinha "Conectando" (HTML)
+    bool webOn = false;    // a interface HTML está ativa (senão os erros vão para `error`, da interface ImGui)
     lv::ServerInfo launchTarget;
     int webSeq = 0;
     std::vector<Row> rows;
@@ -491,51 +493,50 @@ void doPlay(lv::ServerInfo target) {
     } catch (const std::exception& e) {
         err = e.what();
     }
-    // Abertura sem cortes (configuração smoothStart): o launcher continua na tela ("Abrindo o GTA VI") até a
-    // janela do jogo aparecer e mostrar o primeiro quadro; aí sai por trás de uma cortina que se dissolve no jogo.
-    bool smooth;
-    {
-        std::lock_guard lk(A->m);
-        smooth = err.empty() && A->set.smoothStart && !A->set.closeOnPlay;
-        if (smooth) {
-            A->set.pushHistory(target.key());
-            A->set.save();
-            A->gameProcess = proc;
-            if (A->presence) A->presence->clear();
-            A->status = "Abrindo o GTA VI…";
-        }
-    }
-    if (smooth) {
-        wakeUi();
-        auto r = plat::gameHandoff(&A->cancel, [] { std::lock_guard lk(A->m); A->launchStep = 4; wakeUi(); });
-        std::lock_guard lk(A->m);
+    // Entrada (pedido do dono, v140): o launcher fica com a caixinha "Conectando" até a janela do jogo existir e o
+    // cliente do 6M estar de pé (a tela de carregamento dele já cobrindo o jogo); aí o jogo vem para a frente e o
+    // launcher fecha. Erro (jogo não abriu, fechou, cliente não respondeu): aparece na mesma caixinha.
+    auto fail = [&](const std::string& e) {
         A->launching = false;
         A->launchStep = 0;
         A->cancel = false;
-        switch (r) {
-        case plat::Handoff::Ready: A->status = "Jogo aberto · " + target.display(); break;
-        case plat::Handoff::Cancelled: A->status = "O jogo continua abrindo; o launcher parou de esperar."; break;
-        case plat::Handoff::GameClosed: A->error = "O jogo fechou enquanto abria. Veja o registro em VODKA\\mods\\sixm-client.log."; break;
-        case plat::Handoff::NoWindow:
-            A->status = "O jogo demorou para abrir; o launcher saiu da frente.";
-            A->later.push_back([] { plat::setTopmost(false); plat::minimize(); });
-            break;
-        }
+        if (A->webOn) A->launchErr = e;
+        else A->error = e;
+    };
+    if (!err.empty()) {
+        std::lock_guard lk(A->m);
+        fail(err);
         wakeUi();
         return;
     }
-    std::lock_guard lk(A->m);
-    A->launching = false;
-    if (!err.empty()) {
-        A->error = err;
-    } else {
+    {
+        std::lock_guard lk(A->m);
         A->set.pushHistory(target.key());
         A->set.save();
         A->gameProcess = proc;
         if (A->presence) A->presence->clear(); // o cliente assume a presença no Discord
-        A->status = "Jogo iniciado · conectando em " + target.display() + "…";
-        if (A->set.closeOnPlay) plat::close();
-        else startLoading(target);
+        A->status = "Abrindo o GTA VI…";
+    }
+    wakeUi();
+    auto r = plat::gameHandoff(&A->cancel, [](int n) { std::lock_guard lk(A->m); A->launchStep = n; wakeUi(); });
+    std::lock_guard lk(A->m);
+    switch (r) {
+    case plat::Handoff::Ready:
+        A->launching = false;
+        A->status = "Jogo aberto · " + target.display();
+        A->later.push_back([] { plat::hideNow(); plat::close(); });
+        break;
+    case plat::Handoff::Cancelled:
+        A->launching = false;
+        A->launchStep = 0;
+        A->cancel = false;
+        A->status = "O jogo continua abrindo; o launcher parou de esperar.";
+        break;
+    case plat::Handoff::GameClosed: fail("O jogo fechou enquanto abria. Veja o registro em VODKA\\mods\\sixm-client.log."); break;
+    case plat::Handoff::NoWindow: fail("O GTA VI não abriu em 3 minutos. Confira se o VODKA abre sozinho e tente de novo."); break;
+    case plat::Handoff::NoClient:
+        fail("O jogo abriu, mas o multiSIX não respondeu em 2 minutos. Feche o jogo e use Reparar em Configurações.");
+        break;
     }
     wakeUi();
 }
@@ -754,6 +755,7 @@ void play(const lv::ServerInfo& target) {
     if (A->st != St::Ready || A->launching) return;
     A->launching = true;
     A->launchStep = 0;
+    A->launchErr.clear();
     A->launchTarget = target;
     A->status = "Iniciando o jogo…";
     if (!startJob([target] { doPlay(target); })) A->launching = false;
@@ -3315,7 +3317,10 @@ njson rowJson(const Row& r) {
 }
 } // namespace
 
-void setWebActive(bool on) { g_web = on; }
+void setWebActive(bool on) {
+    if (g_web != on && A) { std::lock_guard lk(A->m); A->webOn = on; }
+    g_web = on;
+}
 
 bool webWanted() {
     if (!g_web || !A) return false;
@@ -3339,6 +3344,7 @@ std::string webState() {
     j["launchStep"] = A->launchStep;
     j["launchTarget"] = A->launchTarget.display();
     j["launchKey"] = A->launchTarget.key();
+    j["launchErr"] = A->launchErr;
     j["prog"] = A->prog;
     j["progLabel"] = A->progLabel;
     j["progPhase"] = A->progPhase;
@@ -3433,6 +3439,7 @@ void webCommand(const std::string& text) {
     }
     else if (cmd == "connect") { snprintf(A->direct, sizeof A->direct, "%s", str("addr").c_str()); connectDirect(); }
     else if (cmd == "cancel") { A->cancel = true; }
+    else if (cmd == "dismissLaunch") { A->launchErr.clear(); }
     else if (cmd == "locate") { A->later.push_back(locateGame); }
     else if (cmd == "verify") { if (!A->busy) startJob([] { doRefresh(true); }); }
     else if (cmd == "install") { if (!A->busy && A->manifest) startJob(doInstall); }
