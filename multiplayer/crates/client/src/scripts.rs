@@ -1656,7 +1656,7 @@ mod tests {
         let base = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../server-data/base-6m/resources/[base]/base-6m/");
         let rd = |f: &str| std::fs::read_to_string(format!("{base}{f}")).unwrap();
         let mut s = Scripts::default();
-        s.start(vec![Loaded { name: "base-6m".into(), scripts: vec![("config.lua".into(), rd("config.lua")), ("client.lua".into(), rd("client.lua"))] }]);
+        s.start(vec![Loaded { name: "base-6m".into(), scripts: ["locale.lua", "locales/en.lua", "locales/pt.lua", "locales/fr.lua", "config.lua", "client.lua"].iter().map(|f| (f.to_string(), rd(f))).collect() }]);
         // conta sem personagem: abre direto a criação
         s.server_event("base6m:personagens", r#"[{"lista":[],"max":3}]"#);
         let out = s.poll();
@@ -1696,7 +1696,7 @@ mod tests {
         let base = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../server-data/base-rp/resources/[rp]/");
         let rd = |p: &str| std::fs::read_to_string(format!("{base}{p}")).unwrap();
         let mut s = Scripts::default();
-        s.start(vec![Loaded { name: "rp-emotes".into(), scripts: vec![("client.lua".into(), rd("rp-emotes/client.lua"))] }]);
+        s.start(vec![Loaded { name: "rp-emotes".into(), scripts: ["locale.lua", "locales/en.lua", "locales/pt.lua", "locales/fr.lua", "client.lua"].iter().map(|f| (f.to_string(), rd(&format!("rp-emotes/{f}")))).collect() }]);
         let out = s.poll();
         assert!(out.logs.iter().all(|l| !l.contains("rro")), "{:?}", out.logs);
         for linha in ["e", "e nada", "e dancar", "e parar"] {
