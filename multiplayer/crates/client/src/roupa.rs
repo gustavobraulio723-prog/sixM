@@ -582,6 +582,35 @@ pub fn pedir(p: Pedido) -> bool {
         .unwrap_or(false)
 }
 
+/// v155: confere o sexo do catálogo da peça (1 Jason, 2 Lucia, 0/None os dois) com o corpo de verdade
+/// (`_GET_PLAYER_CHARACTER_HASH`, protagonista.rs). MEDIDO no v154c: peças do Jason com a chave do corpo da Lucia
+/// (o personagem masculino nasceu Lucia) = malha quebrada, buracos no tronco. Err = recusada (linha de log).
+pub fn confere_corpo(item: u64, sexo_catalogo: Option<i64>, corpo: u32) -> Result<(), String> {
+    let quer = match sexo_catalogo {
+        None | Some(0) => return Ok(()),
+        Some(1) => JASON,
+        Some(2) => LUCIA,
+        Some(x) => return Err(format!("roupa: RECUSADO vestir {:08X}: sexo do catalogo {x} desconhecido", item as u32)),
+    };
+    if corpo == quer {
+        return Ok(());
+    }
+    let nome = crate::protagonista::nome;
+    let corpo = if corpo == 0 { "ainda nao lido".to_string() } else { nome(corpo) };
+    Err(format!("roupa: RECUSADO vestir {:08X}: a peca e do {} e o corpo e {corpo} (nao mistura corpo e roupa)", item as u32, nome(quer)))
+}
+
+/// Lua `SixmWearItem(h, sexo)`: confere o corpo (se o sexo do catálogo veio) e põe na fila.
+pub fn vestir_conferido(item: u64, sexo_catalogo: Option<i64>) -> bool {
+    if let Err(l) = confere_corpo(item, sexo_catalogo, crate::protagonista::real_hash()) {
+        if let Ok(mut g) = PLANO.lock() {
+            g.get_or_insert_with(Plano::default).log.push(l);
+        }
+        return false;
+    }
+    pedir(Pedido::Vestir(item))
+}
+
 /// Testes: o que está na fila.
 #[cfg(test)]
 pub fn fila_para_teste() -> Vec<Pedido> {
@@ -739,6 +768,19 @@ mod tests {
         assert_eq!(sexo_de(0), None);
         assert_eq!(celulas_vestir([7, 8], 1, 0x1_FF0F_0011, true), [7, 8, 1, 0xFF0F_0011, 1]);
         assert_eq!(hex(0x44E2_1C90_5A25_A67E), "0x44E21C905A25A67E");
+    }
+
+    #[test]
+    fn roupa_de_um_corpo_nao_vai_no_outro() {
+        assert!(confere_corpo(0x5A25_A67E, None, LUCIA).is_ok(), "sem sexo: como antes");
+        assert!(confere_corpo(0x5A25_A67E, Some(0), LUCIA).is_ok(), "peca dos dois");
+        assert!(confere_corpo(0x5A25_A67E, Some(1), JASON).is_ok());
+        assert!(confere_corpo(0x5A25_A67E, Some(2), LUCIA).is_ok());
+        let e = confere_corpo(0x5A25_A67E, Some(1), LUCIA).unwrap_err();
+        assert!(e.contains("RECUSADO") && e.contains("Jason") && e.contains("Lucia"), "{e}");
+        assert!(confere_corpo(0x5A25_A67E, Some(2), JASON).is_err());
+        assert!(confere_corpo(0x5A25_A67E, Some(1), 0).unwrap_err().contains("ainda nao lido"));
+        assert!(confere_corpo(0x5A25_A67E, Some(7), JASON).is_err());
     }
 
     #[test]

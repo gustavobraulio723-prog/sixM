@@ -34,8 +34,12 @@
 //!   `data/natives-1794606036.json` (mesmo build), conferidos na imagem viva ao ligar.
 //!
 //! Guarda contra crash (como as do esc.rs): `sixm-protagonista-guarda.txt` é gravado ANTES da primeira chamada que
-//! mexe no jogo e apagado 30 s depois do fim. Se existir ao abrir, o jogo caiu na troca: vira
-//! `sixm-protagonista-caiu.txt` com a versão, e a troca fica desligada nesta versão (outra versão tenta de novo).
+//! mexe no jogo e apagado 30 s depois do fim, no reload e quando o processo fecha normal (DLL_PROCESS_DETACH, com a
+//! troca já terminada). Se existir ao abrir, a última troca não chegou aos 30 s: queda OU jogo fechado sem o DETACH.
+//! v155: MEDIDO no v154c: uma guarda que sobrou (não se sabe se caiu) desligou a troca na versão inteira e o
+//! personagem masculino nasceu Lucia. Agora `sixm-protagonista-caiu.txt` conta as quedas suspeitas da versão
+//! (`versao X` + `quedas N`): a troca tenta de novo até `QUEDAS_MAX` e só então fica desligada nesta versão
+//! (outra versão tenta de novo; uma troca que passa dos 30 s zera a conta).
 //!
 //! Leitura do protagonista de verdade (`SixmGetProtagonist()` -> 'jason'/'lucia'/nil): `_GET_PLAYER_CHARACTER_HASH`
 //! lido a cada 2 s num tick de script de verdade e depois de toda tentativa de troca.
@@ -102,13 +106,28 @@ pub fn config_ligado() -> bool {
 }
 
 /// Último protagonista lido no jogo (`_GET_PLAYER_CHARACTER_HASH`); 0 = ainda não lido.
+#[cfg_attr(test, allow(dead_code))]
 static REAL: AtomicU32 = AtomicU32::new(0);
+#[cfg(test)]
+thread_local! {
+    /// Testes: cada teste (thread) tem o seu (os testes rodam juntos).
+    static REAL_TESTE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
 pub fn anotar_real(h: u32) {
+    #[cfg(test)]
+    REAL_TESTE.with(|c| c.set(h));
+    #[cfg(not(test))]
     REAL.store(h, Ordering::Release);
+}
+pub fn real_hash() -> u32 {
+    #[cfg(test)]
+    return REAL_TESTE.with(|c| c.get());
+    #[cfg(not(test))]
+    REAL.load(Ordering::Acquire)
 }
 /// Para os scripts: "jason", "lucia", outro hash em hex ou None (ainda não lido).
 pub fn real() -> Option<String> {
-    match REAL.load(Ordering::Acquire) {
+    match real_hash() {
         0 => None,
         JASON => Some("jason".into()),
         LUCIA => Some("lucia".into()),
@@ -134,24 +153,53 @@ pub fn nome(h: u32) -> String {
     }
 }
 
-/// Decide pela guarda ao abrir. `guarda`: texto do arquivo de guarda (existia = caiu na última troca);
-/// `caiu`: texto do arquivo de queda. Devolve (ligado, novo texto do arquivo de queda: None = apagar, log).
+/// v155: quedas suspeitas (guarda que sobrou) por versão até a troca ficar desligada nesta versão.
+pub const QUEDAS_MAX: u32 = 2;
+
+/// `sixm-protagonista-caiu.txt`: `versao X` e `quedas N` (arquivo antigo, sem `quedas`: 1).
+fn ler_caiu(t: &str) -> (String, u32) {
+    let (mut v, mut n) = (String::new(), 1);
+    for l in t.lines().map(str::trim) {
+        if let Some(x) = l.strip_prefix("versao ") {
+            v = x.trim().to_string();
+        } else if let Some(q) = l.strip_prefix("quedas ") {
+            if let Ok(q) = q.trim().parse::<u32>() {
+                n = q.max(1);
+            }
+        }
+    }
+    (v, n)
+}
+
+/// Decide pela guarda ao abrir. `guarda`: texto do arquivo de guarda (existia = a última troca não chegou aos
+/// `GUARDA_SEGUNDOS`: queda ou jogo fechado); `caiu`: texto do arquivo de queda. Devolve (ligado, novo texto do
+/// arquivo de queda: None = apagar, log).
 pub fn decidir_guarda(guarda: Option<&str>, caiu: Option<&str>, versao: &str) -> (bool, Option<String>, Option<String>) {
-    let marca = format!("versao {versao}");
+    let antes = caiu.map(ler_caiu).filter(|(v, _)| v == versao).map(|(_, n)| n);
+    let texto = |n: u32| format!("versao {versao}\nquedas {n}");
     if let Some(g) = guarda {
         let g = g.lines().next().unwrap_or("").trim();
+        let n = antes.unwrap_or(0) + 1;
+        if n >= QUEDAS_MAX {
+            return (
+                false,
+                Some(texto(n)),
+                Some(format!("protagonista: GUARDA: a troca nao chegou a {GUARDA_SEGUNDOS} s de novo ({g}); queda suspeita {n}/{QUEDAS_MAX} nesta versao ({versao}): troca DESLIGADA nesta versao. Apague {CAIU_ARQUIVO} para tentar de novo")),
+            );
+        }
         return (
-            false,
-            Some(marca),
-            Some(format!("protagonista: GUARDA: o jogo caiu logo depois da troca na ultima vez ({g}); troca DESLIGADA nesta versao ({versao}). Apague {CAIU_ARQUIVO} para tentar de novo")),
+            true,
+            Some(texto(n)),
+            Some(format!("protagonista: GUARDA: a ultima troca nao chegou a {GUARDA_SEGUNDOS} s ({g}): queda OU jogo fechado; queda suspeita {n}/{QUEDAS_MAX} nesta versao ({versao}), a troca TENTA de novo")),
         );
     }
-    match caiu {
-        Some(c) if c.trim() == marca => {
-            (false, Some(marca), Some(format!("protagonista: troca DESLIGADA nesta versao ({versao}): o jogo caiu numa troca antes ({CAIU_ARQUIVO})")))
+    match (caiu, antes) {
+        (_, Some(n)) if n >= QUEDAS_MAX => {
+            (false, Some(texto(n)), Some(format!("protagonista: troca DESLIGADA nesta versao ({versao}): {n} quedas suspeitas numa troca ({CAIU_ARQUIVO})")))
         }
-        Some(_) => (true, None, Some(format!("protagonista: a queda antiga era de outra versao; {versao} tenta a troca de novo"))),
-        None => (true, None, None),
+        (_, Some(n)) => (true, Some(texto(n)), Some(format!("protagonista: {n}/{QUEDAS_MAX} queda suspeita antes nesta versao ({versao}); a troca tenta de novo"))),
+        (Some(_), None) => (true, None, Some(format!("protagonista: a queda antiga era de outra versao; {versao} tenta a troca de novo"))),
+        (None, None) => (true, None, None),
     }
 }
 
@@ -521,9 +569,13 @@ pub mod vivo {
     use std::time::{Duration, Instant};
 
     static PRONTO: AtomicBool = AtomicBool::new(false);
+    /// v155: só a leitura do protagonista (SixmGetProtagonist) - liga mesmo com a troca desligada (a loja de roupas
+    /// precisa saber o corpo de verdade; no v154c, com a troca desligada, o Lua nunca recebia o corpo).
+    static LER: AtomicBool = AtomicBool::new(false);
     static OCUPADO: AtomicBool = AtomicBool::new(false);
     static ESTADO: Mutex<Option<(Plano, Instant)>> = Mutex::new(None);
-    static GUARDA: Mutex<Option<PathBuf>> = Mutex::new(None);
+    /// (guarda, caiu)
+    static GUARDA: Mutex<Option<(PathBuf, PathBuf)>> = Mutex::new(None);
     /// Quando o plano terminou depois de mexer no jogo (a guarda sai `GUARDA_SEGUNDOS` depois).
     static SOLTAR: Mutex<Option<Instant>> = Mutex::new(None);
     /// Leitura periódica do protagonista (só leitura, num tick com handler).
@@ -553,13 +605,14 @@ pub mod vivo {
             unsafe { hook::call_native(self.base, SET_COORDS, &args) };
         }
         fn guarda(&mut self, texto: &str) -> bool {
-            let Some(p) = GUARDA.lock().ok().and_then(|g| g.clone()) else { return false };
+            let Some(p) = GUARDA.lock().ok().and_then(|g| g.as_ref().map(|(g, _)| g.clone())) else { return false };
             std::fs::write(&p, format!("{texto}\n")).is_ok()
         }
     }
 
     pub fn iniciar(mem: &dyn crate::mem::Mem, base: u64, dir: &std::path::Path) -> Vec<String> {
         PRONTO.store(false, Ordering::Release);
+        LER.store(false, Ordering::Release);
         let mut log = Vec::new();
         let guarda = dir.join(GUARDA_ARQUIVO);
         let caiu = dir.join(CAIU_ARQUIVO);
@@ -577,11 +630,25 @@ pub mod vivo {
             }
         }
         log.extend(linha);
+        if let Ok(mut e) = GUARDA.lock() {
+            *e = Some((guarda.clone(), caiu.clone()));
+        }
+        // v155: a leitura (só leitura) liga sempre que a nativa e o handler batem, com ou sem troca.
+        if crate::cru::conferir_hash(mem, base, GET_PLAYER_CHARACTER_HASH.rva, GET_PLAYER_CHARACTER_HASH.hash) && crate::blip::conferir_handler_atual(mem, base) {
+            if let Ok(mut e) = ESTADO.lock() {
+                *e = Some((Plano::default(), Instant::now()));
+            }
+            LER.store(true, Ordering::Release);
+        } else {
+            log.push("protagonista: PARADO: _GET_PLAYER_CHARACTER_HASH ou o handler nao batem; SixmGetProtagonist fica nil".into());
+            return log;
+        }
         if !config_ligado() {
-            log.push("protagonista: protagonista = 0 no ini; SixmSetProtagonist nao troca".into());
+            log.push("protagonista: protagonista = 0 no ini; SixmSetProtagonist nao troca (SixmGetProtagonist le o corpo)".into());
             return log;
         }
         if !ligado {
+            log.push("protagonista: troca desligada; SixmGetProtagonist segue lendo o corpo de verdade".into());
             return log;
         }
         if let Some(n) = TODAS.iter().find(|n| !crate::cru::conferir_hash(mem, base, n.rva, n.hash)) {
@@ -591,12 +658,6 @@ pub mod vivo {
         if !crate::blip::conferir_handler_atual(mem, base) {
             log.push("protagonista: PARADO: a funcao do handler do script nao bate".into());
             return log;
-        }
-        if let Ok(mut e) = GUARDA.lock() {
-            *e = Some(guarda);
-        }
-        if let Ok(mut e) = ESTADO.lock() {
-            *e = Some((Plano::default(), Instant::now()));
         }
         PRONTO.store(true, Ordering::Release);
         log.push(format!(
@@ -627,8 +688,12 @@ pub mod vivo {
         if let Ok(mut s) = SOLTAR.try_lock() {
             if s.is_some_and(|t| t.elapsed().as_secs() >= GUARDA_SEGUNDOS) {
                 *s = None;
-                if let Some(p) = GUARDA.lock().ok().and_then(|g| g.clone()) {
-                    let _ = std::fs::remove_file(p);
+                if let Some((g, c)) = GUARDA.lock().ok().and_then(|g| g.clone()) {
+                    let _ = std::fs::remove_file(g);
+                    // v155: a troca passou: as quedas suspeitas de antes nesta versão (se havia) são zeradas.
+                    if std::fs::remove_file(c).is_ok() {
+                        v.push("protagonista: contagem de quedas suspeitas zerada (a troca passou dos 30 s)".into());
+                    }
                 }
                 v.push(format!("protagonista: o jogo seguiu {GUARDA_SEGUNDOS} s depois da troca; guarda apagada"));
             }
@@ -636,8 +701,23 @@ pub mod vivo {
         v
     }
 
+    /// v155: saída normal (reload / processo fechando sem queda): a guarda sai se a troca não está no meio.
+    /// Chamado também do DllMain (DLL_PROCESS_DETACH): só `try_lock` (outra thread morta pode ter deixado um lock).
+    /// Devolve a linha de log (None: não havia guarda).
+    pub fn soltar_ao_sair(motivo: &str) -> Option<String> {
+        let (g, _) = GUARDA.try_lock().ok().and_then(|g| g.clone())?;
+        if OCUPADO.load(Ordering::Acquire) {
+            return g.exists().then(|| format!("protagonista: {motivo} no meio da troca; a guarda fica (conta como queda suspeita)"));
+        }
+        std::fs::remove_file(&g).ok()?;
+        if let Ok(mut s) = SOLTAR.try_lock() {
+            *s = None;
+        }
+        Some(format!("protagonista: {motivo} com a troca terminada; guarda apagada (nao foi queda)"))
+    }
+
     pub fn script_tick(base: u64) {
-        if !PRONTO.load(Ordering::Acquire) {
+        if !LER.load(Ordering::Acquire) {
             return;
         }
         if !OCUPADO.load(Ordering::Acquire) {
@@ -922,12 +1002,28 @@ mod tests {
 
     #[test]
     fn guarda_de_crash_ao_abrir() {
+        // v155: a 1a guarda que sobrou (queda OU jogo fechado) NAO desliga a troca: conta 1/2 e tenta de novo
         let (l, c, log) = decidir_guarda(Some("CHANGE_PLAYER_PED -> Jason\n"), None, "v140c");
-        assert!(!l && c.as_deref() == Some("versao v140c") && log.unwrap().contains("GUARDA"));
-        let (l, c, _) = decidir_guarda(None, Some("versao v140c\n"), "v140c");
+        assert!(l && c.as_deref() == Some("versao v140c\nquedas 1"), "{c:?}");
+        assert!(log.unwrap().contains("1/2") );
+        // a 2a guarda na mesma versao desliga
+        let (l, c, log) = decidir_guarda(Some("CHANGE_PLAYER_PED -> Jason\n"), Some("versao v140c\nquedas 1\n"), "v140c");
+        assert!(!l && c.as_deref() == Some("versao v140c\nquedas 2") && log.unwrap().contains("DESLIGADA"));
+        // sem guarda: 1 queda antes tenta; 2 ficam desligadas
+        let (l, c, log) = decidir_guarda(None, Some("versao v140c\nquedas 1\n"), "v140c");
+        assert!(l && c.is_some() && log.unwrap().contains("tenta"));
+        let (l, c, _) = decidir_guarda(None, Some("versao v140c\nquedas 2\n"), "v140c");
         assert!(!l && c.is_some());
-        let (l, c, log) = decidir_guarda(None, Some("versao v140c"), "v141c");
+        // arquivo antigo (v154c, so "versao X"): conta 1 e tenta de novo (o caso medido no v154c)
+        let (l, c, _) = decidir_guarda(None, Some("versao v154c\n"), "v154c");
+        assert!(l && c.as_deref() == Some("versao v154c\nquedas 1"));
+        let (l, c, _) = decidir_guarda(Some("x"), Some("versao v154c\n"), "v154c");
+        assert!(!l && c.as_deref() == Some("versao v154c\nquedas 2"));
+        // queda de outra versao: apaga e tenta; guarda nova numa versao nova conta do zero
+        let (l, c, log) = decidir_guarda(None, Some("versao v140c\nquedas 5"), "v141c");
         assert!(l && c.is_none() && log.is_some());
+        let (l, c, _) = decidir_guarda(Some("x"), Some("versao v140c\nquedas 5"), "v141c");
+        assert!(l && c.as_deref() == Some("versao v141c\nquedas 1"));
         let (l, c, log) = decidir_guarda(None, None, "v141c");
         assert!(l && c.is_none() && log.is_none());
     }

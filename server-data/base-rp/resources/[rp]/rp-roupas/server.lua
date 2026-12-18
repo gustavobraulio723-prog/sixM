@@ -3,9 +3,12 @@
 -- Gravação atômica (SaveResourceFile do multiSIX grava num .tmp e troca de uma vez), como o rp-base/server/db.lua.
 --
 -- Cliente -> servidor: 'rp:roupas:abrir' | 'rp:roupas:comprar' (hash) | 'rp:roupas:tirar' (categoria)
---   | 'rp:roupas:salvar' (nome) | 'rp:roupas:usarSalva' (i) | 'rp:roupas:apagarSalva' (i)
+--   | 'rp:roupas:salvar' (nome) | 'rp:roupas:usarSalva' (i, corpo) | 'rp:roupas:apagarSalva' (i)
+--   | 'rp:roupas:revestir' (v155: o corpo do jogo ficou o do personagem; manda a roupa salva de novo)
+--   comprar/usarSalva levam o corpo de verdade do jogo ('M'/'F', SixmGetProtagonist); diferente do personagem = recusa
 -- Servidor -> cliente: 'rp:roupas' { sexo, usando, salvas, carteira, abrir }
---   | 'rp:roupas:aplicar' { tirar = { hash... }, vestir = { hash... } } (o cliente chama SixmRemoveItem / SixmWearItem)
+--   | 'rp:roupas:aplicar' { tirar = { hash... }, vestir = { hash... }, sexo } (o cliente chama SixmRemoveItem / SixmWearItem;
+--     v155: com o corpo do jogo diferente de `sexo` o cliente não veste nada e pede 'rp:roupas:revestir' depois)
 -- Sincronia com os outros jogadores: o cliente multiSIX lê a roupa do jogo e manda '6m:aparencia'; aqui ela é
 -- repassada a todos (mesmo formato do base-6m/server/aparencia.lua), e os bonecos dos outros vestem.
 local recurso = GetCurrentResourceName()
@@ -67,12 +70,34 @@ end
 
 local function avisar(src, tipo, texto) rp():Notify(src, tipo, texto) end
 
+local function aplicar(src, tirar, vestir)
+    TriggerClientEvent('rp:roupas:aplicar', src, { tirar = tirar, vestir = vestir, sexo = sexoDe(src) })
+end
+
+-- v155: o corpo de verdade no jogo (mandado pelo cliente) tem que ser o do personagem; nil = cliente antigo (passa)
+local function corpoErrado(src, corpo)
+    if corpo ~= 'M' and corpo ~= 'F' then return false end
+    local sexo = sexoDe(src)
+    if corpo == sexo then return false end
+    avisar(src, 'erro', ('Aguarde: seu personagem ainda está trocando para %s.'):format(sexo == 'F' and 'LUCIA' or 'JASON'))
+    return true
+end
+
+-- a roupa salva do personagem que serve no corpo dele (nunca peça do outro sexo)
+local function vestirSalva(src, r)
+    local sexo, v = sexoDe(src), {}
+    for _, h in ipairs(lista(r.usando)) do
+        if Roupas.achar(h, sexo) then v[#v + 1] = h end
+    end
+    return v
+end
+
 RegisterNetEvent('rp:roupas:abrir', function() mandar(source, true) end)
 
-RegisterNetEvent('rp:roupas:comprar', function(hash)
+RegisterNetEvent('rp:roupas:comprar', function(hash, corpo)
     local src = source
     local r = doPersonagem(src)
-    if not r then return end
+    if not r or corpoErrado(src, corpo) then return end
     local e = Roupas.achar(hash, sexoDe(src))
     if not e then return avisar(src, 'erro', 'Essa peça não existe para o seu personagem.') end
     local h, cat = e.item[1], e.cat
@@ -84,7 +109,7 @@ RegisterNetEvent('rp:roupas:comprar', function(hash)
     local antiga = r.usando[cat.chave]
     r.usando[cat.chave] = h
     sujo = true
-    TriggerClientEvent('rp:roupas:aplicar', src, { tirar = { antiga }, vestir = { h } })
+    aplicar(src, { antiga }, { h })
     avisar(src, 'sucesso', preco > 0 and ('%s comprado por $ %d.'):format(e.item[2], preco) or (e.item[2] .. ' vestido.'))
     mandar(src)
 end)
@@ -96,7 +121,7 @@ RegisterNetEvent('rp:roupas:tirar', function(chave)
     local h = r.usando[chave]
     r.usando[chave] = nil
     sujo = true
-    TriggerClientEvent('rp:roupas:aplicar', src, { tirar = { h }, vestir = {} })
+    aplicar(src, { h }, {})
     mandar(src)
 end)
 
@@ -122,11 +147,11 @@ RegisterNetEvent('rp:roupas:salvar', function(nome)
     mandar(src)
 end)
 
-RegisterNetEvent('rp:roupas:usarSalva', function(i)
+RegisterNetEvent('rp:roupas:usarSalva', function(i, corpo)
     local src = source
     local r = doPersonagem(src)
     local s = r and r.salvas[tonumber(i) or 0]
-    if not s then return end
+    if not s or corpoErrado(src, corpo) then return end
     local sexo, nova = sexoDe(src), {}
     for k, h in pairs(s.usando or {}) do
         if Roupas.achar(h, sexo) then nova[k] = h end
@@ -136,7 +161,7 @@ RegisterNetEvent('rp:roupas:usarSalva', function(i)
     local vestir = {}
     for k, h in pairs(nova) do if r.usando[k] ~= h then vestir[#vestir + 1] = h end end
     r.usando, sujo = nova, true
-    TriggerClientEvent('rp:roupas:aplicar', src, { tirar = tirar, vestir = vestir })
+    aplicar(src, tirar, vestir)
     mandar(src)
 end)
 
@@ -151,13 +176,27 @@ RegisterNetEvent('rp:roupas:apagarSalva', function(i)
 end)
 
 -- personagem entrou: veste o que ele usava (o jogo começa com a roupa do protagonista)
+-- v155: o cliente só veste se o corpo do jogo já é o do personagem; senão espera a troca e pede 'rp:roupas:revestir'
 AddEventHandler('rp:personagemEntrou', function(src)
     local r = doPersonagem(src)
     if not r then return end
-    local v = lista(r.usando)
+    local v = vestirSalva(src, r)
     if #v > 0 then
-        SetTimeout(4000, function() TriggerClientEvent('rp:roupas:aplicar', src, { tirar = {}, vestir = v }) end)
+        SetTimeout(4000, function() aplicar(src, {}, v) end)
     end
+end)
+
+-- v155: a troca do protagonista terminou (o corpo ficou o do personagem): veste a roupa salva no corpo novo
+local revestiu = {}
+RegisterNetEvent('rp:roupas:revestir', function()
+    local src = source
+    local agora = GetGameTimer and GetGameTimer() or 0
+    if revestiu[src] and agora - revestiu[src] < 3000 then return end
+    revestiu[src] = agora
+    local r = doPersonagem(src)
+    if not r then return end
+    local v = vestirSalva(src, r)
+    if #v > 0 then aplicar(src, {}, v) end
 end)
 
 -- ---------- sincronia: a roupa de cada jogador para os bonecos dos outros (igual ao base-6m) ----------
@@ -184,7 +223,7 @@ RegisterNetEvent('6m:aparencia', function(modelo, itens)
     end
 end)
 
-AddEventHandler('playerDropped', function() visto[source] = nil end)
+AddEventHandler('playerDropped', function() visto[source] = nil; revestiu[source] = nil end)
 
 CreateThread(function()
     while true do

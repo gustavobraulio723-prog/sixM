@@ -31,6 +31,7 @@ struct Mbi {
 const MEM_COMMIT: u32 = 0x1000;
 const MEM_IMAGE: u32 = 0x100_0000;
 const DLL_PROCESS_ATTACH: u32 = 1;
+const DLL_PROCESS_DETACH: u32 = 0;
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -424,6 +425,10 @@ fn run(generation: u32) -> bool {
     crate::camera::vivo::ligar(false);
     crate::hud::vivo::ligar(false);
     crate::pausa::vivo::desligar();
+    // v155: reload não é queda: a guarda da troca do protagonista sai (o cliente novo leria como "caiu na troca")
+    if let Some(l) = crate::protagonista::vivo::soltar_ao_sair("reload") {
+        log.line(&l);
+    }
     for l in crate::esc::vivo::desligar() {
         log.line(&l);
     }
@@ -3684,6 +3689,12 @@ pub extern "system" fn sixm_run(generation: u32) -> u32 {
 pub unsafe extern "system" fn DllMain(module: *mut c_void, reason: u32, _reserved: *mut c_void) -> i32 {
     if reason == DLL_PROCESS_ATTACH {
         MODULE.store(module as usize, Ordering::Release);
+    }
+    // v155: o processo fechando normal (ExitProcess chama DLL_PROCESS_DETACH; uma queda que termina o processo não
+    // chama) apaga a guarda da troca do protagonista se a troca já terminou. NÃO MEDIDO: se o GTA VI fecha por
+    // ExitProcess (DETACH) ou por TerminateProcess (sem DETACH: a guarda fica e conta 1 queda suspeita).
+    if reason == DLL_PROCESS_DETACH {
+        let _ = crate::protagonista::vivo::soltar_ao_sair("jogo fechando");
     }
     1
 }

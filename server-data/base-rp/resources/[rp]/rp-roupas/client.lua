@@ -10,6 +10,42 @@ local temRoupa = SixmWearItem ~= nil
 local estado = { sexo = 'M', usando = {}, salvas = {}, carteira = 0, cat = 1, pagina = 1, busca = '' }
 local aberta = false
 
+-- v155: o CORPO de verdade no jogo (SixmGetProtagonist: 'jason'/'lucia'; nil antes da primeira leitura) pode não ser o do
+-- personagem (troca do protagonista pendente ou desligada). MEDIDO no v154c: personagem masculino nasceu Lucia e a loja
+-- vestiu peças do Jason no corpo da Lucia (malha quebrada). Com corpo diferente: a loja não vende, nada é vestido, e
+-- quando o corpo fica certo o servidor manda de novo a roupa salva do personagem ('rp:roupas:revestir').
+local sexoConhecido = false   -- o servidor já disse o sexo do personagem ('rp:roupas' ou 'rp:roupas:aplicar')
+local precisaRevestir = false -- alguma roupa ficou sem vestir por causa do corpo errado
+local ultimoCorpo = false
+local function corpoReal()
+    if not SixmGetProtagonist then return estado.sexo end -- cliente antigo: confia no personagem (como antes)
+    local p = SixmGetProtagonist()
+    if p == 'jason' then return 'M' elseif p == 'lucia' then return 'F' end
+    return nil
+end
+local function nomeCorpo(s) return s == 'F' and 'LUCIA' or 'JASON' end
+local function corpoBate() return corpoReal() == estado.sexo end
+local function avisoCorpo()
+    local c = corpoReal()
+    if c == nil then return 'Aguarde: lendo o corpo do personagem no jogo.' end
+    return ('Aguarde: seu personagem ainda está trocando para %s (o corpo no jogo é %s).'):format(nomeCorpo(estado.sexo), nomeCorpo(c))
+end
+local desenhar
+-- confere o corpo: mudou para o certo e ficou roupa por vestir -> pede a roupa salva de novo
+local function conferirCorpo()
+    if not sexoConhecido then return end
+    local c = corpoReal()
+    if c == ultimoCorpo then return end
+    ultimoCorpo = c
+    print(('roupas: corpo no jogo %s, personagem %s%s'):format(c and nomeCorpo(c) or '?', nomeCorpo(estado.sexo), c == estado.sexo and ' (ok)' or ' (DIFERENTE: loja parada)'))
+    if c == estado.sexo and precisaRevestir then
+        precisaRevestir = false
+        print('roupas: o corpo ficou certo; pedindo a roupa salva do personagem de novo')
+        TriggerServerEvent('rp:roupas:revestir')
+    end
+    if aberta then desenhar() end
+end
+
 -- maiúsculas com acento: o string.upper do Lua não mexe em á, ç, õ... (cada recurso tem o seu Lua; só vale aqui)
 do
     local upper0 = string.upper
@@ -55,7 +91,12 @@ local function telaLoja()
     end
 
     local meio = { tipo = 'coluna', largura = 760, espaco = 10 }
-    if cat then
+    local bate = corpoBate()
+    if not bate then
+        meio[#meio + 1] = txt('AGUARDE', 60, BRANCO, 'display')
+        meio[#meio + 1] = txt(avisoCorpo(), 18, OURO, 'forte')
+        meio[#meio + 1] = txt('A loja abre sozinha quando o corpo do jogo for o do seu personagem.', 14, SUAVE)
+    elseif cat then
         local itens, pagina, paginas, total = Roupas.pagina(cat, estado.sexo, estado.busca, estado.pagina, ConfigRoupas.porPagina)
         estado.pagina = pagina
         meio[#meio + 1] = txt(nomeCat(cat):upper(), 60, BRANCO, 'display')
@@ -105,7 +146,7 @@ local function telaLoja()
         direita[#direita + 1] = { tipo = 'linha', largura = 392, altura = 40, espaco = 8,
             { tipo = 'coluna', largura = 200, txt(s.nome, 14, BRANCO, 'forte'), txt(('%d peças'):format(tonumber(s.pecas) or 0), 11, SUAVE) },
             { tipo = 'espaco', estica = true },
-            { tipo = 'botao', texto = 'USAR', acao = 'roupas_usar', dados = { i = i }, largura = 80, altura = 34, fonte = 'forte', tamanho = 12, fundo = OURO_BOTAO, cor = ESCURO_TXT },
+            { tipo = 'botao', texto = 'USAR', acao = 'roupas_usar', dados = { i = i }, desligado = not bate, largura = 80, altura = 34, fonte = 'forte', tamanho = 12, fundo = OURO_BOTAO, cor = ESCURO_TXT },
             { tipo = 'botao', texto = 'APAGAR', acao = 'roupas_apagar', dados = { i = i }, largura = 90, altura = 34, fonte = 'forte', tamanho = 12, fundo = LADRILHO, cor = BRANCO },
         }
     end
@@ -132,7 +173,7 @@ local function telaLoja()
     }
 end
 
-local function desenhar()
+function desenhar()
     if not temUi or not aberta then return end
     SetUi(TELA, telaLoja())
 end
@@ -154,10 +195,12 @@ end
 RegisterNetEvent('rp:roupas', function(d)
     if type(d) ~= 'table' then return end
     estado.sexo = d.sexo == 'F' and 'F' or 'M'
+    sexoConhecido = true
     estado.usando = type(d.usando) == 'table' and d.usando or {}
     estado.salvas = type(d.salvas) == 'table' and d.salvas or {}
     estado.carteira = tonumber(d.carteira) or estado.carteira
     if d.abrir then abrir() else desenhar() end
+    conferirCorpo()
 end)
 
 -- o servidor decidiu: tira o que saiu e veste o que entrou (o multiSIX faz um por vez e escreve "roupa:" no log)
@@ -188,7 +231,27 @@ local function clicou() ultimoClique = GetGameTimer and GetGameTimer() or nil en
 
 RegisterNetEvent('rp:roupas:aplicar', function(d)
     if type(d) ~= 'table' or not temRoupa then return end
-    local vestir = type(d.vestir) == 'table' and d.vestir or {}
+    if d.sexo == 'F' or d.sexo == 'M' then estado.sexo = d.sexo; sexoConhecido = true end
+    conferirCorpo()
+    -- v155: corpo errado (ou ainda não lido): nada é posto nem tirado; quando o corpo ficar certo, a roupa salva vem de novo
+    if not corpoBate() then
+        precisaRevestir = true
+        local c = corpoReal()
+        print(('roupas: NAO vestido: corpo no jogo %s, personagem %s; espera a troca'):format(c and nomeCorpo(c) or '?', nomeCorpo(estado.sexo)))
+        return
+    end
+    local corpo = corpoReal()
+    local idx = Roupas.indice()
+    local vestir = {}
+    for _, h in ipairs(type(d.vestir) == 'table' and d.vestir or {}) do
+        local hh = Roupas.hashDe('0x' .. tostring(h))
+        local e = hh and idx[hh]
+        if e and not Roupas.serve(e.item, corpo) then
+            print(('roupas: NAO vestido %s: a peca nao e do corpo %s'):format(hh, nomeCorpo(corpo)))
+        else
+            vestir[#vestir + 1] = h
+        end
+    end
     local visto, tirar = {}, {}
     local function tira(h)
         local k = Roupas.hashDe('0x' .. tostring(h)) or tostring(h):upper()
@@ -197,7 +260,12 @@ RegisterNetEvent('rp:roupas:aplicar', function(d)
     for _, h in ipairs(type(d.tirar) == 'table' and d.tirar or {}) do tira(h) end
     for _, h in ipairs(mesmaCategoria(vestir)) do tira(h) end
     for _, h in ipairs(tirar) do SixmRemoveItem(h) end
-    for _, h in ipairs(vestir) do SixmWearItem('0x' .. tostring(h)) end
+    for _, h in ipairs(vestir) do
+        local hh = Roupas.hashDe('0x' .. tostring(h))
+        local e = hh and idx[hh]
+        -- o sexo do catálogo vai junto: o multiSIX v155+ recusa a peça se o corpo de verdade não bate
+        SixmWearItem('0x' .. tostring(h), e and e.item[4] or nil)
+    end
     if ultimoClique and GetGameTimer then
         print(('roupas: clique -> aplicar em %d ms (tirar %d, vestir %d)'):format(GetGameTimer() - ultimoClique, #tirar, #vestir))
         ultimoClique = nil
@@ -206,15 +274,31 @@ end)
 
 if RegisterNuiCallback then
     RegisterNuiCallback('roupas_fechar', fechar)
-    RegisterNuiCallback('roupas_cat', function(d) estado.cat = tonumber(d.dados and d.dados.i) or 1; estado.pagina = 1; estado.busca = ''; desenhar() end)
+    RegisterNuiCallback('roupas_cat', function(d) conferirCorpo() estado.cat = tonumber(d.dados and d.dados.i) or 1; estado.pagina = 1; estado.busca = ''; desenhar() end)
     RegisterNuiCallback('roupas_pagina', function(d) estado.pagina = estado.pagina + (tonumber(d.dados and d.dados.d) or 0); desenhar() end)
     RegisterNuiCallback('roupas_buscar', function(d) estado.busca = tostring(d.valores and d.valores.busca or ''); estado.pagina = 1; desenhar() end)
-    RegisterNuiCallback('roupas_comprar', function(d) clicou(); if d.dados and d.dados.h then TriggerServerEvent('rp:roupas:comprar', d.dados.h) end end)
+    RegisterNuiCallback('roupas_comprar', function(d)
+        conferirCorpo()
+        if not corpoBate() then print('roupas: compra parada: ' .. avisoCorpo()); return desenhar() end
+        clicou(); if d.dados and d.dados.h then TriggerServerEvent('rp:roupas:comprar', d.dados.h, corpoReal()) end
+    end)
     RegisterNuiCallback('roupas_tirar', function(d) clicou(); if d.dados and d.dados.c then TriggerServerEvent('rp:roupas:tirar', d.dados.c) end end)
     RegisterNuiCallback('roupas_salvar', function(d) TriggerServerEvent('rp:roupas:salvar', tostring(d.valores and d.valores.nome or '')) end)
-    RegisterNuiCallback('roupas_usar', function(d) clicou(); TriggerServerEvent('rp:roupas:usarSalva', tonumber(d.dados and d.dados.i)) end)
+    RegisterNuiCallback('roupas_usar', function(d)
+        conferirCorpo()
+        if not corpoBate() then print('roupas: usar parada: ' .. avisoCorpo()); return desenhar() end
+        clicou(); TriggerServerEvent('rp:roupas:usarSalva', tonumber(d.dados and d.dados.i), corpoReal())
+    end)
     RegisterNuiCallback('roupas_apagar', function(d) TriggerServerEvent('rp:roupas:apagarSalva', tonumber(d.dados and d.dados.i)) end)
 end
+
+-- v155: confere o corpo a cada 1 s (a troca do protagonista termina sozinha, sem evento)
+CreateThread(function()
+    while true do
+        Wait(1000)
+        conferirCorpo()
+    end
+end)
 
 RegisterCommand(ConfigRoupas.comando or 'roupas', function()
     if aberta then return fechar() end

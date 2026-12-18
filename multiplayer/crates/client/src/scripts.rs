@@ -549,7 +549,9 @@ function SetPedAmmo(ped, arma, n) return __arma_municao(_armanome(arma), tonumbe
 -- v140: roupa por hash de item (o GTA VI não tem drawable/texture). hash = "0x5A25A67E" (ou com pacote
 -- "0x44E21C905A25A67E"). true = pedido aceito (o cliente põe/tira no jogo e escreve "roupa:" no sixm-client.log).
 -- Vestir NÃO tira a peça antiga do mesmo lugar: tire antes com SixmRemoveItem.
-function SixmWearItem(h) return __roupa_vestir(h) end
+-- v155: sexo (opcional) = sexo do catálogo da peça (1 Jason, 2 Lucia, 0 os dois): se não bate com o corpo de verdade
+-- (SixmGetProtagonist), recusa (false) e escreve "roupa: RECUSADO" no log.
+function SixmWearItem(h, sexo) return __roupa_vestir(h, sexo) end
 function SixmRemoveItem(h) return __roupa_tirar(h) end
 -- lista de "0x..." (item | pacote << 32) do que o personagem veste, lida do jogo (nil antes da primeira leitura)
 function SixmGetWornItems() return __roupa_usando() end
@@ -1034,7 +1036,18 @@ impl Runtime {
                 _ => None,
             }
         };
-        g.set("__roupa_vestir", lua.create_function(move |_, v: LuaValue| Ok(item_lua(v).is_some_and(|i| crate::roupa::pedir(crate::roupa::Pedido::Vestir(i)))))?)?;
+        // v155: 2o argumento opcional = sexo do catálogo da peça (1 Jason, 2 Lucia, 0 os dois); confere com o corpo de verdade
+        g.set(
+            "__roupa_vestir",
+            lua.create_function(move |_, (v, sexo): (LuaValue, LuaValue)| {
+                let sexo = match sexo {
+                    LuaValue::Integer(n) => Some(n as i64),
+                    LuaValue::Number(n) if n.is_finite() => Some(n as i64),
+                    _ => None,
+                };
+                Ok(item_lua(v).is_some_and(|i| crate::roupa::vestir_conferido(i, sexo)))
+            })?,
+        )?;
         g.set("__roupa_tirar", lua.create_function(move |_, v: LuaValue| Ok(item_lua(v).is_some_and(|i| crate::roupa::pedir(crate::roupa::Pedido::Tirar(i)))))?)?;
         g.set(
             "__roupa_usando",
@@ -1646,6 +1659,8 @@ mod tests {
         let rd = |p: &str| std::fs::read_to_string(format!("{base}{p}")).unwrap();
         // o servidor ao menos compila (roda no servidor C++, com exports do rp-base)
         mlua::Lua::new().load(rd("rp-roupas/server.lua")).into_function().expect("server.lua compila");
+        // v155: o corpo de verdade no jogo (SixmGetProtagonist) = Jason, o mesmo do personagem "M"
+        crate::protagonista::anotar_real(crate::protagonista::JASON);
         let mut s = Scripts::default();
         s.start(vec![Loaded {
             name: "rp-roupas".into(),
@@ -1692,7 +1707,7 @@ mod tests {
         s.runtimes[rt].nui("roupas_salvar", &json!({"valores": {"nome": "Festa"}})).unwrap();
         s.runtimes[rt].nui("roupas_usar", &json!({"dados": {"i": 1}})).unwrap();
         let ev = s.poll().server_events;
-        for e in [("rp:roupas:comprar", r#"["5A25A67E"]"#), ("rp:roupas:tirar", r#"["Shoes"]"#), ("rp:roupas:salvar", r#"["Festa"]"#), ("rp:roupas:usarSalva", "[1]")] {
+        for e in [("rp:roupas:comprar", r#"["5A25A67E","M"]"#), ("rp:roupas:tirar", r#"["Shoes"]"#), ("rp:roupas:salvar", r#"["Festa"]"#), ("rp:roupas:usarSalva", r#"[1,"M"]"#)] {
             assert!(ev.contains(&(e.0.to_string(), e.1.to_string())), "{e:?} em {ev:?}");
         }
         let _ = crate::roupa::fila_para_teste();
@@ -1708,6 +1723,28 @@ mod tests {
         assert!(out.logs.iter().all(|l| !l.contains("rro")), "{:?}", out.logs);
         assert_eq!(crate::roupa::fila_para_teste(), [crate::roupa::Pedido::Tirar(0xC04C_0DEC), crate::roupa::Pedido::Vestir(0x5A25_A67E)]);
         crate::roupa::limpar_usando_para_teste();
+        // v155 (v154c em jogo: personagem masculino nasceu Lucia e a loja vestiu peças do Jason nela): corpo Lucia com
+        // personagem "M" -> a loja não vende, o 'aplicar' não veste nada; quando o corpo vira Jason, pede a roupa de novo
+        crate::protagonista::anotar_real(crate::protagonista::LUCIA);
+        s.runtimes[rt].nui("roupas_cat", &json!({"dados": {"i": 1}})).unwrap();
+        s.runtimes[rt].nui("roupas_comprar", &json!({"dados": {"h": "5A25A67E"}})).unwrap();
+        s.runtimes[rt].nui("roupas_usar", &json!({"dados": {"i": 1}})).unwrap();
+        s.server_event("rp:roupas:aplicar", r#"[{"tirar":[],"vestir":["5A25A67E"],"sexo":"M"}]"#);
+        let out = s.poll();
+        assert!(out.logs.iter().all(|l| !l.contains("rro")), "{:?}", out.logs);
+        assert!(out.server_events.iter().all(|e| e.0 != "rp:roupas:comprar" && e.0 != "rp:roupas:usarSalva"), "{:?}", out.server_events);
+        assert!(crate::roupa::fila_para_teste().is_empty(), "nada vestido no corpo errado");
+        assert!(out.logs.iter().any(|l| l.contains("NAO vestido")), "{:?}", out.logs);
+        crate::protagonista::anotar_real(crate::protagonista::JASON);
+        s.runtimes[rt].nui("roupas_cat", &json!({"dados": {"i": 1}})).unwrap();
+        let ev = s.poll().server_events;
+        assert!(ev.contains(&("rp:roupas:revestir".to_string(), "[]".to_string())), "{ev:?}");
+        // a rede de segurança do Rust: peça do Jason (sexo 1) com o corpo da Lucia é recusada mesmo chamada direto
+        crate::protagonista::anotar_real(crate::protagonista::LUCIA);
+        let (com_sexo, sem_sexo): (bool, bool) = lua.load("return SixmWearItem('0x5A25A67E', 1), SixmWearItem('0x5A25A67E')").eval().unwrap();
+        assert!(!com_sexo && sem_sexo);
+        assert_eq!(crate::roupa::fila_para_teste(), [crate::roupa::Pedido::Vestir(0x5A25_A67E)]);
+        crate::protagonista::anotar_real(0);
         // Esc fecha
         s.input(&Key::Escape, false, 1920.0, &mut f);
         s.poll();
