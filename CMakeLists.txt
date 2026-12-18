@@ -87,7 +87,7 @@ add_library(imgui STATIC ${IMGUI}/imgui.cpp ${IMGUI}/imgui_draw.cpp ${IMGUI}/img
             ${IMGUI}/backends/imgui_impl_win32.cpp ${IMGUI}/backends/imgui_impl_dx11.cpp)
 target_include_directories(imgui PUBLIC ${IMGUI} ${IMGUI}/backends)
 
-add_library(lvcore STATIC src/core/common.cpp src/core/net.cpp src/core/launcher.cpp online/net/discord.cpp)
+add_library(lvcore STATIC src/core/common.cpp src/core/net.cpp src/core/launcher.cpp src/core/i18n.cpp online/net/discord.cpp)
 target_include_directories(lvcore PUBLIC src third_party)
 target_compile_definitions(lvcore PUBLIC UNICODE _UNICODE _WIN32_WINNT=0x0A00)
 target_link_libraries(lvcore PUBLIC winhttp bcrypt ws2_32 ole32 shell32 uuid advapi32)

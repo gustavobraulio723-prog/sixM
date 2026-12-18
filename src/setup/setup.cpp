@@ -24,6 +24,7 @@ namespace Gdiplus { using std::min; using std::max; }
 
 #include "core/launcher.h"
 #include "core/net.h"
+#include "core/i18n.h"
 #include "setup/setup_plan.h"
 #include "webui.h"
 
@@ -53,6 +54,8 @@ struct Opts {
     bool update = false, repair = false, selfUpdated = false;
 };
 static Opts gOpt;
+// fase para a tela nativa mínima (0 instalando, 1 conferindo, 2 baixando, 3 pasta do GTA VI)
+static std::atomic<int> gPhase{0};
 static void status(const std::string& s, int pct = -1) {
     PostMessageW(gWnd, WM_STATUS, (WPARAM)pct, (LPARAM) new std::wstring(widen(s)));
 }
@@ -83,18 +86,18 @@ static void download(const std::string& url, const fs::path& dest, const setup::
     removeFile(part);
     {
         HANDLE h = CreateFileW(part.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (h == INVALID_HANDLE_VALUE) throw Error("Não consegui gravar " + pathStr(part));
+        if (h == INVALID_HANDLE_VALUE) throw Error(trf("Não consegui gravar {1}", {pathStr(part)}));
         Sha256 sha;
         int64_t got = 0;
         try {
             httpStream(url, 0,
-                       [&](int st) { if (st != 200) throw Error("Download falhou (HTTP " + std::to_string(st) + "): " + f.path); },
+                       [&](int st) { if (st != 200) throw Error(trf("Download falhou (HTTP {1}): {2}", {std::to_string(st), f.path})); },
                        [&](const char* d, size_t n) {
                            DWORD w = 0;
-                           if (!WriteFile(h, d, (DWORD)n, &w, nullptr) || w != n) throw Error("Disco cheio? Falha ao gravar " + f.path);
+                           if (!WriteFile(h, d, (DWORD)n, &w, nullptr) || w != n) throw Error(trf("Disco cheio? Falha ao gravar {1}", {f.path}));
                            sha.update(d, n);
                            got += (int64_t)n;
-                           if (got > f.size) throw Stale("Arquivo maior que o esperado: " + f.path);
+                           if (got > f.size) throw Stale(trf("Arquivo maior que o esperado: {1}", {f.path}));
                            progress(got);
                        },
                        &gCancel, 60000);
@@ -106,12 +109,12 @@ static void download(const std::string& url, const fs::path& dest, const setup::
         CloseHandle(h);
         if (got != f.size || sha.hex() != f.sha256) {
             removeFile(part);
-            throw Stale("O arquivo " + f.path + " veio corrompido (SHA-256 não bate). Tente de novo.");
+            throw Stale(trf("O arquivo {1} veio corrompido (SHA-256 não bate). Tente de novo.", {f.path}));
         }
     }
     if (!MoveFileExW(part.c_str(), dest.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
         removeFile(part);
-        throw Error("Não consegui trocar " + f.path + ". Feche o jogo, o VODKA e o 6M e rode o instalador de novo.");
+        throw Error(trf("Não consegui trocar {1}. Feche o jogo, o VODKA e o 6M e rode o instalador de novo.", {f.path}));
     }
 }
 
@@ -201,26 +204,26 @@ static std::string askGamePath(const fs::path& cfg, const std::string& exe) {
         setup::fixBindingsFile(u8path(p));
         return p;
     }
-    std::wstring msg = L"Agora escolha a pasta do GTA VI.\n\nÉ a pasta onde está o arquivo " + widen(exe) + L".";
-    MessageBoxW(gWnd, msg.c_str(), L"6M - pasta do jogo", MB_OK | MB_ICONINFORMATION);
+    std::wstring msg = widen(trf("Agora escolha a pasta do GTA VI.\n\nÉ a pasta onde está o arquivo {1}.", {exe}));
+    MessageBoxW(gWnd, msg.c_str(), widen(tr("6M - pasta do jogo")).c_str(), MB_OK | MB_ICONINFORMATION);
     for (;;) {
-        std::string p = pickFolder(L"Escolha a pasta do GTA VI (com " + widen(exe) + L")");
+        std::string p = pickFolder(widen(trf("Escolha a pasta do GTA VI (com {1})", {exe})));
         if (p.empty()) return {};
         if (setup::looksLikeGameDir(u8path(p), exe)) {
             saveConfigGamePath(cfg, p);
             setup::fixBindingsFile(u8path(p));
             return p;
         }
-        std::wstring m = L"Nessa pasta não tem o " + widen(exe) + L".\n\nQuer escolher outra pasta?";
-        if (MessageBoxW(gWnd, m.c_str(), L"6M - pasta do jogo", MB_YESNO | MB_ICONWARNING) != IDYES) return {};
+        std::wstring m = widen(trf("Nessa pasta não tem o {1}.\n\nQuer escolher outra pasta?", {exe}));
+        if (MessageBoxW(gWnd, m.c_str(), widen(tr("6M - pasta do jogo")).c_str(), MB_YESNO | MB_ICONWARNING) != IDYES) return {};
     }
 }
 
 // Atalho na área de trabalho (recria toda vez: conserta atalho antigo que apontava direto para o 6M.exe).
 static void shortcutIn(const fs::path& desk, const fs::path& target, const wchar_t* name, const wchar_t* desc) {
-    if (desk.empty()) throw Error("Não achei a área de trabalho.");
+    if (desk.empty()) throw Error(tr("Não achei a área de trabalho."));
     IShellLinkW* sl = nullptr;
-    if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&sl)))) throw Error("Não consegui criar o atalho.");
+    if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&sl)))) throw Error(tr("Não consegui criar o atalho."));
     sl->SetPath(target.c_str());
     sl->SetWorkingDirectory(target.parent_path().c_str());
     sl->SetIconLocation(target.c_str(), 0);
@@ -229,7 +232,7 @@ static void shortcutIn(const fs::path& desk, const fs::path& target, const wchar
     HRESULT hr = sl->QueryInterface(IID_PPV_ARGS(&pf));
     if (SUCCEEDED(hr)) hr = pf->Save((desk / (std::wstring(name) + L".lnk")).c_str(), TRUE), pf->Release();
     sl->Release();
-    if (FAILED(hr)) throw Error("Não consegui criar o atalho na área de trabalho.");
+    if (FAILED(hr)) throw Error(tr("Não consegui criar o atalho na área de trabalho."));
 }
 static void shortcut(const fs::path& target, const wchar_t* name, const wchar_t* desc) { shortcutIn(knownDir(FOLDERID_Desktop), target, name, desc); }
 // v119c: o atalho agora é "multiSIX" (ícone novo). Os antigos "6M.lnk" da área de trabalho / menu iniciar somem
@@ -239,8 +242,8 @@ static void multisixShortcuts(const fs::path& boot) {
         fs::path d = knownDir(id);
         if (d.empty()) continue;
         DeleteFileW((d / L"6M.lnk").c_str());
-        if (id == FOLDERID_Desktop) shortcutIn(d, boot, L"multiSIX", L"multiSIX - multiplayer do GTA VI");
-        else try { shortcutIn(d, boot, L"multiSIX", L"multiSIX - multiplayer do GTA VI"); } catch (...) {}
+        if (id == FOLDERID_Desktop) shortcutIn(d, boot, L"multiSIX", widen(tr("multiSIX - multiplayer do GTA VI")).c_str());
+        else try { shortcutIn(d, boot, L"multiSIX", widen(tr("multiSIX - multiplayer do GTA VI")).c_str()); } catch (...) {}
     }
 }
 
@@ -305,14 +308,16 @@ static std::string fileUrl(const setup::Manifest& m, const setup::File& f) { ret
 
 static bool syncOne(const setup::Manifest& m, const setup::File& f, const fs::path& dest, int64_t base, int64_t total, const std::string& head) {
     fs::path p = safeJoin(dest, f.path);
-    status(head + "Conferindo " + f.path + "...", (int)(base * 100 / total));
+    gPhase = 1;
+    status(head + trf("Conferindo {1}...", {f.path}), (int)(base * 100 / total));
     auto act = setup::decide(f, fileSize(p), [&] { return sha256File(p, &gCancel); });
     if (act != setup::Action::Download) return false;
     download(fileUrl(m, f), p, f, [&](int64_t got) {
         static DWORD last = 0;
         if (GetTickCount() - last < 150) return;
         last = GetTickCount();
-        status(head + "Baixando " + f.path + "  " + formatBytes((double)got) + " de " + formatBytes((double)f.size),
+        gPhase = 2;
+        status(head + trf("Baixando {1}  {2} de {3}", {f.path, formatBytes((double)got), formatBytes((double)f.size)}),
                (int)((base + got) * 100 / total));
     });
     return true;
@@ -332,10 +337,10 @@ static bool selfUpdate(const setup::Manifest& m, const fs::path& dest) {
         fs::path old = target;
         old += L".old";
         removeFile(old);
-        if (!MoveFileExW(target.c_str(), old.c_str(), MOVEFILE_REPLACE_EXISTING)) throw Error("Não consegui atualizar o 6M-Setup.exe.");
+        if (!MoveFileExW(target.c_str(), old.c_str(), MOVEFILE_REPLACE_EXISTING)) throw Error(tr("Não consegui atualizar o 6M-Setup.exe."));
     }
     try {
-        status("Atualizando o próprio 6M-Setup...");
+        status(tr("Atualizando o próprio 6M-Setup..."));
         download(fileUrl(m, f), target, f, [](int64_t) {});
     } catch (...) {
         if (runningInstalled) {
@@ -348,7 +353,7 @@ static bool selfUpdate(const setup::Manifest& m, const fs::path& dest) {
     if (!runningInstalled) return false; // rodando de Downloads: o instalado já é o novo, este segue
     std::wstring args = joinArgs(passArgs(true));
     if ((INT_PTR)ShellExecuteW(nullptr, L"open", target.c_str(), args.c_str(), target.parent_path().c_str(), SW_SHOWNORMAL) <= 32)
-        throw Error("Não consegui reabrir o 6M-Setup atualizado.");
+        throw Error(tr("Não consegui reabrir o 6M-Setup atualizado."));
     return true;
 }
 
@@ -396,8 +401,8 @@ static void work() {
                 quit = true;
                 throw Cancelled();
             }
-            status("Esperando o launcher fechar...");
-            if (!waitLauncherClosed(20000)) throw Error("Feche o launcher do 6M e abra de novo.");
+            status(tr("Esperando o launcher fechar..."));
+            if (!waitLauncherClosed(20000)) throw Error(tr("Feche o launcher do 6M e abra de novo."));
         }
 
         setup::Manifest m;
@@ -405,7 +410,7 @@ static void work() {
         for (int tentativa = 0;; tentativa++) {
             try {
                 changed = 0;
-            status("Procurando atualizações (canal " + channel + ")...");
+            status(trf("Procurando atualizações (canal {1})...", {channel}));
             std::string text, sig;
             std::string bust = "?t=" + std::to_string(GetTickCount64());
             try {
@@ -417,19 +422,19 @@ static void work() {
                     gLauncherExe = dest / L"6M-launcher" / L"6M.exe";
                     throw Cancelled();
                 }
-                throw Error(std::string("Não consegui baixar a lista de arquivos: ") + e.what());
+                throw Error(trf("Não consegui baixar a lista de arquivos: {1}", {e.what()}));
             }
             if (!verifySignature(text, sig))
-                throw Stale("A lista de arquivos não tem a assinatura do multiSIX (arquivo adulterado ou cache velho). Tente de novo em 5 minutos.");
+                throw Stale(tr("A lista de arquivos não tem a assinatura do multiSIX (arquivo adulterado ou cache velho). Tente de novo em 5 minutos."));
             m = setup::parseManifest(text);
-            if (m.channel != channel) throw Error("A lista baixada é do canal " + m.channel + ", não " + channel + ".");
+            if (m.channel != channel) throw Error(trf("A lista baixada é do canal {1}, não {2}.", {m.channel, channel}));
             std::string instVer, instChan;
             try {
                 auto j = nlohmann::json::parse(readFileText(dest / L"installed.json"), nullptr, false);
                 if (j.is_object()) instVer = j.value("version", ""), instChan = j.value("channel", "");
             } catch (...) {}
             if (setup::isRollback(instVer, instChan, m))
-                throw Stale("A lista baixada (" + m.version + ") é mais velha que a instalada (" + instVer + "). Tente de novo em 5 minutos.");
+                throw Stale(trf("A lista baixada ({1}) é mais velha que a instalada ({2}). Tente de novo em 5 minutos.", {m.version, instVer}));
 
             if (selfUpdate(m, dest)) {
                 quit = true;
@@ -455,19 +460,20 @@ static void work() {
             }
         }
         gLauncherExe = safeJoin(dest, m.launcher);
-        if (fileSize(gLauncherExe) <= 0) throw Error("O launcher não foi instalado: " + m.launcher);
-        status("Pasta do GTA VI...", 100);
+        if (fileSize(gLauncherExe) <= 0) throw Error(trf("O launcher não foi instalado: {1}", {m.launcher}));
+        gPhase = 3;
+        status(tr("Pasta do GTA VI..."), 100);
         std::string g = askGamePath(gLauncherExe.parent_path() / L"launcher.config.json", m.gameExecutable);
-        gameMsg = g.empty() ? "\nVocê não escolheu a pasta do GTA VI: o 6M vai perguntar quando abrir." : "";
+        gameMsg = g.empty() ? std::string("\n") + tr("Você não escolheu a pasta do GTA VI: o 6M vai perguntar quando abrir.") : "";
         fs::path boot = m.bootstrapper.empty() ? u8path(selfPath()) : safeJoin(dest, m.bootstrapper);
         multisixShortcuts(boot);
-        if (fileSize(dest / L"vodka-launcher.exe") > 0) shortcut(dest / L"vodka-launcher.exe", L"GTA VI (história)", L"GTA VI no modo história (para criar o primeiro save)");
+        if (fileSize(dest / L"vodka-launcher.exe") > 0) shortcut(dest / L"vodka-launcher.exe", widen(tr("GTA VI (história)")).c_str(), widen(tr("GTA VI no modo história (para criar o primeiro save)")).c_str());
         writeFileText(dest / L"channel.txt", channel + "\n");
         nlohmann::json inst = {{"version", m.version}, {"channel", channel}, {"clientBuild", m.clientBuild}};
         writeFileText(dest / L"installed.json", inst.dump(2));
-        status(changed ? "Atualizado (" + std::to_string(changed) + " arquivo(s)). Abrindo o 6M..." : "Tudo em dia. Abrindo o 6M...", 100);
+        status(changed ? trf("Atualizado ({1} arquivo(s)). Abrindo o 6M...", {std::to_string(changed)}) : std::string(tr("Tudo em dia. Abrindo o 6M...")), 100);
     } catch (const Cancelled&) {
-        if (!quit && !offline) err = "Instalação cancelada.";
+        if (!quit && !offline) err = tr("Instalação cancelada.");
     } catch (const std::exception& e) {
         err = e.what();
     }
@@ -477,7 +483,7 @@ static void work() {
         PostMessageW(gWnd, WM_CLOSE, 1, 0);
     } else if (gWebMode && gOk && (gFirstRun || !gameMsg.empty())) { // tela "Tudo pronto" com o botão Abrir o multiSIX
         PostMessageW(gWnd, WM_DONE, 1, (LPARAM) new std::wstring(widen(gameMsg.empty() ? "" :
-            "Você escolhe a pasta do GTA VI quando abrir o multiSIX. O atalho multiSIX está na área de trabalho.")));
+            tr("Você escolhe a pasta do GTA VI quando abrir o multiSIX. O atalho multiSIX está na área de trabalho."))));
     } else if (gWebMode && !gOk && !quit) {
         PostMessageW(gWnd, WM_DONE, 0, (LPARAM) new std::wstring(widen(err)));
     } else if (gOk && gameMsg.empty()) {
@@ -486,7 +492,7 @@ static void work() {
     } else if (quit) {
         PostMessageW(gWnd, WM_CLOSE, 1, 0);
     } else {
-        status(gOk ? "Pronto! O multiSIX está instalado em " + pathStr(dest) + "." + gameMsg : "Deu erro: " + err, gOk ? 100 : -1);
+        status(gOk ? trf("Pronto! O multiSIX está instalado em {1}.", {pathStr(dest)}) + gameMsg : trf("Deu erro: {1}", {err}), gOk ? 100 : -1);
         PostMessageW(gWnd, WM_DONE, gOk, 0);
     }
     CoUninitialize();
@@ -542,7 +548,7 @@ static bool runtimeOk() {
 namespace nat {
 using namespace Gdiplus;
 static HWND wnd;
-static std::wstring line = L"Preparando o instalador";
+static std::wstring line; // texto da linha (o primeiro vem de runWindow, já no idioma certo)
 static int pct = -1;
 static bool bad = false, done = false;
 static Image* logo = nullptr;
@@ -609,11 +615,9 @@ static void set(const std::wstring& l, int p = -1, bool isBad = false) { line = 
 namespace web { static bool start(HINSTANCE i, int show); static HINSTANCE inst; }
 
 // texto curto da tela nativa a partir do status do instalador
-static std::wstring shortStatus(const std::wstring& s) {
-    if (s.find(L"Baixando") != std::wstring::npos) return L"Baixando o multiSIX";
-    if (s.find(L"Conferindo") != std::wstring::npos) return L"Conferindo os arquivos";
-    if (s.find(L"Pasta do GTA") != std::wstring::npos) return L"Pasta do GTA VI";
-    return L"Instalando o multiSIX";
+static std::wstring shortStatus(const std::wstring&) {
+    int p = gPhase;
+    return widen(tr(p == 2 ? "Baixando o multiSIX" : p == 1 ? "Conferindo os arquivos" : p == 3 ? "Pasta do GTA VI" : "Instalando o multiSIX"));
 }
 
 static void installRuntimeThread() {
@@ -628,7 +632,7 @@ static void installRuntimeThread() {
                        [&](const char* d, size_t n) { DWORD w = 0; if (!WriteFile(h, d, (DWORD)n, &w, nullptr) || w != n) throw Error("disco"); }, &gCancel, 60000);
         } catch (...) { CloseHandle(h); throw; }
         CloseHandle(h);
-        PostMessageW(gWnd, WM_STATUS, (WPARAM)-1, (LPARAM) new std::wstring(L"Instalando o componente do Windows (WebView2)"));
+        PostMessageW(gWnd, WM_STATUS, (WPARAM)-1, (LPARAM) new std::wstring(widen(tr("Instalando o componente do Windows (WebView2)"))));
         std::wstring cmd = L"\"" + exe.wstring() + L"\" /silent /install";
         STARTUPINFOW si{sizeof si};
         PROCESS_INFORMATION pi{};
@@ -655,12 +659,12 @@ static LRESULT CALLBACK nat::proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         else set(shortStatus(*s), (int)wp);
         return 0;
     }
-    case WM_RETRY: delete (std::wstring*)lp; set(L"Nova tentativa em " + std::to_wstring(LOWORD(wp)) + L" s"); return 0;
+    case WM_RETRY: delete (std::wstring*)lp; set(widen(trf("Nova tentativa em {1} s", {std::to_string(LOWORD(wp))}))); return 0;
     case WM_DONE: {
         std::unique_ptr<std::wstring> s((std::wstring*)lp);
         done = true;
-        if (wp) set(L"Tudo pronto. Abrindo o multiSIX…"), openLauncher(gOpt.update), SetTimer(h, 9, 1500, nullptr);
-        else set(L"Algo deu errado. " + (s ? *s : std::wstring()) + L"\nFeche e abra o instalador de novo.", -1, true);
+        if (wp) set(widen(tr("Tudo pronto. Abrindo o multiSIX…"))), openLauncher(gOpt.update), SetTimer(h, 9, 1500, nullptr);
+        else set(widen(trf("Algo deu errado. {1}\nFeche e abra o instalador de novo.", {s ? narrow(*s) : std::string()})), -1, true);
         return 0;
     }
     case WM_TIMER: if (wp == 9) DestroyWindow(h); return 0;
@@ -668,12 +672,12 @@ static LRESULT CALLBACK nat::proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (wp && web::start(web::inst, SW_SHOW)) { // runtime instalado: segue na página (esta some quando a página pintar)
             return 0;
         }
-        set(L"Instalando o multiSIX", 0);
+        set(widen(tr("Instalando o multiSIX")), 0);
         startWork();
         return 0;
     case WM_CLOSE:
         if (wp == 1 || gFinished || done) { DestroyWindow(h); return 0; }
-        if (MessageBoxW(h, L"Parar a instalação?", L"multiSIX", MB_YESNO | MB_ICONQUESTION) == IDYES) gCancel = true, gUserCancel = true, replyGame("");
+        if (MessageBoxW(h, widen(tr("Parar a instalação?")).c_str(), L"multiSIX", MB_YESNO | MB_ICONQUESTION) == IDYES) gCancel = true, gUserCancel = true, replyGame("");
         return 0;
     case WM_ERASEBKGND: return 1;
     case WM_PAINT: { PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps); paint(dc); EndPaint(h, &ps); return 0; }
@@ -733,7 +737,7 @@ static void onCmd(const std::string& m) {
         if (!started || gFinished) DestroyWindow(wnd);
     } else if (c == "install") { if (gStartEv) SetEvent(gStartEv); }
     else if (c == "browse") {
-        std::string p = pickFolder(L"Escolha a pasta do GTA VI");
+        std::string p = pickFolder(widen(tr("Escolha a pasta do GTA VI")));
         if (!p.empty()) {
             if (setup::looksLikeGameDir(u8path(p), gAskExe)) js(L"S.gameOk(" + jstr(widen(p)) + L")");
             else js(L"S.gameBad(" + jstr(widen(p)) + L")");
@@ -852,7 +856,7 @@ static bool start(HINSTANCE i, int) {
     wnd = CreateWindowExW(WS_EX_APPWINDOW, L"SixMSetupWeb", L"multiSIX", WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU, x, y, w, h, nullptr, nullptr, i, nullptr);
     if (!wnd) return false;
     gWebMode = true;
-    if (!webui::startAt(wnd, gUiDir.wstring(), L"setup.html", (gUiDir / L"WebView2Loader.dll").wstring(), L"webview-setup",
+    if (!webui::startAt(wnd, gUiDir.wstring(), L"setup.html?lang=" + widen(langCode()), (gUiDir / L"WebView2Loader.dll").wstring(), L"webview-setup",
                         [](const std::string& m) { PostMessageW(wnd, WM_WEBCMD, 0, (LPARAM) new std::string(m)); })) {
         gWebMode = false;
         DestroyWindow(wnd);
@@ -896,6 +900,8 @@ static int runWindow(HINSTANCE inst, int show) {
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    setLang(parseLang(UserSettings::load().language)); // o idioma escolhido no launcher (padrão: inglês)
+    nat::line = widen(tr("Preparando o instalador"));
     gOpt.dest = localAppDataDir() / L"VODKA";
     for (int i = 1; i < __argc; i++) {
         std::wstring a = __wargv[i];
@@ -911,7 +917,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     if (!gOpt.channel.empty() && !setup::validChannel(gOpt.channel)) gOpt.channel.clear();
     { std::string h; int pt = 0; if (!gOpt.connect.empty() && !parseHostPort(gOpt.connect, h, pt)) gOpt.connect.clear(); }
     if (localAppDataDir().empty() && gOpt.dest == fs::path(L"VODKA")) {
-        MessageBoxW(nullptr, L"Não achei a pasta %LOCALAPPDATA% deste usuário.", L"multiSIX", MB_ICONERROR);
+        MessageBoxW(nullptr, widen(tr("Não achei a pasta %LOCALAPPDATA% deste usuário.")).c_str(), L"multiSIX", MB_ICONERROR);
         return 1;
     }
     {

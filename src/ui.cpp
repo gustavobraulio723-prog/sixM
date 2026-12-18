@@ -6,6 +6,7 @@
 #include "f8console.h"
 #include "core/launcher.h"
 #include "core/net.h"
+#include "core/i18n.h"
 #include "../online/net/discord.h"
 #include "../online/net/license.h"
 #include "../online/voice/voice_audio.h"
@@ -35,6 +36,8 @@
 #include <thread>
 
 using namespace art;
+using lv::tr;
+using lv::trf;
 namespace col = art::col;
 
 namespace ui {
@@ -64,9 +67,9 @@ struct App {
     // estado compartilhado com as threads (protegido por m)
     std::mutex m;
     St st = St::Loading;
-    std::string status = "Verificando…", error, gameLine, verifiedPath;
+    std::string status = tr("Verificando…"), error, gameLine, verifiedPath;
     int gameOk = 0; // 0 desconhecido, 1 ok, 2 problema
-    std::string gameChip = "Verificando GTA VI…";
+    std::string gameChip = tr("Verificando GTA VI…");
     std::optional<lv::Manifest> manifest;
     std::optional<lv::GameCheck> gc;
     bool busy = false, launching = false;
@@ -175,15 +178,15 @@ void showToast(const std::string& t) {
 
 const char* defaultStatus(St s) {
     switch (s) {
-    case St::Loading: return "Verificando…";
-    case St::Error: return "Não foi possível verificar o jogo.";
-    case St::GameMissing: return "GTA VI não encontrado neste PC.";
-    case St::GameInvalid: return "Arquivos do GTA VI ausentes ou alterados.";
-    case St::NotInstalled: return "GTA VI OK · falta instalar o cliente online.";
-    case St::Update: return "Atualização do cliente disponível.";
-    case St::Repair: return "Arquivos do cliente faltando ou alterados.";
-    case St::Ready: return "Tudo pronto. Escolha um servidor e jogue.";
-    default: return "Trabalhando…";
+    case St::Loading: return tr("Verificando…");
+    case St::Error: return tr("Não foi possível verificar o jogo.");
+    case St::GameMissing: return tr("GTA VI não encontrado neste PC.");
+    case St::GameInvalid: return tr("Arquivos do GTA VI ausentes ou alterados.");
+    case St::NotInstalled: return tr("GTA VI OK · falta instalar o cliente online.");
+    case St::Update: return tr("Atualização do cliente disponível.");
+    case St::Repair: return tr("Arquivos do cliente faltando ou alterados.");
+    case St::Ready: return tr("Tudo pronto. Escolha um servidor e jogue.");
+    default: return tr("Trabalhando…");
     }
 }
 
@@ -210,7 +213,7 @@ void doRefresh(bool forceDeep) {
         setSt(St::Loading);
         A->error.clear();
         A->gameOk = 0;
-        A->gameChip = "Verificando GTA VI…";
+        A->gameChip = tr("Verificando GTA VI…");
         A->gameLine.clear();
         manifestUrl = A->cfg.manifestUrl;
         checkUrl = A->cfg.game.checkUrl;
@@ -224,14 +227,13 @@ void doRefresh(bool forceDeep) {
     lv::GameCheck gc;
     try {
         if (lv::icontains(manifestUrl, "SEU-DOMINIO") || lv::icontains(checkUrl, "SEU-DOMINIO") || manifestUrl.empty() || checkUrl.empty())
-            throw lv::Error("Configure \"manifestUrl\" e \"game.checkUrl\" no launcher.config.json (ao lado do .exe) "
-                            "com as URLs reais do seu servidor de arquivos.");
+            throw lv::Error(tr("Configure \"manifestUrl\" e \"game.checkUrl\" no launcher.config.json (ao lado do .exe) com as URLs reais do seu servidor de arquivos."));
         man = lv::parseManifest(lv::httpGetText(manifestUrl));
         gc = lv::parseGameCheck(lv::httpGetText(checkUrl));
     } catch (const std::exception& e) {
         std::lock_guard lk(A->m);
         setSt(St::Error);
-        A->gameChip = "GTA VI não verificado";
+        A->gameChip = tr("GTA VI não verificado");
         A->error = e.what();
         wakeUi();
         return;
@@ -263,7 +265,7 @@ void doRefresh(bool forceDeep) {
             }
         } catch (const std::exception& e) {
             std::lock_guard lk(A->m);
-            A->status = std::string("Atualização do launcher falhou: ") + e.what();
+            A->status = std::string(tr("Atualização do launcher falhou: ")) + e.what();
         }
     }
 
@@ -276,8 +278,8 @@ void doRefresh(bool forceDeep) {
         }
         setSt(St::GameMissing);
         A->gameOk = 2;
-        A->gameChip = "GTA VI não encontrado";
-        A->gameLine = "Procurando " + gc.executable + " (Steam, Epic, Rockstar ou pasta escolhida)";
+        A->gameChip = tr("GTA VI não encontrado");
+        A->gameLine = trf("Procurando {1} (Steam, Epic, Rockstar ou pasta escolhida)", {gc.executable});
         wakeUi();
         return;
     }
@@ -290,10 +292,10 @@ void doRefresh(bool forceDeep) {
         setSt(St::Busy);
         A->busy = true;
         A->prog = 0;
-        A->progLabel = "Verificando GTA VI";
+        A->progLabel = tr("Verificando GTA VI");
         A->progDetail.clear();
         A->progSpeed.clear();
-        A->status = deep ? "Conferindo os arquivos do GTA VI…" : "Conferindo o GTA VI…";
+        A->status = deep ? tr("Conferindo os arquivos do GTA VI…") : tr("Conferindo o GTA VI…");
     }
     wakeUi();
 
@@ -315,16 +317,16 @@ void doRefresh(bool forceDeep) {
         std::lock_guard lk(A->m);
         A->busy = false;
         setSt(St::GameInvalid);
-        A->status = "Verificação cancelada.";
+        A->status = tr("Verificação cancelada.");
         A->gameOk = 0;
-        A->gameChip = "GTA VI não verificado";
+        A->gameChip = tr("GTA VI não verificado");
         wakeUi();
         return;
     } catch (const std::exception& e) {
         std::lock_guard lk(A->m);
         A->busy = false;
         setSt(St::Error);
-        A->error = std::string("Falha ao ler os arquivos do jogo: ") + e.what();
+        A->error = std::string(tr("Falha ao ler os arquivos do jogo: ")) + e.what();
         wakeUi();
         return;
     }
@@ -334,21 +336,21 @@ void doRefresh(bool forceDeep) {
     if (!res.ok()) {
         setSt(St::GameInvalid);
         A->gameOk = 2;
-        A->gameChip = "GTA VI: " + std::to_string(res.problemCount()) + (res.problemCount() == 1 ? " problema" : " problemas");
+        A->gameChip = trf(res.problemCount() == 1 ? "GTA VI: {1} problema" : "GTA VI: {1} problemas", {std::to_string(res.problemCount())});
         A->gameLine = lv::pathStr(*found);
         auto pr = res.problems();
         std::string msg;
         for (size_t i = 0; i < pr.size() && i < 4; i++) msg += pr[i] + "\n";
-        if (pr.size() > 4) msg += "… e mais " + std::to_string(pr.size() - 4) + "\n";
-        A->error = msg + "Repare o jogo na Steam/Epic/Rockstar (verificar integridade dos arquivos) e clique em Verificar.";
+        if (pr.size() > 4) msg += trf("… e mais {1}", {std::to_string(pr.size() - 4)}) + "\n";
+        A->error = msg + tr("Repare o jogo na Steam/Epic/Rockstar (verificar integridade dos arquivos) e clique em Verificar.");
         A->verifiedPath.clear();
         wakeUi();
         return;
     }
     A->verifiedPath = lv::pathStr(*found);
     A->gameOk = 1;
-    A->gameChip = "GTA VI verificado";
-    A->gameLine = lv::pathStr(*found) + "  ·  " + std::to_string(res.checked) + " arquivos conferidos";
+    A->gameChip = tr("GTA VI verificado");
+    A->gameLine = trf("{1}  ·  {2} arquivos conferidos", {lv::pathStr(*found), std::to_string(res.checked)});
     switch (lv::checkStatus(man, lv::u8path(installDir))) {
     case lv::InstallStatus::Ready: setSt(St::Ready); break;
     case lv::InstallStatus::Update: setSt(St::Update); break;
@@ -369,10 +371,10 @@ void doInstall() {
         setSt(St::Busy);
         A->busy = true;
         A->prog = 0;
-        A->progLabel = "Preparando";
-        A->progDetail = "Conferindo arquivos do cliente…";
+        A->progLabel = tr("Preparando");
+        A->progDetail = tr("Conferindo arquivos do cliente…");
         A->progSpeed.clear();
-        A->status = "Instalando o cliente online…";
+        A->status = tr("Instalando o cliente online…");
         A->error.clear();
     }
     wakeUi();
@@ -382,28 +384,28 @@ void doInstall() {
         lv::install(man, dir, [](const lv::Progress& p) {
             std::lock_guard lk(A->m);
             if (p.phase == lv::Progress::Verifying) {
-                A->progLabel = "Conferindo cliente";
+                A->progLabel = tr("Conferindo cliente");
                 A->prog = (float)p.index / std::max(p.count, 1);
                 A->progDetail = std::to_string(p.index) + "/" + std::to_string(p.count) + " · " + p.file;
                 A->progSpeed.clear();
                 A->progPhase = 2;
                 A->progFile = p.file;
-                A->progBytes = std::to_string(p.index) + " de " + std::to_string(p.count) + " arquivos";
+                A->progBytes = trf("{1} de {2} arquivos", {std::to_string(p.index), std::to_string(p.count)});
                 A->progRate.clear();
                 A->progEta.clear();
             } else if (p.phase == lv::Progress::Downloading) {
-                A->progLabel = "Baixando cliente";
+                A->progLabel = tr("Baixando cliente");
                 A->prog = p.total ? (float)((double)p.done / p.total) : 0.f;
-                A->progDetail = lv::formatBytes((double)p.done) + " / " + lv::formatBytes((double)p.total) + " · arquivo " +
-                                std::to_string(p.index) + "/" + std::to_string(p.count);
+                A->progDetail = trf("{1} / {2} · arquivo {3}/{4}", {lv::formatBytes((double)p.done), lv::formatBytes((double)p.total),
+                                                                std::to_string(p.index), std::to_string(p.count)});
                 int eta = p.speed > 0 ? (int)((p.total - p.done) / p.speed) : 0;
                 A->progSpeed = lv::formatBytes(p.speed) + "/s" +
                                (eta > 0 ? " · " + std::to_string(eta / 60) + "m " + std::to_string(eta % 60) + "s" : "");
                 A->progPhase = 3;
                 A->progFile = p.file;
-                A->progBytes = lv::formatBytes((double)p.done) + " de " + lv::formatBytes((double)p.total);
+                A->progBytes = trf("{1} de {2}", {lv::formatBytes((double)p.done), lv::formatBytes((double)p.total)});
                 A->progRate = p.speed > 0 ? lv::formatBytes(p.speed) + "/s" : "";
-                A->progEta = eta <= 0 ? "" : eta < 60 ? std::to_string(eta) + " segundos" : std::to_string(eta / 60) + " min " + std::to_string(eta % 60) + " s";
+                A->progEta = eta <= 0 ? "" : eta < 60 ? trf("{1} segundos", {std::to_string(eta)}) : trf("{1} min {2} s", {std::to_string(eta / 60), std::to_string(eta % 60)});
             }
             wakeThrottled();
         }, A->cancel);
@@ -420,7 +422,7 @@ void doInstall() {
     doRefresh(false);
     std::lock_guard lk(A->m);
     if (cancelled && (A->st == St::NotInstalled || A->st == St::Update || A->st == St::Repair))
-        A->status = "Pausado. O download continua de onde parou.";
+        A->status = tr("Pausado. O download continua de onde parou.");
     if (!err.empty()) A->error = err;
     wakeUi();
 }
@@ -460,12 +462,12 @@ void doPlay(lv::ServerInfo target) {
         step(1);
         auto quick = lv::verifyGame(gamePath, gc, false);
         if (!quick.ok())
-            throw lv::Error("O GTA VI mudou desde a última verificação (" + std::to_string(quick.problemCount()) +
-                            " arquivo(s)). Clique em Verificar em Configurações.");
+            throw lv::Error(trf("O GTA VI mudou desde a última verificação ({1} arquivo(s)). Clique em Verificar em Configurações.",
+                                {std::to_string(quick.problemCount())}));
         if (lv::checkStatus(man, dir) != lv::InstallStatus::Ready)
-            throw lv::Error("O cliente online precisa ser instalado/atualizado primeiro.");
+            throw lv::Error(tr("O cliente online precisa ser instalado/atualizado primeiro."));
         fs::path vodka = lv::findVodkaDir(lv::exeDir(), lv::localAppDataDir());
-        if (vodka.empty()) throw lv::Error(lv::kVodkaMissingMsg);
+        if (vodka.empty()) throw lv::Error(tr(lv::kVodkaMissingMsg));
         // Versão (como o FiveM): o servidor diz no info.json qual cliente aceita. Diferente: o 6M-Setup
         // atualiza tudo e reabre o launcher já conectando neste servidor.
         step(2);
@@ -477,17 +479,16 @@ void doPlay(lv::ServerInfo target) {
             if (!updated && lv::runBootstrapper({L"--update", L"--connect", lv::widen(target.key())})) {
                 std::lock_guard lk(A->m);
                 A->launching = false;
-                A->status = "Atualizando o multiSIX para a versão do servidor…";
+                A->status = tr("Atualizando o multiSIX para a versão do servidor…");
                 A->later.push_back([] { plat::close(); });
                 wakeUi();
                 return;
             }
-            throw lv::Error("Este servidor usa outra versão do multiSIX (servidor " + target.clientVersion + ", você " +
-                            (mine.empty() ? std::string("sem cliente") : mine) +
-                            "). Já atualizei e continua diferente: o servidor ainda não atualizou ou está em outro canal (beta).");
+            throw lv::Error(trf("Este servidor usa outra versão do multiSIX (servidor {1}, você {2}). Já atualizei e continua diferente: o servidor ainda não atualizou ou está em outro canal (beta).",
+                                {target.clientVersion, mine.empty() ? std::string(tr("sem cliente")) : mine}));
         }
         // Sem save da história também entra: o servidor liga o sem_save (__lv:config) e o jogador cai direto no mundo.
-        if (A->cancel) throw lv::Error("Entrada cancelada.");
+        if (A->cancel) throw lv::Error(tr("Entrada cancelada."));
         step(3);
         proc = lv::launchGame(dir, man, target, args, player, gamePath, extras);
     } catch (const std::exception& e) {
@@ -515,7 +516,7 @@ void doPlay(lv::ServerInfo target) {
         A->set.save();
         A->gameProcess = proc;
         if (A->presence) A->presence->clear(); // o cliente assume a presença no Discord
-        A->status = "Abrindo o GTA VI…";
+        A->status = tr("Abrindo o GTA VI…");
     }
     wakeUi();
     auto r = plat::gameHandoff(&A->cancel, [](int n) { std::lock_guard lk(A->m); A->launchStep = n; wakeUi(); });
@@ -523,19 +524,19 @@ void doPlay(lv::ServerInfo target) {
     switch (r) {
     case plat::Handoff::Ready:
         A->launching = false;
-        A->status = "Jogo aberto · " + target.display();
+        A->status = tr("Jogo aberto · ") + target.display();
         A->later.push_back([] { plat::hideNow(); plat::close(); });
         break;
     case plat::Handoff::Cancelled:
         A->launching = false;
         A->launchStep = 0;
         A->cancel = false;
-        A->status = "O jogo continua abrindo; o launcher parou de esperar.";
+        A->status = tr("O jogo continua abrindo; o launcher parou de esperar.");
         break;
-    case plat::Handoff::GameClosed: fail("O jogo fechou enquanto abria. Veja o registro em VODKA\\mods\\sixm-client.log."); break;
-    case plat::Handoff::NoWindow: fail("O GTA VI não abriu em 3 minutos. Confira se o VODKA abre sozinho e tente de novo."); break;
+    case plat::Handoff::GameClosed: fail(tr("O jogo fechou enquanto abria. Veja o registro em VODKA\\mods\\sixm-client.log.")); break;
+    case plat::Handoff::NoWindow: fail(tr("O GTA VI não abriu em 3 minutos. Confira se o VODKA abre sozinho e tente de novo.")); break;
     case plat::Handoff::NoClient:
-        fail("O jogo abriu, mas o multiSIX não respondeu em 2 minutos. Feche o jogo e use Reparar em Configurações.");
+        fail(tr("O jogo abriu, mas o multiSIX não respondeu em 2 minutos. Feche o jogo e use Reparar em Configurações."));
         break;
     }
     wakeUi();
@@ -658,21 +659,21 @@ const Row* homeTarget() {
 Action actionFor(const Row* target, bool home) {
     Action a;
     switch (A->st) {
-    case St::Loading: a.label = "Verificando…"; break;
+    case St::Loading: a.label = tr("Verificando…"); break;
     case St::Busy: a.label = A->progLabel; break;
-    case St::Error: a = {Action::Refresh, "Tentar novamente", "Não foi possível verificar o jogo.", true}; break;
-    case St::GameMissing: a = {Action::Locate, "Localizar GTA VI", "O GTA VI original precisa estar instalado.", true}; break;
-    case St::GameInvalid: a = {Action::Refresh, "Verificar de novo", "Arquivos do GTA VI ausentes ou alterados.", true}; break;
+    case St::Error: a = {Action::Refresh, tr("Tentar novamente"), tr("Não foi possível verificar o jogo."), true}; break;
+    case St::GameMissing: a = {Action::Locate, tr("Localizar GTA VI"), tr("O GTA VI original precisa estar instalado."), true}; break;
+    case St::GameInvalid: a = {Action::Refresh, tr("Verificar de novo"), tr("Arquivos do GTA VI ausentes ou alterados."), true}; break;
     case St::NotInstalled:
-        a = {Action::Install, "Instalar cliente · " + lv::formatBytes(A->manifest ? (double)A->manifest->totalBytes() : 0),
-             "Falta instalar o cliente online.", true};
+        a = {Action::Install, tr("Instalar cliente · ") + lv::formatBytes(A->manifest ? (double)A->manifest->totalBytes() : 0),
+             tr("Falta instalar o cliente online."), true};
         break;
-    case St::Update: a = {Action::Install, "Atualizar cliente", "Há uma atualização do cliente online.", true}; break;
-    case St::Repair: a = {Action::Install, "Reparar cliente", "Arquivos do cliente faltando ou alterados.", true}; break;
+    case St::Update: a = {Action::Install, tr("Atualizar cliente"), tr("Há uma atualização do cliente online."), true}; break;
+    case St::Repair: a = {Action::Install, tr("Reparar cliente"), tr("Arquivos do cliente faltando ou alterados."), true}; break;
     case St::Ready:
-        if (A->launching) a.label = "Iniciando…";
-        else if (!target) a.label = "Escolha um servidor";
-        else a = {Action::Play, home ? "Jogar agora" : "Conectar", "", true};
+        if (A->launching) a.label = tr("Iniciando…");
+        else if (!target) a.label = tr("Escolha um servidor");
+        else a = {Action::Play, home ? tr("Jogar agora") : tr("Conectar"), "", true};
         break;
     }
     return a;
@@ -686,12 +687,12 @@ void locateGame() {
         exe = A->gc->executable;
         init = A->set.gamePath;
     }
-    auto p = plat::pickFolder(L"Selecione a pasta do GTA VI (a que contém " + lv::widen(exe) + L")", lv::u8path(init));
+    auto p = plat::pickFolder(lv::widen(trf("Selecione a pasta do GTA VI (a que contém {1})", {exe})), lv::u8path(init));
     if (!p) return;
     {
         std::lock_guard lk(A->m);
         if (!lv::isGameDir(*p, exe)) {
-            A->error = "Essa pasta não contém " + exe + ". Escolha a pasta raiz do jogo instalado.";
+            A->error = trf("Essa pasta não contém {1}. Escolha a pasta raiz do jogo instalado.", {exe});
             return;
         }
         setGamePathLocked(*p);
@@ -706,7 +707,7 @@ void chooseClientDir() {
         if (A->busy) return;
         init = A->set.installDir;
     }
-    auto p = plat::pickFolder(L"Escolha a pasta do cliente Leonida Online", lv::u8path(init));
+    auto p = plat::pickFolder(lv::widen(tr("Escolha a pasta do cliente Leonida Online")), lv::u8path(init));
     if (!p) return;
     {
         std::lock_guard lk(A->m);
@@ -733,17 +734,17 @@ void play(const lv::ServerInfo& target) {
     if (lv::sanitizePlayer(A->set.player).empty()) {
         A->page = Page::Settings;
         A->focusPlayer = true;
-        A->error = "Defina seu nome de jogador (3 a 20 caracteres) antes de entrar.";
+        A->error = tr("Defina seu nome de jogador (3 a 20 caracteres) antes de entrar.");
         return;
     }
     if (!A->chars.find(A->chars.selected)) {
         A->page = Page::Characters;
         A->charEditing = A->chars.list.empty();
-        A->error = A->chars.list.empty() ? "Crie um personagem antes de entrar." : "Escolha um personagem antes de entrar.";
+        A->error = A->chars.list.empty() ? tr("Crie um personagem antes de entrar.") : tr("Escolha um personagem antes de entrar.");
         return;
     }
     if (target.requireLicense && A->license.empty()) {
-        A->error = "Este servidor exige a licença do launcher, e não consegui criar o arquivo de licença (sem permissão de escrita?).";
+        A->error = tr("Este servidor exige a licença do launcher, e não consegui criar o arquivo de licença (sem permissão de escrita?).");
         return;
     }
     if (target.needsPassword && !A->passwords.count(target.key())) { // pergunta a senha antes de abrir o jogo
@@ -757,7 +758,7 @@ void play(const lv::ServerInfo& target) {
     A->launchStep = 0;
     A->launchErr.clear();
     A->launchTarget = target;
-    A->status = "Iniciando o jogo…";
+    A->status = tr("Iniciando o jogo…");
     if (!startJob([target] { doPlay(target); })) A->launching = false;
 }
 
@@ -775,14 +776,14 @@ void connectDirect() {
     std::string host;
     int port = 0;
     if (!lv::parseHostPort(A->direct, host, port)) {
-        A->error = "Endereço inválido. Use IP:porta, por exemplo 127.0.0.1:30120.";
+        A->error = tr("Endereço inválido. Use IP:porta, por exemplo 127.0.0.1:30120.");
         return;
     }
     lv::ServerInfo s;
     s.host = host;
     s.port = port;
     if (A->st != St::Ready) {
-        A->error = "Conclua a verificação/instalação antes de conectar.";
+        A->error = tr("Conclua a verificação/instalação antes de conectar.");
         return;
     }
     if (auto r = findRow(s.key())) {
@@ -790,8 +791,8 @@ void connectDirect() {
         return;
     }
     // servidor fora da lista: lê o info.json primeiro (nome, senha, licença, tela de carregamento)
-    s.name = "Conexão direta";
-    A->status = "Consultando " + s.key() + "…";
+    s.name = tr("Conexão direta");
+    A->status = trf("Consultando {1}…", {s.key()});
     std::thread([s]() mutable { // não usa startJob: play() abre o seu próprio job logo depois
         auto q = lv::queryServer(s.host, s.port, 2500);
         if (!q.info.empty()) s.applyLive(q.info);
@@ -1018,7 +1019,7 @@ void header(ImDrawList* dl, ImVec2 W) {
 
     // abas
     struct Nav { Page p; const char* label; };
-    static const Nav navs[] = {{Page::Home, "JOGAR"}, {Page::Servers, "SERVIDORES"}, {Page::Characters, "PERSONAGENS"}, {Page::Settings, "CONFIGURAÇÕES"}};
+    const Nav navs[] = {{Page::Home, tr("JOGAR")}, {Page::Servers, tr("SERVIDORES")}, {Page::Characters, tr("PERSONAGENS")}, {Page::Settings, tr("CONFIGURAÇÕES")}};
     float x = lx + logoWidth() + s(34);
     for (auto& n : navs) {
         float w = textSize(F.cond, n.label).x + s(28);
@@ -1077,7 +1078,7 @@ void header(ImDrawList* dl, ImVec2 W) {
         cx = a.x - s(10);
     }
     {
-        std::string name = A->set.player.empty() ? "Definir nome" : A->set.player;
+        std::string name = A->set.player.empty() ? tr("Definir nome") : A->set.player;
         name = ellipsize(F.semiSmall, name, s(140));
         float w = textSize(F.semiSmall, name.c_str()).x + s(52);
         ImVec2 a(cx - w, cy - s(16)), b(cx, cy + s(16));
@@ -1106,7 +1107,7 @@ void statusBar(ImDrawList* dl, ImVec2 W) {
     float H = s(kStatus), y0 = W.y - H;
     dl->AddRectFilled(ImVec2(0, y0), W, IM_COL32(12, 10, 8, 190));
     float cy = y0 + H * 0.5f;
-    std::string right = std::string("Cliente ") + (A->manifest ? "v" + A->manifest->version : "—") + "   ·   Launcher " + kVersion;
+    std::string right = trf("Cliente {1}   ·   Launcher {2}", {A->manifest ? "v" + A->manifest->version : "—", kVersion});
     float rw = textSize(F.sm, right.c_str()).x;
     text(dl, F.sm, ImVec2(W.x - s(20) - rw, cy - textSize(F.sm, right.c_str()).y * 0.5f), col::dim, right.c_str());
 
@@ -1173,7 +1174,7 @@ std::vector<Row> visibleRows() {
                 if (!lv::parseHostPort(k, h, p)) continue;
                 r.info.host = h;
                 r.info.port = p;
-                r.info.name = "Conexão direta · " + k;
+                r.info.name = tr("Conexão direta · ") + k;
                 out.push_back(r);
             }
         }
@@ -1269,23 +1270,23 @@ void pageHome(ImVec2 a, ImVec2 b) {
     panel(dl, pa, pb);
     dl->AddRect(pa, pb, kAccent, s(6), 0, s(1.5f));
     triangle(dl, ImVec2(pa.x + s(34), pa.y + s(22) + F.condXl->FontSize * 0.5f), s(26), kAccent);
-    textSpaced(dl, F.condXl, ImVec2(pa.x + s(56), pa.y + s(20)), IM_COL32_WHITE, "JOGAR", s(1));
-    std::string hello = A->set.player.empty() ? "Defina seu nome em Configurações para entrar." : "Bem-vindo de volta, " + A->set.player + ".";
+    textSpaced(dl, F.condXl, ImVec2(pa.x + s(56), pa.y + s(20)), IM_COL32_WHITE, tr("JOGAR"), s(1));
+    std::string hello = A->set.player.empty() ? std::string(tr("Defina seu nome em Configurações para entrar.")) : trf("Bem-vindo de volta, {1}.", {A->set.player});
     text(dl, F.body, ImVec2(pa.x + s(26), pa.y + s(22) + F.condXl->FontSize + s(6)), kSoft, hello.c_str());
     {
         float by = pb.y - s(22) - s(48);
         Action act = actionFor(target, false);
         float bw = std::max(s(150), textSize(F.condMd, upper(act.label).c_str()).x + s(48));
         ImVec2 ba(pb.x - s(22) - bw, by);
-        if (flatButton(dl, "connect", act.label.empty() ? "Conectar" : act.label.c_str(), ba, ImVec2(bw, s(48)), act.enabled)) run(act, target);
+        if (flatButton(dl, "connect", act.label.empty() ? tr("Conectar") : act.label.c_str(), ba, ImVec2(bw, s(48)), act.enabled)) run(act, target);
         if (target) {
             serverTile(dl, ImVec2(pa.x + s(26), by + s(2)), ImVec2(pa.x + s(26) + s(64), by + s(46)), target->info.display(), s(4), F.tile);
             float tx = pa.x + s(26) + s(64) + s(14), tw = ba.x - s(16) - tx;
             text(dl, F.semi, ImVec2(tx, by + s(4)), IM_COL32_WHITE, ellipsize(F.semi, target->info.display(), tw).c_str());
-            std::string sub = (A->set.lastServer == target->info.key() ? "Último servidor · " : "") + target->info.key();
+            std::string sub = (A->set.lastServer == target->info.key() ? tr("Último servidor · ") : "") + target->info.key();
             text(dl, F.sm, ImVec2(tx, by + s(26)), kSofter, ellipsize(F.sm, sub, tw).c_str());
         } else {
-            text(dl, F.body, ImVec2(pa.x + s(26), by + s(14)), kSofter, "Nenhum servidor na lista ainda.");
+            text(dl, F.body, ImVec2(pa.x + s(26), by + s(14)), kSofter, tr("Nenhum servidor na lista ainda."));
         }
         if (!act.hint.empty())
             text(dl, F.sm, ImVec2(pa.x + s(26), by - s(24)), kSofter, ellipsize(F.sm, act.hint, pb.x - pa.x - s(52)).c_str());
@@ -1294,7 +1295,7 @@ void pageHome(ImVec2 a, ImVec2 b) {
     // ---- atalhos ao lado: Favoritos, Histórico, Por IP
     {
         struct Side { const char* label; IconFn icon; Sub sub; };
-        static const Side sides[] = {{"FAVORITOS", nullptr, Sub::Favorites}, {"HISTÓRICO", nullptr, Sub::Recent}, {"POR IP", nullptr, Sub::All}};
+        const Side sides[] = {{tr("FAVORITOS"), nullptr, Sub::Favorites}, {tr("HISTÓRICO"), nullptr, Sub::Recent}, {tr("POR IP"), nullptr, Sub::All}};
         float sh = (r1 + gap + r2 - gap * 2) / 3;
         for (int i = 0; i < 3; i++) {
             ImVec2 sa(xs, y + i * (sh + gap)), sb(xs + sideW, sa.y + sh);
@@ -1338,13 +1339,13 @@ void pageHome(ImVec2 a, ImVec2 b) {
             text(dl, F.condLg, ImVec2(fa.x + s(24), fa.y + s(20)), IM_COL32_WHITE, title.c_str());
             if (!tags.empty() && nameW + s(20) < tw)
                 text(dl, F.condLg, ImVec2(fa.x + s(24) + nameW, fa.y + s(20)), kSofter, ellipsize(F.condLg, tags, tw - nameW).c_str());
-            std::string st = playersText(*feat) + " jogadores      " + feat->info.key() + "      " +
-                             (feat->online == 1 ? pingText(*feat) : feat->online == 0 ? "desligado" : "verificando…");
+            std::string st = trf("{1} jogadores", {playersText(*feat)}) + "      " + feat->info.key() + "      " +
+                             (feat->online == 1 ? pingText(*feat) : feat->online == 0 ? tr("desligado") : tr("verificando…"));
             text(dl, F.body, ImVec2(fa.x + s(24), fb.y - s(20) - F.body->FontSize), kSoft, ellipsize(F.body, st, tw).c_str());
             if (pressed) { A->selKey = feat->info.key(); A->page = Page::Servers; A->sub = Sub::All; }
             if (dbl && A->st == St::Ready) play(feat->info);
         } else {
-            text(dl, F.body, ImVec2(fa.x + s(24), fa.y + s(20)), kSoft, "Adicione servidores em \"servers\" no launcher.config.json.");
+            text(dl, F.body, ImVec2(fa.x + s(24), fa.y + s(20)), kSoft, tr("Adicione servidores em \"servers\" no launcher.config.json."));
         }
     }
     y += r2 + gap;
@@ -1352,11 +1353,11 @@ void pageHome(ImVec2 a, ImVec2 b) {
     // ---- Modo história e Meu servidor
     {
         float hw = (leftW - gap) / 2;
-        if (tile(dl, "story", ImVec2(x0, y), ImVec2(x0 + hw, y + r3), "Modo história",
-                 "Abrir o GTA VI sozinho, com o 6M carregado, sem entrar em servidor.", F.condLg, true))
-            showToast("O modo história pelo 6M ainda não está pronto.");
-        if (tile(dl, "host", ImVec2(x0 + hw + gap, y), ImVec2(x0 + leftW, y + r3), "Meu servidor",
-                 "Ligar um servidor neste PC para jogar com os amigos.", F.condLg, true))
+        if (tile(dl, "story", ImVec2(x0, y), ImVec2(x0 + hw, y + r3), tr("Modo história"),
+                 tr("Abrir o GTA VI sozinho, com o 6M carregado, sem entrar em servidor."), F.condLg, true))
+            showToast(tr("O modo história pelo 6M ainda não está pronto."));
+        if (tile(dl, "host", ImVec2(x0 + hw + gap, y), ImVec2(x0 + leftW, y + r3), tr("Meu servidor"),
+                 tr("Ligar um servidor neste PC para jogar com os amigos."), F.condLg, true))
             A->page = Page::Host;
     }
     y += r3 + gap;
@@ -1364,10 +1365,10 @@ void pageHome(ImVec2 a, ImVec2 b) {
     // ---- quatro atalhos
     {
         struct T { const char* title; const char* body; int act; };
-        static const T ts[] = {{"Hospedar", "Colocar um servidor na internet.", 0},
-                               {"Criar scripts", "Modos de jogo em Lua para o servidor.", 1},
-                               {"Gráficos", "Resolução, qualidade e controles.", 2},
-                               {"Código aberto", "Ajude no 6M pelo GitHub.", 3}};
+        const T ts[] = {{tr("Hospedar"), tr("Colocar um servidor na internet."), 0},
+                               {tr("Criar scripts"), tr("Modos de jogo em Lua para o servidor."), 1},
+                               {tr("Gráficos"), tr("Resolução, qualidade e controles."), 2},
+                               {tr("Código aberto"), tr("Ajude no 6M pelo GitHub."), 3}};
         float tw = (leftW - gap * 3) / 4;
         for (int i = 0; i < 4; i++) {
             ImVec2 ta(x0 + i * (tw + gap), y), tb(ta.x + tw, y + r4);
@@ -1387,14 +1388,14 @@ void pageHome(ImVec2 a, ImVec2 b) {
         ImVec2 na(a.x + leftW + gap, a.y), nb(b.x, b.y);
         panel(dl, na, nb);
         float x = na.x + s(20), cw = nb.x - na.x - s(40), ny = na.y + s(18);
-        textSpaced(dl, F.condMd, ImVec2(x, ny), kSofter, "NOVIDADES DO 6M", s(1));
+        textSpaced(dl, F.condMd, ImVec2(x, ny), kSofter, tr("NOVIDADES DO 6M"), s(1));
         ny += F.condMd->FontSize + s(16);
         struct N { const char* title; const char* body; };
-        static const N news[] = {
-            {"Outros jogadores aparecem no mapa", "Cada jogador ganha um personagem próprio que anda e corre junto."},
-            {"Atualização sem fechar o jogo", "O 6M troca de versão com o GTA aberto."},
-            {"Abre direto pelo 6M", "O Conectar abre o jogo já no servidor escolhido."},
-            {"Servidor do Leonida Online", "O servidor do projeto aceita conexões do jogo."},
+        const N news[] = {
+            {tr("Outros jogadores aparecem no mapa"), tr("Cada jogador ganha um personagem próprio que anda e corre junto.")},
+            {tr("Atualização sem fechar o jogo"), tr("O 6M troca de versão com o GTA aberto.")},
+            {tr("Abre direto pelo 6M"), tr("O Conectar abre o jogo já no servidor escolhido.")},
+            {tr("Servidor do Leonida Online"), tr("O servidor do projeto aceita conexões do jogo.")},
         };
         for (auto& n : news) {
             ImVec2 ts = textSize(F.semi, n.title, cw), bs = textSize(F.sm, n.body, cw);
@@ -1602,7 +1603,7 @@ void pageLoading(ImDrawList* dl, ImVec2 W) {
                                 IM_COL32(12, 10, 8, 243));
     drawLogo(dl, ImVec2(s(48), s(30)));
     {
-        const char* t = "CANCELAR";
+        const char* t = tr("CANCELAR");
         float bw = textSize(F.cond, t).x + s(40);
         ImVec2 ca(W.x - s(44) - bw, s(26)), cb(W.x - s(44), s(26) + s(44));
         bool hov;
@@ -1611,7 +1612,7 @@ void pageLoading(ImDrawList* dl, ImVec2 W) {
         textCentered(dl, F.cond, ca, cb, IM_COL32_WHITE, t);
     }
 
-    static const char* steps[] = {"Abrindo o jogo", "Carregando o mapa", "Conectando ao servidor", "Conectado"};
+    const char* steps[] = {tr("Abrindo o jogo"), tr("Carregando o mapa"), tr("Conectando ao servidor"), tr("Conectado")};
     // a barra anda devagar dentro de cada etapa e pula quando a etapa muda
     float base = A->loadStage / 3.f, next = std::min(1.f, (A->loadStage + 1) / 3.f);
     float within = 1.f - expf(-(float)(now() - A->loadStart) / 40.f);
@@ -1623,13 +1624,13 @@ void pageLoading(ImDrawList* dl, ImVec2 W) {
     // quadro da direita: jogadores e endereço
     ImVec2 qa(W.x - s(48) - right, bottom - s(150)), qb(W.x - s(48), bottom);
     panel(dl, qa, qb);
-    textSpaced(dl, F.condMd, ImVec2(qa.x + s(22), qa.y + s(20)), IM_COL32_WHITE, "JOGADORES", s(1));
+    textSpaced(dl, F.condMd, ImVec2(qa.x + s(22), qa.y + s(20)), IM_COL32_WHITE, tr("JOGADORES"), s(1));
     std::string pl = A->loadTarget.maxPlayers > 0 ? std::to_string(A->loadTarget.players) + "/" + std::to_string(A->loadTarget.maxPlayers)
                                                   : std::to_string(A->loadTarget.players);
     text(dl, F.condLg, ImVec2(qb.x - s(22) - textSize(F.condLg, pl.c_str()).x, qa.y + s(14)), IM_COL32_WHITE, pl.c_str());
     dl->AddLine(ImVec2(qa.x + s(22), qa.y + s(58)), ImVec2(qb.x - s(22), qa.y + s(58)), IM_COL32(255, 255, 255, 36));
     text(dl, F.body, ImVec2(qa.x + s(22), qa.y + s(72)), kSoft, A->loadTarget.key().c_str());
-    text(dl, F.body, ImVec2(qa.x + s(22), qa.y + s(100)), kSoft, A->loadStage >= 3 ? "Conectado" : "Aguardando o jogo");
+    text(dl, F.body, ImVec2(qa.x + s(22), qa.y + s(100)), kSoft, A->loadStage >= 3 ? tr("Conectado") : tr("Aguardando o jogo"));
 
     // coluna da esquerda: nome do servidor, mensagem, progresso
     float y = bottom;
@@ -1641,10 +1642,10 @@ void pageLoading(ImDrawList* dl, ImVec2 W) {
     std::string pct = std::to_string((int)(A->loadShown * 100)) + "%";
     text(dl, F.body, ImVec2(x + colW - textSize(F.body, pct.c_str()).x, y), kSoft, pct.c_str());
     if (A->loadStage == 0 && now() - A->loadStart > 25)
-        text(dl, F.sm, ImVec2(x, y - s(22)), kSofter, "Na primeira vez o jogo prepara os gráficos e pode demorar alguns minutos.");
+        text(dl, F.sm, ImVec2(x, y - s(22)), kSofter, tr("Na primeira vez o jogo prepara os gráficos e pode demorar alguns minutos."));
     y -= s(44);
     std::string desc = !ls.text.empty() ? ls.text
-                       : A->loadTarget.description.empty() ? "Boas-vindas! A mensagem do dono do servidor aparece aqui." : A->loadTarget.description;
+                       : A->loadTarget.description.empty() ? tr("Boas-vindas! A mensagem do dono do servidor aparece aqui.") : A->loadTarget.description;
     ImVec2 ds = textSize(F.body, desc.c_str(), std::min(colW, s(560)));
     y -= ds.y;
     text(dl, F.body, ImVec2(x, y), kSoft, desc.c_str(), std::min(colW, s(560)));
@@ -1654,7 +1655,7 @@ void pageLoading(ImDrawList* dl, ImVec2 W) {
     y -= s(14) + nf->FontSize;
     text(dl, nf, ImVec2(x, y), IM_COL32_WHITE, name.c_str());
     y -= s(6) + F.condMd->FontSize;
-    textSpaced(dl, F.condMd, ImVec2(x, y), acc, "ENTRANDO NO SERVIDOR", s(2));
+    textSpaced(dl, F.condMd, ImVec2(x, y), acc, tr("ENTRANDO NO SERVIDOR"), s(2));
 
     // regras do servidor: quadro da direita, acima do de jogadores
     if (!ls.rules.empty()) {
@@ -1672,7 +1673,7 @@ void pageLoading(ImDrawList* dl, ImVec2 W) {
         if (!lines.empty()) {
             ImVec2 ra(qa.x, qa.y - s(16) - hgt), rb(qb.x, qa.y - s(16));
             panel(dl, ra, rb);
-            textSpaced(dl, F.condMd, ImVec2(ra.x + s(22), ra.y + s(18)), acc, "REGRAS", s(1));
+            textSpaced(dl, F.condMd, ImVec2(ra.x + s(22), ra.y + s(18)), acc, tr("REGRAS"), s(1));
             float ly = ra.y + s(50);
             for (auto& [t, th] : lines) {
                 text(dl, F.sm, ImVec2(ra.x + s(22), ly), kSoft, t.c_str(), rw);
@@ -1694,7 +1695,7 @@ void detailsPanel(ImDrawList* dl, ImVec2 a, ImVec2 b, const Row* r) {
     panel(dl, a, b);
     if (!r) {
         iconServers(dl, ImVec2((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f - s(30)), s(34), col::dim);
-        const char* t = A->sub == Sub::Favorites ? "Nenhum favorito ainda" : "Selecione um servidor";
+        const char* t = A->sub == Sub::Favorites ? tr("Nenhum favorito ainda") : tr("Selecione um servidor");
         textCentered(dl, F.semi, ImVec2(a.x, (a.y + b.y) * 0.5f), ImVec2(b.x, (a.y + b.y) * 0.5f + s(24)), col::muted, t);
         return;
     }
@@ -1710,7 +1711,7 @@ void detailsPanel(ImDrawList* dl, ImVec2 a, ImVec2 b, const Row* r) {
         ImVec2 la(b.x - s(84), a.y + s(14));
         dl->AddRectFilled(la, ImVec2(b.x - s(14), la.y + s(24)), IM_COL32(7, 6, 5, 210), s(3));
         dl->AddCircleFilled(ImVec2(la.x + s(13), la.y + s(12)), s(4), col::cyan);
-        text(dl, F.tiny, ImVec2(la.x + s(23), la.y + s(6)), col::text, "ONLINE");
+        text(dl, F.tiny, ImVec2(la.x + s(23), la.y + s(6)), col::text, tr("ONLINE"));
     }
     float y = tb.y + s(14), x = a.x + s(22), cw = w - s(44);
     text(dl, F.condLg, ImVec2(x, y), col::text, ellipsize(F.condLg, upper(i.display()), cw).c_str());
@@ -1721,14 +1722,14 @@ void detailsPanel(ImDrawList* dl, ImVec2 a, ImVec2 b, const Row* r) {
         float aw = textSize(F.sm, addr.c_str()).x;
         ImVec2 ca(x + aw + s(6), y - s(3)), cb(ca.x + s(22), y + s(19));
         bool hov;
-        if (hit("copyaddr", ca, cb, &hov)) { ImGui::SetClipboardText(addr.c_str()); showToast("Endereço copiado: " + addr); }
+        if (hit("copyaddr", ca, cb, &hov)) { ImGui::SetClipboardText(addr.c_str()); showToast(tr("Endereço copiado: ") + addr); }
         iconCopy(dl, ImVec2((ca.x + cb.x) * 0.5f, (ca.y + cb.y) * 0.5f), s(14), hov ? col::cyan : col::dim);
     }
     y += s(28);
 
     // estatísticas
     struct Stat { const char* t; std::string v; ImU32 c; } st[3] = {
-        {"JOGADORES", playersText(*r), col::text}, {"PING", pingText(*r), pingColor(*r)}, {"VERSÃO", i.version.empty() ? "—" : i.version, col::text}};
+        {tr("JOGADORES"), playersText(*r), col::text}, {"PING", pingText(*r), pingColor(*r)}, {tr("VERSÃO"), i.version.empty() ? "—" : i.version, col::text}};
     float gap = s(8), sw = (cw - gap * 2) / 3;
     for (int k = 0; k < 3; k++) {
         ImVec2 sa(x + k * (sw + gap), y), sb(sa.x + sw, y + s(58));
@@ -1753,7 +1754,7 @@ void detailsPanel(ImDrawList* dl, ImVec2 a, ImVec2 b, const Row* r) {
 
     // quem está jogando agora (do /players.json do servidor)
     if (!r->playerNames.empty() && y + s(70) < b.y - s(190)) {
-        textSpaced(dl, F.tiny, ImVec2(x, y), col::dim, "JOGANDO AGORA", s(1.5f));
+        textSpaced(dl, F.tiny, ImVec2(x, y), col::dim, tr("JOGANDO AGORA"), s(1.5f));
         y += s(20);
         float px = x, rowsUsed = 0;
         int shown = 0;
@@ -1785,7 +1786,7 @@ void detailsPanel(ImDrawList* dl, ImVec2 a, ImVec2 b, const Row* r) {
         text(dl, F.sm, ImVec2(x, sy - hintH + s(4)), col::yellow, ellipsize(F.sm, act.hint, cw).c_str());
     }
     // descrição (ocupa o espaço que sobra)
-    const char* desc = i.description.empty() ? "Sem descrição." : i.description.c_str();
+    const char* desc = i.description.empty() ? tr("Sem descrição.") : i.description.c_str();
     float descBottom = sy - hintH - s(12);
     if (descBottom > y + s(16)) {
         dl->PushClipRect(ImVec2(x, y), ImVec2(x + cw, descBottom), true);
@@ -1794,14 +1795,14 @@ void detailsPanel(ImDrawList* dl, ImVec2 a, ImVec2 b, const Row* r) {
     }
     bool fav = A->set.isFavorite(i.key());
     float hw = (cw - s(10)) * 0.5f;
-    if (button(dl, "fav", fav ? "Favorito" : "Favoritar", ImVec2(x, sy), ImVec2(hw, s(40)), Btn::Secondary, true,
+    if (button(dl, "fav", fav ? tr("Favorito") : tr("Favoritar"), ImVec2(x, sy), ImVec2(hw, s(40)), Btn::Secondary, true,
                fav ? starIconOn : starIcon)) {
         A->set.toggleFavorite(i.key());
         A->set.save();
     }
-    if (button(dl, "copy", "Copiar IP", ImVec2(x + hw + s(10), sy), ImVec2(hw, s(40)), Btn::Secondary, true, iconCopy)) {
+    if (button(dl, "copy", tr("Copiar IP"), ImVec2(x + hw + s(10), sy), ImVec2(hw, s(40)), Btn::Secondary, true, iconCopy)) {
         ImGui::SetClipboardText(i.key().c_str());
-        showToast("Endereço copiado: " + i.key());
+        showToast(tr("Endereço copiado: ") + i.key());
     }
     actionButton(dl, "connect", ImVec2(x, by), ImVec2(cw, s(52)), r, false, F.condMd);
 }
@@ -1815,8 +1816,8 @@ void pageServers(ImDrawList* dl, ImVec2 a, ImVec2 b) {
     int nFav = 0;
     for (auto& r : A->rows)
         if (A->set.isFavorite(r.info.key())) nFav++;
-    struct P { Sub s; const char* l; int n; } pills[] = {{Sub::All, "Todos", (int)A->rows.size()}, {Sub::Favorites, "Favoritos", nFav},
-                                                         {Sub::Recent, "Recentes", (int)A->set.history.size()}};
+    struct P { Sub s; const char* l; int n; } pills[] = {{Sub::All, tr("Todos"), (int)A->rows.size()}, {Sub::Favorites, tr("Favoritos"), nFav},
+                                                         {Sub::Recent, tr("Recentes"), (int)A->set.history.size()}};
     float px = lx0;
     for (auto& p : pills) {
         ImGui::PushID(p.l);
@@ -1829,9 +1830,9 @@ void pageServers(ImDrawList* dl, ImVec2 a, ImVec2 b) {
         float bw = s(118), iw = std::min(s(220), std::max(s(140), lx1 - px - bw - s(30)));
         float ix = lx1 - bw - s(8) - iw;
         if (ix > px + s(10)) {
-            bool enter = input("##direct", "IP:porta (conexão direta)", A->direct, sizeof A->direct, ImVec2(ix, y - s(1)), iw, s(20));
+            bool enter = input("##direct", tr("IP:porta (conexão direta)"), A->direct, sizeof A->direct, ImVec2(ix, y - s(1)), iw, s(20));
             iconLink(dl, ImVec2(ix + s(20), y + s(17)), s(14), col::dim);
-            if (button(dl, "directbtn", "Conectar", ImVec2(lx1 - bw, y - s(1)), ImVec2(bw, s(38)), Btn::Secondary, true, playIcon) || enter)
+            if (button(dl, "directbtn", tr("Conectar"), ImVec2(lx1 - bw, y - s(1)), ImVec2(bw, s(38)), Btn::Secondary, true, playIcon) || enter)
                 connectDirect();
         }
     }
@@ -1839,23 +1840,23 @@ void pageServers(ImDrawList* dl, ImVec2 a, ImVec2 b) {
 
     // busca, filtros e ordenação
     float sw = std::min(s(300), (lx1 - lx0) * 0.4f);
-    input("##search", "Buscar servidor, IP ou #tag", A->search, sizeof A->search, ImVec2(lx0, y), sw, s(24));
+    input("##search", tr("Buscar servidor, IP ou #tag"), A->search, sizeof A->search, ImVec2(lx0, y), sw, s(24));
     iconSearch(dl, ImVec2(lx0 + s(22), y + s(19)), s(15), col::dim);
     float tx = lx0 + sw + s(18);
     if (tx + s(330) < lx1 - s(200)) {
-        toggle(dl, "hideoff", "Ocultar offline", &A->hideOff, ImVec2(tx, y + s(7)));
+        toggle(dl, "hideoff", tr("Ocultar offline"), &A->hideOff, ImVec2(tx, y + s(7)));
         tx = ImGui::GetItemRectMax().x + s(18);
-        toggle(dl, "hideempty", "Ocultar vazios", &A->hideEmpty, ImVec2(tx, y + s(7)));
+        toggle(dl, "hideempty", tr("Ocultar vazios"), &A->hideEmpty, ImVec2(tx, y + s(7)));
     }
     {
-        static const char* sorts[] = {"Mais jogadores", "Menor ping", "Nome (A–Z)"};
+        const char* sorts[] = {tr("Mais jogadores"), tr("Menor ping"), tr("Nome (A–Z)")};
         float cw = s(190);
         ImVec2 ca(lx1 - cw, y), cb(lx1, y + s(38));
         bool hov;
         if (hit("sortbtn", ca, cb, &hov)) ImGui::OpenPopup("##sortpop");
         panel(dl, ca, cb, hov ? 1.f : 0.f);
-        text(dl, F.sm, ImVec2(ca.x + s(12), y + s(11)), kSofter, "Ordenar:");
-        text(dl, F.semiSmall, ImVec2(ca.x + s(12) + textSize(F.sm, "Ordenar: ").x, y + s(11)), col::text, sorts[A->sort]);
+        text(dl, F.sm, ImVec2(ca.x + s(12), y + s(11)), kSofter, tr("Ordenar:"));
+        text(dl, F.semiSmall, ImVec2(ca.x + s(12) + textSize(F.sm, tr("Ordenar: ")).x, y + s(11)), col::text, sorts[A->sort]);
         iconChevronDown(dl, ImVec2(cb.x - s(16), y + s(19)), s(14), col::muted);
         ImGui::SetNextWindowPos(ImVec2(ca.x, cb.y + s(6)));
         ImGui::SetNextWindowSize(ImVec2(cw, 0));
@@ -1885,8 +1886,8 @@ void pageServers(ImDrawList* dl, ImVec2 a, ImVec2 b) {
     float colPlayers = lx1 - s(300), colPing = lx1 - s(150), colStar = lx1 - s(48);
     float hy = y + (hh - textSize(F.tiny, "S").y) * 0.5f;
     hy = y + (hh - F.cond->FontSize) * 0.5f;
-    textSpaced(dl, F.cond, ImVec2(lx0 + s(20), hy), kSofter, "SERVIDOR", s(1));
-    textSpaced(dl, F.cond, ImVec2(colPlayers, hy), kSofter, "JOGADORES", s(1));
+    textSpaced(dl, F.cond, ImVec2(lx0 + s(20), hy), kSofter, tr("SERVIDOR"), s(1));
+    textSpaced(dl, F.cond, ImVec2(colPlayers, hy), kSofter, tr("JOGADORES"), s(1));
     textSpaced(dl, F.cond, ImVec2(colPing, hy), kSofter, "PING", s(1));
     dl->AddLine(ImVec2(lx0 + s(12), y + hh), ImVec2(lx1 - s(12), y + hh), IM_COL32(255, 255, 255, 30));
 
@@ -1897,8 +1898,8 @@ void pageServers(ImDrawList* dl, ImVec2 a, ImVec2 b) {
     float rw = ImGui::GetContentRegionAvail().x;
     if (rows.empty()) {
         ImVec2 p = ImGui::GetCursorScreenPos();
-        const char* t = A->sub == Sub::Favorites ? "Você ainda não favoritou servidores. Clique na estrela de um servidor."
-                      : A->sub == Sub::Recent ? "Os servidores em que você jogar aparecem aqui." : "Nenhum servidor encontrado.";
+        const char* t = A->sub == Sub::Favorites ? tr("Você ainda não favoritou servidores. Clique na estrela de um servidor.")
+                      : A->sub == Sub::Recent ? tr("Os servidores em que você jogar aparecem aqui.") : tr("Nenhum servidor encontrado.");
         textCentered(ldl, F.body, ImVec2(p.x, p.y + s(30)), ImVec2(p.x + rw, p.y + s(60)), col::muted, t);
         ImGui::Dummy(ImVec2(rw, s(90)));
     }
@@ -2023,27 +2024,27 @@ void charEditor(ImDrawList* dl, ImVec2 a, ImVec2 b) {
     panel(dl, a, b);
     auto& d = A->charDraft;
     float x = a.x + s(28), w = b.x - a.x - s(56), y = a.y + s(24);
-    textSpaced(dl, F.condLg, ImVec2(x, y), col::text, "NOVO PERSONAGEM", s(1));
+    textSpaced(dl, F.condLg, ImVec2(x, y), col::text, tr("NOVO PERSONAGEM"), s(1));
     y += F.condLg->FontSize + s(20);
 
-    text(dl, F.semiSmall, ImVec2(x, y), col::text, "Nome");
-    input("##charname", "Nome do personagem", A->charName, sizeof A->charName, ImVec2(x, y + s(24)), std::min(s(360), w));
+    text(dl, F.semiSmall, ImVec2(x, y), col::text, tr("Nome"));
+    input("##charname", tr("Nome do personagem"), A->charName, sizeof A->charName, ImVec2(x, y + s(24)), std::min(s(360), w));
     float sx = x + std::min(s(360), w) + s(24);
     if (sx + s(220) <= x + w) {
-        text(dl, F.semiSmall, ImVec2(sx, y), col::text, "Sexo");
-        if (pill(dl, "male", "Masculino", -1, ImVec2(sx, y + s(26)), d.sex == 0)) d.sex = 0;
-        if (pill(dl, "female", "Feminino", -1, ImVec2(sx + textSize(F.semiSmall, "Masculino").x + s(40), y + s(26)), d.sex == 1)) d.sex = 1;
+        text(dl, F.semiSmall, ImVec2(sx, y), col::text, tr("Sexo"));
+        if (pill(dl, "male", tr("Masculino"), -1, ImVec2(sx, y + s(26)), d.sex == 0)) d.sex = 0;
+        if (pill(dl, "female", tr("Feminino"), -1, ImVec2(sx + textSize(F.semiSmall, tr("Masculino")).x + s(40), y + s(26)), d.sex == 1)) d.sex = 1;
         y += s(84);
     } else {
         y += s(76);
-        if (pill(dl, "male", "Masculino", -1, ImVec2(x, y), d.sex == 0)) d.sex = 0;
-        if (pill(dl, "female", "Feminino", -1, ImVec2(x + textSize(F.semiSmall, "Masculino").x + s(40), y), d.sex == 1)) d.sex = 1;
+        if (pill(dl, "male", tr("Masculino"), -1, ImVec2(x, y), d.sex == 0)) d.sex = 0;
+        if (pill(dl, "female", tr("Feminino"), -1, ImVec2(x + textSize(F.semiSmall, tr("Masculino")).x + s(40), y), d.sex == 1)) d.sex = 1;
         y += s(50);
     }
 
     bool two = w > s(560);
     float gap = s(32), cw = two ? (w - gap) * 0.5f : w;
-    textSpaced(dl, F.cond, ImVec2(x, y), kAccent, "ROSTO", s(1));
+    textSpaced(dl, F.cond, ImVec2(x, y), kAccent, tr("ROSTO"), s(1));
     y += F.cond->FontSize + s(12);
     for (int i = 0; i < chars::kFaceCount; ++i) {
         int c = two ? i % 2 : 0;
@@ -2053,8 +2054,8 @@ void charEditor(ImDrawList* dl, ImVec2 a, ImVec2 b) {
     y += (two ? (chars::kFaceCount + 1) / 2 : chars::kFaceCount) * s(54) + s(10);
 
     struct Step { const char* id; const char* label; int* v; int n; };
-    Step hair[] = {{"hs", "Estilo", &d.hairStyle, chars::kHairStyles}, {"hc", "Cor", &d.hairColor, chars::kHairColors}};
-    Step outfit[] = {{"top", "Parte de cima", &d.top, chars::kTops}, {"legs", "Calça", &d.legs, chars::kLegs}, {"shoes", "Calçado", &d.shoes, chars::kShoes}};
+    Step hair[] = {{"hs", tr("Estilo"), &d.hairStyle, chars::kHairStyles}, {"hc", tr("Cor"), &d.hairColor, chars::kHairColors}};
+    Step outfit[] = {{"top", tr("Parte de cima"), &d.top, chars::kTops}, {"legs", tr("Calça"), &d.legs, chars::kLegs}, {"shoes", tr("Calçado"), &d.shoes, chars::kShoes}};
     auto group = [&](const char* title, Step* it, int n) {
         textSpaced(dl, F.cond, ImVec2(x, y), kAccent, title, s(1));
         y += F.cond->FontSize + s(12);
@@ -2064,24 +2065,24 @@ void charEditor(ImDrawList* dl, ImVec2 a, ImVec2 b) {
             charStepper(dl, it[i].id, it[i].label, it[i].v, it[i].n, ImVec2(x + (i % per) * (iw + gap), y + (i / per) * s(70)), iw);
         y += ((n + per - 1) / per) * s(70) + s(6);
     };
-    group("CABELO", hair, 2);
-    group("ROUPAS", outfit, 3);
-    text(dl, F.sm, ImVec2(x, y), col::dim, "A aparência dentro do jogo ainda não é aplicada: por enquanto só fica salva aqui.");
+    group(tr("CABELO"), hair, 2);
+    group(tr("ROUPAS"), outfit, 3);
+    text(dl, F.sm, ImVec2(x, y), col::dim, tr("A aparência dentro do jogo ainda não é aplicada: por enquanto só fica salva aqui."));
     y += s(30);
 
     std::string nm = chars::sanitizeName(A->charName);
     bool full = (int)A->chars.list.size() >= chars::kMaxCharacters;
-    if (flatButton(dl, "charsave", "Criar personagem", ImVec2(x, y), ImVec2(s(220), s(46)), !nm.empty() && !full)) {
+    if (flatButton(dl, "charsave", tr("Criar personagem"), ImVec2(x, y), ImVec2(s(220), s(46)), !nm.empty() && !full)) {
         d.name = nm;
         if (A->chars.create(d)) {
             charsSave();
             A->charEditing = false;
-            showToast("Personagem criado: " + nm);
+            showToast(tr("Personagem criado: ") + nm);
         }
     }
-    if (button(dl, "charcancel", "Cancelar", ImVec2(x + s(236), y), ImVec2(s(140), s(46)), Btn::Ghost)) A->charEditing = false;
-    if (full) text(dl, F.sm, ImVec2(x + s(392), y + s(14)), col::yellow, "Limite de personagens atingido.");
-    else if (nm.empty() && A->charName[0]) text(dl, F.sm, ImVec2(x + s(392), y + s(14)), col::yellow, "Nome: 2 a 24 letras.");
+    if (button(dl, "charcancel", tr("Cancelar"), ImVec2(x + s(236), y), ImVec2(s(140), s(46)), Btn::Ghost)) A->charEditing = false;
+    if (full) text(dl, F.sm, ImVec2(x + s(392), y + s(14)), col::yellow, tr("Limite de personagens atingido."));
+    else if (nm.empty() && A->charName[0]) text(dl, F.sm, ImVec2(x + s(392), y + s(14)), col::yellow, tr("Nome: 2 a 24 letras."));
     ImGui::SetCursorScreenPos(ImVec2(a.x, y + s(70)));
     ImGui::Dummy(ImVec2(1, 1));
 }
@@ -2092,8 +2093,8 @@ void charDetails(ImDrawList* dl, ImVec2 a, ImVec2 b, const chars::Character& c) 
     textSpaced(dl, F.condXl, ImVec2(x, y), col::text, ellipsize(F.condXl, upper(c.name), w).c_str(), s(1));
     y += F.condXl->FontSize + s(8);
     bool sel = A->chars.selected == c.id;
-    chip(dl, ImVec2(x, y), c.sex == 1 ? "FEMININO" : "MASCULINO", col::text, IM_COL32(255, 255, 255, 30));
-    if (sel) chip(dl, ImVec2(x + s(100), y), "SELECIONADO", kInk, kAccent);
+    chip(dl, ImVec2(x, y), c.sex == 1 ? tr("FEMININO") : tr("MASCULINO"), col::text, IM_COL32(255, 255, 255, 30));
+    if (sel) chip(dl, ImVec2(x + s(100), y), tr("SELECIONADO"), kInk, kAccent);
     y += s(44);
     for (int i = 0; i < chars::kFaceCount; ++i) {
         float yy = y + i * s(28), lw = std::min(s(200), w * 0.4f), bw = std::min(s(260), w - lw);
@@ -2103,24 +2104,24 @@ void charDetails(ImDrawList* dl, ImVec2 a, ImVec2 b, const chars::Character& c) 
     }
     y += chars::kFaceCount * s(28) + s(14);
     char buf[128];
-    snprintf(buf, sizeof buf, "Cabelo %d, cor %d   |   Roupa: cima %d, calça %d, calçado %d", c.hairStyle + 1, c.hairColor + 1, c.top + 1,
+    snprintf(buf, sizeof buf, tr("Cabelo %d, cor %d   |   Roupa: cima %d, calça %d, calçado %d"), c.hairStyle + 1, c.hairColor + 1, c.top + 1,
              c.legs + 1, c.shoes + 1);
     text(dl, F.sm, ImVec2(x, y), kSoft, ellipsize(F.sm, buf, w).c_str());
 
     float by = b.y - s(24) - s(46);
-    if (flatButton(dl, "charuse", sel ? "Selecionado" : "Usar este personagem", ImVec2(x, by), ImVec2(s(250), s(46)), !sel)) {
+    if (flatButton(dl, "charuse", sel ? tr("Selecionado") : tr("Usar este personagem"), ImVec2(x, by), ImVec2(s(250), s(46)), !sel)) {
         A->chars.selected = c.id;
         charsSave();
         A->error.clear();
     }
     bool confirm = A->charConfirmDel == c.id;
     std::string id = c.id; // c pode sumir ao apagar
-    if (button(dl, "chardel", confirm ? "Confirmar: apagar" : "Apagar", ImVec2(x + s(266), by), ImVec2(s(170), s(46)), Btn::Secondary)) {
+    if (button(dl, "chardel", confirm ? tr("Confirmar: apagar") : tr("Apagar"), ImVec2(x + s(266), by), ImVec2(s(170), s(46)), Btn::Secondary)) {
         if (confirm) {
             A->chars.remove(id);
             A->charConfirmDel.clear();
             charsSave();
-            showToast("Personagem apagado.");
+            showToast(tr("Personagem apagado."));
         } else A->charConfirmDel = id;
     }
 }
@@ -2131,13 +2132,13 @@ void pageCharacters(ImVec2 a, ImVec2 b) {
     ImVec2 la = a, lb(a.x + lw, b.y);
     panel(dl, la, lb);
     float x = la.x + s(20), y = la.y + s(20);
-    textSpaced(dl, F.condLg, ImVec2(x, y), col::text, "PERSONAGENS", s(1));
+    textSpaced(dl, F.condLg, ImVec2(x, y), col::text, tr("PERSONAGENS"), s(1));
     char cnt[16];
     snprintf(cnt, sizeof cnt, "%d/%d", (int)A->chars.list.size(), chars::kMaxCharacters);
     text(dl, F.sm, ImVec2(lb.x - s(20) - textSize(F.sm, cnt).x, y + s(8)), kSofter, cnt);
     y += F.condLg->FontSize + s(16);
     if (A->chars.list.empty())
-        text(dl, F.sm, ImVec2(x, y), kSoft, "Nenhum personagem nesta conta.");
+        text(dl, F.sm, ImVec2(x, y), kSoft, tr("Nenhum personagem nesta conta."));
     static std::string viewing;
     if (!A->chars.find(viewing)) viewing = A->chars.selected;
     for (auto& c : A->chars.list) {
@@ -2151,11 +2152,11 @@ void pageCharacters(ImVec2 a, ImVec2 b) {
         if (A->chars.selected == c.id) dl->AddRectFilled(ca, ImVec2(ca.x + s(4), cb.y), kAccent, s(2));
         text(dl, F.condMd, ImVec2(ca.x + s(16), ca.y + s(8)), col::text, ellipsize(F.condMd, upper(c.name), cb.x - ca.x - s(32)).c_str());
         text(dl, F.sm, ImVec2(ca.x + s(16), ca.y + s(36)), kSofter,
-             A->chars.selected == c.id ? (c.sex ? "Feminino  |  selecionado" : "Masculino  |  selecionado") : (c.sex ? "Feminino" : "Masculino"));
+             A->chars.selected == c.id ? (c.sex ? tr("Feminino  |  selecionado") : tr("Masculino  |  selecionado")) : (c.sex ? tr("Feminino") : tr("Masculino")));
         y += s(70);
     }
     bool full = (int)A->chars.list.size() >= chars::kMaxCharacters;
-    if (flatButton(dl, "charnew", "Novo personagem", ImVec2(x, lb.y - s(20) - s(46)), ImVec2(lb.x - x - s(20), s(46)), !full)) {
+    if (flatButton(dl, "charnew", tr("Novo personagem"), ImVec2(x, lb.y - s(20) - s(46)), ImVec2(lb.x - x - s(20), s(46)), !full)) {
         A->charEditing = true;
         A->charDraft = {};
         A->charName[0] = 0;
@@ -2176,7 +2177,7 @@ void pageCharacters(ImVec2 a, ImVec2 b) {
         charDetails(dl, ra, rb, *c);
     } else {
         panel(dl, ra, rb);
-        textCentered(dl, F.body, ra, rb, kSoft, "Crie um personagem para jogar.");
+        textCentered(dl, F.body, ra, rb, kSoft, tr("Crie um personagem para jogar."));
     }
 }
 
@@ -2270,7 +2271,7 @@ bool hostWriteCfg(std::string* err) {
     // O leonida-server ainda NÃO confere senha (o protocolo não tem esse campo): fica guardada como convar.
     j["convars"]["sv_password"] = std::string(HF.pass);
     std::ofstream f(hostCfg(), std::ios::binary | std::ios::trunc);
-    if (!f) { if (err) *err = "Não foi possível gravar " + lv::pathStr(hostCfg()); return false; }
+    if (!f) { if (err) *err = tr("Não foi possível gravar ") + lv::pathStr(hostCfg()); return false; }
     f << j.dump(2);
     return true;
 }
@@ -2290,11 +2291,11 @@ bool hostStart(std::string* err) {
         if (H->proc) CloseHandle(H->proc);
         H->in = H->proc = nullptr;
     }
-    if (!fs::exists(hostExe())) { if (err) *err = "leonida-server.exe não está na pasta do 6M (" + lv::pathStr(lv::exeDir()) + ")."; return false; }
+    if (!fs::exists(hostExe())) { if (err) *err = trf("leonida-server.exe não está na pasta do 6M ({1}).", {lv::pathStr(lv::exeDir())}); return false; }
     if (!hostWriteCfg(err)) return false;
     SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
     HANDLE outR = nullptr, outW = nullptr, inR = nullptr, inW = nullptr;
-    if (!CreatePipe(&outR, &outW, &sa, 0) || !CreatePipe(&inR, &inW, &sa, 0)) { if (err) *err = "Falha ao criar o pipe do servidor."; return false; }
+    if (!CreatePipe(&outR, &outW, &sa, 0) || !CreatePipe(&inR, &inW, &sa, 0)) { if (err) *err = tr("Falha ao criar o pipe do servidor."); return false; }
     SetHandleInformation(outR, HANDLE_FLAG_INHERIT, 0);
     SetHandleInformation(inW, HANDLE_FLAG_INHERIT, 0);
     STARTUPINFOW si{};
@@ -2312,7 +2313,7 @@ bool hostStart(std::string* err) {
     if (!ok) {
         CloseHandle(outR);
         CloseHandle(inW);
-        if (err) *err = "Não foi possível abrir o leonida-server.exe (erro " + std::to_string(GetLastError()) + ").";
+        if (err) *err = trf("Não foi possível abrir o leonida-server.exe (erro {1}).", {std::to_string(GetLastError())});
         return false;
     }
     CloseHandle(pi.hThread);
@@ -2353,7 +2354,7 @@ bool hostStart(std::string* err) {
             H->exitCode = (int)code;
             H->players.clear();
         }
-        hostLog("— servidor encerrado (código " + std::to_string(code) + ")");
+        hostLog(trf("— servidor encerrado (código {1})", {std::to_string(code)}));
         H->running = false;
         wakeUi();
     });
@@ -2394,7 +2395,7 @@ void hostStop() {
     if (proc && H->running) {
         hostSend("quit");
         if (WaitForSingleObject(proc, 4000) != WAIT_OBJECT_0) {
-            hostLog("— não respondeu ao quit; encerrando o processo");
+            hostLog(tr("— não respondeu ao quit; encerrando o processo"));
             TerminateProcess(proc, 1);
             WaitForSingleObject(proc, 2000);
         }
@@ -2423,8 +2424,8 @@ void pageHost(ImVec2 a, ImVec2 b) {
     bool running = H->running, busy = g_hostBusy;
     float gap = s(18), leftW = std::min(s(440), (b.x - a.x) * 0.42f);
 
-    textSpaced(dl, F.condXl, a, col::text, "MEU SERVIDOR", s(1));
-    text(dl, F.body, ImVec2(a.x, a.y + F.condXl->FontSize + s(4)), kSoft, "Um servidor 6M rodando neste PC. Seus amigos entram pelo seu IP e porta.");
+    textSpaced(dl, F.condXl, a, col::text, tr("MEU SERVIDOR"), s(1));
+    text(dl, F.body, ImVec2(a.x, a.y + F.condXl->FontSize + s(4)), kSoft, tr("Um servidor 6M rodando neste PC. Seus amigos entram pelo seu IP e porta."));
     float top = a.y + F.condXl->FontSize + s(44);
 
     // ---- formulário
@@ -2433,12 +2434,12 @@ void pageHost(ImVec2 a, ImVec2 b) {
     float x = fa.x + s(22), w = leftW - s(44), y = fa.y + s(20);
     ImGui::BeginDisabled(running || busy);
     auto label = [&](const char* t) { text(dl, F.semiSmall, ImVec2(x, y), col::text, t); y += s(24); };
-    label("Nome do servidor");
-    input("##hname", "Meu servidor 6M", HF.name, sizeof HF.name, ImVec2(x, y), w);
+    label(tr("Nome do servidor"));
+    input("##hname", tr("Meu servidor 6M"), HF.name, sizeof HF.name, ImVec2(x, y), w);
     y += s(54);
     float hw = (w - s(12)) / 2;
-    text(dl, F.semiSmall, ImVec2(x, y), col::text, "Máx. jogadores");
-    text(dl, F.semiSmall, ImVec2(x + hw + s(12), y), col::text, "Porta (UDP e TCP)");
+    text(dl, F.semiSmall, ImVec2(x, y), col::text, tr("Máx. jogadores"));
+    text(dl, F.semiSmall, ImVec2(x + hw + s(12), y), col::text, tr("Porta (UDP e TCP)"));
     y += s(24);
     inputStyle(true);
     ImGui::SetCursorScreenPos(ImVec2(x, y));
@@ -2449,15 +2450,15 @@ void pageHost(ImVec2 a, ImVec2 b) {
     if (ImGui::InputInt("##hport", &HF.port, 0, 0)) HF.port = std::clamp(HF.port, 1024, 65535);
     inputStyle(false);
     y += s(54);
-    label("Senha (opcional)");
-    input("##hpass", "sem senha", HF.pass, sizeof HF.pass, ImVec2(x, y), w);
+    label(tr("Senha (opcional)"));
+    input("##hpass", tr("sem senha"), HF.pass, sizeof HF.pass, ImVec2(x, y), w);
     y += s(44);
-    text(dl, F.sm, ImVec2(x, y), col::dim, "O servidor ainda não confere a senha: ela só fica salva.", w);
+    text(dl, F.sm, ImVec2(x, y), col::dim, tr("O servidor ainda não confere a senha: ela só fica salva."), w);
     y += s(30);
-    label("Recursos ligados");
+    label(tr("Recursos ligados"));
     float listBottom = fb.y - s(20);
     if (HF.res.empty()) {
-        text(dl, F.sm, ImVec2(x, y), col::dim, "Nenhuma pasta em resources/ ao lado do 6M.", w);
+        text(dl, F.sm, ImVec2(x, y), col::dim, tr("Nenhuma pasta em resources/ ao lado do 6M."), w);
     } else {
         ImGui::SetCursorScreenPos(ImVec2(x, y));
         ImGui::BeginChild("##hres", ImVec2(w, std::max(s(40), listBottom - y)), 0, ImGuiWindowFlags_NoBackground);
@@ -2487,23 +2488,23 @@ void pageHost(ImVec2 a, ImVec2 b) {
     }
     ImU32 dot = running ? col::cyan : exitCode > 0 ? col::bad : col::dim;
     dl->AddCircleFilled(ImVec2(sa.x + s(26), sa.y + s(34)), s(6), dot);
-    std::string st = busy ? "AGUARDE…" : running ? "LIGADO" : "DESLIGADO";
+    std::string st = busy ? tr("AGUARDE…") : running ? tr("LIGADO") : tr("DESLIGADO");
     textSpaced(dl, F.condLg, ImVec2(sa.x + s(42), sa.y + s(34) - F.condLg->FontSize * 0.5f), col::text, st.c_str(), s(1));
     std::string sub = running ? "127.0.0.1:" + std::to_string(H->port) + "  ·  " + std::to_string(players.size()) + "/" +
-                                    std::to_string(HF.maxPlayers) + " jogadores"
+                                    std::to_string(HF.maxPlayers) + tr(" jogadores")
                               : "leonida-server.exe · " + lv::pathStr(lv::exeDir());
     text(dl, F.sm, ImVec2(sa.x + s(24), sa.y + s(62)), kSoft, ellipsize(F.sm, sub, rw * 0.5f).c_str());
 
     float bh = s(46), by = sa.y + (s(96) - bh) / 2, bx = sb.x - s(24);
     auto place = [&](float bw) { bx -= bw; ImVec2 p(bx, by); bx -= s(10); return p; };
     if (!running) {
-        if (flatButton(dl, "hstart", "Ligar servidor", place(s(200)), ImVec2(s(200), bh), !busy)) {
+        if (flatButton(dl, "hstart", tr("Ligar servidor"), place(s(200)), ImVec2(s(200), bh), !busy)) {
             std::string err;
             if (!hostStart(&err)) A->error = err;
-            else { A->error.clear(); showToast("Servidor ligando…"); }
+            else { A->error.clear(); showToast(tr("Servidor ligando…")); }
         }
     } else {
-        if (flatButton(dl, "hjoin", "Entrar", place(s(150)), ImVec2(s(150), bh), !busy && A->st == St::Ready)) {
+        if (flatButton(dl, "hjoin", tr("Entrar"), place(s(150)), ImVec2(s(150), bh), !busy && A->st == St::Ready)) {
             lv::ServerInfo si;
             si.host = "127.0.0.1";
             si.port = H->port;
@@ -2511,13 +2512,13 @@ void pageHost(ImVec2 a, ImVec2 b) {
             si.maxPlayers = HF.maxPlayers;
             play(si);
         }
-        if (button(dl, "hrestart", "Reiniciar", place(s(130)), ImVec2(s(130), bh), Btn::Secondary, !busy, iconRefresh))
+        if (button(dl, "hrestart", tr("Reiniciar"), place(s(130)), ImVec2(s(130), bh), Btn::Secondary, !busy, iconRefresh))
             hostAsync([] {
                 hostStop();
                 std::string err;
-                if (!hostStart(&err)) hostLog("erro: " + err);
+                if (!hostStart(&err)) hostLog(tr("erro: ") + err);
             });
-        if (button(dl, "hstop", "Parar", place(s(110)), ImVec2(s(110), bh), Btn::Secondary, !busy)) hostAsync(hostStop);
+        if (button(dl, "hstop", tr("Parar"), place(s(110)), ImVec2(s(110), bh), Btn::Secondary, !busy)) hostAsync(hostStop);
     }
 
     // ---- jogadores
@@ -2525,10 +2526,10 @@ void pageHost(ImVec2 a, ImVec2 b) {
     float pw = std::min(s(280), rw * 0.34f);
     ImVec2 pa(b.x - pw, midY), pb(b.x, b.y);
     panel(dl, pa, pb);
-    textSpaced(dl, F.condMd, ImVec2(pa.x + s(20), pa.y + s(18)), kSofter, "JOGADORES", s(1));
+    textSpaced(dl, F.condMd, ImVec2(pa.x + s(20), pa.y + s(18)), kSofter, tr("JOGADORES"), s(1));
     float py = pa.y + s(18) + F.condMd->FontSize + s(14);
     if (players.empty())
-        text(dl, F.sm, ImVec2(pa.x + s(20), py), col::dim, running ? "Ninguém conectado ainda." : "Servidor desligado.", pw - s(40));
+        text(dl, F.sm, ImVec2(pa.x + s(20), py), col::dim, running ? tr("Ninguém conectado ainda.") : tr("Servidor desligado."), pw - s(40));
     for (auto& n : players) {
         if (py > pb.y - s(30)) break;
         dl->AddCircleFilled(ImVec2(pa.x + s(24), py + s(9)), s(3.5f), kAccent);
@@ -2539,7 +2540,7 @@ void pageHost(ImVec2 a, ImVec2 b) {
     // ---- log
     ImVec2 la(rx, midY), lb(pa.x - gap, b.y);
     panel(dl, la, lb);
-    textSpaced(dl, F.condMd, ImVec2(la.x + s(20), la.y + s(18)), kSofter, "LOG DO SERVIDOR", s(1));
+    textSpaced(dl, F.condMd, ImVec2(la.x + s(20), la.y + s(18)), kSofter, tr("LOG DO SERVIDOR"), s(1));
     float ly = la.y + s(18) + F.condMd->FontSize + s(12);
     ImGui::SetCursorScreenPos(ImVec2(la.x + s(20), ly));
     ImGui::BeginChild("##hlog", ImVec2(lb.x - la.x - s(40), lb.y - ly - s(running ? 72 : 16)), 0, ImGuiWindowFlags_NoBackground);
@@ -2547,7 +2548,7 @@ void pageHost(ImVec2 a, ImVec2 b) {
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kSoft));
     bool atEnd = ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 4;
     for (auto& l : log) ImGui::TextUnformatted(l.c_str());
-    if (log.empty()) ImGui::TextDisabled("Ligue o servidor para ver o log aqui.");
+    if (log.empty()) ImGui::TextDisabled(tr("Ligue o servidor para ver o log aqui."));
     if (atEnd) ImGui::SetScrollHereY(1.f);
     ImGui::PopStyleColor();
     ImGui::PopFont();
@@ -2556,7 +2557,7 @@ void pageHost(ImVec2 a, ImVec2 b) {
     static char cmd[160]{};
     if (running) {
         float iw = lb.x - la.x - s(40);
-        if (input("##hcmd", "Comando do servidor (status, say, kick…) + Enter", cmd, sizeof cmd, ImVec2(la.x + s(20), lb.y - s(56)), iw) && cmd[0]) {
+        if (input("##hcmd", tr("Comando do servidor (status, say, kick…) + Enter"), cmd, sizeof cmd, ImVec2(la.x + s(20), lb.y - s(56)), iw) && cmd[0]) {
             hostLog("> " + std::string(cmd));
             hostSend(cmd);
             cmd[0] = 0;
@@ -2577,7 +2578,7 @@ void pathBox(ImDrawList* dl, ImVec2 a, float w, const std::string& p, const char
 
 void saveVoice() {
     A->voice.clamp();
-    if (!A->voice.save(A->voicePath)) showToast("Não consegui salvar a configuração de voz");
+    if (!A->voice.save(A->voicePath)) showToast(tr("Não consegui salvar a configuração de voz"));
 }
 
 void loadDevices() {
@@ -2637,7 +2638,7 @@ bool slider(ImDrawList* dl, const char* id, ImVec2 a, float w, float* v, float l
 void keyBind(ImDrawList* dl, const char* id, const char* label, int which, int* vk, ImVec2 a, float w) {
     text(dl, F.sm, a, col::muted, label);
     bool waiting = A->binding == which;
-    std::string t = waiting ? "Aperte uma tecla…" : lvvoice::keyName(*vk);
+    std::string t = waiting ? tr("Aperte uma tecla…") : lvvoice::keyName(*vk);
     if (button(dl, id, t.c_str(), ImVec2(a.x, a.y + s(20)), ImVec2(w, s(36)), waiting ? Btn::Primary : Btn::Secondary, true)) {
         A->binding = waiting ? 0 : which;
         for (int k = 0; k < 256; k++) A->keyWasDown[k] = (GetAsyncKeyState(k) & 0x8000) != 0; // ignora o clique atual
@@ -2675,12 +2676,12 @@ bool deviceCombo(const char* id, const char* label, std::string* sel, const std:
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(s(6), s(6)));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(s(8), s(8)));
     ImGui::PushFont(F.sm);
-    std::string cur = sel->empty() ? "Padrão do Windows" : *sel;
+    std::string cur = sel->empty() ? tr("Padrão do Windows") : *sel;
     bool changed = false;
     if (ImGui::BeginCombo(id, cur.c_str())) {
-        if (ImGui::Selectable("Padrão do Windows", sel->empty())) *sel = "", changed = true;
+        if (ImGui::Selectable(tr("Padrão do Windows"), sel->empty())) *sel = "", changed = true;
         for (auto& d : list) {
-            std::string n = d.name + (d.isDefault ? "  (padrão)" : "");
+            std::string n = d.name + (d.isDefault ? tr("  (padrão)") : "");
             if (ImGui::Selectable(n.c_str(), *sel == d.name)) *sel = d.name, changed = true;
         }
         ImGui::EndCombo();
@@ -2696,37 +2697,37 @@ void micIcon(ImDrawList* dl, ImVec2 c, float z, ImU32 col) { iconMic(dl, c, z, c
 
 void voiceCard(ImDrawList* dl, ImVec2 p, float cw, float h) {
     auto& v = A->voice;
-    float y = settingsCard(dl, p, cw, h, micIcon, col::cyan, "Chat de voz (proximidade 3D)",
-                           "Você ouve quem está perto, mais alto quanto mais perto, do lado em que a pessoa está.");
+    float y = settingsCard(dl, p, cw, h, micIcon, col::cyan, tr("Chat de voz (proximidade 3D)"),
+                           tr("Você ouve quem está perto, mais alto quanto mais perto, do lado em que a pessoa está."));
     float x = p.x + s(24), w = cw - s(48);
     bool en = v.enabled;
-    if (toggle(dl, "venabled", "Ativar o chat de voz", &en, ImVec2(x, y))) { v.enabled = en; saveVoice(); }
+    if (toggle(dl, "venabled", tr("Ativar o chat de voz"), &en, ImVec2(x, y))) { v.enabled = en; saveVoice(); }
     if (!A->audioError.empty()) text(dl, F.sm, ImVec2(x + s(250), y + s(4)), col::bad, ellipsize(F.sm, A->audioError, w - s(250)).c_str());
     y += s(40);
     // modo
-    text(dl, F.sm, ImVec2(x, y), col::muted, "Modo de transmissão");
-    if (pill(dl, "vptt", "Pressionar para falar", -1, ImVec2(x, y + s(20)), v.pushToTalk)) { v.pushToTalk = true; saveVoice(); }
-    float p1 = textSize(F.semiSmall, "Pressionar para falar").x + s(28) + s(10);
-    if (pill(dl, "vauto", "Automático (detecção de voz)", -1, ImVec2(x + p1, y + s(20)), !v.pushToTalk)) { v.pushToTalk = false; saveVoice(); }
+    text(dl, F.sm, ImVec2(x, y), col::muted, tr("Modo de transmissão"));
+    if (pill(dl, "vptt", tr("Pressionar para falar"), -1, ImVec2(x, y + s(20)), v.pushToTalk)) { v.pushToTalk = true; saveVoice(); }
+    float p1 = textSize(F.semiSmall, tr("Pressionar para falar")).x + s(28) + s(10);
+    if (pill(dl, "vauto", tr("Automático (detecção de voz)"), -1, ImVec2(x + p1, y + s(20)), !v.pushToTalk)) { v.pushToTalk = false; saveVoice(); }
     y += s(68);
     // teclas
     float kw = std::min(s(170), (w - s(24)) / 3);
-    keyBind(dl, "kptt", "Falar (segurar)", 1, &v.pttKey, ImVec2(x, y), kw);
-    keyBind(dl, "krange", "Trocar alcance", 2, &v.rangeKey, ImVec2(x + kw + s(12), y), kw);
-    keyBind(dl, "kmute", "Mutar microfone", 3, &v.muteKey, ImVec2(x + (kw + s(12)) * 2, y), kw);
+    keyBind(dl, "kptt", tr("Falar (segurar)"), 1, &v.pttKey, ImVec2(x, y), kw);
+    keyBind(dl, "krange", tr("Trocar alcance"), 2, &v.rangeKey, ImVec2(x + kw + s(12), y), kw);
+    keyBind(dl, "kmute", tr("Mutar microfone"), 3, &v.muteKey, ImVec2(x + (kw + s(12)) * 2, y), kw);
     y += s(70);
-    if (A->binding) text(dl, F.sm, ImVec2(x, y - s(8)), col::yellow, "Esc cancela · Delete tira o atalho de mutar");
+    if (A->binding) text(dl, F.sm, ImVec2(x, y - s(8)), col::yellow, tr("Esc cancela · Delete tira o atalho de mutar"));
     y += s(8);
     // dispositivos
     float dw = std::min((w - s(12)) / 2, s(330));
-    if (deviceCombo("##vin", "Microfone (entrada)", &v.inputDevice, A->inputs, ImVec2(x, y), dw)) { saveVoice(); A->audio->stop(); A->audioRetryAt = 0; }
-    if (deviceCombo("##vout", "Saída de som", &v.outputDevice, A->outputs, ImVec2(x + dw + s(12), y), dw)) { saveVoice(); A->audio->stop(); A->audioRetryAt = 0; }
+    if (deviceCombo("##vin", tr("Microfone (entrada)"), &v.inputDevice, A->inputs, ImVec2(x, y), dw)) { saveVoice(); A->audio->stop(); A->audioRetryAt = 0; }
+    if (deviceCombo("##vout", tr("Saída de som"), &v.outputDevice, A->outputs, ImVec2(x + dw + s(12), y), dw)) { saveVoice(); A->audio->stop(); A->audioRetryAt = 0; }
     y += s(78);
     // volumes
     float sw = std::min((w - s(24)) / 2, s(320));
     char b1[64], b2[64];
-    snprintf(b1, sizeof b1, "Volume do microfone: %d%%", (int)std::lround(v.micVolume * 100));
-    snprintf(b2, sizeof b2, "Volume das vozes: %d%%", (int)std::lround(v.outputVolume * 100));
+    snprintf(b1, sizeof b1, tr("Volume do microfone: %d%%"), (int)std::lround(v.micVolume * 100));
+    snprintf(b2, sizeof b2, tr("Volume das vozes: %d%%"), (int)std::lround(v.outputVolume * 100));
     text(dl, F.sm, ImVec2(x, y), col::muted, b1);
     text(dl, F.sm, ImVec2(x + sw + s(24), y), col::muted, b2);
     if (slider(dl, "vmic", ImVec2(x, y + s(22)), sw, &v.micVolume, 0.f, 2.f)) saveVoice();
@@ -2734,7 +2735,7 @@ void voiceCard(ImDrawList* dl, ImVec2 p, float cw, float h) {
     y += s(64);
     // medidor + sensibilidade
     char b3[96];
-    snprintf(b3, sizeof b3, v.pushToTalk ? "Nível do microfone" : "Nível do microfone · sensibilidade %.0f dB (arraste a marca)", v.vadDb);
+    snprintf(b3, sizeof b3, v.pushToTalk ? tr("Nível do microfone") : tr("Nível do microfone · sensibilidade %.0f dB (arraste a marca)"), v.vadDb);
     text(dl, F.sm, ImVec2(x, y), col::muted, b3);
     {
         ImVec2 ma(x, y + s(22)), mb(x + w, y + s(40));
@@ -2754,24 +2755,24 @@ void voiceCard(ImDrawList* dl, ImVec2 p, float cw, float h) {
         }
         if (!(A->audio && A->audio->capturing()))
             text(dl, F.tiny, ImVec2(ma.x + s(10), ma.y + s(3)), col::dim,
-                 !v.enabled ? "chat de voz desligado" : A->audioError.empty() ? "abrindo o microfone…" : "microfone indisponível (confira a entrada escolhida)");
+                 !v.enabled ? tr("chat de voz desligado") : A->audioError.empty() ? tr("abrindo o microfone…") : tr("microfone indisponível (confira a entrada escolhida)"));
     }
     y += s(58);
     // mutar / ensurdecer
     bool mm = v.micMuted, df = v.deafened;
-    if (toggle(dl, "vmute", "Desativar microfone", &mm, ImVec2(x, y))) { v.micMuted = mm; saveVoice(); }
-    if (toggle(dl, "vdeaf", "Desativar som (não ouvir ninguém)", &df, ImVec2(x + s(230), y))) { v.deafened = df; saveVoice(); }
+    if (toggle(dl, "vmute", tr("Desativar microfone"), &mm, ImVec2(x, y))) { v.micMuted = mm; saveVoice(); }
+    if (toggle(dl, "vdeaf", tr("Desativar som (não ouvir ninguém)"), &df, ImVec2(x + s(230), y))) { v.deafened = df; saveVoice(); }
     y += s(40);
-    if (button(dl, "vtest", A->micTest ? "Parar teste" : "Testar microfone", ImVec2(x, y), ImVec2(s(180), s(38)), A->micTest ? Btn::Primary : Btn::Secondary,
+    if (button(dl, "vtest", A->micTest ? tr("Parar teste") : tr("Testar microfone"), ImVec2(x, y), ImVec2(s(180), s(38)), A->micTest ? Btn::Primary : Btn::Secondary,
                v.enabled))
         A->micTest = !A->micTest;
-    if (button(dl, "vdev", "Atualizar dispositivos", ImVec2(x + s(190), y), ImVec2(s(200), s(38)), Btn::Secondary, true, iconRefresh)) {
+    if (button(dl, "vdev", tr("Atualizar dispositivos"), ImVec2(x + s(190), y), ImVec2(s(200), s(38)), Btn::Secondary, true, iconRefresh)) {
         loadDevices();
         A->audio->stop();
     }
     text(dl, F.sm, ImVec2(x, y + s(50)), col::dim,
-         ellipsize(F.sm, A->micTest ? "Fale: você deve se ouvir na saída escolhida (use fone para não dar eco)."
-                                    : "As mudanças valem na hora, mesmo com o jogo aberto.", w).c_str());
+         ellipsize(F.sm, A->micTest ? tr("Fale: você deve se ouvir na saída escolhida (use fone para não dar eco).")
+                                    : tr("As mudanças valem na hora, mesmo com o jogo aberto."), w).c_str());
 }
 
 void pageSettings(ImVec2 a, ImVec2 b) {
@@ -2783,8 +2784,8 @@ void pageSettings(ImVec2 a, ImVec2 b) {
     bool two = w > s(980);
     float gap = s(18), cw = two ? (w - gap) * 0.5f : w;
     float y = o.y;
-    textSpaced(dl, F.condXl, ImVec2(o.x, y), col::text, "CONFIGURAÇÕES", s(1));
-    text(dl, F.body, ImVec2(o.x, y + F.condXl->FontSize + s(4)), kSoft, "Jogador, pasta do GTA VI, cliente online e preferências do 6M.");
+    textSpaced(dl, F.condXl, ImVec2(o.x, y), col::text, tr("CONFIGURAÇÕES"), s(1));
+    text(dl, F.body, ImVec2(o.x, y + F.condXl->FontSize + s(4)), kSoft, tr("Jogador, pasta do GTA VI, cliente online e preferências do 6M."));
     y += F.condXl->FontSize + s(44);
 
     float colY[2] = {y, y};
@@ -2799,10 +2800,10 @@ void pageSettings(ImVec2 a, ImVec2 b) {
     {
         float h = s(196);
         ImVec2 p = place(h);
-        float y2 = settingsCard(dl, p, cw, h, iconUsers, col::pink, "Perfil", "Como você aparece para os outros jogadores.");
-        text(dl, F.semiSmall, ImVec2(p.x + s(24), y2), col::text, "Nome de jogador");
+        float y2 = settingsCard(dl, p, cw, h, iconUsers, col::pink, tr("Perfil"), tr("Como você aparece para os outros jogadores."));
+        text(dl, F.semiSmall, ImVec2(p.x + s(24), y2), col::text, tr("Nome de jogador"));
         if (A->focusPlayer) { ImGui::SetKeyboardFocusHere(); A->focusPlayer = false; }
-        input("##player", "Seu nome no online", A->player, 21, ImVec2(p.x + s(24), y2 + s(24)), std::min(s(360), cw - s(48)));
+        input("##player", tr("Seu nome no online"), A->player, 21, ImVec2(p.x + s(24), y2 + s(24)), std::min(s(360), cw - s(48)));
         if (ImGui::IsItemEdited()) A->set.player = A->player;
         if (ImGui::IsItemDeactivated()) A->set.save();
         bool valid = !lv::sanitizePlayer(A->player).empty() && lv::sanitizePlayer(A->player) == std::string(A->player);
@@ -2810,76 +2811,76 @@ void pageSettings(ImVec2 a, ImVec2 b) {
         if (valid) iconCheck(dl, ImVec2(p.x + s(32), vy + s(8)), s(14), col::cyan);
         else iconWarn(dl, ImVec2(p.x + s(32), vy + s(8)), s(14), col::yellow);
         text(dl, F.sm, ImVec2(p.x + s(46), vy), valid ? col::muted : col::yellow,
-             valid ? "Nome válido." : "Use 3 a 20 caracteres: letras, números, espaço, - e _.");
+             valid ? tr("Nome válido.") : tr("Use 3 a 20 caracteres: letras, números, espaço, - e _."));
     }
     // jogo original
     {
         float h = s(262);
         ImVec2 p = place(h);
         float y2 = settingsCard(dl, p, cw, h, iconShield, A->gameOk == 1 ? col::cyan : A->gameOk == 2 ? col::bad : col::muted,
-                                "GTA VI (jogo original)", "Obrigatório: o online só abre com o jogo instalado e íntegro.");
-        text(dl, F.semiSmall, ImVec2(p.x + s(24), y2), col::text, "Pasta de instalação");
-        pathBox(dl, ImVec2(p.x + s(24), y2 + s(24)), cw - s(48), A->set.gamePath, "Não definida (escolha em Localizar)");
+                                tr("GTA VI (jogo original)"), tr("Obrigatório: o online só abre com o jogo instalado e íntegro."));
+        text(dl, F.semiSmall, ImVec2(p.x + s(24), y2), col::text, tr("Pasta de instalação"));
+        pathBox(dl, ImVec2(p.x + s(24), y2 + s(24)), cw - s(48), A->set.gamePath, tr("Não definida (escolha em Localizar)"));
         float by = y2 + s(76);
-        if (button(dl, "locate", "Localizar", ImVec2(p.x + s(24), by), ImVec2(s(130), s(38)), Btn::Secondary, !A->busy, iconFolder))
+        if (button(dl, "locate", tr("Localizar"), ImVec2(p.x + s(24), by), ImVec2(s(130), s(38)), Btn::Secondary, !A->busy, iconFolder))
             A->later.push_back(locateGame);
-        if (button(dl, "verify", "Verificar arquivos", ImVec2(p.x + s(164), by), ImVec2(s(176), s(38)), Btn::Secondary, !A->busy, iconRefresh))
+        if (button(dl, "verify", tr("Verificar arquivos"), ImVec2(p.x + s(164), by), ImVec2(s(176), s(38)), Btn::Secondary, !A->busy, iconRefresh))
             startJob([] { doRefresh(true); });
         std::string line = A->gameChip + (A->gameLine.empty() ? "" : "  ·  " + A->gameLine);
         text(dl, F.sm, ImVec2(p.x + s(24), by + s(52)), A->gameOk == 2 ? col::bad : col::muted, ellipsize(F.sm, line, cw - s(48)).c_str());
         text(dl, F.sm, ImVec2(p.x + s(24), by + s(72)), col::dim,
-             ellipsize(F.sm, "Também pode ser definida em game.path no launcher.config.json.", cw - s(48)).c_str());
+             ellipsize(F.sm, tr("Também pode ser definida em game.path no launcher.config.json."), cw - s(48)).c_str());
     }
     // cliente
     {
         float h = s(244);
         ImVec2 p = place(h);
-        float y2 = settingsCard(dl, p, cw, h, iconDownload, A->st == St::Ready ? col::cyan : col::orange, "Cliente 6M",
-                                "Arquivos baixados pelo launcher para o modo online.");
-        text(dl, F.semiSmall, ImVec2(p.x + s(24), y2), col::text, "Pasta do cliente");
+        float y2 = settingsCard(dl, p, cw, h, iconDownload, A->st == St::Ready ? col::cyan : col::orange, tr("Cliente 6M"),
+                                tr("Arquivos baixados pelo launcher para o modo online."));
+        text(dl, F.semiSmall, ImVec2(p.x + s(24), y2), col::text, tr("Pasta do cliente"));
         pathBox(dl, ImVec2(p.x + s(24), y2 + s(24)), cw - s(48), A->set.installDir, "—");
         float by = y2 + s(76);
-        if (button(dl, "chdir", "Alterar", ImVec2(p.x + s(24), by), ImVec2(s(110), s(38)), Btn::Secondary, !A->busy, iconFolder))
+        if (button(dl, "chdir", tr("Alterar"), ImVec2(p.x + s(24), by), ImVec2(s(110), s(38)), Btn::Secondary, !A->busy, iconFolder))
             A->later.push_back(chooseClientDir);
-        if (button(dl, "opendir", "Abrir pasta", ImVec2(p.x + s(144), by), ImVec2(s(130), s(38)), Btn::Secondary, true))
+        if (button(dl, "opendir", tr("Abrir pasta"), ImVec2(p.x + s(144), by), ImVec2(s(130), s(38)), Btn::Secondary, true))
             A->later.push_back([d = A->set.installDir] { try { lv::createDirs(lv::u8path(d)); } catch (...) {} plat::openPath(lv::u8path(d)); });
         bool canRepair = !A->busy && A->manifest && (A->st == St::Ready || A->st == St::Repair || A->st == St::Update);
-        if (button(dl, "repair", "Reparar arquivos", ImVec2(p.x + s(284), by), ImVec2(s(160), s(38)), Btn::Secondary, canRepair, iconRefresh))
+        if (button(dl, "repair", tr("Reparar arquivos"), ImVec2(p.x + s(284), by), ImVec2(s(160), s(38)), Btn::Secondary, canRepair, iconRefresh))
             startJob(doInstall);
-        std::string v = A->manifest ? "Versão disponível: v" + A->manifest->version + " · " + lv::formatBytes((double)A->manifest->totalBytes())
-                                    : "Versão disponível: —";
+        std::string v = A->manifest ? tr("Versão disponível: v") + A->manifest->version + " · " + lv::formatBytes((double)A->manifest->totalBytes())
+                                    : tr("Versão disponível: —");
         text(dl, F.sm, ImVec2(p.x + s(24), by + s(52)), col::muted, v.c_str());
     }
     // launcher
     {
         float h = s(272);
         ImVec2 p = place(h);
-        float y2 = settingsCard(dl, p, cw, h, iconGear, col::purple, "Launcher", "Preferências e arquivo de configuração.");
+        float y2 = settingsCard(dl, p, cw, h, iconGear, col::purple, "Launcher", tr("Preferências e arquivo de configuração."));
         bool v = A->set.closeOnPlay;
-        if (toggle(dl, "closeplay", "Fechar o launcher ao iniciar o jogo", &v, ImVec2(p.x + s(24), y2))) {
+        if (toggle(dl, "closeplay", tr("Fechar o launcher ao iniciar o jogo"), &v, ImVec2(p.x + s(24), y2))) {
             A->set.closeOnPlay = v;
             A->set.save();
         }
         bool dv = A->set.showDiscord;
-        if (toggle(dl, "showdiscord", "Mostrar no Discord o que estou jogando", &dv, ImVec2(p.x + s(24), y2 + s(34)))) {
+        if (toggle(dl, "showdiscord", tr("Mostrar no Discord o que estou jogando"), &dv, ImVec2(p.x + s(24), y2 + s(34)))) {
             A->set.showDiscord = dv;
             A->set.save();
         }
         if (A->cfg.discord.applicationId.empty())
-            text(dl, F.sm, ImVec2(p.x + s(24) + s(330), y2 + s(38)), col::dim, "(defina discord.applicationId na config)");
+            text(dl, F.sm, ImVec2(p.x + s(24) + s(330), y2 + s(38)), col::dim, tr("(defina discord.applicationId na config)"));
         else if (A->presence && A->presence->connected())
-            text(dl, F.sm, ImVec2(p.x + s(24) + s(330), y2 + s(38)), col::cyan, "conectado ao Discord");
+            text(dl, F.sm, ImVec2(p.x + s(24) + s(330), y2 + s(38)), col::cyan, tr("conectado ao Discord"));
         float by = y2 + s(76);
-        if (button(dl, "opencfg", "Abrir launcher.config.json", ImVec2(p.x + s(24), by), ImVec2(s(240), s(38)), Btn::Secondary, true))
+        if (button(dl, "opencfg", tr("Abrir launcher.config.json"), ImVec2(p.x + s(24), by), ImVec2(s(240), s(38)), Btn::Secondary, true))
             A->later.push_back([] { plat::openPath(A->cfgPath); });
-        if (button(dl, "reloadsrv", "Atualizar servidores", ImVec2(p.x + s(274), by), ImVec2(s(190), s(38)), Btn::Secondary, true, iconRefresh)) {
+        if (button(dl, "reloadsrv", tr("Atualizar servidores"), ImVec2(p.x + s(274), by), ImVec2(s(190), s(38)), Btn::Secondary, true, iconRefresh)) {
             pollNow();
-            showToast("Atualizando servidores…");
+            showToast(tr("Atualizando servidores…"));
         }
         std::string about = std::string("6M · Launcher ") + kVersion + " (C++ / DirectX 11)";
         text(dl, F.sm, ImVec2(p.x + s(24), by + s(56)), col::muted, about.c_str());
         text(dl, F.sm, ImVec2(p.x + s(24), by + s(76)), col::dim,
-             ellipsize(F.sm, "Projeto independente. Não afiliado a nenhuma empresa de jogos.", cw - s(48)).c_str());
+             ellipsize(F.sm, tr("Projeto independente. Não afiliado a nenhuma empresa de jogos."), cw - s(48)).c_str());
     }
     // chat de voz
     {
@@ -2915,18 +2916,17 @@ void firstRunModal() {
     dl->AddRectFilledMultiColor(ImVec2(a.x, a.y + s(60)), ImVec2(b.x, a.y + s(120)), IM_COL32(16, 14, 11, 0), IM_COL32(16, 14, 11, 0),
                                 IM_COL32(16, 14, 11, 245), IM_COL32(16, 14, 11, 245));
     float x = a.x + s(32), y = a.y + s(140);
-    textSpaced(dl, F.condLg, ImVec2(x, y), col::text, "ONDE ESTÁ O GTA VI?", s(1));
+    textSpaced(dl, F.condLg, ImVec2(x, y), col::text, tr("ONDE ESTÁ O GTA VI?"), s(1));
     y += s(40);
-    std::string msg = "Para jogar online você precisa do GTA VI original instalado. Selecione a pasta de instalação do jogo"
-                      " (a que contém " + (A->gc ? A->gc->executable : std::string("o executável")) + ").\n"
-                      "Dá para mudar depois em Configurações ou no campo game.path do launcher.config.json.";
+    std::string msg = trf("Para jogar online você precisa do GTA VI original instalado. Selecione a pasta de instalação do jogo (a que contém {1}).\nDá para mudar depois em Configurações ou no campo game.path do launcher.config.json.",
+                          {A->gc ? A->gc->executable : std::string(tr("o executável"))});
     text(dl, F.body, ImVec2(x, y), kSoft, msg.c_str(), sz.x - s(64));
     float by = b.y - s(32) - s(48);
-    if (button(dl, "pick", "Selecionar pasta", ImVec2(x, by), ImVec2(s(220), s(48)), Btn::Primary, true, iconFolder)) {
+    if (button(dl, "pick", tr("Selecionar pasta"), ImVec2(x, by), ImVec2(s(220), s(48)), Btn::Primary, true, iconFolder)) {
         ImGui::CloseCurrentPopup();
         A->later.push_back(locateGame);
     }
-    if (button(dl, "notnow", "Agora não", ImVec2(x + s(232), by), ImVec2(s(140), s(48)), Btn::Ghost, true)) ImGui::CloseCurrentPopup();
+    if (button(dl, "notnow", tr("Agora não"), ImVec2(x + s(232), by), ImVec2(s(140), s(48)), Btn::Ghost, true)) ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
 }
 
@@ -2952,22 +2952,22 @@ void passwordModal() {
     dl->AddRectFilled(a, b, IM_COL32(16, 14, 11, 245), s(6));
     dl->AddRect(a, b, alpha(col::pink, 0.5f), s(6));
     float x = a.x + s(28), y = a.y + s(26), w = sz.x - s(56);
-    textSpaced(dl, F.condLg, ImVec2(x, y), col::text, "SENHA DO SERVIDOR", s(1));
+    textSpaced(dl, F.condLg, ImVec2(x, y), col::text, tr("SENHA DO SERVIDOR"), s(1));
     y += s(40);
-    text(dl, F.body, ImVec2(x, y), kSoft, ellipsize(F.body, A->pwTarget.display() + " pede senha para entrar.", w).c_str());
+    text(dl, F.body, ImVec2(x, y), kSoft, ellipsize(F.body, trf("{1} pede senha para entrar.", {A->pwTarget.display()}), w).c_str());
     y += s(36);
     ImGui::SetCursorScreenPos(ImVec2(x, y));
     ImGui::SetNextItemWidth(w);
     inputStyle(true);
     if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-    bool enter = ImGui::InputTextWithHint("##pw", "Senha", A->pwBuf, sizeof A->pwBuf,
+    bool enter = ImGui::InputTextWithHint("##pw", tr("Senha"), A->pwBuf, sizeof A->pwBuf,
                                           ImGuiInputTextFlags_EnterReturnsTrue | (A->pwShow ? 0 : ImGuiInputTextFlags_Password));
     inputStyle(false);
     y += s(52);
     bool show = A->pwShow;
-    if (toggle(dl, "pwshow", "Mostrar senha", &show, ImVec2(x, y))) A->pwShow = show;
+    if (toggle(dl, "pwshow", tr("Mostrar senha"), &show, ImVec2(x, y))) A->pwShow = show;
     float by = b.y - s(26) - s(44);
-    bool go = button(dl, "pwok", "Entrar", ImVec2(x, by), ImVec2(s(180), s(44)), Btn::Primary, A->pwBuf[0] != 0) || (enter && A->pwBuf[0]);
+    bool go = button(dl, "pwok", tr("Entrar"), ImVec2(x, by), ImVec2(s(180), s(44)), Btn::Primary, A->pwBuf[0] != 0) || (enter && A->pwBuf[0]);
     if (go) {
         A->passwords[A->pwTarget.key()] = A->pwBuf;
         memset(A->pwBuf, 0, sizeof A->pwBuf);
@@ -2975,7 +2975,7 @@ void passwordModal() {
         lv::ServerInfo t = A->pwTarget;
         A->later.push_back([t] { std::lock_guard lk(A->m); play(t); });
     }
-    if (button(dl, "pwcancel", "Cancelar", ImVec2(x + s(192), by), ImVec2(s(140), s(44)), Btn::Ghost, true) ||
+    if (button(dl, "pwcancel", tr("Cancelar"), ImVec2(x + s(192), by), ImVec2(s(140), s(44)), Btn::Ghost, true) ||
         ImGui::IsKeyPressed(ImGuiKey_Escape)) {
         memset(A->pwBuf, 0, sizeof A->pwBuf);
         ImGui::CloseCurrentPopup();
@@ -2998,14 +2998,14 @@ void updatePresence() {
     lvdiscord::Activity a;
     a.largeImage = A->cfg.discord.largeImage;
     a.largeText = "6M";
-    a.details = "No launcher";
-    a.state = A->busy ? (A->progLabel.find("Baixando") != std::string::npos ? "Baixando o cliente" : "Verificando o GTA VI")
-            : A->page == Page::Servers ? "Escolhendo servidor"
-            : A->page == Page::Characters ? "Escolhendo personagem"
-            : A->page == Page::Settings ? "Nas configurações"
-            : A->page == Page::Host ? "Hospedando um servidor" : "Na tela inicial";
+    a.details = tr("No launcher");
+    a.state = A->busy ? (A->progPhase == 3 ? tr("Baixando o cliente") : tr("Verificando o GTA VI"))
+            : A->page == Page::Servers ? tr("Escolhendo servidor")
+            : A->page == Page::Characters ? tr("Escolhendo personagem")
+            : A->page == Page::Settings ? tr("Nas configurações")
+            : A->page == Page::Host ? tr("Hospedando um servidor") : tr("Na tela inicial");
     a.startTime = A->menuSince;
-    if (!A->cfg.discord.downloadUrl.empty()) a.buttons.push_back({"Baixar o 6M", A->cfg.discord.downloadUrl});
+    if (!A->cfg.discord.downloadUrl.empty()) a.buttons.push_back({tr("Baixar o 6M"), A->cfg.discord.downloadUrl});
     A->presence->set(a);
 }
 
@@ -3033,21 +3033,21 @@ void consoleCommand(const std::string& line) {
     std::string arg = line.find(' ') == std::string::npos ? "" : line.substr(line.find(' ') + 1);
     for (auto& ch : cmd) ch = (char)tolower((unsigned char)ch);
     if (cmd == "connect") {
-        if (arg.empty()) return g_con.print("uso: connect ip[:porta]   (ex.: connect 26.12.34.56:30120)", col::bad);
+        if (arg.empty()) return g_con.print(tr("uso: connect ip[:porta]   (ex.: connect 26.12.34.56:30120)"), col::bad);
         snprintf(A->direct, sizeof A->direct, "%s", arg.c_str());
         A->error.clear();
         connectDirect();
-        if (!A->error.empty()) g_con.print("erro: " + A->error, col::bad);
-        else g_con.print("abrindo o jogo e conectando em " + arg + "…", col::cyan);
+        if (!A->error.empty()) g_con.print(tr("erro: ") + A->error, col::bad);
+        else g_con.print(tr("abrindo o jogo e conectando em ") + arg + "…", col::cyan);
     } else if (cmd == "name" || cmd == "nome") {
         std::string n = lv::sanitizePlayer(arg);
-        if (n.empty()) return g_con.print("uso: name <seu nome> (3 a 20 letras, números, espaço, - ou _)", col::bad);
+        if (n.empty()) return g_con.print(tr("uso: name <seu nome> (3 a 20 letras, números, espaço, - ou _)"), col::bad);
         A->set.player = n;
         snprintf(A->player, sizeof A->player, "%s", n.c_str());
         A->set.save();
-        g_con.print("nome de jogador: " + n, col::cyan);
+        g_con.print(tr("nome de jogador: ") + n, col::cyan);
     } else if (cmd == "servers" || cmd == "list") {
-        if (A->rows.empty()) g_con.print("nenhum servidor na lista", col::muted);
+        if (A->rows.empty()) g_con.print(tr("nenhum servidor na lista"), col::muted);
         for (auto& r : A->rows)
             g_con.print(r.info.key() + "  " + r.info.display() +
                             (r.online == 1 ? "  · " + std::to_string(r.info.players) + "/" + std::to_string(r.info.maxPlayers) + " · " + std::to_string(r.ms) + " ms"
@@ -3055,18 +3055,18 @@ void consoleCommand(const std::string& line) {
                         r.online == 0 ? col::muted : col::text);
     } else if (cmd == "refresh") {
         startJob([] { doRefresh(true); });
-        g_con.print("verificando o jogo e atualizando a lista…", col::muted);
+        g_con.print(tr("verificando o jogo e atualizando a lista…"), col::muted);
     } else if (cmd == "status") {
         g_con.print(A->status + (A->gameLine.empty() ? "" : " · " + A->gameLine));
     } else if (cmd == "quit" || cmd == "exit") {
         plat::close();
     } else if (cmd == "help" || cmd == "ajuda") {
-        g_con.print("connect <ip:porta>   abre o jogo já conectado nesse servidor (porta padrão 30120)");
-        g_con.print("name <nome>          muda seu nome de jogador");
+        g_con.print(tr("connect <ip:porta>   abre o jogo já conectado nesse servidor (porta padrão 30120)"));
+        g_con.print(tr("name <nome>          muda seu nome de jogador"));
         g_con.print("servers · refresh · status · clear · quit");
-        g_con.print("Comandos dos scripts (car, dv, pos…) são digitados no F8 do jogo, depois de entrar no servidor.", col::muted);
+        g_con.print(tr("Comandos dos scripts (car, dv, pos…) são digitados no F8 do jogo, depois de entrar no servidor."), col::muted);
     } else {
-        g_con.print("comando desconhecido: " + cmd + " (digite help)", col::bad);
+        g_con.print(trf("comando desconhecido: {1} (digite help)", {cmd}), col::bad);
     }
 }
 
@@ -3105,6 +3105,10 @@ void setupStyle() {
     st.ItemSpacing = ImVec2(0, 0);
 }
 
+// sixm.ini do jogo (definidos mais abaixo, na parte da interface HTML)
+std::string iniGet(const std::string& key);
+bool iniSet(const std::string& key, const std::string& val);
+
 } // namespace
 
 // ================================================================== API
@@ -3118,6 +3122,7 @@ void init(const std::string& autoConnect, bool updated) {
     A->cfgPath = lv::exeDir() / L"launcher.config.json";
     A->cfg = lv::LauncherConfig::load(A->cfgPath, &A->cfgError);
     A->set = lv::UserSettings::load();
+    lv::setLang(lv::parseLang(A->set.language));
     if (A->cfg.launchArgs.empty())
         A->cfg.launchArgs = {"-online", "-connect", "{host}:{port}", "-name", "{player}", "-gamepath", "{gamepath}", "-password", "{password}", "-charname", "{charactername}", "-vodka", "{launcherdir}\\jogo"};
     for (auto& s : A->cfg.servers) A->rows.push_back({s});
@@ -3138,6 +3143,9 @@ void init(const std::string& autoConnect, bool updated) {
         }
     });
     A->poller = std::thread(pollerLoop);
+    // o jogo (cliente 6M) lê o idioma do sixm.ini (chave idioma = en|pt|fr)
+    std::string code = lv::langCode();
+    A->later.push_back([code] { if (iniGet("idioma") != code) iniSet("idioma", code); });
 }
 
 void frame() {
@@ -3192,7 +3200,7 @@ void frame() {
     ImGui::End();
     if (!g_con.onCommand) {
         g_con.onCommand = consoleCommand;
-        g_con.print("6M — console (F8). Digite help.", col::pink);
+        g_con.print(tr("6M — console (F8). Digite help."), col::pink);
     }
     if (g_con.draw(W)) g_anim = true;
 }
@@ -3378,7 +3386,7 @@ std::string webState() {
         if (!findRow(k)) {
             Row r;
             if (!lv::parseHostPort(k, r.info.host, r.info.port)) continue;
-            r.info.name = "Conexão direta · " + k;
+            r.info.name = tr("Conexão direta · ") + k;
             njson x = rowJson(r);
             x["direct"] = true;
             rows.push_back(x);
@@ -3410,6 +3418,7 @@ std::string webState() {
     j["toast"] = now() < A->toastUntil ? A->toast : "";
     j["goto"] = g_webGoto;
     j["focusName"] = g_webFocusName;
+    j["lang"] = lv::langCode();
     return j.dump();
 }
 
@@ -3446,7 +3455,7 @@ void webCommand(const std::string& text) {
     else if (cmd == "chdir") { A->later.push_back(chooseClientDir); }
     else if (cmd == "opendir") { A->later.push_back([d = A->set.installDir] { try { lv::createDirs(lv::u8path(d)); } catch (...) {} plat::openPath(lv::u8path(d)); }); }
     else if (cmd == "opencfg") { A->later.push_back([] { plat::openPath(A->cfgPath); }); }
-    else if (cmd == "refresh") { pollNow(); showToast("Atualizando servidores…"); }
+    else if (cmd == "refresh") { pollNow(); showToast(tr("Atualizando servidores…")); }
     else if (cmd == "dismissError") { A->error.clear(); }
     else if (cmd == "player") {
         std::string n = str("name");
@@ -3480,7 +3489,17 @@ void webCommand(const std::string& text) {
         saveVoice();
     }
     else if (cmd == "devices") { loadDevices(); }
-    else if (cmd == "ini") { if (!iniSet(str("key"), m.value("value", false) ? "1" : "0")) showToast("Não achei o sixm.ini (instale o cliente primeiro)"); g_iniAt = 0; }
+    else if (cmd == "lang") { // en | pt | fr: vale na hora no launcher e no próximo jogo (sixm.ini, idioma)
+        lv::Lang l = lv::parseLang(str("code"));
+        lv::setLang(l);
+        A->set.language = lv::langCode(l);
+        A->set.save();
+        if (!A->busy && !A->launching) A->status = defaultStatus(A->st);
+        if (A->gameOk == 1) A->gameChip = tr("GTA VI verificado");
+        std::string code = A->set.language;
+        A->later.push_back([code] { iniSet("idioma", code); g_iniAt = 0; });
+    }
+    else if (cmd == "ini") { if (!iniSet(str("key"), m.value("value", false) ? "1" : "0")) showToast(tr("Não achei o sixm.ini (instale o cliente primeiro)")); g_iniAt = 0; }
     else if (cmd == "native") { // telas que continuam no ImGui
         std::string p = str("page");
         if (p == "characters") A->page = Page::Characters;

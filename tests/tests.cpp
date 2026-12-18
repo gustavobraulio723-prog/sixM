@@ -2,9 +2,11 @@
 // O servidor de teste (tests/server.py) serve a pasta; o prefixo /norange/ ignora o cabeçalho Range.
 #include "../src/core/launcher.h"
 #include "../src/core/net.h"
+#include "../src/core/i18n.h"
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#include <algorithm>
 #include <cstring>
 #include <windows.h>
 
@@ -72,6 +74,7 @@ static Manifest makeManifest(const std::string& baseUrl, const Pkg& pkg, const s
 
 int main(int argc, char** argv) {
     SetConsoleOutputCP(CP_UTF8);
+    setLang(Lang::Pt); // os testes conferem pedaços das mensagens em português (o padrão do launcher é inglês)
     if (argc < 4) { printf("uso: tests.exe <baseUrl> <pasta-servida> <fakegame.exe>\n"); return 2; }
     std::string base = argv[1];
     if (base.back() != '/') base += '/';
@@ -389,6 +392,39 @@ int main(int argc, char** argv) {
         CHECK(throwsWith([&] { setup::parseManifest(with("vodka.exe", "../vodka.exe")); }, "fora"));
         CHECK(throwsWith([&] { setup::parseManifest(with("vodka.exe", "mods/accounts.json")); }, "contas"));
         CHECK(throwsWith([&] { setup::parseManifest(with("https://x.test", "http://x.test")); }, "HTTPS"));
+    });
+
+    test("idiomas: en padrão, pt e fr, parâmetros e tabela completa", [] {
+        CHECK(parseLang("") == Lang::En && parseLang("xx") == Lang::En && parseLang("EN") == Lang::En);
+        CHECK(parseLang("pt") == Lang::Pt && parseLang("pt-BR") == Lang::Pt && parseLang("pt_br") == Lang::Pt);
+        CHECK(parseLang("fr") == Lang::Fr && parseLang("fr-FR") == Lang::Fr);
+        setLang(Lang::En);
+        CHECK(std::string(tr("Jogar agora")) == "Play now");
+        CHECK(std::string(tr("texto sem tradução")) == "texto sem tradução");
+        CHECK(std::string(tr("Conectar##btn")) == "Connect##btn");
+        CHECK(trf("Bem-vindo de volta, {1}.", {"Ian"}) == "Welcome back, Ian.");
+        setLang(Lang::Fr);
+        CHECK(std::string(tr("Jogar agora")) == "Jouer maintenant");
+        CHECK(trf("{1} de {2} arquivos", {"3", "9"}) == "3 fichiers sur 9");
+        setLang(Lang::Pt);
+        CHECK(std::string(tr("Jogar agora")) == "Jogar agora");
+        CHECK(std::string(langCode(Lang::Fr)) == "fr");
+        // toda linha tem inglês e francês, com os mesmos {n} e %x do português
+        auto marks = [](const char* s) {
+            std::string m;
+            for (const char* p = s; *p; p++) {
+                if (p[0] == '{' && p[1] >= '1' && p[1] <= '9' && p[2] == '}') m += p[1];
+                if (p[0] == '%') { m += '%'; m += p[1]; if (p[1]) p++; }
+            }
+            std::sort(m.begin(), m.end());
+            return m;
+        };
+        CHECK(trCount() > 200);
+        for (size_t i = 0; i < trCount(); i++) {
+            const char *pt, *en, *fr;
+            CHECK(trEntry(i, &pt, &en, &fr));
+            if (!*en || !*fr || marks(pt) != marks(en) || marks(pt) != marks(fr)) throw std::runtime_error(std::string("linha ruim: ") + pt);
+        }
     });
 
     printf("\n%d passaram, %d falharam\n", passed, failed);
