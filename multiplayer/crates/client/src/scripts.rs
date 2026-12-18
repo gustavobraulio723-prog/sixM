@@ -504,6 +504,8 @@ ShutdownLoadingScreen = ShutdownLoadingScreenNui
 -- até o ponto em cortes (troca de personagem do GTA V) e volta para a câmera do jogo. Sem x,y,z = o jogador.
 -- SixmCameraStop(suave_ms) solta a câmera. Aceitam vector3 no lugar de x, y, z.
 function SixmCameraAvailable() return __cam_ok() end
+-- v130: true so com a NOSSA camera conferida na tela (a ultima conferencia, a cada 1 s, viu a camera de cinema)
+function SixmCameraOnScreen() return __cam_tela() end
 local function _camargs(x, y, z, o)
     if type(x) == 'table' then o, x, y, z = y, x.x, x.y, x.z end
     local t = {}
@@ -889,6 +891,7 @@ impl Runtime {
             })?,
         )?;
         g.set("__cam_ok", lua.create_function(|_, ()| Ok(crate::camera::disponivel()))?)?;
+        g.set("__cam_tela", lua.create_function(|_, ()| Ok(crate::camera::NA_TELA.load(std::sync::atomic::Ordering::Acquire)))?)?;
         self.guarded(|lua| lua.load(PLATFORM_PRELUDE).set_name("=multisix-platform").exec())?;
         shared.borrow_mut().luas.insert(self.name.clone(), self.lua.clone());
         Ok(())

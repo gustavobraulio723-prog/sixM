@@ -587,6 +587,9 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     if cfg.camera.ligado {
         let (ok, linhas) = crate::camera::vivo::iniciar(&cfg.camera, mem, base);
         camera_pronto = ok;
+        // v130: com primeira_vez_auto a cutscene da abertura roda por baixo; a câmera de cinema só nasce depois dela
+        let esperar = ok && cfg.primeira.ligado && !crate::primeira::jogador_pronto() && !crate::cru::ABERTURA_ENCERRAR.load(Ordering::Acquire);
+        crate::camera::ESPERAR_ABERTURA.store(esperar, Ordering::Release);
         for l in linhas {
             log.line(&l);
         }
@@ -779,6 +782,8 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     let mut tela_ui_area: Option<(u32, u32, u32, u32)> = None;
     let mut carregando_abertura: Option<Instant> = None; // v125c: quando a abertura da história foi encerrada
     let mut carregando_esperou_log = false;
+    let mut carregando_camera_log = false;
+    let mut carregando_conf_log = false;
     let mut tela_input_publicado = false; // o último "a camada quer teclado/mouse" entregue ao VODKA
     let mut tela_canvas_limpa = false; // a imagem só tem pixels dentro das áreas guardadas (chat, nomes, telas)
     let mut look_sent: Option<crate::look::Look> = None;
@@ -1198,11 +1203,32 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                                 false
                             }
                         };
+                    // v130: com câmera de cinema pedida (tela de personagem), a tela de carregamento só sai com a NOSSA câmera
+                    // conferida na tela; senão a tela de personagem aparecia em cima da câmera do jogo (a história).
+                    // Limite: 20 s depois da abertura sair, ou 70 s depois de conectar.
+                    let cinema = crate::camera::CINEMA_PEDIDA.load(Ordering::Acquire);
+                    let na_tela = crate::camera::NA_TELA.load(Ordering::Acquire);
+                    let cam_desistiu = carregando_abertura.is_some_and(|t| now.duration_since(t) > Duration::from_secs(20)) || since > Duration::from_secs(70);
+                    let camera_ok = !cinema || na_tela || cam_desistiu;
+                    if abertura_ok && !camera_ok && (pronto || scripts.loadscreen_shutdown) && !carregando_camera_log {
+                        carregando_camera_log = true;
+                        log.line("carregando: pronto, mas a camera de cinema ainda nao esta na tela; a tela fica ate ela aparecer");
+                    }
+                    let liberar = abertura_ok && camera_ok;
+                    if liberar && (pronto || scripts.loadscreen_shutdown) && !carregando_conf_log {
+                        carregando_conf_log = true;
+                        log.line(&format!(
+                            "entrada: conferido antes de tirar a tela de carregamento: jogador ok, conectado ok, cutscene da abertura {}, camera de cinema {}, ganchos {}",
+                            if crate::primeira::jogador_pronto() || crate::cru::ABERTURA_ENCERRAR.load(Ordering::Acquire) { "fora" } else if !cfg.primeira.ligado { "nao vigiada" } else { "PASSOU DO LIMITE" },
+                            if !cinema { "nao pedida" } else if na_tela { "NA TELA" } else { "NAO (passou do limite)" },
+                            if hook::installed() { "ok" } else { "FALTANDO" },
+                        ));
+                    }
                     if !abertura_ok && (pronto || scripts.loadscreen_shutdown) && !carregando_esperou_log {
                         carregando_esperou_log = true;
                         log.line("carregando: pronto, mas a cutscene da abertura ainda roda por baixo; a tela fica ate ela sair");
                     }
-                    if abertura_ok && (pronto || std::mem::take(&mut scripts.loadscreen_shutdown)) {
+                    if liberar && (pronto || std::mem::take(&mut scripts.loadscreen_shutdown)) {
                         carregando.advance(Stage::Pronto, now);
                     }
                 } else if cfg.server.is_none() && had_player {
@@ -1512,6 +1538,15 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 }
             }
             crate::camera::vivo::ligar(camera_pronto && pos.is_some() && hook::installed());
+            // v130: a cutscene da abertura saiu (ou o jogador já está livre, ou 45 s depois de conectar): a câmera de cinema pode nascer
+            if crate::camera::ESPERAR_ABERTURA.load(Ordering::Acquire)
+                && (crate::primeira::jogador_pronto()
+                    || crate::cru::ABERTURA_ENCERRAR.load(Ordering::Acquire)
+                    || carregando_conectou.is_some_and(|t| now.duration_since(t) > Duration::from_secs(45)))
+            {
+                crate::camera::ESPERAR_ABERTURA.store(false, Ordering::Release);
+                log.line("entrada: a cutscene da abertura saiu; a camera de cinema ja pode nascer");
+            }
             for l in crate::camera::vivo::drenar() {
                 log.line(&l);
             }

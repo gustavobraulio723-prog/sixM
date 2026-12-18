@@ -9,7 +9,9 @@ local jogando, aberta = false, false
 local temUi = SetUi ~= nil
 -- câmera da entrada (multiSIX camera.rs; config no rp-base/config.lua). Sem a função no cliente = sem câmera.
 local temCamera = SixmCameraCinematic ~= nil
-local cinema = false -- câmera de cinema pedida: fundo da tela fica mais transparente para a cidade aparecer
+local cinema = false -- câmera de cinema NA TELA (conferida pelo cliente): só então o fundo fica transparente para a cidade aparecer
+local temNaTela = SixmCameraOnScreen ~= nil
+local escolhendo = 0 -- GetGameTimer() do último pedido de entrar/criar (trava clique duplo até a resposta)
 
 local function dinheiro(v)
     local s = tostring(math.floor(tonumber(v) or 0))
@@ -148,9 +150,28 @@ local function ligarCinema(c)
     local p = c.centro
     if not (numero(p.x) and numero(p.y) and numero(p.z)) then return end
     SixmCameraCinematic(p.x, p.y, p.z, { raio = c.raio, altura = c.altura, fov = c.fov, giro = c.giro, angulo = c.angulo })
-    -- fundo mais transparente só quando o cliente tem a câmera ligada e conferida (camera = 1)
-    cinema = SixmCameraAvailable ~= nil and SixmCameraAvailable() or false
+    -- v130: o fundo só fica transparente com a NOSSA câmera conferida na tela (SixmCameraOnScreen); antes disso, ou se um
+    -- script do jogo tirar a tela dela, fica escuro e a história não aparece por trás. Cliente antigo: como antes.
+    if temNaTela then
+        cinema = SixmCameraOnScreen()
+    else
+        cinema = SixmCameraAvailable ~= nil and SixmCameraAvailable() or false
+    end
 end
+
+-- v130: confere a câmera a cada 500 ms com a tela aberta; muda o fundo só quando ela entra ou sai da tela
+CreateThread(function()
+    while true do
+        Wait(500)
+        if aberta and temNaTela and not jogando then
+            local agora = SixmCameraOnScreen()
+            if agora ~= cinema then
+                cinema = agora
+                SetUi(TELA, tela())
+            end
+        end
+    end
+end)
 
 -- personagem escolhido: desce do céu até onde ele nasceu; sem config/posição, só solta a câmera
 local function descer(d)
@@ -166,6 +187,7 @@ end
 
 RegisterNetEvent('rp:personagens', function(d)
     if jogando then return end
+    escolhendo = 0
     d = type(d) == 'table' and d or {}
     estado.lista, estado.max, estado.erro = d.lista or {}, tonumber(d.max) or 3, d.erro
     if not temUi then
@@ -182,8 +204,15 @@ RegisterNetEvent('rp:entrou', function(d)
     descer(type(d) == 'table' and d or {})
 end)
 
+-- trava: um pedido por vez (até a resposta do servidor ou 8 s)
+local function livre()
+    if escolhendo ~= 0 and GetGameTimer() - escolhendo < 8000 then return false end
+    escolhendo = GetGameTimer()
+    return true
+end
+
 local function entrar(id)
-    if id then
+    if id and not jogando and livre() then
         estado.erro = nil
         TriggerServerEvent('rp:escolherPersonagem', tonumber(id))
     end
@@ -193,6 +222,7 @@ if RegisterNuiCallback then
     RegisterNuiCallback('rpp_jogar_cartao', function(d) entrar(d.dados and d.dados.id) end)
     RegisterNuiCallback('rpp_sexo', function(d) estado.sexo = (d.dados and d.dados.s) or 'M'; mostrar() end)
     RegisterNuiCallback('rpp_criar', function(d)
+        if jogando or not livre() then return end
         local v = d.valores or {}
         estado.erro = nil
         TriggerServerEvent('rp:criarPersonagem', { nome = v.nome, sobrenome = v.sobrenome, idade = tonumber(v.idade), sexo = estado.sexo })

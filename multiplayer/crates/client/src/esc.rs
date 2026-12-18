@@ -154,6 +154,9 @@ fn conferir_ate(mem: &dyn Mem, base: u64, com_parser: bool) -> Result<(), String
 /// último corte: a ação fica desligada nesta abertura (só mede) e o arquivo é apagado (a próxima tenta de novo).
 pub const GUARDA_ARQUIVO: &str = "sixm-esc-guarda.txt";
 pub const GUARDA_SEGUNDOS: u64 = 15;
+/// v130: guarda das abas e dos ícones do mapa. MEDIDO: o crash do v127c veio 0,3 s depois do corte; com 15 s, fechar o jogo logo depois
+/// de olhar o mapa deixava a guarda e a abertura seguinte desligava o corte à toa (v129c: "GUARDA ICONES" sem queda).
+pub const GUARDA_MAPA_SEGUNDOS: u64 = 4;
 
 /// Decide a ação desta abertura pela guarda. Devolve a config efetiva e a linha de log (se desligou).
 pub fn aplicar_guarda(mut cfg: Config, guarda_existia: bool) -> (Config, Option<String>) {
@@ -2042,17 +2045,17 @@ pub mod vivo {
                         }
                     }
                     if let (Some(t), Some(p)) = (s.icones_corte, &s.icones_guarda) {
-                        if t.elapsed() >= std::time::Duration::from_secs(GUARDA_SEGUNDOS) {
+                        if t.elapsed() >= std::time::Duration::from_secs(GUARDA_MAPA_SEGUNDOS) {
                             let _ = std::fs::remove_file(p);
                             s.icones_corte = None;
-                            s.log.push(format!("esc: icones: o jogo seguiu {GUARDA_SEGUNDOS} s depois do corte; guarda apagada"));
+                            s.log.push(format!("esc: icones: o jogo seguiu {GUARDA_MAPA_SEGUNDOS} s depois do corte; guarda apagada"));
                         }
                     }
                     if let (Some(t), Some(p)) = (s.abas_corte, &s.abas_guarda) {
-                        if t.elapsed() >= std::time::Duration::from_secs(GUARDA_SEGUNDOS) {
+                        if t.elapsed() >= std::time::Duration::from_secs(GUARDA_MAPA_SEGUNDOS) {
                             let _ = std::fs::remove_file(p);
                             s.abas_corte = None;
-                            s.log.push(format!("esc: abas: o jogo seguiu {GUARDA_SEGUNDOS} s depois do corte; guarda apagada"));
+                            s.log.push(format!("esc: abas: o jogo seguiu {GUARDA_MAPA_SEGUNDOS} s depois do corte; guarda apagada"));
                         }
                     }
                     (std::mem::take(&mut s.log), std::mem::take(&mut s.arquivos))
