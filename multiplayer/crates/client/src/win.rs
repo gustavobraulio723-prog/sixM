@@ -706,6 +706,15 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
         let _ = std::fs::remove_file(&abas_guarda);
         log.line("esc: GUARDA ABAS v2: o jogo caiu logo depois do corte das abas na fonte na ultima vez; nesta abertura as abas ficam. A proxima tenta de novo.");
     }
+    let icones_guarda = dir.join(crate::esc::ICONES_GUARDA);
+    if icones_guarda.exists() {
+        esc_cfg.sem_icones = false;
+        let _ = std::fs::remove_file(&icones_guarda);
+        log.line("esc: GUARDA ICONES: o jogo caiu logo depois de tirar os icones Tab/Q na ultima vez; nesta abertura eles ficam (as abas continuam escondidas). A proxima tenta de novo.");
+    }
+    if esc_cfg.abas_v2 && esc_cfg.sem_icones {
+        log.line("esc: icones Tab/Q da barra do mapa: tirados na fonte quando o mapa abre (guarda sixm-icones-guarda.txt)");
+    }
     if esc_cfg.abas_v2 {
         match esc_cfg.abas_fonte {
             Some((h, n, t)) => log.line(&format!("esc: abas v2 LIGADO: corta na fonte o no {h:#010x} com {n} abas ({t} nos cada; 0 = nao confere), mantem a aba {}", esc_cfg.abas_manter)),

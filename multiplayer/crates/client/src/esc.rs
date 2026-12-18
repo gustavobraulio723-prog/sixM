@@ -192,6 +192,8 @@ pub struct Config {
     pub abas_manter: usize,
     /// v126 `menu_esc_abas_teclas = 0` deixa Tab/Q passarem com o menu de pausa aberto (padrão: bloqueadas).
     pub abas_teclas_livres: bool,
+    /// v129: tira os ícones Tab e Q da barra do mapa (na fonte). Padrão ligado; `menu_esc_abas_icones = 0` deixa.
+    pub sem_icones: bool,
 }
 
 fn valor_hash(s: &str) -> Option<u32> {
@@ -226,6 +228,7 @@ impl Config {
                 }
             }
             "menu_esc_abas_teclas" => self.abas_teclas_livres = v.trim() == "0",
+            "menu_esc_abas_icones" => self.sem_icones = v.trim() != "0",
             "menu_esc_manter_linhas" => {
                 self.linhas = v.split(',').filter_map(|x| x.trim().parse::<u8>().ok()).filter(|n| *n < 6).collect();
             }
@@ -257,6 +260,7 @@ impl Config {
         abas_fonte: None,
         abas_manter: 1,
         abas_teclas_livres: false,
+        sem_icones: true,
     };
 }
 
@@ -266,6 +270,8 @@ static CONFIG: Mutex<Config> = Mutex::new(Config::PADRAO);
 /// então usa outro arquivo (a guarda velha `sixm-abas-guarda.txt` é do corte antigo e é apagada ao abrir).
 pub const ABAS_GUARDA: &str = "sixm-abas3-guarda.txt";
 pub const ABAS_GUARDA_VELHA: &str = "sixm-abas-guarda.txt";
+/// v129: guarda do corte dos ícones Tab/Q (separada: se cair, só os ícones voltam; as abas continuam escondidas).
+pub const ICONES_GUARDA: &str = "sixm-icones-guarda.txt";
 
 /// v105c: decide se encolhe a barra de abas (só leitura aqui). Confere tudo de novo antes: vt do dono, contagem 3, vetor.
 /// Devolve o endereço do u32 a escrever (contagem em +0x16C) ou o motivo da recusa.
@@ -497,6 +503,33 @@ pub fn plano_esconder(mem: &dyn Mem, abas: &[u64], manter: usize) -> Result<Vec<
         w.push(Escrita { addr: lg + OFF_CONTAGEM, antigo: antigo_c, novo: antigo_c & !0xFFFF_FFFF });
     }
     Ok(w)
+}
+
+/// v129: a lista de filhos do Grid da barra do mapa, lida ANTES da barra de abas. MEDIDO (v126c, +8415 ms, nó 0x136c6f360, 5 filhos):
+/// `rage__fwuiStackPanel` (com as 4 `rage__fwuiTabItemControl` dentro), `UIIcon` (Tab), `rage__fwuiPanel`, `UIIcon` (Q). Devolve
+/// (filhos, índices a manter = todos menos os 2 `UIIcon`). Exige: lista com +0x20 = HASH_FILHOS, contagem = encadeamento, exatamente 2
+/// `UIIcon` e um filho com `rage__fwuiTabItemControl` na sub-árvore.
+pub fn barra_icones(mem: &dyn Mem, no: u64) -> Option<(Vec<u64>, Vec<usize>)> {
+    if mem.u32(no + OFF_HASH_ELEM)? != HASH_FILHOS {
+        return None;
+    }
+    let f = filhos(mem, no, 9)?;
+    if !(3..=8).contains(&f.len()) || mem.u32(no + OFF_CONTAGEM)? as usize != f.len() {
+        return None;
+    }
+    let tipos: Vec<Option<String>> = f.iter().map(|c| tipo_do_no(mem, *c)).collect();
+    if tipos.iter().filter(|t| t.as_deref() == Some("UIIcon")).count() != 2 {
+        return None;
+    }
+    let tem_abas = f.iter().zip(&tipos).any(|(c, t)| {
+        t.as_deref() == Some("rage__fwuiStackPanel")
+            && subarvore(mem, *c, 6, 400).iter().any(|(_, _, at)| at.iter().any(|a| a.nome == "type" && a.valor == Valor::Texto(TIPO_ABA.into())))
+    });
+    if !tem_abas {
+        return None;
+    }
+    let manter = tipos.iter().enumerate().filter(|(_, t)| t.as_deref() != Some("UIIcon")).map(|(i, _)| i).collect();
+    Some((f, manter))
 }
 
 /// Chamado pelo `net::parse_ini`.
@@ -1485,6 +1518,8 @@ pub mod vivo {
         abas_corte: Option<std::time::Instant>,
         abas_cortes: u32,
         barras: u32,
+        icones_guarda: Option<std::path::PathBuf>,
+        icones_corte: Option<std::time::Instant>,
     }
 
     pub const ASSINATURAS_MAX: usize = 4000;
@@ -1670,6 +1705,12 @@ pub mod vivo {
                 }
             }
         }
+        if MAPA_APP.load(Ordering::Acquire) {
+            if let Some((f, manter)) = barra_icones(mem, elemento) {
+                cortar_icones(mem, elemento, &f, &manter);
+                return;
+            }
+        }
         if let Some(f) = barra_de_abas(mem, elemento) {
             // uma barra por abertura do mapa: depois dela a marca é apagada (voltar ao ESC e abrir outra tela com abas não corta nada)
             cortar_barra(mem, elemento, &f, MAPA_APP.swap(false, Ordering::AcqRel));
@@ -1716,6 +1757,56 @@ pub mod vivo {
 
     /// v128: a barra de abas do mapa na fonte (filhos `rage__fwuiTabItemControl`): registra e, com `menu_esc_mapa_so_map_v2` (padrão
     /// ligado), deixa só a aba do MAP antes do parser criar os widgets (mesmo corte do ESC). Espera o lock (é raro: 1 vez por abertura do mapa).
+    /// v129: tira da fonte os 2 `UIIcon` (Tab e Q) da barra do mapa, mesmo corte do ESC (encadeamento + contagem antes do parser).
+    fn cortar_icones(mem: &dyn Mem, elemento: u64, f: &[u64], manter: &[usize]) {
+        let Ok(mut g) = ESTADO.lock() else { return };
+        let Some(st) = g.as_mut() else { return };
+        st.log.push(format!("esc: icones Tab/Q da barra do mapa na FONTE: no {elemento:#x}, {} filhos, mantenho {manter:?}", f.len()));
+        if !st.cfg.sem_icones {
+            st.log.push("esc: icones: corte desligado (menu_esc_abas_icones = 0)".into());
+            return;
+        }
+        let w = match plano_corte(mem, elemento, f, manter) {
+            Ok(w) => w,
+            Err(e) => {
+                st.log.push(format!("esc: icones: RECUSADO ao montar o corte: {e}"));
+                return;
+            }
+        };
+        let Some(p) = st.icones_guarda.clone() else {
+            st.log.push("esc: icones: RECUSADO, sem arquivo de guarda".into());
+            return;
+        };
+        if std::fs::write(&p, b"icones Tab/Q cortados na fonte agora; se existe ao abrir, o jogo caiu logo depois\n").is_err() {
+            st.log.push("esc: icones: RECUSADO, sem arquivo de guarda".into());
+            return;
+        }
+        if escrever_todas(&w, mem) {
+            st.icones_corte = Some(std::time::Instant::now());
+            st.log.push(format!("esc: icones Tab/Q cortados NA FONTE ({} escrita(s))", w.len()));
+        } else {
+            st.log.push("esc: icones: escrita falhou ou a fonte mudou; desfeito".into());
+        }
+    }
+
+    /// Confere os valores antigos e escreve; desfaz tudo se uma escrita falhar.
+    fn escrever_todas(w: &[Escrita], mem: &dyn Mem) -> bool {
+        if w.iter().any(|e| mem.u64(e.addr) != Some(e.antigo)) {
+            return false;
+        }
+        let mut feitos: Vec<&Escrita> = Vec::new();
+        for e in w {
+            if !escrever_u64(e.addr, e.novo) {
+                for x in feitos.iter().rev() {
+                    escrever_u64(x.addr, x.antigo);
+                }
+                return false;
+            }
+            feitos.push(e);
+        }
+        true
+    }
+
     fn cortar_barra(mem: &dyn Mem, elemento: u64, f: &[u64], do_mapa: bool) {
         let marcas: Vec<_> = f.iter().map(|a| marcas_da_aba(mem, *a)).collect();
         let Ok(mut g) = ESTADO.lock() else { return };
@@ -1811,7 +1902,7 @@ pub mod vivo {
             return (false, linhas);
         }
         if let Ok(mut g) = ESTADO.lock() {
-            *g = Some(Estado { cfg: cfg.clone(), aplicados: vec![], cortado: 0, vistos: vec![], recusas: 0, log: vec![], arquivos: vec![], guarda: guarda.clone(), corte: None, mapa_vistos: vec![], abas_vistos: vec![], abas_guarda: guarda.as_ref().map(|g| g.with_file_name(ABAS_GUARDA)), abas_corte: None, abas_cortes: 0, barras: 0 });
+            *g = Some(Estado { cfg: cfg.clone(), aplicados: vec![], cortado: 0, vistos: vec![], recusas: 0, log: vec![], arquivos: vec![], guarda: guarda.clone(), corte: None, mapa_vistos: vec![], abas_vistos: vec![], abas_guarda: guarda.as_ref().map(|g| g.with_file_name(ABAS_GUARDA)), abas_corte: None, abas_cortes: 0, barras: 0, icones_guarda: guarda.as_ref().map(|g| g.with_file_name(ICONES_GUARDA)), icones_corte: None });
         }
         BASE.store(base, Ordering::Release);
         if let Err(e) = instalar(base) {
@@ -1948,6 +2039,13 @@ pub mod vivo {
                             let _ = std::fs::remove_file(p);
                             s.corte = None;
                             s.log.push(format!("esc: o jogo seguiu {GUARDA_SEGUNDOS} s depois do corte; guarda apagada"));
+                        }
+                    }
+                    if let (Some(t), Some(p)) = (s.icones_corte, &s.icones_guarda) {
+                        if t.elapsed() >= std::time::Duration::from_secs(GUARDA_SEGUNDOS) {
+                            let _ = std::fs::remove_file(p);
+                            s.icones_corte = None;
+                            s.log.push(format!("esc: icones: o jogo seguiu {GUARDA_SEGUNDOS} s depois do corte; guarda apagada"));
                         }
                     }
                     if let (Some(t), Some(p)) = (s.abas_corte, &s.abas_guarda) {
@@ -2331,6 +2429,30 @@ mod tests {
             listas_grid.push(lg);
         }
         (m, abas, listas_grid)
+    }
+
+    #[test]
+    fn icones_tab_q_saem_da_lista_do_grid() {
+        let (mut m, abas, _) = barra_real(4);
+        let mut sp = 0x7000_0000u64;
+        let lista = 0x3000_0000u64;
+        let (pilha, ic1, painel, ic2) = (0x3000_1000u64, 0x3000_2000u64, 0x3000_3000u64, 0x3000_4000u64);
+        no(&mut m, lista, &[], pilha, 0, &mut sp);
+        no(&mut m, pilha, &[("type", Valor::Texto("rage__fwuiStackPanel".into()))], abas[0], ic1, &mut sp);
+        no(&mut m, ic1, &[("type", Valor::Texto("UIIcon".into()))], 0, painel, &mut sp);
+        no(&mut m, painel, &[("type", Valor::Texto("rage__fwuiPanel".into()))], 0, ic2, &mut sp);
+        no(&mut m, ic2, &[("type", Valor::Texto("UIIcon".into()))], 0, 0, &mut sp);
+        por(&mut m, lista, 0x20, &HASH_FILHOS.to_le_bytes());
+        por(&mut m, lista, 0x60, &4u32.to_le_bytes());
+        let (f, manter) = barra_icones(&m, lista).unwrap();
+        assert_eq!(f, vec![pilha, ic1, painel, ic2]);
+        assert_eq!(manter, vec![0, 2]);
+        let w = plano_corte(&m, lista, &f, &manter).unwrap();
+        assert!(w.contains(&Escrita { addr: pilha + OFF_IRMAO, antigo: ic1, novo: painel }));
+        assert!(w.iter().any(|e| e.addr == lista + OFF_CONTAGEM && e.novo & 0xFFFF_FFFF == 2));
+        // sem as abas dentro do StackPanel: nao e a barra do mapa
+        por(&mut m, pilha, 0x48, &0u64.to_le_bytes());
+        assert!(barra_icones(&m, lista).is_none());
     }
 
     #[test]
