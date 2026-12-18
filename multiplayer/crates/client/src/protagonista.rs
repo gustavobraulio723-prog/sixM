@@ -134,6 +134,7 @@ pub mod vivo {
     use std::sync::Mutex;
     use std::time::Instant;
 
+    const LIGAR: bool = false;
     static PRONTO: AtomicBool = AtomicBool::new(false);
     static OCUPADO: AtomicBool = AtomicBool::new(false);
     static ESTADO: Mutex<Option<(Plano, Instant)>> = Mutex::new(None);
@@ -164,6 +165,11 @@ pub mod vivo {
 
     pub fn iniciar(mem: &dyn crate::mem::Mem, base: u64) -> Vec<String> {
         PRONTO.store(false, Ordering::Release);
+        // v138: DESLIGADO. MEDIDO no v137c: o jogo caiu (0xC0000005) logo depois de _CHANGE_PLAYER_PERSCHAR_ASYNC
+        // (Lucia -> Jason) chamado do tick do script. Só volta com outro caminho medido.
+        if !LIGAR {
+            return vec!["protagonista: desligado (o v137c caiu na troca Lucia -> Jason pelo caminho assincrono)".into()];
+        }
         if let Some(n) = TODAS.iter().find(|n| !crate::cru::conferir_hash(mem, base, n.rva, n.hash)) {
             return vec![format!("protagonista: PARADO: o codigo em {:#010x} nao tem o hash de {}", n.rva, n.nome)];
         }
