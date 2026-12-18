@@ -865,6 +865,9 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     let mut carregando_conf_log = false;
     let mut tela_input_publicado = false; // o último "a camada quer teclado/mouse" entregue ao VODKA
     let mut tela_input_logado = false; // v151: o último valor acima que foi para o log
+    // v154: tela com foco = vista congelada numa câmera nossa (camera.rs, Pedido::Fixa): a câmera de AFK do jogo não aparece
+    let mut fixa_gatilho = crate::camera::Gatilho::default();
+    let fixa_t0 = Instant::now();
     let mut tela_canvas_limpa = false; // a imagem só tem pixels dentro das áreas guardadas (chat, nomes, telas)
     let mut look_sent: Option<crate::look::Look> = None;
     let mut look_next = Instant::now();
@@ -1643,6 +1646,13 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                     scripts.screens.focused() as u8,
                     scripts.html_focus.as_ref().map_or("-", |(n, _)| n.as_str())
                 ));
+            }
+            // v154: a tela pegou o foco faz FIXA_ESPERA_MS -> congela a vista; soltou -> solta (só com camera = 1 conferida)
+            if let Some(p) = fixa_gatilho.passo(tela_input_publicado, fixa_t0.elapsed().as_millis() as u64) {
+                if crate::camera::vivo::pronto() {
+                    log.line(&format!("camera: tela {} -> {}", if tela_input_publicado { "com foco" } else { "sem foco" }, p.descrever()));
+                    crate::camera::vivo::pedir(p);
+                }
             }
             // v140: o ritmo da imagem única (VODKA antigo) segurou uma entrega: vai agora, com a imagem como está
             if layer.pendente() {

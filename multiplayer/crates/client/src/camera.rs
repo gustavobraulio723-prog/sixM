@@ -65,6 +65,20 @@ pub const GET_ENTITY_COORDS: Nat = Nat { nome: "GET_ENTITY_COORDS", hash: 0x6C66
 /// (profiles/natives.1.0.2.1.json): CAMERA::IS_GAMEPLAY_CAM_RENDERING 0xB7CB1BED799F158E -> 0x03CD4260, sem argumentos -> bool.
 pub const IS_GAMEPLAY_CAM_RENDERING: Nat = Nat { nome: "IS_GAMEPLAY_CAM_RENDERING", hash: 0xB7CB_1BED_799F_158E, rva: 0x03CD_4260 };
 
+/// v154: câmera congelada com tela do 6M com foco (`Pedido::Fixa`). Conferidas à parte (sem elas só a congelada fica desligada).
+/// Catálogos: VISE profiles/natives.1.0.2.1.json E ViceHook NativeDB (mesmo hash e rva nos dois); docs/re-deep/cam-hud-streaming
+/// da VISE: rotação em RADIANOS nos getters e em CREATE_CAMERA_WITH_PARAMS (passamos de volta exatamente o que foi lido, mesma
+/// ordem 2), FOV em graus [1..130]. [file] capstone 18/12 (re-cam/d.py):
+/// - GET_FINAL_RENDERED_CAM_ROT 0x03CD3090: `mov edx, [args+0]` (i32 ordem) -> call 0x03CE1A50 -> `vmovups [ret], xmm0` (Vector3 16 B).
+/// - GET_FINAL_RENDERED_CAM_FOV 0x03CD2FD0: () -> call 0x03CE1A90 -> `mov qword [ret], 0; vmovss [ret], xmm0` (f32 na célula 0).
+/// - IS_ENTITY_DEAD 0x03C0DDB0 (ped 2 células) -> BOOL: a mesma do vida.rs/zerado.rs. Nenhuma passa pelo handler do script atual.
+pub const GET_FINAL_RENDERED_CAM_ROT: Nat = Nat { nome: "GET_FINAL_RENDERED_CAM_ROT", hash: 0x7A22_D935_9FD9_7A42, rva: 0x03CD_3090 };
+pub const GET_FINAL_RENDERED_CAM_FOV: Nat = Nat { nome: "GET_FINAL_RENDERED_CAM_FOV", hash: 0xE1AF_7095_FB50_8868, rva: 0x03CD_2FD0 };
+pub const IS_ENTITY_DEAD: Nat = Nat { nome: "IS_ENTITY_DEAD", hash: 0x18AF_B445_82A4_E077, rva: 0x03C0_DDB0 };
+pub const FIXA: [Nat; 3] = [GET_FINAL_RENDERED_CAM_ROT, GET_FINAL_RENDERED_CAM_FOV, IS_ENTITY_DEAD];
+/// Ordem de rotação usada na leitura e na criação (2 = YXZ, caminho rápido nos dois lados segundo a VISE).
+pub const ORDEM_ROT: u64 = 2;
+
 pub const TODAS: [Nat; 12] = [
     CREATE_CAMERA_WITH_PARAMS,
     DESTROY_CAM,
@@ -161,12 +175,26 @@ impl Default for Descida {
     }
 }
 
+/// v154: a vista da câmera na tela num instante (rotação nas unidades do jogo: radianos, ordem ORDEM_ROT).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Vista {
+    pub pos: V3,
+    pub rot: V3,
+    pub fov: f32,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pedido {
     Cinematica(Orbita),
     Descida(Descida),
     /// Solta a câmera (transição de volta em `suave_ms`; 0 = corte seco).
     Parar { suave_ms: u32 },
+    /// v154 (win.rs, tela do 6M com foco): congela a vista numa câmera NOSSA parada exatamente onde a câmera do jogo está (None = lê
+    /// a tela na hora de criar; Some = recria com a vista guardada). Assim a câmera de AFK (idle) do jogo não aparece. Só com o
+    /// plano livre: nunca por cima da cinemática / descida / devolução.
+    Fixa(Option<Vista>),
+    /// v154: a tela soltou o teclado/mouse: solta a congelada (só ela; as outras câmeras seguem).
+    Desfixa,
 }
 
 fn num(v: &serde_json::Value, k: &str) -> Option<f32> {
@@ -248,6 +276,9 @@ impl Pedido {
                 d.suave_ms
             ),
             Pedido::Parar { suave_ms } => format!("parar (suave {suave_ms} ms)"),
+            Pedido::Fixa(None) => "congelar a vista atual (tela com foco)".into(),
+            Pedido::Fixa(Some(x)) => format!("congelar em {} fov {:.1}", v(x.pos), x.fov),
+            Pedido::Desfixa => "soltar a vista congelada".into(),
         }
     }
 }
@@ -352,6 +383,8 @@ enum Modo {
     Orbita(Orbita),
     /// `corte`: t (ms) do último corte de plano (tremor); `solta`: t em que solta a câmera (depois do flash subir).
     Descida { d: Descida, alvo: V3, plano: usize, corte: u64, solta: Option<u64> },
+    /// v154: parada na vista da hora em que a tela pegou o foco.
+    Fixa(Vista),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -362,7 +395,8 @@ enum Estado {
     /// `visto`: última conferência da tela (0 = nunca); `falhas`: conferências seguidas em que a tela NÃO mostrava a nossa câmera.
     Rodando { cam: i32, tipo: u32, modo: Modo, inicio: u64, visto: u64, falhas: u8, ultima_existe: u64 },
     /// RENDER_SCRIPT_CAMS(0, suave) mandado; DESTROY_CAM quando a transição acabar.
-    Soltando { cam: i32, ate: u64 },
+    /// `devolve`: depois confere a volta da câmera do jogo (Devolvendo). A congelada não (sem toque de S/W).
+    Soltando { cam: i32, ate: u64, devolve: bool },
     /// v133: câmera solta; confere se a câmera do JOGO voltou para a tela. MEDIDO no v132c: um script da história deixou uma
     /// câmera dele ligada (a tela ficou nela durante a órbita, em (57,-1895)) e, quando a nossa saiu, a tela voltou para a dela,
     /// parada, até o jogador mexer. RENDER_SCRIPT_CAMS vale para o script que chama: aqui ele é chamado a cada tick (cada tick
@@ -429,6 +463,36 @@ pub const RECRIAR_MAX: u8 = 2;
 pub const RENASCER_MAX: u8 = 4;
 /// Conferências seguidas com a tela fora da nossa câmera (órbita) antes de recriar a câmera.
 pub const FALHAS_MAX: u8 = 3;
+/// v154: a tela tem que ficar com o foco tanto tempo antes de congelar (chat aberto e fechado rápido não cria câmera). A câmera de
+/// AFK do jogo leva bem mais que isto para começar; congelar é sem corte visível (mesma posição, rotação e FOV).
+pub const FIXA_ESPERA_MS: u64 = 700;
+/// v154: transição de volta para a câmera do jogo quando a tela solta (curta: a câmera do jogo ficou parada no mesmo lugar).
+pub const FIXA_SOLTA_MS: u32 = 150;
+/// v154: a congelada confere a tela/morte a cada tanto.
+pub const FIXA_CONFERE_MS: u64 = 500;
+
+/// v154: decide quando pedir Fixa/Desfixa a partir do "tela quer teclado/mouse" (win.rs), com a espera de FIXA_ESPERA_MS.
+#[derive(Debug, Default)]
+pub struct Gatilho {
+    desde: Option<u64>,
+    pedida: bool,
+}
+
+impl Gatilho {
+    pub fn passo(&mut self, quer_input: bool, agora_ms: u64) -> Option<Pedido> {
+        if quer_input {
+            let desde = *self.desde.get_or_insert(agora_ms);
+            if !self.pedida && agora_ms.saturating_sub(desde) >= FIXA_ESPERA_MS {
+                self.pedida = true;
+                return Some(Pedido::Fixa(None));
+            }
+            None
+        } else {
+            self.desde = None;
+            std::mem::take(&mut self.pedida).then_some(Pedido::Desfixa)
+        }
+    }
+}
 
 /// v130: a última conferência viu a NOSSA câmera na tela (GET_FINAL_RENDERED_CAM_COORD perto da pedida). Zera ao soltar/limpar.
 /// Os scripts leem com `SixmCameraOnScreen()` (a tela de personagem só fica transparente com isto) e a tela de carregamento espera isto.
@@ -468,6 +532,8 @@ pub struct Plano {
     flash: bool,
     /// IS_GAMEPLAY_CAM_RENDERING conferida na imagem (liga a conferência da volta da câmera do jogo).
     pub tem_gameplay: bool,
+    /// v154: as nativas de FIXA conferidas na imagem (sem elas Fixa só vira log).
+    pub tem_fixa: bool,
     /// Só testes: no lugar de ESPERAR_ABERTURA (estático, os testes rodam em paralelo).
     #[cfg(test)]
     espera_teste: Option<bool>,
@@ -475,7 +541,7 @@ pub struct Plano {
 
 impl Plano {
     pub fn novo(cfg: Config) -> Plano {
-        Plano { cfg, estado: Estado::Livre, fila: Vec::new(), recusados: Vec::new(), aceito: None, foco: false, esperou_abertura: false, recriadas: 0, handlers_ruins: Vec::new(), script_cam: 0, renasceu: 0, flash: false, tem_gameplay: false,
+        Plano { cfg, estado: Estado::Livre, fila: Vec::new(), recusados: Vec::new(), aceito: None, foco: false, esperou_abertura: false, recriadas: 0, handlers_ruins: Vec::new(), script_cam: 0, renasceu: 0, flash: false, tem_gameplay: false, tem_fixa: false,
             #[cfg(test)]
             espera_teste: None,
         }
@@ -486,21 +552,17 @@ impl Plano {
     }
 
     pub fn estado_txt(&self) -> &'static str {
-        match &self.estado {
-            Estado::Livre => "livre",
-            Estado::Criando { .. } => "criando",
-            Estado::Rodando { modo: Modo::Orbita(_), .. } => "cinematica",
-            Estado::Rodando { modo: Modo::Descida { .. }, .. } => "descida",
-            Estado::Soltando { .. } => "soltando",
-            Estado::Devolvendo { .. } => "devolvendo",
-        }
+        Self::txt(&self.estado)
     }
 
     pub fn pedir(&mut self, p: Pedido) -> String {
-        if matches!(p, Pedido::Cinematica(_)) && !matches!(self.estado, Estado::Rodando { .. }) {
+        if matches!(p, Pedido::Fixa(_)) && !self.tem_fixa {
+            return "camera: congelar ignorado (GET_FINAL_RENDERED_CAM_ROT/FOV ou IS_ENTITY_DEAD nao conferidas na imagem)".into();
+        }
+        if matches!(p, Pedido::Cinematica(_) | Pedido::Fixa(None)) && !matches!(self.estado, Estado::Rodando { .. }) {
             self.renasceu = 0;
         }
-        if !matches!(p, Pedido::Cinematica(_)) {
+        if !matches!(p, Pedido::Cinematica(_) | Pedido::Fixa(_) | Pedido::Desfixa) {
             self.recriadas = 0;
         }
         // a mesma órbita de novo (a tela de personagem se redesenha): nada muda
@@ -525,11 +587,15 @@ impl Plano {
     }
 
     fn soltar(&mut self, j: &mut dyn Jogo, cam: i32, suave_ms: u32, agora: u64, log: &mut Vec<String>) {
+        self.soltar_com(j, cam, suave_ms, agora, true, log)
+    }
+
+    fn soltar_com(&mut self, j: &mut dyn Jogo, cam: i32, suave_ms: u32, agora: u64, devolve: bool, log: &mut Vec<String>) {
         NA_TELA.store(false, Ordering::Release);
         let suave = suave_ms > 0;
         j.chamar(RENDER_SCRIPT_CAMS, &[0, suave as u64, suave_ms as u64, 1, 0, 0]);
         log.push(format!("camera: RENDER_SCRIPT_CAMS desligado ({}); volta para a camera do jogo", if suave { format!("transicao {suave_ms} ms") } else { "corte seco".into() }));
-        self.estado = Estado::Soltando { cam, ate: agora + suave_ms as u64 + 100 };
+        self.estado = Estado::Soltando { cam, ate: agora + suave_ms as u64 + 100, devolve };
     }
 
     fn limpar(&mut self, j: &mut dyn Jogo, cam: Option<i32>, log: &mut Vec<String>) {
@@ -555,6 +621,21 @@ impl Plano {
         (finito(v) && v != [0.0; 3]).then_some(v)
     }
 
+    /// v154: o jogador está morto (a câmera da morte é do jogo: a congelada não briga com ela). Sem ped lido = não.
+    fn jogador_morto(j: &mut dyn Jogo) -> bool {
+        let me = j.chamar(PLAYER_PED_ID, &[]);
+        (me[0], me[1]) != (0, 0) && j.chamar(IS_ENTITY_DEAD, &[me[0], me[1]])[0] & 0xFF != 0
+    }
+
+    /// v154: a vista que está na tela agora (posição, rotação, FOV). None = algum valor absurdo.
+    fn vista_atual(j: &mut dyn Jogo) -> Option<Vista> {
+        let c = j.chamar(GET_FINAL_RENDERED_CAM_COORD, &[]);
+        let r = j.chamar(GET_FINAL_RENDERED_CAM_ROT, &[ORDEM_ROT]);
+        let f = f32::from_bits(j.chamar(GET_FINAL_RENDERED_CAM_FOV, &[])[0] as u32);
+        let v = Vista { pos: vetor(c[0], c[1]), rot: vetor(r[0], r[1]), fov: f };
+        (finito(v.pos) && v.pos != [0.0; 3] && v.rot.iter().all(|x| x.is_finite() && x.abs() < 1000.0) && f.is_finite() && (1.0..=130.0).contains(&f)).then_some(v)
+    }
+
     /// Primeiro quadro e modo de um pedido de câmera. None = não dá (sem alvo).
     fn modo_de(p: &Pedido, j: &mut dyn Jogo) -> Option<(Modo, Quadro, f32, V3)> {
         match p {
@@ -564,7 +645,11 @@ impl Plano {
                 let (_, q) = descida_em(d, alvo, 0)?;
                 Some((Modo::Descida { d: d.clone(), alvo, plano: usize::MAX, corte: 0, solta: None }, q, d.fov, alvo))
             }
-            Pedido::Parar { .. } => None,
+            Pedido::Fixa(v) => {
+                let v = v.or_else(|| Self::vista_atual(j))?;
+                Some((Modo::Fixa(v), Quadro { pos: v.pos, olha: v.pos }, v.fov, v.pos))
+            }
+            Pedido::Parar { .. } | Pedido::Desfixa => None,
         }
     }
 
@@ -583,6 +668,23 @@ impl Plano {
             let p = self.fila.remove(0);
             let estado = std::mem::replace(&mut self.estado, Estado::Livre);
             match (p, estado) {
+                // v154: a congelada só nasce com o plano livre (ou trocando uma congelada que está soltando)
+                (p @ Pedido::Fixa(_), Estado::Livre) => self.estado = Estado::Criando { pedido: p, desde: agora, esperas: 0 },
+                (p @ Pedido::Fixa(_), Estado::Soltando { cam, devolve: false, .. }) => {
+                    j.chamar(DESTROY_CAM, &[cam as u32 as u64, 1]);
+                    self.estado = Estado::Criando { pedido: p, desde: agora, esperas: 0 };
+                }
+                (Pedido::Fixa(_), e) => {
+                    log.push(format!("camera: tela com foco, mas a camera do 6M esta em uso ({}); nao congelo", Self::txt(&e)));
+                    self.estado = e;
+                }
+                (Pedido::Desfixa, Estado::Rodando { cam, modo: Modo::Fixa(_), .. }) => {
+                    log.push("camera: tela soltou o foco; solto a vista congelada".into());
+                    self.soltar_com(j, cam, FIXA_SOLTA_MS, agora, false, &mut log);
+                }
+                (Pedido::Desfixa, Estado::Criando { pedido: Pedido::Fixa(_), .. }) => log.push("camera: tela soltou o foco antes de congelar; pedido cancelado".into()),
+                (Pedido::Desfixa, e) => self.estado = e,
+                (Pedido::Parar { suave_ms }, Estado::Rodando { cam, modo: Modo::Fixa(_), .. }) => self.soltar_com(j, cam, suave_ms, agora, false, &mut log),
                 (Pedido::Parar { suave_ms }, Estado::Rodando { cam, .. }) => self.soltar(j, cam, suave_ms, agora, &mut log),
                 (Pedido::Parar { .. }, e @ Estado::Soltando { .. }) => self.estado = e,
                 (Pedido::Parar { .. }, Estado::Criando { .. }) => log.push("camera: parar antes de criar: pedido cancelado".into()),
@@ -640,16 +742,22 @@ impl Plano {
                 }
             }
             Estado::Rodando { cam, tipo, modo, inicio, visto, falhas, ultima_existe } => self.rodar(cam, tipo, modo, inicio, visto, falhas, ultima_existe, agora, j, &mut log),
-            Estado::Soltando { cam, ate } => {
+            Estado::Soltando { cam, ate, devolve } => {
                 if agora >= ate {
                     self.limpar(j, Some(cam), &mut log);
-                    if self.tem_gameplay {
+                    if !devolve {
+                        if self.tem_gameplay {
+                            let ok = j.chamar(IS_GAMEPLAY_CAM_RENDERING, &[])[0] & 0xFF != 0;
+                            log.push(format!("camera: vista congelada solta; camera do jogo na tela: {}", if ok { "sim" } else { "NAO (outra camera do jogo, ex.: AFK, ate o jogador mexer)" }));
+                        }
+                        Estado::Livre
+                    } else if self.tem_gameplay {
                         Estado::Devolvendo { desde: agora, ultima: 0, vezes: 0 }
                     } else {
                         Estado::Livre
                     }
                 } else {
-                    Estado::Soltando { cam, ate }
+                    Estado::Soltando { cam, ate, devolve }
                 }
             }
             Estado::Devolvendo { desde, ultima, vezes } => {
@@ -695,8 +803,24 @@ impl Plano {
         ESPERAR_ABERTURA.load(Ordering::Acquire)
     }
 
+    fn txt(e: &Estado) -> &'static str {
+        match e {
+            Estado::Livre => "livre",
+            Estado::Criando { .. } => "criando",
+            Estado::Rodando { modo: Modo::Orbita(_), .. } => "cinematica",
+            Estado::Rodando { modo: Modo::Descida { .. }, .. } => "descida",
+            Estado::Rodando { modo: Modo::Fixa(_), .. } => "fixa",
+            Estado::Soltando { .. } => "soltando",
+            Estado::Devolvendo { .. } => "devolvendo",
+        }
+    }
+
     fn descr_modo(&self, m: &Modo) -> String {
         match m {
+            Modo::Fixa(v) => format!(
+                "vista congelada em ({:.1}, {:.1}, {:.1}) rot ({:.3}, {:.3}, {:.3}) fov {:.1}",
+                v.pos[0], v.pos[1], v.pos[2], v.rot[0], v.rot[1], v.rot[2], v.fov
+            ),
             Modo::Orbita(o) => format!("cinematica em volta de ({:.1}, {:.1}, {:.1})", o.centro[0], o.centro[1], o.centro[2]),
             Modo::Descida { d, alvo, .. } => {
                 format!("descida sobre ({:.1}, {:.1}, {:.1}) em {} planos, {} ms", alvo[0], alvo[1], alvo[2], d.alturas.len(), duracao_descida(d))
@@ -705,9 +829,18 @@ impl Plano {
     }
 
     fn criar(&mut self, pedido: Pedido, agora: u64, h: u64, j: &mut dyn Jogo, log: &mut Vec<String>) -> Estado {
-        let Some((modo, q, fov, centro)) = Self::modo_de(&pedido, j) else {
-            log.push("camera: descida sem alvo (posicao do jogador nao lida); nada feito".into());
+        let fixa = matches!(pedido, Pedido::Fixa(_));
+        if fixa && Self::jogador_morto(j) {
+            log.push("camera: jogador morto (camera da morte do jogo); nao congelo".into());
             return Estado::Livre;
+        }
+        let Some((modo, q, fov, centro)) = Self::modo_de(&pedido, j) else {
+            log.push(if fixa { "camera: vista da tela nao lida (valores absurdos); nao congelo" } else { "camera: descida sem alvo (posicao do jogador nao lida); nada feito" }.into());
+            return Estado::Livre;
+        };
+        let rot = match &modo {
+            Modo::Fixa(v) => celulas(v.rot),
+            _ => [0, 0],
         };
         let mut tipos: Vec<u32> = self.aceito.into_iter().collect();
         tipos.extend(self.cfg.tipos.iter().copied().filter(|t| Some(*t) != self.aceito && !self.recusados.contains(t)));
@@ -718,8 +851,8 @@ impl Plano {
         let p = celulas(q.pos);
         let mut falhos = Vec::new();
         for tipo in tipos {
-            // (tipo, pos, rot 0, fov, ativar 1, ordem 2)
-            let r = j.chamar(CREATE_CAMERA_WITH_PARAMS, &[tipo as u64, p[0], p[1], 0, 0, fov.to_bits() as u64, 1, 2]);
+            // (tipo, pos, rot (0 fora da congelada), fov, ativar 1, ordem 2)
+            let r = j.chamar(CREATE_CAMERA_WITH_PARAMS, &[tipo as u64, p[0], p[1], rot[0], rot[1], fov.to_bits() as u64, 1, ORDEM_ROT]);
             let cam = r[0] as u32 as i32;
             let existe = cam >= 0 && j.chamar(DOES_CAM_EXIST, &[cam as u32 as u64])[0] & 0xFF != 0;
             if !existe {
@@ -732,11 +865,15 @@ impl Plano {
             self.handlers_ruins.clear();
             self.script_cam = h;
             self.aceito = Some(tipo);
-            let o = celulas(q.olha);
-            j.chamar(POINT_CAM_AT_COORD, &[cam as u32 as u64, o[0], o[1]]);
+            if !fixa {
+                let o = celulas(q.olha);
+                j.chamar(POINT_CAM_AT_COORD, &[cam as u32 as u64, o[0], o[1]]);
+            }
             j.chamar(RENDER_SCRIPT_CAMS, &[1, 0, 0, 1, 0, 0]);
             log.push(format!("camera: criada {cam:#x} tipo {tipo:#010x} ({}); RENDER_SCRIPT_CAMS ligado; {}", nome_tipo(tipo), self.descr_modo(&modo)));
-            self.foco(j, centro, log);
+            if !fixa {
+                self.foco(j, centro, log);
+            }
             return Estado::Rodando { cam, tipo, modo, inicio: agora, visto: 0, falhas: 0, ultima_existe: agora };
         }
         // v130: MEDIDO no v130c: logo depois da abertura sair, o script do tick recusou os 4 tipos (-1); antes do v130 os mesmos tipos
@@ -759,6 +896,16 @@ impl Plano {
             if j.chamar(DOES_CAM_EXIST, &[cam as u32 as u64])[0] & 0xFF == 0 {
                 // v137 (medido no v136c: a câmera de fundo nasceu num script que acabou 0,5 s depois e a tela de
                 // personagem ficou com a vista da história): a cinemática renasce em OUTRO script (até RENASCER_MAX).
+                if let Modo::Fixa(v) = &modo {
+                    if self.renasceu < RENASCER_MAX {
+                        self.renasceu += 1;
+                        if self.script_cam != 0 && !self.handlers_ruins.contains(&self.script_cam) {
+                            self.handlers_ruins.push(self.script_cam);
+                        }
+                        log.push(format!("camera: congelada {cam:#x} sumiu (o script dono acabou); renasce na mesma vista em outro script ({}/{RENASCER_MAX})", self.renasceu));
+                        return Estado::Criando { pedido: Pedido::Fixa(Some(*v)), desde: agora, esperas: 0 };
+                    }
+                }
                 if let Modo::Orbita(o) = &modo {
                     if self.renasceu < RENASCER_MAX {
                         self.renasceu += 1;
@@ -775,7 +922,11 @@ impl Plano {
                 return Estado::Livre;
             }
         }
+        if let Modo::Fixa(v) = modo {
+            return self.rodar_fixa(cam, tipo, v, inicio, visto, falhas, ultima_existe, agora, j, log);
+        }
         let (q, modo) = match modo {
+            Modo::Fixa(_) => unreachable!(),
             Modo::Orbita(o) => (orbita_em(&o, t), Modo::Orbita(o)),
             Modo::Descida { d, alvo, plano, corte, solta } => {
                 let fim = duracao_descida(&d);
@@ -879,6 +1030,47 @@ impl Plano {
     }
 }
 
+impl Plano {
+    /// v154: a congelada não anda. A cada FIXA_CONFERE_MS: jogador morto -> solta (a câmera da morte é do jogo); a tela não mostra
+    /// a nossa -> religa RENDER_SCRIPT_CAMS (sem recriar; NA_TELA não é tocado: é só da cinemática).
+    #[allow(clippy::too_many_arguments)]
+    fn rodar_fixa(&mut self, cam: i32, tipo: u32, v: Vista, inicio: u64, mut visto: u64, mut falhas: u8, ultima_existe: u64, agora: u64, j: &mut dyn Jogo, log: &mut Vec<String>) -> Estado {
+        let t = agora.saturating_sub(inicio);
+        if t >= 200 && (visto == 0 || agora.saturating_sub(visto) >= FIXA_CONFERE_MS) {
+            let primeira = visto == 0;
+            visto = agora;
+            if Self::jogador_morto(j) {
+                log.push("camera: jogador morreu com a tela aberta; solto a vista congelada (camera da morte do jogo)".into());
+                self.soltar_com(j, cam, 0, agora, false, log);
+                return std::mem::replace(&mut self.estado, Estado::Livre);
+            }
+            let r = j.chamar(GET_FINAL_RENDERED_CAM_COORD, &[]);
+            let na = vetor(r[0], r[1]);
+            let bate = finito(na) && dist(na, v.pos) < 1.0;
+            if primeira {
+                log.push(format!(
+                    "camera: conferencia da congelada: na tela ({:.1}, {:.1}, {:.1}), pedida ({:.1}, {:.1}, {:.1}): {}",
+                    na[0], na[1], na[2], v.pos[0], v.pos[1], v.pos[2],
+                    if bate { "BATE (vista parada; AFK do jogo escondida)" } else { "NAO bate" }
+                ));
+            }
+            if bate {
+                if falhas > 0 && !primeira {
+                    log.push(format!("camera: a tela voltou para a vista congelada depois de {falhas} conferencia(s) fora"));
+                }
+                falhas = 0;
+            } else {
+                falhas = falhas.saturating_add(1);
+                if falhas == 1 && !primeira {
+                    log.push(format!("camera: a tela saiu da vista congelada (na tela ({:.1}, {:.1}, {:.1})); religando RENDER_SCRIPT_CAMS", na[0], na[1], na[2]));
+                }
+                j.chamar(RENDER_SCRIPT_CAMS, &[1, 0, 0, 1, 0, 0]);
+            }
+        }
+        Estado::Rodando { cam, tipo, modo: Modo::Fixa(v), inicio, visto, falhas, ultima_existe }
+    }
+}
+
 /// Confere os handlers na imagem viva (`movabs rcx, <hash>`).
 pub fn conferir(mem: &dyn crate::mem::Mem, base: u64, n: &Nat) -> bool {
     crate::cru::conferir_hash(mem, base, n.rva, n.hash)
@@ -945,6 +1137,14 @@ pub mod vivo {
         linhas.push(format!("camera: nativas conferidas: {}", nomes.join(", ")));
         let mut plano = Plano::novo(cfg.clone());
         plano.tem_gameplay = conferir(mem, base, &IS_GAMEPLAY_CAM_RENDERING);
+        let faltam: Vec<&str> = FIXA.iter().filter(|n| !conferir(mem, base, n)).map(|n| n.nome).collect();
+        plano.tem_fixa = faltam.is_empty();
+        linhas.push(if plano.tem_fixa {
+            let n: Vec<String> = FIXA.iter().map(|n| format!("{} {:#010x}", n.nome, n.rva)).collect();
+            format!("camera: vista congelada com tela com foco LIGADA (conferidas: {})", n.join(", "))
+        } else {
+            format!("camera: vista congelada DESLIGADA: hash nao bate em {}", faltam.join(", "))
+        });
         linhas.push(format!(
             "camera: {} {:#010x} {}",
             IS_GAMEPLAY_CAM_RENDERING.nome,
@@ -968,7 +1168,9 @@ pub mod vivo {
     }
 
     pub fn pedir(p: Pedido) {
-        super::CINEMA_PEDIDA.store(matches!(p, Pedido::Cinematica(_)), Ordering::Release);
+        if !matches!(p, Pedido::Fixa(_) | Pedido::Desfixa) {
+            super::CINEMA_PEDIDA.store(matches!(p, Pedido::Cinematica(_)), Ordering::Release);
+        }
         if let Ok(mut e) = ESTADO.lock() {
             if let Some(v) = e.as_mut() {
                 let l = v.plano.pedir(p);
@@ -1031,6 +1233,11 @@ mod tests {
         outra_cam: u32,
         /// v147: troca de protagonista pendente
         trocando: bool,
+        /// v154: a câmera do jogo (o que a tela mostra sem câmera de script)
+        jogo_pos: V3,
+        jogo_rot: V3,
+        jogo_fov: f32,
+        morto: bool,
     }
     impl Jogo for Falso {
         fn handler_atual(&mut self) -> u64 {
@@ -1083,8 +1290,18 @@ mod tests {
                     [0; 4]
                 }
                 "GET_FINAL_RENDERED_CAM_COORD" => {
-                    let p = celulas(if self.render && !self.tela_presa { self.pos_cam } else { [0.0; 3] });
+                    let p = celulas(if self.render && !self.tela_presa { self.pos_cam } else { self.jogo_pos });
                     [p[0], p[1], 0, 0]
+                }
+                "GET_FINAL_RENDERED_CAM_ROT" => {
+                    assert_eq!(c, &[ORDEM_ROT]);
+                    let p = celulas(self.jogo_rot);
+                    [p[0], p[1], 0, 0]
+                }
+                "GET_FINAL_RENDERED_CAM_FOV" => [self.jogo_fov.to_bits() as u64, 0, 0, 0],
+                "IS_ENTITY_DEAD" => {
+                    assert_eq!(c, &[7, 0]);
+                    [self.morto as u64, 0, 0, 0]
                 }
                 "PLAYER_PED_ID" => [if self.jogador.is_some() { 7 } else { 0 }, 0, 0, 0],
                 "GET_ENTITY_COORDS" => {
@@ -1120,6 +1337,182 @@ mod tests {
         assert_eq!(PLAYER_PED_ID.rva, crate::game::native::PLAYER_PED_ID);
         assert_eq!(GET_ENTITY_COORDS.rva, crate::game::native::GET_ENTITY_COORDS);
         assert_eq!(joaat("DEFAULT_ANIMATED_CAMERA"), 0x397E_D48C, "joaat bate com o hash medido pela VISE");
+    }
+
+    #[test]
+    fn nativas_da_congelada_conferidas_com_a_tabela() {
+        for n in FIXA {
+            assert!(n.rva >= crate::game::BUILD.text_rva.0 && n.rva < crate::game::BUILD.text_rva.1, "{}", n.nome);
+            assert!(!TODAS.iter().any(|m| m.rva == n.rva || m.hash == n.hash), "{}", n.nome);
+            assert_ne!(n.rva, 0x022D_3120, "PLAYER_ID derruba o jogo");
+            if let Some(t) = crate::natives_table::NATIVES.iter().find(|t| t.1 == n.hash) {
+                assert_eq!(t.2, n.rva, "{}", n.nome);
+            }
+        }
+        assert_eq!(IS_ENTITY_DEAD.rva, crate::vida::IS_ENTITY_DEAD.rva);
+        assert_eq!(IS_ENTITY_DEAD.hash, crate::vida::IS_ENTITY_DEAD.hash);
+        assert_eq!(IS_ENTITY_DEAD.rva, crate::game::native::IS_ENTITY_DEAD);
+    }
+
+    fn falso_fixa() -> Falso {
+        Falso {
+            handler: 0xABC,
+            aceitos: vec![joaat("DEFAULT_SCRIPTED_CAMERA")],
+            jogador: Some([1.0, 2.0, 3.0]),
+            jogo_pos: [100.0, -200.0, 30.0],
+            jogo_rot: [-0.2, 0.0, 1.5],
+            jogo_fov: 48.5,
+            ..Default::default()
+        }
+    }
+
+    fn plano_fixa() -> Plano {
+        let mut p = plano();
+        p.tem_fixa = true;
+        p.tem_gameplay = true;
+        p
+    }
+
+    #[test]
+    fn gatilho_espera_o_foco_ficar_e_solta_na_hora() {
+        let mut g = Gatilho::default();
+        assert_eq!(g.passo(false, 0), None);
+        // chat aberto e fechado rápido: nada
+        assert_eq!(g.passo(true, 100), None);
+        assert_eq!(g.passo(true, 100 + FIXA_ESPERA_MS - 1), None);
+        assert_eq!(g.passo(false, 100 + FIXA_ESPERA_MS), None);
+        // tela que fica: congela uma vez só
+        assert_eq!(g.passo(true, 5000), None);
+        assert_eq!(g.passo(true, 5000 + FIXA_ESPERA_MS), Some(Pedido::Fixa(None)));
+        assert_eq!(g.passo(true, 9000), None);
+        assert_eq!(g.passo(false, 9001), Some(Pedido::Desfixa));
+        assert_eq!(g.passo(false, 9002), None);
+    }
+
+    #[test]
+    fn congelada_cria_na_vista_do_jogo_sem_mexer_e_solta_curto() {
+        let mut p = plano_fixa();
+        let mut j = falso_fixa();
+        p.pedir(Pedido::Fixa(None));
+        let l = p.tick(0, &mut j);
+        assert!(l.iter().any(|l| l.contains("vista congelada em (100.0, -200.0, 30.0)")), "{l:?}");
+        assert_eq!(p.estado_txt(), "fixa");
+        let (_, c) = j.feitas.iter().find(|f| f.0 == "CREATE_CAMERA_WITH_PARAMS").unwrap().clone();
+        assert_eq!(c, vec![joaat("DEFAULT_SCRIPTED_CAMERA") as u64, celulas(j.jogo_pos)[0], celulas(j.jogo_pos)[1], celulas(j.jogo_rot)[0], celulas(j.jogo_rot)[1], 48.5f32.to_bits() as u64, 1, ORDEM_ROT]);
+        assert!(j.render && !j.foco, "sem foco de streaming: a vista é a do jogador");
+        assert!(!nomes(&j).contains(&"POINT_CAM_AT_COORD"));
+        // a câmera do jogo anda (AFK): a nossa fica parada e a conferência bate
+        j.jogo_pos = [500.0, 500.0, 500.0];
+        let n0 = j.feitas.len();
+        let l = p.tick(300, &mut j);
+        assert!(l.iter().any(|l| l.contains("BATE")), "{l:?}");
+        let l2: Vec<_> = (1..20).flat_map(|i| p.tick(300 + i * 100, &mut j)).collect();
+        assert!(!j.feitas[n0..].iter().any(|f| f.0 == "SET_CAM_COORD" || f.0 == "SET_CAM_FOV" || f.0 == "CREATE_CAMERA_WITH_PARAMS"), "{l2:?}");
+        assert_eq!(j.pos_cam, [100.0, -200.0, 30.0]);
+        // soltou o foco: transição curta, destrói, sem toque de S/W
+        p.pedir(Pedido::Desfixa);
+        let l = p.tick(3000, &mut j);
+        assert!(l.iter().any(|l| l.contains(&format!("transicao {FIXA_SOLTA_MS} ms"))), "{l:?}");
+        let i = j.feitas.iter().rposition(|f| f.0 == "RENDER_SCRIPT_CAMS").unwrap();
+        assert_eq!(j.feitas[i].1, vec![0, 1, FIXA_SOLTA_MS as u64, 1, 0, 0]);
+        let l = p.tick(3000 + FIXA_SOLTA_MS as u64 + 100, &mut j);
+        assert!(l.iter().any(|l| l.contains("vista congelada solta")), "{l:?}");
+        assert!(j.cams.is_empty() && !p.ocupado());
+        for t in 0..100 {
+            p.tick(4000 + t * 40, &mut j);
+        }
+        assert_eq!(p.estado_txt(), "livre");
+    }
+
+    #[test]
+    fn congelada_nao_briga_com_cinematica_descida_nem_morte() {
+        // cinemática rodando (tela de personagem com foco): não congela, e Desfixa não para a cinemática
+        let mut p = plano_fixa();
+        let mut j = falso_fixa();
+        p.pedir(lua("cinematica", r#"{"x":0,"y":0,"z":0}"#));
+        p.tick(0, &mut j);
+        assert_eq!(p.estado_txt(), "cinematica");
+        p.pedir(Pedido::Fixa(None));
+        let l = p.tick(100, &mut j);
+        assert!(l.iter().any(|l| l.contains("nao congelo")), "{l:?}");
+        assert_eq!(p.estado_txt(), "cinematica");
+        p.pedir(Pedido::Desfixa);
+        p.tick(200, &mut j);
+        assert_eq!(p.estado_txt(), "cinematica");
+        assert_eq!(j.cams.len(), 1);
+        // esperando criar a cinemática: Fixa não toma o lugar
+        let mut p = plano_fixa();
+        let mut j = Falso { handler: 0, ..falso_fixa() };
+        p.pedir(lua("cinematica", r#"{"x":0,"y":0,"z":0}"#));
+        p.tick(0, &mut j);
+        p.pedir(Pedido::Fixa(None));
+        p.pedir(Pedido::Desfixa);
+        p.tick(10, &mut j);
+        j.handler = 0xABC;
+        p.tick(20, &mut j);
+        assert_eq!(p.estado_txt(), "cinematica");
+        // congelada rodando e chega a descida: vira descida na mesma câmera
+        let mut p = plano_fixa();
+        let mut j = falso_fixa();
+        p.pedir(Pedido::Fixa(None));
+        p.tick(0, &mut j);
+        p.pedir(lua("descida", r#"{"x":1,"y":2,"z":3}"#));
+        p.tick(50, &mut j);
+        assert_eq!(p.estado_txt(), "descida");
+        // jogador morto: não congela
+        let mut p = plano_fixa();
+        let mut j = Falso { morto: true, ..falso_fixa() };
+        p.pedir(Pedido::Fixa(None));
+        let l = p.tick(0, &mut j);
+        assert!(l.iter().any(|l| l.contains("jogador morto")), "{l:?}");
+        assert!(j.cams.is_empty() && !p.ocupado());
+        // morreu com a tela aberta: solta já (corte seco)
+        let mut p = plano_fixa();
+        let mut j = falso_fixa();
+        p.pedir(Pedido::Fixa(None));
+        p.tick(0, &mut j);
+        p.tick(300, &mut j);
+        j.morto = true;
+        let l = p.tick(900, &mut j);
+        assert!(l.iter().any(|l| l.contains("morreu")), "{l:?}");
+        assert!(!j.render);
+        p.tick(1100, &mut j);
+        assert!(j.cams.is_empty() && !p.ocupado());
+        // sem as nativas conferidas: só log
+        let mut p = plano();
+        assert!(p.pedir(Pedido::Fixa(None)).contains("ignorado"));
+        assert!(!p.ocupado());
+    }
+
+    #[test]
+    fn congelada_vista_absurda_nao_cria_e_some_renasce_na_mesma_vista() {
+        let mut p = plano_fixa();
+        let mut j = Falso { jogo_fov: f32::NAN, ..falso_fixa() };
+        p.pedir(Pedido::Fixa(None));
+        let l = p.tick(0, &mut j);
+        assert!(l.iter().any(|l| l.contains("nao lida")), "{l:?}");
+        assert!(!nomes(&j).contains(&"CREATE_CAMERA_WITH_PARAMS"));
+        let mut p = plano_fixa();
+        let mut j = falso_fixa();
+        p.pedir(Pedido::Fixa(None));
+        p.tick(0, &mut j);
+        j.cams.clear(); // o script dono acabou
+        j.jogo_pos = [9.0, 9.0, 9.0];
+        let l = p.tick(CONFERE_MS + 10, &mut j);
+        assert!(l.iter().any(|l| l.contains("renasce na mesma vista")), "{l:?}");
+        j.handler = 0xDEF;
+        p.tick(CONFERE_MS + 20, &mut j);
+        assert_eq!(p.estado_txt(), "fixa");
+        assert_eq!(j.pos_cam, [100.0, -200.0, 30.0]);
+        // Desfixa antes de criar cancela
+        let mut p = plano_fixa();
+        let mut j = Falso { handler: 0, ..falso_fixa() };
+        p.pedir(Pedido::Fixa(None));
+        p.tick(0, &mut j);
+        p.pedir(Pedido::Desfixa);
+        let l = p.tick(10, &mut j);
+        assert!(l.iter().any(|l| l.contains("cancelado")), "{l:?}");
+        assert!(!p.ocupado());
     }
 
     #[test]
