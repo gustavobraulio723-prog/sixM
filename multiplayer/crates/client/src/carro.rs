@@ -408,11 +408,47 @@ pub struct Carros {
     ext_logado: Option<(Option<(u64, i8, bool)>, u16)>,
     /// Modelo do carro local lido por último (o carro não muda de modelo).
     modelo_cache: Option<(Entidade, u64)>,
+    /// v134: conferência de GET_ENTITY_VELOCITY (o NativeDB do ViceHook chama 0x03C0AAB0 de
+    /// VI_GET_ENTITY_BONE_POSITION_PACKED, "verified-descriptive"): última (pos, vel, instante) e se já disse no log.
+    vel_prova: Option<([f32; 3], [f32; 3], std::time::Instant)>,
+    vel_provado: bool,
 }
 
 impl Carros {
     pub fn novo(cfg: Config) -> Carros {
         Carros { cfg, ..Default::default() }
+    }
+
+    /// v134: compara o que 0x03C0AAB0 devolve com a velocidade medida pela posição (uma vez, com o carro andando > 8 m/s).
+    /// Velocidade de verdade: o módulo bate (±35%). Posição (o nome do NativeDB): o valor fica perto da posição do carro.
+    fn provar_velocidade(&mut self, pos: [f32; 3], vel: [f32; 3]) {
+        if self.vel_provado {
+            return;
+        }
+        let agora = std::time::Instant::now();
+        if let Some((p0, _, t0)) = self.vel_prova {
+            let dt = agora.duration_since(t0).as_secs_f32();
+            if dt < 0.25 {
+                return;
+            }
+            let d = ((pos[0] - p0[0]).powi(2) + (pos[1] - p0[1]).powi(2) + (pos[2] - p0[2]).powi(2)).sqrt();
+            let medida = d / dt;
+            if medida > 8.0 && medida < 120.0 {
+                let m = (vel[0].powi(2) + vel[1].powi(2) + vel[2].powi(2)).sqrt();
+                let ate_pos = ((vel[0] - pos[0]).powi(2) + (vel[1] - pos[1]).powi(2) + (vel[2] - pos[2]).powi(2)).sqrt();
+                let veredito = if (m - medida).abs() <= medida * 0.35 {
+                    "BATE com a velocidade (o nome GET_ENTITY_VELOCITY esta certo)"
+                } else if ate_pos < 5.0 {
+                    "e a POSICAO do carro, nao a velocidade (o NativeDB do ViceHook tem razao; a extrapolacao dos carros remotos esta usando posicao)"
+                } else {
+                    "NAO bate com a velocidade nem com a posicao (conferir)"
+                };
+                self.l(format!("carro: conferencia de 0x03C0AAB0: devolveu ({:.1}, {:.1}, {:.1}) |{:.1}|, velocidade medida pela posicao {:.1} m/s: {veredito}", vel[0], vel[1], vel[2], m, medida));
+                self.vel_provado = true;
+                return;
+            }
+        }
+        self.vel_prova = Some((pos, vel, agora));
     }
 
     fn l(&mut self, s: String) {
@@ -649,6 +685,7 @@ impl Carros {
                 let pos = vec_de(&j.chamar(g::GET_ENTITY_COORDS, &[v.0, v.1, 1]));
                 let rot = vec_de(&j.chamar(g::GET_ENTITY_ROTATION, &[v.0, v.1, 2]));
                 let vel = vec_de(&j.chamar(g::GET_ENTITY_VELOCITY, &[v.0, v.1, 0xFFFF_FFFF]));
+                self.provar_velocidade(pos, vel);
                 if modelo != 0 && pos.iter().chain(rot.iter()).chain(vel.iter()).all(|x| x.is_finite()) {
                     ext.carro = Some(estado::Carro { modelo, assento: assento.clamp(-128, 127) as i8, motorista, pos, rot, vel });
                 }

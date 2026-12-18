@@ -153,7 +153,9 @@ fn conferir_ate(mem: &dyn Mem, base: u64, com_parser: bool) -> Result<(), String
 /// v96c: arquivo de guarda contra crash do corte (pasta do cliente). Existe ao abrir = o jogo caiu até 15 s depois do
 /// último corte: a ação fica desligada nesta abertura (só mede) e o arquivo é apagado (a próxima tenta de novo).
 pub const GUARDA_ARQUIVO: &str = "sixm-esc-guarda.txt";
-pub const GUARDA_SEGUNDOS: u64 = 15;
+/// v135: 15 -> 4 s. MEDIDO no v134c: fechar o jogo logo depois de abrir o ESC deixava a guarda e a abertura seguinte mostrava
+/// o ESC inteiro ("GUARDA: o jogo caiu" sem queda). As quedas medidas dos cortes vieram em menos de 1 s.
+pub const GUARDA_SEGUNDOS: u64 = 4;
 /// v130: guarda das abas e dos ícones do mapa. MEDIDO: o crash do v127c veio 0,3 s depois do corte; com 15 s, fechar o jogo logo depois
 /// de olhar o mapa deixava a guarda e a abertura seguinte desligava o corte à toa (v129c: "GUARDA ICONES" sem queda).
 pub const GUARDA_MAPA_SEGUNDOS: u64 = 4;

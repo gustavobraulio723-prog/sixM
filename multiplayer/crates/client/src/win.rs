@@ -1571,6 +1571,15 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             }
         }
 
+        // v135: a câmera pediu um toque de S/W (cinematográfico do save depois da descida); só com a janela do jogo na frente
+        if crate::camera::CUTUCAR.swap(false, Ordering::AcqRel) {
+            if game_window_in_front() {
+                let ok = press_key(0x53, 0x1F, 70) && press_key(0x57, 0x11, 70);
+                log.line(&format!("camera: toque de S e W mandado ({})", if ok { "ok" } else { "SendInput falhou" }));
+            } else {
+                log.line("camera: toque de S/W pulado: a janela do jogo nao esta na frente");
+            }
+        }
         for l in crate::cena::vivo::drenar() {
             log.line(&l);
         }
@@ -2578,6 +2587,11 @@ fn game_window_in_front() -> bool {
 /// Um toque de SHIFT esquerdo (descer e subir) pelo `SendInput`, com o código de varredura (0x2A),
 /// para chegar igual pela entrada crua e pelo `GetAsyncKeyState`.
 fn press_shift() -> bool {
+    press_key(0xA0, 0x2A, 60)
+}
+
+/// Um toque de tecla (descer, esperar `ms`, subir) pelo `SendInput`, com vk e código de varredura.
+fn press_key(vk_: u16, scan_: u16, ms: u64) -> bool {
     #[repr(C)]
     #[derive(Clone, Copy)]
     struct KeybdInput {
@@ -2596,13 +2610,12 @@ fn press_shift() -> bool {
     }
     const INPUT_KEYBOARD: u32 = 1;
     const KEYEVENTF_KEYUP: u32 = 2;
-    const VK_LSHIFT: u16 = 0xA0;
-    let down = KeybdInput { kind: INPUT_KEYBOARD, _p0: 0, vk: VK_LSHIFT, scan: 0x2A, flags: 0, time: 0, extra: 0, _pad: [0; 8] };
+    let down = KeybdInput { kind: INPUT_KEYBOARD, _p0: 0, vk: vk_, scan: scan_, flags: 0, time: 0, extra: 0, _pad: [0; 8] };
     const _: () = assert!(std::mem::size_of::<KeybdInput>() == 40);
     let up = KeybdInput { flags: KEYEVENTF_KEYUP, ..down };
     // SAFETY: estruturas INPUT (40 bytes em x64) montadas acima.
     let a = unsafe { SendInput(1, &down, std::mem::size_of::<KeybdInput>() as i32) };
-    std::thread::sleep(Duration::from_millis(60));
+    std::thread::sleep(Duration::from_millis(ms));
     let b = unsafe { SendInput(1, &up, std::mem::size_of::<KeybdInput>() as i32) };
     a == 1 && b == 1
 }

@@ -430,6 +430,11 @@ pub static NA_TELA: AtomicBool = AtomicBool::new(false);
 /// v130: a cutscene da abertura da história ainda roda (win.rs liga no começo com primeira_vez_auto e desliga quando ela sai).
 /// A câmera de cinema só é criada depois: criada antes, a abertura tirava a tela dela.
 pub static ESPERAR_ABERTURA: AtomicBool = AtomicBool::new(false);
+/// v135: pedido ao win.rs de um toque curto de S e W no teclado. MEDIDO no v134c: depois da descida a tela fica na câmera
+/// parada do "cinematográfico de estacionamento" do save da história ((57,-1895), onde a Lucia nasce) até o jogador mexer;
+/// RENDER_SCRIPT_CAMS(0) não tira (39 tentativas). O ReVIved-MP anotou o mesmo (docs/game-facts.md: o save sai do
+/// cinematográfico com toques breves de W/S).
+pub static CUTUCAR: AtomicBool = AtomicBool::new(false);
 /// v130: o último pedido dos scripts é a câmera de cinema (tela de personagem). Descida/parar desligam.
 pub static CINEMA_PEDIDA: AtomicBool = AtomicBool::new(false);
 
@@ -650,6 +655,11 @@ impl Plano {
                 } else {
                     if vezes == 0 {
                         log.push("camera: a camera do jogo nao voltou (outra camera de script na tela); desligo o render de script em cada script ate ela voltar".into());
+                    }
+                    // v135: depois de ~150 ms sem voltar, e de novo depois de ~1,2 s: um toque de S/W (sai do cinematográfico do save)
+                    if vezes == 5 || vezes == 40 {
+                        CUTUCAR.store(true, Ordering::Release);
+                        log.push("camera: pedi um toque curto de S e W (o save da historia so sai do cinematografico com o jogador mexendo)".into());
                     }
                     j.chamar(RENDER_SCRIPT_CAMS, &[0, 0, 0, 1, 0, 0]);
                     Estado::Devolvendo { desde, ultima: agora, vezes: vezes + 1 }
