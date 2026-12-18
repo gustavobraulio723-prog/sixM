@@ -114,6 +114,10 @@ pub const ACABAMENTO_MS: u64 = 3_000;
 pub const DEVOLVER_M: f32 = 3.0;
 /// Peds criados por sessão (os segura-tarefa do spawn.rs são 96 no total, divididos com bonecos e carros).
 pub const CRIADOS_MAX: u32 = 24;
+/// v163: com `mods\sixm-modo-fotos.txt` a sessão é só para tirar fotos: 80 peds, sobram 16 segura-tarefa
+/// (de 96) para carros e outros jogadores.
+pub const CRIADOS_MAX_FOTOS: u32 = 80;
+pub const MODO_FOTOS_ARQUIVO: &str = "sixm-modo-fotos.txt";
 pub const PEDIDOS_TROCA_MAX: u8 = 2;
 pub const TROCAS_SESSAO_MAX: u8 = 2;
 
@@ -215,6 +219,8 @@ pub struct Plano {
     troca_fase: Option<Troca>,
     falhou: Option<(u64, String)>,
     criados: u32,
+    /// limite de `criados` nesta sessão (0 = CRIADOS_MAX)
+    pub limite: u32,
     pedidos_troca: u8,
     trocas: u8,
     antigo: Option<Ped>,
@@ -497,6 +503,10 @@ impl Plano {
     }
 
     /// Um passo da criação do modelo em `self.criando`. Devolve o ped quando achado.
+    pub fn limite_criados(&self) -> u32 {
+        if self.limite == 0 { CRIADOS_MAX } else { self.limite.min(CRIADOS_MAX_FOTOS) }
+    }
+
     fn tick_criar(&mut self, agora: u64, j: &mut dyn Jogo, eu: Ped) -> Option<Ped> {
         let (m, fase) = self.criando?;
         match fase {
@@ -505,8 +515,9 @@ impl Plano {
                     self.falhar(m, "not in the catalogue".into());
                     return None;
                 }
-                if self.criados >= CRIADOS_MAX {
-                    self.falhar(m, format!("limit of {CRIADOS_MAX} new bodies in this session (restart the game)"));
+                let lim = self.limite_criados();
+                if self.criados >= lim {
+                    self.falhar(m, format!("limit of {lim} new bodies in this session (restart the game)"));
                     return None;
                 }
                 let valido = j.chamar(IS_MODEL_VALID, &[m])[0] & 1 != 0;
@@ -542,7 +553,7 @@ impl Plano {
                 match j.criar(m, pos) {
                     Ok(true) => {
                         self.criados += 1;
-                        self.log.push(format!("npc: o jogo aceitou criar {} ({}/{CRIADOS_MAX} nesta sessao)", nome(m), self.criados));
+                        self.log.push(format!("npc: o jogo aceitou criar {} ({}/{} nesta sessao)", nome(m), self.criados, self.limite_criados()));
                         self.criando = Some((m, Fase::Procurar { pos, visto: None, ate: agora + PROCURAR_MS }));
                     }
                     Ok(false) => {}
@@ -805,7 +816,12 @@ pub mod vivo {
             log.push("npc: nativas para deixar o ped da previa quieto sem o hash esperado; ele fica como o jogo deixar".into());
         }
         if let Ok(mut e) = ESTADO.lock() {
-            *e = Some((Plano { ler_cabeca, ler_quieto, ..Plano::default() }, Instant::now()));
+            let fotos = dir.join(MODO_FOTOS_ARQUIVO).exists();
+            if fotos {
+                log.push(format!("npc: modo fotos ({MODO_FOTOS_ARQUIVO}): ate {CRIADOS_MAX_FOTOS} corpos novos nesta sessao"));
+            }
+            let limite = if fotos { CRIADOS_MAX_FOTOS } else { CRIADOS_MAX };
+            *e = Some((Plano { ler_cabeca, ler_quieto, limite, ..Plano::default() }, Instant::now()));
         }
         PRONTO.store(true, Ordering::Release);
         log.push(format!("npc: nativas conferidas; corpo OTHER ligado ({} modelos no catalogo; guarda {GUARDA_ARQUIVO})", crate::npc_catalogo::MODELOS.len()));
@@ -1305,4 +1321,19 @@ mod tests {
         assert!(QUIETO_NATIVAS.iter().all(|n| n.rva != 0x022D_3120));
         assert_eq!((CLEAR_PED_TASKS_IMMEDIATELY.hash, CLEAR_PED_TASKS_IMMEDIATELY.rva), (crate::historia_save::CLEAR_PED_TASKS_IMMEDIATELY.hash, crate::historia_save::CLEAR_PED_TASKS_IMMEDIATELY.rva));
     }
+
+#[cfg(test)]
+mod testes_modo_fotos {
+    use super::*;
+    #[test]
+    fn limite_normal_e_modo_fotos() {
+        let mut p = Plano::default();
+        assert_eq!(p.limite_criados(), CRIADOS_MAX);
+        p.limite = CRIADOS_MAX_FOTOS;
+        assert_eq!(p.limite_criados(), 80);
+        p.limite = 500;
+        assert_eq!(p.limite_criados(), CRIADOS_MAX_FOTOS, "nunca passa de 80: 16 segura-tarefa ficam livres");
+    }
+}
+
 }
