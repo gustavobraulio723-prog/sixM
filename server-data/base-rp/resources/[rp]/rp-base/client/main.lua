@@ -97,57 +97,62 @@ end
 local function desenharHud()
     if not temUi or not jogando then return end
     local d = hudDados
-    -- embaixo à esquerda: vida, colete, fome e sede (sem painel; texto com sombra por cima do jogo)
-    local baixo = { tipo = 'coluna', posicao = 'baixo-esquerda', x = 44, y = -50, largura = 290, espaco = 8 }
-    -- em cima à direita: voz, carteira, banco, hora
-    local topo = { tipo = 'linha', posicao = 'topo-direita', x = -56, y = 34, espaco = 26 }
+    -- v156: um bloco só, embaixo à direita, sem painel: dinheiro, vida grande e três medidores finos
+    local L = 248
+    local canto = { tipo = 'coluna', posicao = 'baixo-direita', x = -44, y = -44, largura = L, espaco = 8 }
     if d and not aberto then -- com inventário/banco aberto o HUD some (como no design)
         -- multiSIX: a vida mostrada e a do jogo (SixmGetHealth, 0..200); sem ela, a do servidor
         local vj = SixmGetHealth and SixmGetHealth() or nil
         local vida = vj and math.floor(vj / 2 + 0.5)
             or math.floor(math.max(0, math.min(100, (tonumber(d.vida) or 0) / (tonumber(d.vidaMax) or 200) * 100)) + 0.5)
         local fome, sede, colete = math.floor(tonumber(d.fome) or 0), math.floor(tonumber(d.sede) or 0), math.floor(tonumber(d.colete) or 0)
-        local function cor(v) return v <= 20 and ERRO or nil end
-        baixo[#baixo + 1] = { tipo = 'linha', espaco = 12,
-            txt(tostring(vida), 66, cor(vida) or BRANCO, 'display', { sombra = true }), rotulo('VIDA', SUAVE, { sombra = true }) }
-        baixo[#baixo + 1] = barra(vida / 100, 290, 6, cor(vida) or OURO)
-        baixo[#baixo + 1] = { tipo = 'espaco', altura = 4 }
-        baixo[#baixo + 1] = { tipo = 'linha', largura = 290, rotulo('COLETE', SUAVE, { sombra = true }), { tipo = 'espaco', estica = true },
-            txt(tostring(colete), 22, BRANCO, 'display', { sombra = true }) }
-        baixo[#baixo + 1] = barra(colete / 100, 290, 4, '#d8d4cc')
-        baixo[#baixo + 1] = { tipo = 'espaco', altura = 6 }
-        local function meio(nome, v)
-            return { tipo = 'coluna', largura = 134, espaco = 6,
-                { tipo = 'linha', largura = 134, txt(tostring(v), 30, cor(v) or BRANCO, 'display', { sombra = true }), { tipo = 'espaco', estica = true },
-                    rotulo(nome, SUAVE, { sombra = true }) },
-                barra(v / 100, 134, 4, cor(v) or BRANCO) }
-        end
-        baixo[#baixo + 1] = { tipo = 'linha', espaco = 22, meio('FOME', fome), meio('SEDE', sede) }
+        local function cor(v, normal) return v <= 20 and ERRO or normal end
+        local S = { sombra = true }
 
-        local function bloco(grande, pequeno)
-            return { tipo = 'coluna', espaco = 4, txt(grande, 40, BRANCO, 'display', { sombra = true }), rotulo(pequeno, SUAVE, { sombra = true }) }
+        -- hora e voz
+        canto[#canto + 1] = { tipo = 'linha', largura = L,
+            txt(d.hora or '--:--', 14, SUAVE, 'forte', S), { tipo = 'espaco', estica = true },
+            d.falando and txt('FALANDO', 13, VERDE, 'titulo', S) or nil }
+        -- carteira grande, banco pequeno
+        canto[#canto + 1] = { tipo = 'linha', largura = L, { tipo = 'espaco', estica = true },
+            txt(dinheiro(d.carteira), 30, BRANCO, 'display', S) }
+        canto[#canto + 1] = { tipo = 'linha', largura = L, txt('BANCO', 13, APAGADO, 'titulo', S), { tipo = 'espaco', estica = true },
+            txt(dinheiro(d.banco), 14, SUAVE, 'forte', S) }
+        canto[#canto + 1] = { tipo = 'espaco', largura = L, altura = 1, fundo = '#ffffff26' }
+        -- vida: o número manda
+        canto[#canto + 1] = { tipo = 'linha', largura = L,
+            txt('VIDA', 13, APAGADO, 'titulo', S), { tipo = 'espaco', estica = true },
+            txt(tostring(vida), 58, cor(vida, BRANCO), 'display', S) }
+        canto[#canto + 1] = barra(vida / 100, L, 3, cor(vida, OURO))
+        -- colete, fome e sede: três medidores finos lado a lado
+        local function medidor(nome, v, normal)
+            local w = math.floor((L - 2 * 16) / 3)
+            return { tipo = 'coluna', largura = w, espaco = 5,
+                { tipo = 'linha', largura = w, txt(nome, 12, APAGADO, 'titulo', S), { tipo = 'espaco', estica = true },
+                    txt(tostring(v), 13, cor(v, BRANCO), 'forte', S) },
+                barra(v / 100, w, 2, cor(v, normal)) }
         end
-        local sep = { tipo = 'espaco', largura = 1, altura = 58, fundo = '#ffffff38' }
-        topo[#topo + 1] = rotulo(d.falando and 'FALANDO' or 'VOZ', d.falando and VERDE or OURO, { sombra = true })
-        topo[#topo + 1] = sep
-        topo[#topo + 1] = bloco(dinheiro(d.carteira), 'CARTEIRA')
-        topo[#topo + 1] = sep
-        topo[#topo + 1] = bloco(dinheiro(d.banco), 'BANCO')
-        topo[#topo + 1] = sep
-        topo[#topo + 1] = bloco(d.hora or '--:--', ('ID %s · PASSAPORTE %s'):format(tostring(d.id or '-'), tostring(d.personagem or '-')))
+        canto[#canto + 1] = { tipo = 'espaco', altura = 2 }
+        canto[#canto + 1] = { tipo = 'linha', largura = L, espaco = 16,
+            medidor('COLETE', colete, '#d8d4cc'), medidor('FOME', fome, BRANCO), medidor('SEDE', sede, BRANCO) }
+
         local atal = {}
         for i = 1, 5 do if atalhos[i] then atal[#atal + 1] = ('%d %s'):format(i, atalhos[i]) end end
-        if #atal > 0 then baixo[#baixo + 1] = rotulo(table.concat(atal, '   '):upper(), SUAVE, { sombra = true }) end
+        if #atal > 0 then
+            canto[#canto + 1] = { tipo = 'espaco', altura = 2 }
+            canto[#canto + 1] = { tipo = 'linha', largura = L, { tipo = 'espaco', estica = true },
+                txt(table.concat(atal, '   '):upper(), 12, APAGADO, 'titulo', S) }
+        end
     end
-    SetUi('rp_hud', baixo)
-    SetUi('rp_hud_topo', topo)
+    SetUi('rp_hud', canto)
+    SetUi('rp_hud_topo', { tipo = 'coluna', posicao = 'topo-direita' }) -- vazio: tudo foi para o canto de baixo
 end
 
 local titulos = { sucesso = 'FEITO', erro = 'NÃO DEU', aviso = 'ATENÇÃO', info = 'AVISO' }
 local selos = { sucesso = { '+', OURO_BOTAO }, erro = { 'X', '#c8321e' }, aviso = { '!', OURO_BOTAO }, info = { 'i', OURO_BOTAO } }
 local function desenharAvisos()
     if not temUi or not jogando then return end
-    local t = { tipo = 'coluna', posicao = 'topo-direita', x = -56, y = 150, espaco = 8, largura = 400 }
+    local t = { tipo = 'coluna', posicao = 'topo-direita', x = -44, y = 40, espaco = 8, largura = 400 }
     if aberto then SetUi('rp_avisos', t) return end -- inventário/banco abertos mostram o aviso dentro deles (notaNaTela)
     if anuncioAtual then
         t[#t + 1] = { tipo = 'coluna', largura = 400, padding = 18, espaco = 6, fundo = CAIXA,
