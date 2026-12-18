@@ -984,6 +984,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     let mut perf_lines = log.lines;
     let mut flash_desenhando = false;
     let mut ui_rapida = false;
+    let inicio_ui = std::time::Instant::now();
     let mut opcoes_proximo = Instant::now();
     let mut posicao_enviada = Instant::now();
     let mut tela_modo_log = "";
@@ -1453,7 +1454,10 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             };
             // v136: o laço anda rápido enquanto há tela que o jogador está olhando/mexendo (ver o sleep no começo do laço)
             // v140: página HTML na tela (mesmo sem foco) também: ela pode estar animando
+            // v156b: relógio das animações das telas (velocímetro entrando/saindo); animando = laço rápido e redesenho
+            scripts.screens.tempo_ms = inicio_ui.elapsed().as_millis() as u64;
             ui_rapida = carregando.active()
+                || scripts.screens.animando()
                 || scripts.screens.focused()
                 || tela_chat.open
                 || scripts.html_focus.is_some()
@@ -1495,7 +1499,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 }
                 None => {}
             }
-            if !flash_desenhando && !carregando.active() && (resized || tela_chat.needs_draw(now) || !tags.is_empty() || tela_tags_area.is_some() || scripts.screens.dirty || html_dirty) {
+            if !flash_desenhando && !carregando.active() && (resized || tela_chat.needs_draw(now) || !tags.is_empty() || tela_tags_area.is_some() || scripts.screens.dirty || scripts.screens.animando() || html_dirty) {
                 html_dirty = false;
                 let novo = !matches!(tela_canvas.as_ref(), Some(c) if c.w == w && c.h == h);
                 let cv = match tela_canvas.as_mut() {
@@ -1527,6 +1531,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                     && tags.is_empty()
                     && tela_tags_area.is_none()
                     && !scripts.screens.dirty
+                    && !scripts.screens.animando()
                     && !tela_chat.needs_draw(now)
                     && quer_input_agora == tela_input_publicado;
                 if so_html {

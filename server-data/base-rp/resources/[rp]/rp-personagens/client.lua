@@ -119,19 +119,31 @@ local function tela()
     t[#t + 1] = { tipo = 'diagonal', largura = 62, altura = 290, posicao = 'baixo-direita', cor = '#e2b95f80', grossura = 2 }
     -- faixa de ouro na beirada
     t[#t + 1] = { tipo = 'espaco', largura = 10, altura = 1080, fundo = '#e2b95f55', fundo_fim = OURO, gradiente = 'vertical' }
-    -- logotipo: no meio na seleção, em cima da coluna na criação
-    if criando then
-        t[#t + 1] = { tipo = 'imagem', imagem = 'logo', largura = 470, x = 74, y = 92 }
-    else
-        t[#t + 1] = { tipo = 'imagem', imagem = 'logo', largura = 440, posicao = 'centro', x = -40 }
-    end
+    -- logotipo em cima da coluna (o grande, no meio, é o da abertura: o véu)
+    t[#t + 1] = { tipo = 'imagem', imagem = 'logo', largura = 400, x = 80, y = 100 }
     t[#t + 1] = coluna()
     return t
+end
+
+-- v156b: abertura: véu escuro com o logotipo grande no meio por ~1,7 s; depois ele some devagar (0,8 s) e mostra o
+-- personagem no palco. (O jogo por trás não é desfocado de verdade: nenhuma nativa de desfoque da tela conferida nesta
+-- versão; o véu é nosso, por cima.)
+local VEU = 'rp_personagens_veu'
+local veuFeito = false
+local function veu()
+    if veuFeito then return end
+    veuFeito = true
+    SetUi(VEU, { tipo = 'camada', posicao = 'topo-esquerda', largura = 9000, altura = 1080, anima = 'sumir', anima_ms = 800,
+        { tipo = 'espaco', largura = 9000, altura = 1080, fundo = '#050404f2' },
+        { tipo = 'imagem', imagem = 'logo', largura = 560, posicao = 'centro' },
+    })
+    SetTimeout(1700, function() RemoveUi(VEU) end)
 end
 
 local function mostrar()
     if not temUi or jogando then return end
     SetUi(TELA, tela())
+    veu()
     SetNuiFocus(true, true)
     aberta = true
 end
@@ -139,6 +151,7 @@ end
 local function fechar()
     if not temUi then return end
     RemoveUi(TELA)
+    RemoveUi(VEU)
     if aberta then SetNuiFocus(false, false) end
     aberta = false
 end
@@ -199,10 +212,11 @@ local function ligarPalco(p)
     local a = p.personagem
     if not (numero(a.x) and numero(a.y) and numero(a.z)) then return false end
     if not SixmStage(a.x, a.y, a.z, tonumber(a.heading) or 0.0) then print('rp-personagens: SixmStage recusado (veja "palco:" no sixm-client.log)') return false end
-    -- câmera: a do config ou `distancia` m na frente dele (frente pelo heading como no GTA V; NÃO medido no VI)
+    -- câmera: a do config ou `distancia` m na frente dele. O heading é o do /coords (o da memória do personagem,
+    -- game::read_heading_deg: graus anti-horário a partir do +x), então a frente é (cos, sen), como o carro.rs (`frente`).
     local h = math.rad(tonumber(a.heading) or 0.0)
     local dist, alt, lado = tonumber(p.distancia) or 3.2, tonumber(p.altura) or 0.45, tonumber(p.lado) or 0.85
-    local cam = p.camera or { x = a.x - math.sin(h) * dist, y = a.y + math.cos(h) * dist, z = a.z + alt }
+    local cam = p.camera or { x = a.x + math.cos(h) * dist, y = a.y + math.sin(h) * dist, z = a.z + alt }
     local olhar = p.olhar
     if not olhar then
         -- mira um pouco para o lado: ele fica na direita da tela, a coluna na esquerda
@@ -212,6 +226,8 @@ local function ligarPalco(p)
         dx, dy = dx / n, dy / n
         olhar = { x = a.x - dy * lado, y = a.y + dx * lado, z = a.z + 0.3 }
     end
+    print(('rp-personagens: palco camera (%.2f, %.2f, %.2f) olhando (%.2f, %.2f, %.2f); personagem (%.2f, %.2f, %.2f) heading %.1f')
+        :format(cam.x, cam.y, cam.z, olhar.x, olhar.y, olhar.z, a.x, a.y, a.z, tonumber(a.heading) or 0))
     local rx, ry = cam.x - olhar.x, cam.y - olhar.y
     SixmCameraCinematic(olhar.x, olhar.y, olhar.z, { raio = math.sqrt(rx * rx + ry * ry), altura = cam.z - olhar.z,
         angulo = math.deg(math.atan(ry, rx)), giro = 0.0, fov = tonumber(p.fov) or 40.0 })

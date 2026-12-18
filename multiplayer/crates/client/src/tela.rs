@@ -396,6 +396,36 @@ impl Canvas {
         }
     }
 
+    /// v156b: cola outra imagem (alfa pré-multiplicado, como esta) com o canto em (x, y) e opacidade `a` ("source over").
+    pub fn colar(&mut self, src: &Canvas, x: i32, y: i32, a: f32) {
+        let a = a.clamp(0.0, 1.0);
+        if a <= 0.0 {
+            return;
+        }
+        let (lx0, ly0, lx1, ly1) = self.lim();
+        let (j0, j1) = ((ly0 - y).max(0), (ly1 - y).min(src.h as i32));
+        let (i0, i1) = ((lx0 - x).max(0), (lx1 - x).min(src.w as i32));
+        let row = self.w as usize * 4;
+        let srow = src.w as usize * 4;
+        for j in j0..j1 {
+            let d0 = (y + j) as usize * row;
+            let s0 = j as usize * srow;
+            for i in i0..i1 {
+                let si = s0 + i as usize * 4;
+                let sa = f32::from(src.px[si + 3]) * a;
+                if sa <= 0.0 {
+                    continue;
+                }
+                let keep = 1.0 - sa / 255.0;
+                let di = d0 + (x + i) as usize * 4;
+                for k in 0..4 {
+                    let v = f32::from(src.px[si + k]) * a + f32::from(self.px[di + k]) * keep;
+                    self.px[di + k] = v.round().clamp(0.0, 255.0) as u8;
+                }
+            }
+        }
+    }
+
     /// Máscara de cobertura (0..255) de `w` x `h` posta em (x, y).
     fn mask(&mut self, x: i32, y: i32, w: usize, h: usize, m: &[u8], c: Rgba) {
         // v147: o laço já fica dentro do recorte (antes: cada pixel da letra conferia o recorte)

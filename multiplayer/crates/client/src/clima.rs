@@ -279,7 +279,9 @@ impl Plano {
 
     pub fn tick(&mut self, agora_ms: u64, j: &mut dyn Jogo) -> Vec<String> {
         let mut log = Vec::new();
-        if let Some((alvo, parada)) = self.alvo_hora(agora_ms) {
+        // v156b: tela de personagem com palco: o palco segura a hora clara; aqui não corrige até ele soltar
+        let palco = crate::palco::ATIVO.load(std::sync::atomic::Ordering::Acquire);
+        if let (Some((alvo, parada)), false) = (self.alvo_hora(agora_ms), palco) {
             let h = j.chamar(GET_CLOCK_HOURS, &[])[0] as u32 as i32;
             let m = j.chamar(GET_CLOCK_MINUTES, &[])[0] as u32 as i32;
             let jogo = (h * 60 + m) as f64;

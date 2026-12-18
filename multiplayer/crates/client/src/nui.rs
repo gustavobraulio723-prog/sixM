@@ -588,6 +588,43 @@ pub struct Screen {
     pub hover: Option<Vec<usize>>,
     /// v147: impressão da árvore e da posição (feita uma vez por SetUi, não a cada quadro)
     base: u64,
+    /// v156b: animação da tela inteira (raiz `anima = 'subir'` ou `'sumir'`, `anima_ms`, `anima_y`): (ms, deslocamento em y de
+    /// 1080p, entra animando?). 'subir' entra subindo e aparecendo e sai descendo e sumindo; 'sumir' aparece na hora e sai
+    /// sumindo (véu da tela de personagem). Telas animadas são enfeite: nunca recebem teclado nem clique.
+    pub anim: Option<(u32, f32, bool)>,
+    /// v156b: animação em curso: (começo no relógio de `Screens`, entrando?)
+    pub mov: Option<(u64, bool)>,
+    /// v156b: a tela parada desenhada numa imagem só dela (para a animação só colar, sem redesenhar o velocímetro a cada quadro):
+    /// (impressão, escala, x, y em pixels, imagem)
+    cache: Option<(u64, u32, i32, i32, Canvas)>,
+}
+
+/// v156b: `anima = 'subir' | 'sumir'` na raiz: (duração ms, quanto sobe ao entrar em 1080p, entra animando?).
+fn anim_de(v: &Value) -> Option<(u32, f32, bool)> {
+    let o = v.as_object()?;
+    let entra = match o.get("anima").and_then(Value::as_str)? {
+        "subir" => true,
+        "sumir" => false,
+        _ => return None,
+    };
+    let ms = num(o, "anima_ms").map_or(300.0, |m| m.clamp(50.0, 3000.0)) as u32;
+    let dy = if entra { num(o, "anima_y").map_or(40.0, |y| y.clamp(-400.0, 400.0)) } else { 0.0 };
+    Some((ms, dy, entra))
+}
+
+/// (deslocamento y em 1080p, opacidade) da animação no instante `t`; None = parada (ou acabou).
+pub fn anim_em(anim: (u32, f32, bool), mov: (u64, bool), t: u64) -> Option<(f32, f32)> {
+    let p = (t.saturating_sub(mov.0) as f32 / anim.0.max(1) as f32).clamp(0.0, 1.0);
+    if p >= 1.0 {
+        return None;
+    }
+    if mov.1 {
+        let e = 1.0 - (1.0 - p).powi(3); // entra: rápido e freia (ease-out)
+        Some((anim.1 * (1.0 - e), e))
+    } else {
+        let e = p * p * p; // sai: começa devagar e acelera (ease-in)
+        Some((anim.1 * e, 1.0 - e))
+    }
 }
 
 fn impressao_base(root: &Node, anchor: &Anchor) -> u64 {
@@ -602,6 +639,9 @@ impl Screen {
         let (root, anchor, esc) = parse(v)?;
         let base = impressao_base(&root, &anchor);
         let mut s = Screen {
+            anim: anim_de(v),
+            mov: None,
+            cache: None,
             base,
             root,
             anchor,
@@ -622,6 +662,7 @@ impl Screen {
     pub fn update(&mut self, v: &Value) -> Result<(), String> {
         let (root, anchor, esc) = parse(v)?;
         self.base = impressao_base(&root, &anchor);
+        self.anim = anim_de(v);
         self.root = root;
         self.anchor = anchor;
         self.esc = esc;
@@ -835,18 +876,44 @@ impl Screen {
     pub fn draw(&mut self, cv: &mut Canvas, f: &mut Fonts) {
         let s = cv.h as f32 / 1080.0;
         let vw = cv.w as f32 / s;
+        self.desenhar(cv, f, s, vw, 0.0, 0.0);
+    }
+
+    /// Desenha com escala `s` numa tela de `vw` de largura (1080p), tirando (ox, oy) pixels (imagem só desta tela).
+    fn desenhar(&mut self, cv: &mut Canvas, f: &mut Fonts, s: f32, vw: f32, ox: f32, oy: f32) {
         self.placed(vw, f);
         // v147: sem cópia das posições a cada quadro (antes: to_vec com todos os textos)
         let placed = std::mem::take(&mut self.placed);
-        self.draw_placed(&placed, cv, f, s);
+        self.draw_placed(&placed, cv, f, s, ox, oy);
         self.placed = placed;
     }
 
-    fn draw_placed(&self, placed: &[Placed], cv: &mut Canvas, f: &mut Fonts, s: f32) {
+    /// v156b: desenha a tela no meio da animação: a imagem dela parada (feita uma vez por conteúdo), colada deslocada e
+    /// com a opacidade da animação.
+    fn draw_animado(&mut self, cv: &mut Canvas, f: &mut Fonts, dy: f32, alfa: f32) {
+        let s = cv.h as f32 / 1080.0;
+        let vw = cv.w as f32 / s;
+        let b = self.bounds(vw, f);
+        let m = (MAX_BRILHO + 8.0) * s;
+        let (x0, y0) = ((b.x * s - m).floor() as i32, (b.y * s - m).floor() as i32);
+        let (w, h) = ((b.w * s + 2.0 * m).ceil().max(1.0) as u32, (b.h * s + 2.0 * m).ceil().max(1.0) as u32);
+        let chave = self.base;
+        let ok = matches!(&self.cache, Some((k, sb, cx, cy, c)) if *k == chave && *sb == s.to_bits() && *cx == x0 && *cy == y0 && c.w == w && c.h == h);
+        if !ok {
+            let mut img = Canvas::new(w, h);
+            self.desenhar(&mut img, f, s, vw, x0 as f32, y0 as f32);
+            self.cache = Some((chave, s.to_bits(), x0, y0, img));
+        }
+        if let Some((_, _, _, _, img)) = &self.cache {
+            cv.colar(img, x0, y0 + (dy * s).round() as i32, alfa);
+        }
+    }
+
+    fn draw_placed(&self, placed: &[Placed], cv: &mut Canvas, f: &mut Fonts, s: f32, ox: f32, oy: f32) {
         for p in placed {
             let Some(n) = node_at(&self.root, &p.path) else { continue };
             let r = p.rect;
-            let (x, y, w, h) = (r.x * s, r.y * s, r.w * s, r.h * s);
+            let (x, y, w, h) = (r.x * s - ox, r.y * s - oy, r.w * s, r.h * s);
             // v147: com recorte (só um pedaço muda: botão com o mouse em cima, seta), pula o que fica longe dele.
             // Folga igual à de px_rect (letras passam um pouco da caixa).
             if !cv.toca(x, y, w, h, (24.0 * s).max(n.size * s * 0.6) + 2.0) {
@@ -1043,6 +1110,10 @@ pub struct Screens {
     /// v120c: o que cada tela pintou na última entrega (chave, retângulo em pixels, impressão do estado) e o cursor.
     drawn: Vec<Desenho>,
     drawn_cursor: Option<(u32, u32, u32, u32)>,
+    /// v156b: relógio das animações (ms; quem desenha atualiza a cada volta)
+    pub tempo_ms: u64,
+    /// v156b: telas que estavam animando na última entrega (a posição final ainda precisa ser desenhada)
+    animaram: Vec<(String, String)>,
 }
 
 /// Retângulo (x0, y0, x1, y1) em f32 -> (x, y, w, h) em pixels de uma imagem `cw` x `ch`, com folga: as letras
@@ -1138,17 +1209,59 @@ impl Screens {
     pub fn set(&mut self, res: &str, name: &str, v: &Value) -> Result<(), String> {
         self.dirty = true;
         let key = (res.to_string(), name.to_string());
+        let t = self.tempo_ms;
         if let Some((_, s)) = self.list.iter_mut().find(|(k, _)| *k == key) {
-            return s.update(v);
+            s.update(v)?;
+            // estava saindo e voltou: entra de novo
+            if let (Some(_), Some((_, false))) = (s.anim, s.mov) {
+                s.cache = None;
+                s.mov = (t > 0).then_some((t, true));
+            }
+            return Ok(());
         }
-        self.list.push((key, Screen::new(v)?));
+        let mut sc = Screen::new(v)?;
+        if sc.anim.is_some_and(|a| a.2) {
+            // v156b: tela animada (HUD) entra animando e fica POR BAIXO das outras. Sem relógio (tempo 0: testes) = sem animação.
+            sc.mov = (t > 0).then_some((t, true));
+            self.list.insert(0, (key, sc));
+        } else {
+            self.list.push((key, sc));
+        }
         Ok(())
     }
 
     pub fn remove(&mut self, res: &str, name: &str) {
+        let t = self.tempo_ms;
+        let mut saindo = false;
+        if let Some((_, s)) = self.list.iter_mut().find(|((r, n), _)| r == res && n == name) {
+            if s.anim.is_some() && t > 0 {
+                // v156b: sai animando; some de vez quando a animação acaba (em `damage`)
+                if !matches!(s.mov, Some((_, false))) {
+                    s.mov = Some((t, false));
+                    self.dirty = true;
+                }
+                saindo = true;
+            }
+        }
+        if saindo {
+            return;
+        }
         let before = self.list.len();
         self.list.retain(|((r, n), _)| !(r == res && n == name));
         self.dirty |= before != self.list.len();
+    }
+
+    /// v156b: alguma tela animando (quem desenha mantém o laço rápido e redesenha).
+    pub fn animando(&self) -> bool {
+        self.list.iter().any(|(_, s)| s.mov.is_some()) || !self.animaram.is_empty()
+    }
+
+    /// v156b: o retângulo (1080p) que uma tela animada pode ocupar em toda a animação (parada e deslocada).
+    fn faixa_anim(sc: &mut Screen, vw: f32, f: &mut Fonts) -> Rect {
+        let b = sc.bounds(vw, f);
+        let dy = sc.anim.map_or(0.0, |a| a.1);
+        let m = MAX_BRILHO;
+        Rect { x: b.x - m, y: b.y.min(b.y + dy) - m, w: b.w + 2.0 * m, h: b.h + dy.abs() + 2.0 * m }
     }
 
     /// Tudo de um recurso (parou ou o cliente desconectou).
@@ -1189,7 +1302,8 @@ impl Screens {
             return None;
         }
         self.dirty = true;
-        let ((res, _), s) = self.list.last_mut()?;
+        // v156b: telas animadas (HUD, véu) são enfeite: o teclado vai para a última tela de verdade
+        let ((res, _), s) = self.list.iter_mut().rev().find(|(_, s)| s.anim.is_none())?;
         s.key(k).map(|a| (res.clone(), a))
     }
 
@@ -1200,7 +1314,7 @@ impl Screens {
             return;
         }
         let mut over = false;
-        for (_, s) in self.list.iter_mut().rev() {
+        for (_, s) in self.list.iter_mut().rev().filter(|(_, s)| s.anim.is_none()) {
             if over {
                 self.dirty |= s.hover.take().is_some();
                 continue;
@@ -1218,6 +1332,9 @@ impl Screens {
         self.dirty = true;
         let n = self.list.len();
         for i in (0..n).rev() {
+            if self.list[i].1.anim.is_some() {
+                continue;
+            }
             let inside = self.list[i].1.bounds(vw, f).contains(x, y);
             if !inside {
                 continue;
@@ -1236,7 +1353,7 @@ impl Screens {
         if !self.focus_mouse {
             return;
         }
-        for (_, s) in self.list.iter_mut().rev() {
+        for (_, s) in self.list.iter_mut().rev().filter(|(_, s)| s.anim.is_none()) {
             if s.bounds(vw, f).contains(x, y) {
                 self.dirty |= s.wheel(x, y, steps, vw, f);
                 return;
@@ -1255,8 +1372,16 @@ impl Screens {
     /// Desenha todas as telas e o cursor (com o mouse no foco).
     pub fn draw(&mut self, cv: &mut Canvas, f: &mut Fonts) {
         self.dirty = false;
+        let t = self.tempo_ms;
         for (_, s) in &mut self.list {
-            s.draw(cv, f);
+            match (s.anim, s.mov) {
+                (Some(a), Some(mv)) => match anim_em(a, mv, t) {
+                    Some((dy, alfa)) => s.draw_animado(cv, f, dy, alfa),
+                    None if mv.1 => s.draw(cv, f),
+                    None => {} // acabou de sair
+                },
+                _ => s.draw(cv, f),
+            }
         }
         // v124c: a seta volta (o jogo esconde o cursor do Windows por cima da imagem); a de contorno escuro
         if self.focus_mouse {
@@ -1276,12 +1401,6 @@ impl Screens {
         }
         let s = ch as f32 / 1080.0;
         let vw = cw as f32 / s;
-        let mut now = Vec::with_capacity(self.list.len());
-        for (k, sc) in &mut self.list {
-            let b = sc.bounds(vw, f);
-            let r = px_rect(b.x * s, b.y * s, (b.x + b.w) * s, (b.y + b.h) * s, cw, ch).unwrap_or((0, 0, 0, 0));
-            now.push(Desenho::de(k, sc, r));
-        }
         // a seta (Canvas::cursor pinta de -2 a +15 em x e de -2 a +23 em y, em unidades de 1080p)
         let cursor = if self.focus_mouse {
             self.cursor.and_then(|(x, y)| px_rect(x * s - 2.0 * s, y * s - 2.0 * s, x * s + 15.0 * s, y * s + 23.0 * s, cw, ch))
@@ -1290,6 +1409,37 @@ impl Screens {
         };
         let some = |r: (u32, u32, u32, u32)| (r.2 > 0 && r.3 > 0).then_some(r);
         let mut d: Option<(u32, u32, u32, u32)> = None;
+        // v156b: telas animando (e as que acabaram de parar): a faixa toda, todo quadro
+        let t = self.tempo_ms;
+        let mut animando_agora = Vec::new();
+        let mut acabou_de_sair = Vec::new();
+        for (k, sc) in &mut self.list {
+            let estava = self.animaram.contains(k);
+            if let (Some(a), Some(mv)) = (sc.anim, sc.mov) {
+                if anim_em(a, mv, t).is_none() {
+                    sc.mov = None;
+                    sc.cache = None;
+                    if !mv.1 {
+                        acabou_de_sair.push(k.clone());
+                    }
+                }
+            }
+            if sc.mov.is_some() || estava {
+                let r = Self::faixa_anim(sc, vw, f);
+                d = crate::tela::union(d, px_rect(r.x * s, r.y * s, (r.x + r.w) * s, (r.y + r.h) * s, cw, ch));
+            }
+            if sc.mov.is_some() {
+                animando_agora.push(k.clone());
+            }
+        }
+        self.list.retain(|(k, _)| !acabou_de_sair.contains(k));
+        self.animaram = animando_agora;
+        let mut now = Vec::with_capacity(self.list.len());
+        for (k, sc) in &mut self.list {
+            let b = sc.bounds(vw, f);
+            let r = px_rect(b.x * s, b.y * s, (b.x + b.w) * s, (b.y + b.h) * s, cw, ch).unwrap_or((0, 0, 0, 0));
+            now.push(Desenho::de(k, sc, r));
+        }
         let mesma_ordem = now.len() == self.drawn.len() && now.iter().zip(&self.drawn).all(|(a, b)| a.key == b.key);
         if !mesma_ordem {
             // entrou, saiu ou trocou de ordem (por cima/por baixo): tudo que tinha e tem
@@ -1332,7 +1482,7 @@ impl Screens {
             });
         };
         for (_, sc) in &mut self.list {
-            let b = sc.bounds(vw, f);
+            let b = if sc.mov.is_some() { Self::faixa_anim(sc, vw, f) } else { sc.bounds(vw, f) };
             if b.w > 0.0 && b.h > 0.0 {
                 add(b.x * s, b.y * s, (b.x + b.w) * s, (b.y + b.h) * s);
             }
@@ -1810,6 +1960,74 @@ mod tests {
         assert!(a(1, 398) > 0 && a(98, 2) > 0 && a(98, 398) == 0, "diagonal de baixo-esquerda a cima-direita");
         assert!((0..1080).any(|y| (120..380).any(|x| a(x, y) > 0)), "arco");
         assert!((0..100).any(|y| (390..590).any(|x| a(x, y) == 255)), "logo");
+    }
+
+    #[test]
+    fn tela_animada_entra_sai_e_redesenha_so_o_pedaco() {
+        // v156b: o velocímetro ('subir') entra subindo e aparecendo, sai descendo e sumindo; cada quadro da animação
+        // redesenha só a faixa dele e o resultado é igual ao desenho inteiro; parado, nada é redesenhado
+        let mut f = Fonts::load();
+        let mut all = Screens::default();
+        let (w, h) = (1920u32, 1080u32);
+        all.tempo_ms = 1000;
+        all.set("r", "menu", &menu()).unwrap();
+        all.set_focus(true, false);
+        let velo = json!({"tipo": "camada", "posicao": "baixo-direita", "x": -33, "y": -99, "largura": 270, "altura": 236,
+            "anima": "subir", "anima_ms": 300, "anima_y": 40,
+            "1": {"tipo": "arco", "largura": 270, "altura": 236, "valor": 61},
+            "2": {"tipo": "texto", "texto": "61", "tamanho": 50, "fonte": "display", "posicao": "topo", "y": 98}});
+        all.set("r", "velo", &velo).unwrap();
+        assert_eq!(all.names()[0].1, "velo", "tela animada fica por baixo");
+        assert_eq!(all.key(UiKey::Escape).unwrap().1.action, "fechar", "o teclado continua no menu");
+        assert!(all.animando());
+        let mut cv = Canvas::new(w, h);
+        all.draw(&mut cv, &mut f);
+        all.damage(w, h, &mut f);
+        let soma = |cv: &Canvas| cv.px.chunks(4).map(|p| u64::from(p[3])).sum::<u64>();
+        let quadro = |all: &mut Screens, cv: &mut Canvas, f: &mut Fonts, t: u64| -> Option<(u32, u32, u32, u32)> {
+            all.tempo_ms = t;
+            let r = all.damage(w, h, f);
+            if let Some(r) = r {
+                cv.clear_rect(r);
+                cv.set_clip(Some(r));
+                all.draw(cv, f);
+                cv.set_clip(None);
+            }
+            let mut cheio = Canvas::new(w, h);
+            all.draw(&mut cheio, f);
+            assert!(cv.px == cheio.px, "t={t}: pedaço = inteiro");
+            r
+        };
+        let r = quadro(&mut all, &mut cv, &mut f, 1100).unwrap();
+        assert!(r.2 * r.3 < w * h / 8, "só a faixa do velocímetro: {r:?}");
+        let meio = soma(&cv);
+        quadro(&mut all, &mut cv, &mut f, 1300);
+        assert!(!all.animando() || all.animaram.len() == 1);
+        quadro(&mut all, &mut cv, &mut f, 1310);
+        assert!(!all.animando(), "parou");
+        assert!(soma(&cv) > meio, "no meio estava mais transparente");
+        assert_eq!(quadro(&mut all, &mut cv, &mut f, 1400), None, "parado: nada a redesenhar");
+        // sai animando e depois some
+        all.remove("r", "velo");
+        assert!(all.names().iter().any(|n| n.1 == "velo") && all.animando());
+        quadro(&mut all, &mut cv, &mut f, 1500);
+        quadro(&mut all, &mut cv, &mut f, 1720);
+        quadro(&mut all, &mut cv, &mut f, 1730);
+        assert!(!all.names().iter().any(|n| n.1 == "velo"), "saiu");
+        // relógio parado (0): sem animação nenhuma
+        let mut b = Screens::default();
+        b.set("r", "velo", &velo).unwrap();
+        assert!(!b.animando());
+        b.remove("r", "velo");
+        assert!(b.is_empty());
+        // 'sumir': aparece na hora, só a saída anima
+        let mut c = Screens::default();
+        c.tempo_ms = 5;
+        c.set("r", "veu", &json!({"tipo": "espaco", "largura": 100, "altura": 100, "fundo": "#000000", "anima": "sumir", "anima_ms": 800})).unwrap();
+        assert!(!c.animando());
+        c.remove("r", "veu");
+        assert!(c.animando());
+        assert_eq!(anim_em((800, 0.0, false), (5, false), 405), Some((0.0, 0.875)));
     }
 
     #[test]
