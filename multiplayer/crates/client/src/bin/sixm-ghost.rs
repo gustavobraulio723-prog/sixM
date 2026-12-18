@@ -175,6 +175,7 @@ fn main() {
                 pos: [p[0] as f32, p[1] as f32, p[2] as f32],
                 rot,
                 vel: [v[0] as f32, v[1] as f32, v[2] as f32],
+                estado: None,
             });
         } else if let Some(cada) = pulo.filter(|c| *c > 0.5) {
             if t % cada < 0.5 {

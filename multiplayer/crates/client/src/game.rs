@@ -607,7 +607,82 @@ pub mod carro {
     // NÃO usáveis (medido): IS_PED_DUCKING 0x04BD0190 grava sempre 0 (stub) -> agachar não dá para ler;
     // não há SET_PED_TO_RAGDOLL nem TASK_AIM_* no catálogo deste jogo -> ragdoll/mira só vão no log.
 
-    pub const TODAS: [(&str, Nat); 31] = [
+    // v140 (2026-12-17). RVA e nome: VISE `profiles/natives.1.0.2.1.json`; o mesmo RVA no NativeDB do ViceHook
+    // (`tools/data/vicehook-nativedb-1794606036.json`). [file] no exe e95020b2…: cada handler tem `mov rcx,<hash>`
+    // nos primeiros 0x100 bytes e lê as células como escrito em cada uma (objdump dos handlers).
+    /// Sem chave ("Clone Key"): (Vehicle 2, BOOL @+0x10: `cmp dword [rax+0x10],0`). 0 limpa o bit 13 (0x2000).
+    /// Kerosene (MIT) `research/vehicles/NOTES.md:196-204`, visto no jogo por eles; `src/nokey.cpp:8-12`.
+    pub const SET_VEHICLE_NEEDS_KEYS: Nat = (0x04A9_3EA0, 0xE0EF_4FFB_6A7C_23C7);
+    /// Idem, bit 12 (0x1000). (Vehicle 2, BOOL @+0x10).
+    pub const SET_VEHICLE_NEVER_UNLOCKS: Nat = (0x04A9_3F00, 0xEF71_85CF_3B34_C7C6);
+    /// Combustível (Kerosene `research/vehicles/NOTES.md:180-193`, visto no jogo): (Vehicle 2, f32 @+0x10: `vmovss`),
+    /// 0..1 = fração do tanque.
+    pub const SET_PETROL_LEVEL_FRACTION: Nat = (0x04A9_0D90, 0x27AF_2B2C_B362_AC7B);
+    /// (Vehicle 2, f32 @+0x10): o nível não cai abaixo de fração × capacidade; 1.0 = infinito, 0.0 = desligado.
+    pub const SET_MIN_PETROL_LEVEL_FRACTION: Nat = (0x04A9_05B0, 0x6B5A_E56C_DDA2_D72A);
+    /// (Vehicle 2, f32* capacidade @+0x10, f32* nível @+0x18): `mov rdx,[rax+0x10]; mov r8,[rax+0x18]`.
+    /// Kerosene `src/fuel.cpp:37-44` passa dois buffers de 16 bytes alinhados e lê o primeiro f32.
+    pub const GET_VEHICLE_PETROL_CAPACITY_AND_LEVEL: Nat = (0x04A8_6FC0, 0x9D38_25FF_88C2_ACF0);
+    /// Tira uma peça (rastreador): (Vehicle 2, u32 item @+0x10: `mov edx,[rax+0x10]`). Kerosene
+    /// `src/trackers.cpp:28-30`, `research/vehicles/NOTES.md:140-144` (visto no jogo).
+    pub const REMOVE_MOD_ITEM_FROM_VEHICLE: Nat = (0x04A8_CF40, 0xBAF4_5734_DD93_7C4E);
+    /// Rastreadores (joaat): basic, integrated, advanced, military, o quinto da VISE; e o nome do slot "tracker".
+    /// Kerosene (MIT) `src/trackers.cpp:28-30`.
+    pub const RASTREADORES: [u32; 6] = [0x8BC8_BE8D, 0x3A40_2C7E, 0xBCD8_A25F, 0x6CFD_DD3E, 0x2147_F71C, 0x8C57_0222];
+
+    // Estado do carro (portas, pneus, janelas, saúde) — nomes/hashes: ReVIved-MP `docs/findings/a92-grey-areas.md:159-167`
+    // (GPL: só os fatos); uso e escala 0..1 -> 0..250: VI:MP `client/vehsync.h:251-318`, `vehstate.h:115-118`.
+    /// (Vehicle 2) -> f32 em result[0] (`vmovss [result],xmm0`). 0..1 neste jogo.
+    pub const GET_VEHICLE_BODY_HEALTH: Nat = (0x04A8_6150, 0x81CC_3E91_BDEE_C47A);
+    pub const GET_VEHICLE_ENGINE_HEALTH: Nat = (0x04A8_65D0, 0xBC4D_DF7E_6F24_0053);
+    /// (Vehicle 2, int porta @+0x10) -> BOOL.
+    pub const IS_VEHICLE_DOOR_FULLY_OPEN: Nat = (0x04A8_9FE0, 0xC385_6EF8_851E_6EEB);
+    pub const IS_VEHICLE_DOOR_BROKEN: Nat = (0x04A8_9F20, 0xFD52_CBFD_1686_44A9);
+    /// (Vehicle 2, int roda @+0x10, BOOL @+0x18) -> BOOL. Passamos 0 (VI:MP passa FALSE).
+    pub const IS_VEHICLE_TYRE_BURST: Nat = (0x04A8_AAF0, 0x0522_993D_5719_2214);
+    /// (Vehicle 2, int janela @+0x10) -> BOOL.
+    pub const IS_VEHICLE_WINDOW_INTACT: Nat = (0x04A8_ABD0, 0xC1FA_4ED3_F186_EF59);
+    /// (Vehicle 2, f32 @+0x10).
+    pub const SET_VEHICLE_BODY_HEALTH: Nat = (0x04A9_1FD0, 0x0D73_985F_AA33_551B);
+    pub const SET_VEHICLE_ENGINE_HEALTH: Nat = (0x04A9_3100, 0x74B9_AB10_7423_A466);
+    /// (Vehicle 2, int @+0x10, BOOL @+0x18, BOOL @+0x20).
+    pub const SET_VEHICLE_DOOR_OPEN: Nat = (0x04A9_2E20, 0x5B98_DBED_AAF3_1C6D);
+    /// (Vehicle 2, int @+0x10, BOOL @+0x18).
+    pub const SET_VEHICLE_DOOR_SHUT: Nat = (0x04A9_2E90, 0xE02F_15F6_95C3_DB46);
+    pub const SET_VEHICLE_DOOR_BROKEN: Nat = (0x04A9_2BC0, 0x5E39_287F_6999_30DF);
+    /// (Vehicle 2, int @+0x10, BOOL @+0x18, f32 @+0x20). VI:MP: (i, FALSE, 1000.0).
+    pub const SET_VEHICLE_TYRE_BURST: Nat = (0x04A9_4C70, 0x7EBE_F0D1_E7E8_8C8D);
+    /// (Vehicle 2, int @+0x10).
+    pub const REMOVE_VEHICLE_WINDOW: Nat = (0x04A8_D2D0, 0xEA0D_220E_8BA0_EA5D);
+    /// (Vehicle 2).
+    pub const SET_VEHICLE_FIXED: Nat = (0x04A9_3300, 0x562E_51A9_867E_ED7D);
+    /// (Vehicle 2, u32 preset @+0x10). Kerosene `research/vehicles/NOTES.md:44-47,67` (visto); só pega num carro novo
+    /// (`NOTES.md:120`: num Stockade de 17 s não fez nada).
+    pub const APPLY_VEHICLE_PRESET_BY_HASH: Nat = (0x04A7_E950, 0x6641_A3E9_5C5A_9BCF);
+
+    /// As natives que este módulo chama (cada uma é conferida na imagem viva antes de ligar).
+    pub const TODAS: [(&str, Nat); 52] = [
+        ("_SET_VEHICLE_NEEDS_KEYS", SET_VEHICLE_NEEDS_KEYS),
+        ("_SET_VEHICLE_NEVER_UNLOCKS", SET_VEHICLE_NEVER_UNLOCKS),
+        ("_SET_PETROL_LEVEL_FRACTION", SET_PETROL_LEVEL_FRACTION),
+        ("_SET_MIN_PETROL_LEVEL_FRACTION", SET_MIN_PETROL_LEVEL_FRACTION),
+        ("_GET_VEHICLE_PETROL_CAPACITY_AND_LEVEL", GET_VEHICLE_PETROL_CAPACITY_AND_LEVEL),
+        ("_REMOVE_MOD_ITEM_FROM_VEHICLE", REMOVE_MOD_ITEM_FROM_VEHICLE),
+        ("GET_VEHICLE_BODY_HEALTH", GET_VEHICLE_BODY_HEALTH),
+        ("GET_VEHICLE_ENGINE_HEALTH", GET_VEHICLE_ENGINE_HEALTH),
+        ("IS_VEHICLE_DOOR_FULLY_OPEN", IS_VEHICLE_DOOR_FULLY_OPEN),
+        ("_IS_VEHICLE_DOOR_BROKEN", IS_VEHICLE_DOOR_BROKEN),
+        ("IS_VEHICLE_TYRE_BURST", IS_VEHICLE_TYRE_BURST),
+        ("IS_VEHICLE_WINDOW_INTACT", IS_VEHICLE_WINDOW_INTACT),
+        ("SET_VEHICLE_BODY_HEALTH", SET_VEHICLE_BODY_HEALTH),
+        ("SET_VEHICLE_ENGINE_HEALTH", SET_VEHICLE_ENGINE_HEALTH),
+        ("SET_VEHICLE_DOOR_OPEN", SET_VEHICLE_DOOR_OPEN),
+        ("SET_VEHICLE_DOOR_SHUT", SET_VEHICLE_DOOR_SHUT),
+        ("SET_VEHICLE_DOOR_BROKEN", SET_VEHICLE_DOOR_BROKEN),
+        ("SET_VEHICLE_TYRE_BURST", SET_VEHICLE_TYRE_BURST),
+        ("REMOVE_VEHICLE_WINDOW", REMOVE_VEHICLE_WINDOW),
+        ("SET_VEHICLE_FIXED", SET_VEHICLE_FIXED),
+        ("_APPLY_VEHICLE_PRESET_BY_HASH", APPLY_VEHICLE_PRESET_BY_HASH),
         ("REQUEST_MODEL", REQUEST_MODEL),
         ("HAS_MODEL_LOADED", HAS_MODEL_LOADED),
         ("IS_MODEL_A_VEHICLE", IS_MODEL_A_VEHICLE),
@@ -647,6 +722,55 @@ pub mod carro {
     pub const TASK_DONE: u8 = 5;
     pub const TASK_ERROR: u64 = 0x20;
     pub const TASK_RESULT: u64 = 0x28;
+
+    // ---- Tabela de veículos pendentes (v140) ----
+    // ReVIved-MP `docs/findings/a106-pending-set-overflow.md:7-53` e VI:MP `client/pending.h:16-24`,
+    // `client/pendingguard.h:34-37` (GPL: só os fatos). Conferido por nós no exe e95020b2… (2026-12-17):
+    // - 0x03F302F0 grava `mov eax,0x64; mov [rsi+0x3290],rax` (capacidade 100, contagem 0) também em +0x30F8/+0x2F60;
+    // - 0x00EE2BF0 (pós-criação) termina com `mov rcx,[rip→0x99AAD30]; mov rdx,rsi(veículo); call 0x03F30D40`;
+    // - 0x03F30D40 só é chamada de lá; `CREATE_VEHICLE_FROM_PARAMS` 0x02363CB0 (que põe na tabela) só é chamada de
+    //   0x00C2FA66, dentro do spawner do jogo 0x00C2F900 (o mesmo que leva à pós-criação via 0x00DCD860 -> 0x00EE2BE0).
+    // A pós-criação 0x00EE2BF0 recebe (veículo, params) e lê params+0x264/+0x644/+0x6C4: os params são do spawner
+    // do jogo; nós não temos esse bloco (criamos pelo async), então NÃO a chamamos (seria inventar o bloco).
+    /// Global com o ponteiro do gerente de entidades do mundo.
+    pub const PENDENTES_GERENTE: u32 = 0x099A_AD30;
+    /// No gerente: tabela dos veículos `{u32 capacidade, u32 contagem, u32 ids[100]}`.
+    pub const PENDENTES_VEICULOS: u64 = 0x3290;
+    pub const PENDENTES_CAPACIDADE: u32 = 100;
+    /// Não pedimos carro novo com tantos na tabela (o 101º escreve em cima da trava: jogo trava 30 s e fecha).
+    pub const PENDENTES_MAX: u32 = 60;
+    /// Um carro nosso ainda na tabela tanto tempo depois de aparecer: tiramos (VI:MP `pending.h:25-26`).
+    pub const PENDENTE_TIRAR_MS: u64 = 3000;
+    /// Remove (gerente, objeto do veículo). Primeiros bytes: prólogo + `mov eax,[rcx+0x3458]` (a trava da tabela).
+    pub const PENDENTE_REMOVE: u32 = 0x03F3_0D40;
+    pub const PENDENTE_REMOVE_CABECA: [u8; 22] =
+        [0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x8B, 0x81, 0x58, 0x34, 0x00, 0x00];
+    /// Objeto de uma referência de script (rcx = ponteiro para os 16 bytes; nulo se não for entidade). O que o
+    /// GET_ENTITY_MODEL usa (VI:MP `vimp.cpp:4798-4805`). Primeiros bytes conferidos.
+    pub const OBJETO_DE_REF: u32 = 0x00C5_1680;
+    pub const OBJETO_DE_REF_CABECA: [u8; 16] = [0x56, 0x48, 0x83, 0xEC, 0x20, 0xE8, 0x46, 0x5C, 0x7E, 0xFF, 0x48, 0x85, 0xC0, 0x74, 0x1E, 0x48];
+    /// Id da entidade no objeto (u32); de um veículo tem `(id & 0x3E0000) == 0x40000` (0x04E68150 testa isso).
+    pub const ID_TIPO_MASCARA: u32 = 0x3E_0000;
+    pub const ID_TIPO_VEICULO: u32 = 0x4_0000;
+    /// Componente de aparência (0x1E) de um veículo pelo id (u32) -> endereço ou 0; puro, sem trava (objdump).
+    /// O preset (u32) fica no componente +0x2E4 (VI:MP `vehsync.h:20-25`, ReVIved `docs/protocol.md:141-146`).
+    pub const APARENCIA_DE_ID: u32 = 0x04E6_8150;
+    pub const APARENCIA_DE_ID_CABECA: [u8; 16] = [0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D, 0x00, 0x00, 0x04, 0x00, 0x75, 0x3A, 0x81, 0xE1];
+    pub const PRESET_OFF: u64 = 0x2E4;
+
+    /// (capacidade, contagem) da tabela pelos 8 bytes do começo; None = não é a tabela deste build.
+    /// Contagem acima da capacidade = já passou por cima da trava: conta como cheia.
+    pub fn tabela(cab: &[u8]) -> Option<(u32, u32)> {
+        let cab: [u8; 8] = cab.get(..8)?.try_into().ok()?;
+        let cap = u32::from_le_bytes([cab[0], cab[1], cab[2], cab[3]]);
+        let n = u32::from_le_bytes([cab[4], cab[5], cab[6], cab[7]]);
+        (cap == PENDENTES_CAPACIDADE).then_some((cap, n.min(cap)))
+    }
+
+    /// Pode pedir carro novo? Tabela que não dá para ler = sim (como o VI:MP: não sabemos, não bloqueia).
+    pub fn ha_espaco(t: Option<(u32, u32)>) -> bool {
+        t.is_none_or(|(_, n)| n < PENDENTES_MAX)
+    }
 
     /// The game's model-name hash. [file] 0x04F66DE0: MurmurHash3_x64_128 constants
     /// (0x87C37B91114253D5, 0x4CF5AD432745937F, 0x52DCE729, 0x38495AB5, fmix 0xFF51AFD7ED558CCD /

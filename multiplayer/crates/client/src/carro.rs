@@ -17,7 +17,7 @@
 //! Modelos: o jogo identifica um modelo pelo MurmurHash3 de 64 bits do nome em minúsculas
 //! (`game::carro::MODEL_HASH_FN`, conferido no arquivo). `N carro` aceita um nome ou `0x` + 16 hex.
 
-use crate::estado::{self, Amostra, Ext, Suave};
+use crate::estado::{self, Amostra, EstadoCarro, Ext, Suave};
 use crate::game::carro as g;
 use std::collections::BTreeMap;
 
@@ -205,11 +205,40 @@ pub struct Config {
     pub vel: bool,
     /// `carro_atraso = ms` (padrão 150): quanto atrás da última amostra o carro remoto é desenhado.
     pub atraso_ms: u32,
+    /// v140 `carro_pendentes = 1|0|ver` (padrão 1): guarda da tabela de veículos pendentes do jogo (o 101º trava
+    /// o jogo 30 s e fecha): não cria com 60+ na tabela; tira os nossos 3 s depois de aparecer e antes de apagar.
+    /// `ver` = só olha e escreve no log (nunca chama o remove). Fontes em `game::carro::PENDENTES_*`.
+    pub pendentes: u8,
+    /// v140 `carro_sem_chave = 1|0` (padrão 1): carro criado por nós sem "Clone Key" (0, 1 s e 4 s depois de nascer).
+    pub sem_chave: bool,
+    /// v140 `carro_sem_rastreador = 1|0` (padrão 1): tira o rastreador dos carros que criamos.
+    pub sem_rastreador: bool,
+    /// v140 `carro_procurar_perto = 1|0` (padrão 1): GET_CLOSEST_VEHICLE como plano B para achar o carro criado,
+    /// só 10 s depois do personagem existir (Kerosene viu essa native derrubar o jogo logo depois do load).
+    pub perto: bool,
+    /// v140 `carro_estado = 1|0` (padrão 1, só com `carros_jogadores = 1`): manda portas/pneus/janelas/saúde/preset
+    /// do carro que dirigimos e aplica nas cópias dos carros dos outros.
+    pub estado: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { ligado: false, remotos: false, trancar: None, jogadores: false, corpo: false, pulo: false, rot: true, vel: true, atraso_ms: 150 }
+        Config {
+            ligado: false,
+            remotos: false,
+            trancar: None,
+            jogadores: false,
+            corpo: false,
+            pulo: false,
+            rot: true,
+            vel: true,
+            atraso_ms: 150,
+            pendentes: 1,
+            sem_chave: true,
+            sem_rastreador: true,
+            perto: true,
+            estado: true,
+        }
     }
 }
 
@@ -225,13 +254,24 @@ impl Config {
             "carro_rot" => self.rot = v.trim() != "0",
             "carro_vel" => self.vel = v.trim() != "0",
             "carro_atraso" => self.atraso_ms = v.trim().parse::<u32>().map_or(150, |n| n.clamp(0, 1000)),
+            "carro_pendentes" => {
+                self.pendentes = match v.trim() {
+                    "0" => 0,
+                    "ver" | "2" => 2,
+                    _ => 1,
+                }
+            }
+            "carro_sem_chave" => self.sem_chave = v.trim() != "0",
+            "carro_sem_rastreador" => self.sem_rastreador = v.trim() != "0",
+            "carro_procurar_perto" => self.perto = v.trim() != "0",
+            "carro_estado" => self.estado = v.trim() != "0",
             _ => return false,
         }
         true
     }
     pub fn descrever(&self) -> String {
         format!(
-            "carros={} carros_remotos={} carro_trancar={} carros_jogadores={} corpo={} boneco_pulo={} carro_rot={} carro_vel={} carro_atraso={}",
+            "carros={} carros_remotos={} carro_trancar={} carros_jogadores={} corpo={} boneco_pulo={} carro_rot={} carro_vel={} carro_atraso={} carro_pendentes={} carro_sem_chave={} carro_sem_rastreador={} carro_procurar_perto={} carro_estado={}",
             self.ligado as u8,
             self.remotos as u8,
             self.trancar.map_or("-".into(), |n| n.to_string()),
@@ -240,7 +280,12 @@ impl Config {
             self.pulo as u8,
             self.rot as u8,
             self.vel as u8,
-            self.atraso_ms
+            self.atraso_ms,
+            ["0", "1", "ver"][self.pendentes.min(2) as usize],
+            self.sem_chave as u8,
+            self.sem_rastreador as u8,
+            self.perto as u8,
+            self.estado as u8
         )
     }
 }
@@ -287,6 +332,115 @@ pub trait Jogo {
     fn bonecos(&mut self) -> Vec<(u16, Entidade)>;
     /// Diz ao puppet.rs que o boneco deste jogador está num carro (não mover o ped).
     fn boneco_no_carro(&mut self, id: u16, sim: bool);
+    /// v140: (capacidade, contagem) da tabela de veículos pendentes do jogo; None = não deu para ler.
+    fn pendentes(&mut self) -> Option<(u32, u32)> {
+        None
+    }
+    /// v140: tira `e` da tabela de pendentes se estiver lá (`so_ver` = nunca chama o remove).
+    fn tirar_pendente(&mut self, _e: Entidade, _so_ver: bool) -> Tirar {
+        Tirar::NaoLido
+    }
+    /// v140: preset do carro (componente de aparência +0x2E4); None = não deu para ler.
+    fn preset(&mut self, _e: Entidade) -> Option<u32> {
+        None
+    }
+}
+
+/// O que aconteceu ao tirar um carro da tabela de pendentes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Tirar {
+    /// Sem tabela, sem objeto ou sem o remove conferido.
+    NaoLido,
+    /// Não estava na tabela (o jogo já terminou o carro): nada feito.
+    NaoListado,
+    /// Estava (id); `carro_pendentes = ver`: deixado lá.
+    Visto(u32),
+    /// Estava (id) e chamamos o remove do jogo; `ainda` = continua lá depois; `restam` = contagem depois.
+    Tirado { id: u32, ainda: bool, restam: u32 },
+}
+
+/// Quando repetir o "sem chave" depois de nascer (ms): Kerosene `src/nokey.cpp:16-17,31` (0 s, 1 s e 4 s).
+const DESTRAVAR_MS: [u64; 3] = [0, 1000, 4000];
+/// GET_CLOSEST_VEHICLE só depois disto com o personagem existindo (Kerosene `research/visuals/NOTES.md:33-36`:
+/// crash 0xC0000005 logo depois do load; eles passaram a esperar 10 s).
+pub const PERTO_DEPOIS_DO_LOAD_MS: u64 = 10_000;
+/// Estado do carro: ler/aplicar no máximo a cada tanto.
+const ESTADO_MS: u64 = 500;
+
+/// Portas/pneus/janelas/saúde de um carro, pelas natives de leitura (bit = índice 0..5). Preset à parte.
+fn ler_estado(j: &mut dyn Jogo, v: Entidade) -> EstadoCarro {
+    let mut s = EstadoCarro::default();
+    for i in 0..6u64 {
+        let bit = 1u8 << i;
+        let b = |j: &mut dyn Jogo, n: Nat, cel: &[u64]| j.chamar(n, cel)[0] & 0xFF != 0;
+        if b(j, g::IS_VEHICLE_DOOR_FULLY_OPEN, &[v.0, v.1, i]) {
+            s.portas_abertas |= bit;
+        }
+        if b(j, g::IS_VEHICLE_DOOR_BROKEN, &[v.0, v.1, i]) {
+            s.portas_quebradas |= bit;
+        }
+        if b(j, g::IS_VEHICLE_TYRE_BURST, &[v.0, v.1, i, 0]) {
+            s.pneus |= bit;
+        }
+        if !b(j, g::IS_VEHICLE_WINDOW_INTACT, &[v.0, v.1, i]) {
+            s.janelas |= bit;
+        }
+    }
+    s.lataria = estado::saude(f32::from_bits(j.chamar(g::GET_VEHICLE_BODY_HEALTH, &[v.0, v.1])[0] as u32));
+    s.motor = estado::saude(f32::from_bits(j.chamar(g::GET_VEHICLE_ENGINE_HEALTH, &[v.0, v.1])[0] as u32));
+    s
+}
+
+/// Põe em `v` o que difere entre `tem` e `quer` (lógica do VI:MP `vehsync.h:279-318`). `portas` = pode mexer
+/// nas portas abertas/fechadas (não enquanto o boneco entra). Devolve quantas chamadas fez.
+fn aplicar_estado(j: &mut dyn Jogo, v: Entidade, tem: EstadoCarro, quer: &EstadoCarro, portas: bool) -> u32 {
+    let mut tem = tem;
+    let mut n = 0;
+    if EstadoCarro::precisa_consertar(&tem, quer) {
+        j.chamar(g::SET_VEHICLE_FIXED, &[v.0, v.1]);
+        tem = EstadoCarro { preset: tem.preset, ..EstadoCarro::default() };
+        n += 1;
+    }
+    if tem.lataria.abs_diff(quer.lataria) >= 8 {
+        j.chamar(g::SET_VEHICLE_BODY_HEALTH, &[v.0, v.1, f32b(quer.lataria as f32 / 250.0)]);
+        n += 1;
+    }
+    if tem.motor.abs_diff(quer.motor) >= 8 {
+        j.chamar(g::SET_VEHICLE_ENGINE_HEALTH, &[v.0, v.1, f32b(quer.motor as f32 / 250.0)]);
+        n += 1;
+    }
+    for i in 0..6u64 {
+        let bit = 1u8 << i;
+        if quer.portas_quebradas & bit != 0 {
+            if tem.portas_quebradas & bit == 0 {
+                j.chamar(g::SET_VEHICLE_DOOR_BROKEN, &[v.0, v.1, i, 1]);
+                n += 1;
+            }
+        } else if portas && (quer.portas_abertas ^ tem.portas_abertas) & bit != 0 {
+            if quer.portas_abertas & bit != 0 {
+                j.chamar(g::SET_VEHICLE_DOOR_OPEN, &[v.0, v.1, i, 0, 0]);
+            } else {
+                j.chamar(g::SET_VEHICLE_DOOR_SHUT, &[v.0, v.1, i, 0]);
+            }
+            n += 1;
+        }
+        if quer.pneus & bit != 0 && tem.pneus & bit == 0 {
+            j.chamar(g::SET_VEHICLE_TYRE_BURST, &[v.0, v.1, i, 0, f32b(1000.0)]);
+            n += 1;
+        }
+        if quer.janelas & bit != 0 && tem.janelas & bit == 0 {
+            j.chamar(g::REMOVE_VEHICLE_WINDOW, &[v.0, v.1, i]);
+            n += 1;
+        }
+    }
+    n
+}
+
+fn descrever_estado(s: &EstadoCarro) -> String {
+    format!(
+        "portas abertas {:06b} quebradas {:06b}, pneus {:06b}, janelas {:06b}, lataria {}/250, motor {}/250, preset {:#010x}",
+        s.portas_abertas, s.portas_quebradas, s.pneus, s.janelas, s.lataria, s.motor, s.preset
+    )
 }
 
 fn f32b(v: f32) -> u64 {
@@ -324,6 +478,11 @@ struct JogCarro {
     tentativas: u32,
     proxima: u64,
     visto_ms: u64,
+    /// v140: o estado que o motorista mandou, o último que aplicamos, quando olhar de novo, preset já posto.
+    estado_quer: Option<EstadoCarro>,
+    estado_posto: Option<EstadoCarro>,
+    estado_prox: u64,
+    preset_feito: bool,
 }
 
 /// Quanto tempo sem notícia até um jogador de carro ser dado como fora (ms).
@@ -412,6 +571,21 @@ pub struct Carros {
     /// VI_GET_ENTITY_BONE_POSITION_PACKED, "verified-descriptive"): última (pos, vel, instante) e se já disse no log.
     vel_prova: Option<([f32; 3], [f32; 3], std::time::Instant)>,
     vel_provado: bool,
+    /// v140: desde quando o personagem existe (ms do tick); None = ainda não / sumiu (load).
+    me_desde: Option<u64>,
+    perto_adiado: bool,
+    /// v140: carros que criamos, para olhar a tabela de pendentes 3 s depois de aparecer.
+    frescos: Vec<(Entidade, u64)>,
+    /// v140: carros para tirar a chave/rastreador: (carro, nasceu, próximo passo em `DESTRAVAR_MS`).
+    destravar: Vec<(Entidade, u64, usize)>,
+    pend_esperando: bool,
+    pend_log: u64,
+    pend_olhado: u64,
+    pend_maior: u32,
+    pend_tirados: u32,
+    /// v140: estado do carro que dirigimos (carro, estado, lido em).
+    estado_local: Option<(Entidade, EstadoCarro, u64)>,
+    estado_logado: Option<EstadoCarro>,
 }
 
 impl Carros {
@@ -538,6 +712,9 @@ impl Carros {
                     jc.suave.push(a);
                     jc.motorista = c.motorista;
                     jc.visto_ms = agora;
+                    if c.estado.is_some() {
+                        jc.estado_quer = c.estado;
+                    }
                     continue;
                 }
                 self.sair(*id, "trocou de carro ou de assento");
@@ -558,7 +735,23 @@ impl Carros {
             ));
             self.jogadores.insert(
                 *id,
-                JogCarro { modelo: c.modelo, assento: c.assento, motorista: c.motorista, suave, ent: None, dono: false, falhou: false, sentado: None, tentativas: 0, proxima: 0, visto_ms: agora },
+                JogCarro {
+                    modelo: c.modelo,
+                    assento: c.assento,
+                    motorista: c.motorista,
+                    suave,
+                    ent: None,
+                    dono: false,
+                    falhou: false,
+                    sentado: None,
+                    tentativas: 0,
+                    proxima: 0,
+                    visto_ms: agora,
+                    estado_quer: c.estado,
+                    estado_posto: None,
+                    estado_prox: 0,
+                    preset_feito: false,
+                },
             );
         }
         let vivos: Vec<u16> = lista.iter().map(|(id, _)| *id).collect();
@@ -594,14 +787,18 @@ impl Carros {
         let me = j.chamar(g::PLAYER_PED_ID, &[]);
         let me: Entidade = (me[0], me[1]);
         if me == (0, 0) {
+            self.me_desde = None;
             return;
         }
+        self.me_desde.get_or_insert(agora);
         for e in std::mem::take(&mut self.fila_apagar_remoto) {
             if existe(j, e) {
-                j.apagar(e);
+                self.apagar_nosso(j, e);
                 self.l(format!("carro: veiculo do servidor saiu; DELETE_VEHICLE em {:#x}:{:#x}", e.0, e.1));
             }
         }
+        self.pendentes_tick(j, agora);
+        self.destravar_tick(j, agora);
         // Bonecos que saíram de um carro: tirar do carro e devolver ao puppet.rs (antes de apagar o carro).
         for (id, p) in std::mem::take(&mut self.descer) {
             if p != (0, 0) && j.chamar(g::GET_VEHICLE_PED_IS_USING, &[p.0, p.1, 0])[..2] != [0, 0] {
@@ -612,7 +809,7 @@ impl Carros {
         }
         self.mostrar_tick(j);
         if self.cfg.jogadores || self.cfg.corpo {
-            self.ler_ext_local(j, me);
+            self.ler_ext_local(j, me, agora);
         }
         if !self.pulos.is_empty() {
             let bonecos = j.bonecos();
@@ -651,7 +848,7 @@ impl Carros {
     }
 
     /// Lê em que carro/assento o jogador local está (com a pose do carro) e o estado do corpo.
-    fn ler_ext_local(&mut self, j: &mut dyn Jogo, me: Entidade) {
+    fn ler_ext_local(&mut self, j: &mut dyn Jogo, me: Entidade, agora: u64) {
         let mut ext = Ext::default();
         if self.cfg.corpo {
             let b = |j: &mut dyn Jogo, n: Nat, cel: &[u64]| j.chamar(n, cel)[0] & 1 != 0;
@@ -686,8 +883,28 @@ impl Carros {
                 let rot = vec_de(&j.chamar(g::GET_ENTITY_ROTATION, &[v.0, v.1, 2]));
                 let vel = vec_de(&j.chamar(g::GET_ENTITY_VELOCITY, &[v.0, v.1, 0xFFFF_FFFF]));
                 self.provar_velocidade(pos, vel);
+                // v140: só o motorista manda o estado do carro (a cópia dos outros segue o motorista).
+                let estado = if self.cfg.estado && motorista {
+                    match self.estado_local {
+                        Some((e, s, quando)) if e == v && agora < quando + ESTADO_MS => Some(s),
+                        _ => {
+                            let mut s = ler_estado(j, v);
+                            s.preset = j.preset(v).unwrap_or(0);
+                            self.estado_local = Some((v, s, agora));
+                            Some(s)
+                        }
+                    }
+                } else {
+                    None
+                };
+                if let Some(s) = estado {
+                    if self.estado_logado.is_none_or(|o| o.diferente(&s) || o.preset != s.preset) {
+                        self.l(format!("carro: estado do carro que dirigimos: {}", descrever_estado(&s)));
+                        self.estado_logado = Some(s);
+                    }
+                }
                 if modelo != 0 && pos.iter().chain(rot.iter()).chain(vel.iter()).all(|x| x.is_finite()) {
-                    ext.carro = Some(estado::Carro { modelo, assento: assento.clamp(-128, 127) as i8, motorista, pos, rot, vel });
+                    ext.carro = Some(estado::Carro { modelo, assento: assento.clamp(-128, 127) as i8, motorista, pos, rot, vel, estado });
                 }
             }
         }
@@ -757,6 +974,30 @@ impl Carros {
             if agora > jc.visto_ms + JOGADOR_SUMIU_MS {
                 sumiram.push(*id);
                 continue;
+            }
+            if jc.dono && self.cfg.estado {
+                if let Some(quer) = jc.estado_quer {
+                    if !jc.preset_feito && quer.preset != 0 {
+                        // Kerosene: o preset só pega num carro novo; uma vez, logo depois de criar.
+                        jc.preset_feito = true;
+                        j.chamar(g::APPLY_VEHICLE_PRESET_BY_HASH, &[e.0, e.1, quer.preset as u64]);
+                        let lido = j.preset(e);
+                        log.push(format!(
+                            "carro: _APPLY_VEHICLE_PRESET_BY_HASH({:#010x}) no carro do jogador {id}; preset lido depois {}",
+                            quer.preset,
+                            lido.map_or("?".into(), |p| format!("{p:#010x}"))
+                        ));
+                    }
+                    if agora >= jc.estado_prox && jc.estado_posto.is_none_or(|p| p.diferente(&quer)) {
+                        jc.estado_prox = agora + ESTADO_MS;
+                        let tem = ler_estado(j, e);
+                        let n = aplicar_estado(j, e, tem, &quer, jc.sentado.is_some());
+                        jc.estado_posto = Some(quer);
+                        if n > 0 {
+                            log.push(format!("carro: estado do carro do jogador {id}: {n} chamada(s) para {}", descrever_estado(&quer)));
+                        }
+                    }
+                }
             }
             if jc.dono {
                 if let Some(p) = jc.suave.pose(t, atraso, 0.5) {
@@ -905,7 +1146,7 @@ impl Carros {
                     self.apagando = None;
                     return;
                 }
-                j.apagar(v);
+                self.apagar_nosso(j, v);
                 self.l(format!("carro: DELETE_VEHICLE em {:#x}:{:#x}", v.0, v.1));
                 self.apagando = Some((v, 2, agora + 1000));
             }
@@ -960,6 +1201,101 @@ impl Carros {
                 }
                 _ => self.l("carro: nenhum carro nosso para trancar".into()),
             },
+        }
+    }
+
+    /// Apaga um carro nosso: antes tira da tabela de pendentes (apagar NÃO tira o id: ReVIved a106:38).
+    fn apagar_nosso(&mut self, j: &mut dyn Jogo, e: Entidade) {
+        self.frescos.retain(|(f, _)| *f != e);
+        self.destravar.retain(|(d, _, _)| *d != e);
+        self.tirar_pendente(j, e, "antes de apagar");
+        j.apagar(e);
+    }
+
+    fn tirar_pendente(&mut self, j: &mut dyn Jogo, e: Entidade, quando: &str) {
+        if self.cfg.pendentes == 0 {
+            return;
+        }
+        match j.tirar_pendente(e, self.cfg.pendentes == 2) {
+            Tirar::NaoLido | Tirar::NaoListado => {}
+            Tirar::Visto(id) => self.l(format!("carro: pendentes: um carro nosso (id {id:#010x}) ainda esta na tabela {quando} (ver: deixado la)")),
+            Tirar::Tirado { id, ainda, restam } => {
+                self.pend_tirados += 1;
+                self.l(format!(
+                    "carro: pendentes: um carro nosso (id {id:#010x}) ainda estava na tabela {quando}: tirado com 0x03F30D40{} ({} ate agora, {restam} na tabela)",
+                    if ainda { " (CONTINUA la)" } else { "" },
+                    self.pend_tirados
+                ));
+            }
+        }
+    }
+
+    /// 3 s depois de aparecer, um carro nosso que o jogo não terminou sai da tabela; a cada 5 s, o maior número visto.
+    fn pendentes_tick(&mut self, j: &mut dyn Jogo, agora: u64) {
+        if self.cfg.pendentes == 0 {
+            return;
+        }
+        let (prontos, resto): (Vec<_>, Vec<_>) = std::mem::take(&mut self.frescos).into_iter().partition(|(_, t)| agora >= t + g::PENDENTE_TIRAR_MS);
+        self.frescos = resto;
+        for (e, _) in prontos {
+            if existe(j, e) {
+                self.tirar_pendente(j, e, "3 s depois de aparecer");
+            }
+        }
+        if agora >= self.pend_olhado + 5000 {
+            self.pend_olhado = agora;
+            if let Some((cap, n)) = j.pendentes() {
+                if n >= 10 && n > self.pend_maior {
+                    self.pend_maior = n;
+                    self.l(format!("carro: pendentes: {n} veiculos nao terminados na tabela do jogo (de {cap}), o maior ate agora"));
+                }
+            }
+        }
+    }
+
+    /// Sem "Clone Key" e sem rastreador nos carros que criamos (Kerosene `src/nokey.cpp:8-17`, `src/trackers.cpp:12-14`).
+    fn destravar_tick(&mut self, j: &mut dyn Jogo, agora: u64) {
+        let mut i = 0;
+        while i < self.destravar.len() {
+            let (e, nasceu, passo) = self.destravar[i];
+            if agora < nasceu + DESTRAVAR_MS[passo] {
+                i += 1;
+                continue;
+            }
+            if !existe(j, e) {
+                self.destravar.remove(i);
+                continue;
+            }
+            if self.cfg.sem_chave {
+                // `carro_trancar` escolhido pelo dono vale mais que o "destrancado" (1) do Kerosene.
+                if self.cfg.trancar.is_none() {
+                    j.chamar(g::SET_VEHICLE_DOORS_LOCKED, &[e.0, e.1, 1]);
+                }
+                j.chamar(g::SET_VEHICLE_NEEDS_KEYS, &[e.0, e.1, 0]);
+                j.chamar(g::SET_VEHICLE_NEVER_UNLOCKS, &[e.0, e.1, 0]);
+            }
+            let rastreador = self.cfg.sem_rastreador && passo != 1;
+            if rastreador {
+                for item in g::RASTREADORES {
+                    j.chamar(g::REMOVE_MOD_ITEM_FROM_VEHICLE, &[e.0, e.1, item as u64]);
+                }
+            }
+            if passo == 0 {
+                let tranca = j.chamar(g::GET_VEHICLE_DOOR_LOCK_STATUS, &[e.0, e.1])[0] as i32;
+                self.l(format!(
+                    "carro: {:#x}:{:#x}{}{}; status da tranca {tranca} (repete em 1 s e 4 s)",
+                    e.0,
+                    e.1,
+                    if self.cfg.sem_chave { " sem chave: 0xE0EF4FFB6A7C23C7(0) + 0xEF7185CF3B34C7C6(0)" } else { "" },
+                    if rastreador { ", sem rastreador: 0xBAF45734DD937C4E com 5 rastreadores + slot tracker" } else { "" }
+                ));
+            }
+            if passo + 1 < DESTRAVAR_MS.len() {
+                self.destravar[i].2 = passo + 1;
+                i += 1;
+            } else {
+                self.destravar.remove(i);
+            }
         }
     }
 
@@ -1026,6 +1362,29 @@ impl Carros {
                 }
             }
             Fase::Criar { desde } => {
+                if self.cfg.pendentes != 0 {
+                    let tabela = j.pendentes();
+                    if !g::ha_espaco(tabela) {
+                        let n = tabela.map_or(0, |t| t.1);
+                        if !self.pend_esperando || agora >= self.pend_log + 5000 {
+                            self.pend_log = agora;
+                            self.l(format!(
+                                "carro: pendentes: {n} veiculos nao terminados na tabela do jogo (de {}): {} espera (nao criamos com {} ou mais)",
+                                g::PENDENTES_CAPACIDADE,
+                                nome_do_modelo(t.model),
+                                g::PENDENTES_MAX
+                            ));
+                        }
+                        self.pend_esperando = true;
+                        t.fase = Fase::Criar { desde: agora };
+                        self.trabalho = Some(t);
+                        return;
+                    }
+                    if self.pend_esperando {
+                        self.pend_esperando = false;
+                        self.l(format!("carro: pendentes: espaco de novo ({} na tabela): criando", tabela.map_or(0, |t| t.1)));
+                    }
+                }
                 let (pos, heading) = match t.pos {
                     Some(p) => (p, t.heading_rad),
                     None => {
@@ -1071,7 +1430,15 @@ impl Carros {
                         achado = Some((e, "tarefa"));
                     }
                 }
-                if achado.is_none() {
+                let perto_ok = self.cfg.perto && agora >= self.me_desde.unwrap_or(u64::MAX).saturating_add(PERTO_DEPOIS_DO_LOAD_MS) && agora >= desde + 1000;
+                if achado.is_none() && self.cfg.perto && !perto_ok && !self.perto_adiado {
+                    self.perto_adiado = true;
+                    self.l(format!(
+                        "carro: GET_CLOSEST_VEHICLE adiado: so {} s depois do personagem existir (Kerosene viu crash logo depois do load); ate la so a tarefa",
+                        PERTO_DEPOIS_DO_LOAD_MS / 1000
+                    ));
+                }
+                if achado.is_none() && perto_ok {
                     let (c0, c1) = (f32b(pos[0]) | (f32b(pos[1]) << 32), f32b(pos[2]));
                     let r = j.chamar(g::GET_CLOSEST_VEHICLE, &[c0, c1, f32b(8.0), t.model, 0]);
                     let e = (r[0], r[1]);
@@ -1094,6 +1461,13 @@ impl Carros {
                             (agora - desde) as f32 / 1000.0
                         ));
                         self.mostrar.push((e, 20));
+                        if self.cfg.pendentes != 0 {
+                            self.frescos.push((e, agora));
+                        }
+                        if !matches!(t.dono, Dono::Jogador(_)) && (self.cfg.sem_chave || self.cfg.sem_rastreador) {
+                            self.destravar.retain(|(d, _, _)| *d != e);
+                            self.destravar.push((e, agora, 0));
+                        }
                         match t.dono {
                             Dono::Meu => {
                                 self.meu = Some((e, t.model));
@@ -1157,12 +1531,13 @@ impl Carros {
 
     pub fn resumo(&self) -> String {
         format!(
-            "meu carro {}, {} veiculo(s) do servidor ({} no jogo), {} jogador(es) em carro ({} sentado(s))",
+            "meu carro {}, {} veiculo(s) do servidor ({} no jogo), {} jogador(es) em carro ({} sentado(s)), {} tirado(s) da tabela de pendentes",
             self.meu.map_or("nenhum".to_string(), |(e, m)| format!("{} {:#x}:{:#x}", nome_do_modelo(m), e.0, e.1)),
             self.remotos.len(),
             self.remotos.values().filter(|r| r.ent.is_some()).count(),
             self.jogadores.len(),
-            self.jogadores.values().filter(|r| r.sentado.is_some()).count()
+            self.jogadores.values().filter(|r| r.sentado.is_some()).count(),
+            self.pend_tirados
         )
     }
 }
@@ -1179,6 +1554,10 @@ pub mod vivo {
 
     const INTERVALO_MS: u64 = 50;
     static LIGADO: AtomicBool = AtomicBool::new(false);
+    /// v140: bytes conferidos do remove da tabela de pendentes e da busca objeto-da-referência / aparência.
+    static REMOVE_OK: AtomicBool = AtomicBool::new(false);
+    static OBJETO_OK: AtomicBool = AtomicBool::new(false);
+    static APARENCIA_OK: AtomicBool = AtomicBool::new(false);
     static ULTIMO_MS: AtomicU64 = AtomicU64::new(0);
     static ESTADO: Mutex<Option<(Carros, Instant)>> = Mutex::new(None);
 
@@ -1228,6 +1607,73 @@ pub mod vivo {
         fn boneco_no_carro(&mut self, id: u16, sim: bool) {
             crate::puppet::set_in_vehicle(id, sim);
         }
+        fn pendentes(&mut self) -> Option<(u32, u32)> {
+            let m = SelfMem;
+            let mgr = m.u64(self.base + g::PENDENTES_GERENTE as u64)?;
+            if !crate::game::ptr_ok(mgr) {
+                return None;
+            }
+            g::tabela(&m.bytes(mgr + g::PENDENTES_VEICULOS, 8)?)
+        }
+        fn tirar_pendente(&mut self, e: Entidade, so_ver: bool) -> Tirar {
+            if !REMOVE_OK.load(Ordering::Acquire) {
+                return Tirar::NaoLido;
+            }
+            let m = SelfMem;
+            let Some(mgr) = m.u64(self.base + g::PENDENTES_GERENTE as u64).filter(|p| crate::game::ptr_ok(*p)) else { return Tirar::NaoLido };
+            let Some((obj, id)) = self.objeto(e) else { return Tirar::NaoLido };
+            let lista = |m: &SelfMem| -> Option<Vec<u32>> {
+                let (_, n) = g::tabela(&m.bytes(mgr + g::PENDENTES_VEICULOS, 8)?)?;
+                let b = m.bytes(mgr + g::PENDENTES_VEICULOS + 8, n as usize * 4)?;
+                Some(b.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect())
+            };
+            let Some(ids) = lista(&m) else { return Tirar::NaoLido };
+            if !ids.contains(&id) {
+                return Tirar::NaoListado;
+            }
+            if so_ver {
+                return Tirar::Visto(id);
+            }
+            // SAFETY: 0x03F30D40 com os 22 primeiros bytes conferidos em `iniciar`; (gerente, objeto do veículo) é o que
+            // a pós-criação do jogo passa (0x00EE2D80..8A: rcx = [0x99AAD30], rdx = o veículo). Thread de script.
+            let remove: unsafe extern "system" fn(u64, u64) = unsafe { std::mem::transmute((self.base + g::PENDENTE_REMOVE as u64) as usize) };
+            unsafe { remove(mgr, obj) };
+            let depois = lista(&m).unwrap_or_default();
+            Tirar::Tirado { id, ainda: depois.contains(&id), restam: depois.len() as u32 }
+        }
+        fn preset(&mut self, e: Entidade) -> Option<u32> {
+            if !APARENCIA_OK.load(Ordering::Acquire) {
+                return None;
+            }
+            let (_, id) = self.objeto(e)?;
+            // SAFETY: 0x04E68150 com os bytes conferidos; puro (u32 id -> componente ou 0, sem trava).
+            let aparencia: unsafe extern "system" fn(u32) -> u64 = unsafe { std::mem::transmute((self.base + g::APARENCIA_DE_ID as u64) as usize) };
+            let comp = unsafe { aparencia(id) };
+            if comp < 0x1_0000 {
+                return None;
+            }
+            SelfMem.u32(comp + g::PRESET_OFF)
+        }
+    }
+
+    impl Real {
+        /// (objeto, id) de um veículo pela referência de script; None se não for veículo agora.
+        fn objeto(&self, e: Entidade) -> Option<(u64, u32)> {
+            if !OBJETO_OK.load(Ordering::Acquire) || e == (0, 0) {
+                return None;
+            }
+            #[repr(C, align(16))]
+            struct Ref([u64; 2]);
+            let r = Ref([e.0, e.1]);
+            // SAFETY: 0x00C51680 com os bytes conferidos; lê os 16 bytes de `r` (nulo -> 0) e confere o tipo.
+            let objeto_de: unsafe extern "system" fn(*const u64) -> u64 = unsafe { std::mem::transmute((self.base + g::OBJETO_DE_REF as u64) as usize) };
+            let obj = unsafe { objeto_de(r.0.as_ptr()) };
+            if !crate::game::ptr_ok(obj) {
+                return None;
+            }
+            let id = SelfMem.u32(obj + crate::game::ENTITY_HANDLE_OFF)?;
+            (id & g::ID_TIPO_MASCARA == g::ID_TIPO_VEICULO).then_some((obj, id))
+        }
     }
 
     /// Confere as natives e o pino na imagem viva. (pronto, linhas de log)
@@ -1243,6 +1689,32 @@ pub mod vivo {
             return (false, linhas);
         }
         linhas.push(format!("carro: {} natives conferidas; {} seguradores de tarefa livres", g::TODAS.len(), crate::spawn::holders_left()));
+        // v140: funções chamadas direto (não natives): só com os bytes medidos no exe e95020b2… (game::carro).
+        let cabeca = |rva: u32, esperado: &[u8]| mem.bytes(base + rva as u64, esperado.len()).is_some_and(|b| b == esperado);
+        let objeto = cabeca(g::OBJETO_DE_REF, &g::OBJETO_DE_REF_CABECA);
+        let remove = cabeca(g::PENDENTE_REMOVE, &g::PENDENTE_REMOVE_CABECA);
+        let aparencia = cabeca(g::APARENCIA_DE_ID, &g::APARENCIA_DE_ID_CABECA);
+        OBJETO_OK.store(objeto, Ordering::Release);
+        REMOVE_OK.store(objeto && remove && cfg.pendentes != 0, Ordering::Release);
+        APARENCIA_OK.store(objeto && aparencia, Ordering::Release);
+        linhas.push(match (cfg.pendentes, objeto && remove) {
+            (0, _) => "carro: pendentes: DESLIGADO (carro_pendentes = 0)".into(),
+            (_, false) => format!(
+                "carro: pendentes: so a contagem (nao criamos com {}+); o remove 0x03F30D40 / a busca 0x00C51680 nao tem os bytes medidos: NAO tiramos",
+                g::PENDENTES_MAX
+            ),
+            (2, true) => format!("carro: pendentes: ligado em modo ver (nao criamos com {}+; carros nossos na tabela so vao no log)", g::PENDENTES_MAX),
+            _ => format!(
+                "carro: pendentes: ligado (nao criamos com {}+ na tabela; os nossos saem 3 s depois de aparecer e antes de apagar; a pos-criacao 0x00EE2BF0 NAO e chamada: precisa dos params do spawner do jogo)",
+                g::PENDENTES_MAX
+            ),
+        });
+        if let Some(cab) = mem.u64(base + g::PENDENTES_GERENTE as u64).filter(|p| crate::game::ptr_ok(*p)).and_then(|m| mem.bytes(m + g::PENDENTES_VEICULOS, 8)) {
+            linhas.push(format!("carro: pendentes: tabela agora {}", g::tabela(&cab).map_or("com outro formato (nao e a deste build)".into(), |(c, n)| format!("{n} de {c}"))));
+        }
+        if !aparencia {
+            linhas.push("carro: estado: preset desligado (0x04E68150 nao tem os bytes medidos); portas/pneus/saude seguem".into());
+        }
         match ESTADO.lock() {
             Ok(mut e) => *e = Some((Carros::novo(cfg.clone()), Instant::now())),
             Err(_) => return (false, linhas),
@@ -1375,6 +1847,14 @@ mod tests {
         assert!(c.set("carro_trancar", "2") && c.trancar == Some(2));
         assert!(c.set("carro_trancar", "") && c.trancar.is_none());
         assert!(!c.set("outra", "1"));
+        // v140: padrões ligados; `ver` só olha
+        let d = Config::default();
+        assert!(d.pendentes == 1 && d.sem_chave && d.sem_rastreador && d.perto && d.estado);
+        assert!(c.set("carro_pendentes", "ver") && c.pendentes == 2);
+        assert!(c.set("carro_pendentes", "0") && c.pendentes == 0);
+        assert!(c.set("carro_sem_chave", "0") && !c.sem_chave);
+        assert!(c.set("carro_procurar_perto", "0") && !c.perto);
+        assert!(c.descrever().contains("carro_pendentes=0 carro_sem_chave=0"));
     }
 
     const ME: Entidade = (0xAAAA, 0x1);
@@ -1401,6 +1881,16 @@ mod tests {
         movido: Vec<[f32; 3]>,
         pulou: u32,
         ped_local: [bool; 4],
+        /// v140
+        pend: Option<(u32, u32)>,
+        listado: bool,
+        tirados: Vec<(Entidade, bool)>,
+        tarefa_nunca: bool,
+        perto: u32,
+        preset: Option<u32>,
+        /// saúde da lataria (0..1) que o jogo devolve
+        lataria: f32,
+        pneus_furados: u8,
     }
     impl Jogo for Falso {
         fn chamar(&mut self, n: Nat, cel: &[u64]) -> [u64; 4] {
@@ -1454,6 +1944,22 @@ mod tests {
                     [0; 4]
                 }
                 g::GET_DRIVER_SEAT_INDEX => [(-1i64) as u64, 0, 0, 0],
+                g::GET_CLOSEST_VEHICLE => {
+                    self.perto += 1;
+                    if self.criado { [CARRO.0, CARRO.1, 0, 0] } else { [0; 4] }
+                }
+                g::GET_VEHICLE_BODY_HEALTH => [self.lataria.to_bits() as u64, 0, 0, 0],
+                g::GET_VEHICLE_ENGINE_HEALTH => [1.0f32.to_bits() as u64, 0, 0, 0],
+                g::IS_VEHICLE_TYRE_BURST => [((self.pneus_furados >> cel[2]) & 1) as u64, 0, 0, 0],
+                g::IS_VEHICLE_WINDOW_INTACT => [1, 0, 0, 0],
+                g::SET_VEHICLE_TYRE_BURST => {
+                    self.pneus_furados |= 1 << cel[2];
+                    [0; 4]
+                }
+                g::APPLY_VEHICLE_PRESET_BY_HASH => {
+                    self.preset = Some(cel[2] as u32);
+                    [0; 4]
+                }
                 g::GET_SEAT_PED_IS_USING => [(-1i64) as u64, 0, 0, 0],
                 g::WARP_PED_OUT_OF_VEHICLE => {
                     self.dentro = false;
@@ -1473,10 +1979,28 @@ mod tests {
             Criacao::Pedido(0x5000)
         }
         fn tarefa(&mut self, _t: u64) -> Option<(u8, u64, Entidade)> {
-            Some(if self.criado { (5, 0, CARRO) } else { (1, 0, (0, 0)) })
+            Some(if self.criado && !self.tarefa_nunca { (5, 0, CARRO) } else { (1, 0, (0, 0)) })
+        }
+        fn pendentes(&mut self) -> Option<(u32, u32)> {
+            self.pend
+        }
+        fn tirar_pendente(&mut self, e: Entidade, so_ver: bool) -> Tirar {
+            if !self.listado {
+                return Tirar::NaoListado;
+            }
+            self.tirados.push((e, so_ver));
+            if so_ver {
+                return Tirar::Visto(0x40007);
+            }
+            self.listado = false;
+            Tirar::Tirado { id: 0x40007, ainda: false, restam: 0 }
+        }
+        fn preset(&mut self, _e: Entidade) -> Option<u32> {
+            self.preset
         }
         fn apagar(&mut self, e: Entidade) {
             assert_eq!(e, CARRO);
+            assert!(!self.listado || self.pend.is_none(), "apagado ainda na tabela de pendentes");
             self.apagou += 1;
             if !self.dentro {
                 self.existe = false;
@@ -1600,7 +2124,7 @@ mod tests {
     fn ext_carro(x: f32, motorista: bool, assento: i8) -> Option<Ext> {
         Some(Ext {
             corpo: 0,
-            carro: Some(estado::Carro { modelo: model_hash("akane"), assento, motorista, pos: [x, 0.0, 1.0], rot: [0.0, 0.0, 0.3], vel: [10.0, 0.0, 0.0] }),
+            carro: Some(estado::Carro { modelo: model_hash("akane"), assento, motorista, pos: [x, 0.0, 1.0], rot: [0.0, 0.0, 0.3], vel: [10.0, 0.0, 0.0], estado: None }),
         })
     }
 
@@ -1686,5 +2210,133 @@ mod tests {
         c.tick(&mut j, 100);
         c.tick(&mut j, 150);
         assert_eq!(j.pulou, 1, "uma vez por pulo");
+    }
+
+    #[test]
+    fn pendentes_espera_com_60_e_tira_o_nosso() {
+        assert_eq!(g::tabela(&[100, 0, 0, 0, 59, 0, 0, 0]), Some((100, 59)));
+        assert_eq!(g::tabela(&[100, 0, 0, 0, 0xFF, 0, 0, 0]), Some((100, 100)), "passou da capacidade = cheia");
+        assert_eq!(g::tabela(&[99, 0, 0, 0, 1, 0, 0, 0]), None, "outro formato");
+        assert_eq!(g::tabela(&[100, 0, 0]), None);
+        assert!(g::ha_espaco(None) && g::ha_espaco(Some((100, 59))) && !g::ha_espaco(Some((100, 60))));
+
+        let mut c = Carros::novo(Config { ligado: true, ..Default::default() });
+        let mut j = Falso { carregado: true, token: true, pend: Some((100, 60)), ..Default::default() };
+        c.pedir(Pedido::Criar { model: model_hash("akane") });
+        rodar(&mut c, &mut j, 0, 30_000);
+        assert!(!j.criado, "com 60 na tabela nao cria (nem desiste)");
+        assert!(c.trabalho.is_some());
+        let esperas = c.log.iter().filter(|l| l.contains("pendentes: 60 veiculos")).count();
+        assert!((5..=8).contains(&esperas), "log a cada 5 s: {esperas}");
+        j.pend = Some((100, 12));
+        j.listado = true;
+        rodar(&mut c, &mut j, 30_050, 33_000);
+        assert!(j.criado && c.log.iter().any(|l| l.contains("espaco de novo")));
+        assert!(j.tirados.is_empty(), "antes de 3 s nao mexe");
+        rodar(&mut c, &mut j, 33_050, 34_500);
+        assert_eq!(j.tirados, vec![(CARRO, false)], "{:?}", c.log);
+        assert!(c.log.iter().any(|l| l.contains("3 s depois de aparecer: tirado")));
+        // apagar: tira antes (o Falso confere no apagar)
+        j.listado = true;
+        c.pedir(Pedido::Apagar);
+        rodar(&mut c, &mut j, 34_550, 37_000);
+        assert_eq!(j.apagou, 1);
+        assert_eq!(j.tirados.len(), 2);
+        assert!(c.resumo().contains("2 tirado(s)"));
+    }
+
+    #[test]
+    fn pendentes_ver_e_desligado() {
+        let mut c = Carros::novo(Config { ligado: true, pendentes: 2, ..Default::default() });
+        let mut j = Falso { carregado: true, token: true, pend: Some((100, 1)), listado: true, ..Default::default() };
+        c.pedir(Pedido::Criar { model: 9 });
+        rodar(&mut c, &mut j, 0, 5000);
+        assert_eq!(j.tirados, vec![(CARRO, true)]);
+        assert!(c.log.iter().any(|l| l.contains("ver: deixado")));
+        let mut c = Carros::novo(Config { ligado: true, pendentes: 0, ..Default::default() });
+        let mut j = Falso { carregado: true, token: true, pend: Some((100, 99)), listado: true, ..Default::default() };
+        c.pedir(Pedido::Criar { model: 9 });
+        rodar(&mut c, &mut j, 0, 5000);
+        assert!(j.criado && j.tirados.is_empty(), "desligado: cria e nao olha");
+    }
+
+    #[test]
+    fn sem_chave_e_sem_rastreador_em_0_1_e_4_s() {
+        let mut c = Carros::novo(Config { ligado: true, ..Default::default() });
+        let mut j = Falso { carregado: true, token: true, ..Default::default() };
+        c.pedir(Pedido::Criar { model: 9 });
+        rodar(&mut c, &mut j, 0, 8000);
+        let n = |j: &Falso, x: Nat| j.chamadas.iter().filter(|r| **r == x.0).count();
+        assert_eq!(n(&j, g::SET_VEHICLE_NEEDS_KEYS), 3);
+        assert_eq!(n(&j, g::SET_VEHICLE_NEVER_UNLOCKS), 3);
+        assert_eq!(n(&j, g::SET_VEHICLE_DOORS_LOCKED), 3, "destrancado (1) junto");
+        assert_eq!(n(&j, g::REMOVE_MOD_ITEM_FROM_VEHICLE), 2 * g::RASTREADORES.len(), "0 s e 4 s");
+        assert!(c.log.iter().any(|l| l.contains("sem chave") && l.contains("sem rastreador")), "{:?}", c.log);
+        // com carro_trancar escolhido: nao destranca por cima
+        let mut c = Carros::novo(Config { ligado: true, trancar: Some(2), sem_rastreador: false, ..Default::default() });
+        let mut j = Falso { carregado: true, token: true, ..Default::default() };
+        c.pedir(Pedido::Criar { model: 9 });
+        rodar(&mut c, &mut j, 0, 8000);
+        assert_eq!(n(&j, g::SET_VEHICLE_DOORS_LOCKED), 1, "so o pedido do carro_trancar");
+        assert_eq!(n(&j, g::REMOVE_MOD_ITEM_FROM_VEHICLE), 0);
+        assert_eq!(n(&j, g::SET_VEHICLE_NEEDS_KEYS), 3);
+    }
+
+    #[test]
+    fn get_closest_vehicle_so_10_s_depois_do_load() {
+        let mut c = Carros::novo(Config { ligado: true, ..Default::default() });
+        let mut j = Falso { carregado: true, token: true, tarefa_nunca: true, ..Default::default() };
+        c.pedir(Pedido::Criar { model: 9 });
+        rodar(&mut c, &mut j, 0, 9_900);
+        assert!(j.criado);
+        assert_eq!(j.perto, 0, "nada de GET_CLOSEST_VEHICLE antes de 10 s");
+        assert!(c.log.iter().any(|l| l.contains("GET_CLOSEST_VEHICLE adiado")));
+        rodar(&mut c, &mut j, 9_950, 11_000);
+        assert!(j.perto >= 1 && c.meu.is_some(), "{:?}", c.log);
+        // personagem sumiu (load) e voltou: espera de novo
+        let mut c = Carros::novo(Config { ligado: true, perto: false, ..Default::default() });
+        let mut j = Falso { carregado: true, token: true, tarefa_nunca: true, ..Default::default() };
+        c.pedir(Pedido::Criar { model: 9 });
+        rodar(&mut c, &mut j, 20_000, 40_000);
+        assert_eq!(j.perto, 0, "carro_procurar_perto = 0: nunca");
+        assert!(c.log.iter().any(|l| l.contains("nao apareceu")));
+    }
+
+    #[test]
+    fn estado_do_carro_vai_e_e_aplicado() {
+        // motorista: lê e manda
+        let mut c = Carros::novo(Config { jogadores: true, ..Default::default() });
+        let mut j = Falso { dentro: true, existe: true, model: 77, lataria: 0.6, pneus_furados: 0b10, preset: Some(0x25A2_17E7), ..Default::default() };
+        c.tick(&mut j, 0);
+        let st = c.ext_local.carro.unwrap().estado.unwrap();
+        assert_eq!((st.lataria, st.motor, st.pneus, st.janelas, st.preset), (150, 250, 0b10, 0, 0x25A2_17E7));
+        assert!(c.log.iter().any(|l| l.contains("estado do carro que dirigimos")));
+        let antes = j.chamadas.len();
+        c.tick(&mut j, 100);
+        assert!(j.chamadas.len() - antes < 20, "estado so a cada 500 ms");
+        // cópia do carro de outro: preset uma vez, pneu furado e lataria
+        let mut c = Carros::novo(Config { jogadores: true, ..Default::default() });
+        let mut j = Falso { carregado: true, token: true, bonecos: vec![(7, BONECO)], lataria: 1.0, ..Default::default() };
+        let quer = EstadoCarro { pneus: 0b1, lataria: 100, preset: 0x1234, ..Default::default() };
+        let mut t = 0;
+        while t <= 3000 {
+            let mut e = ext_carro(0.0, true, -1);
+            e.as_mut().unwrap().carro.as_mut().unwrap().estado = Some(quer);
+            c.jogadores(&[(7, e)], t);
+            c.tick(&mut j, t);
+            t += 50;
+        }
+        let n = |x: Nat| j.chamadas.iter().filter(|r| **r == x.0).count();
+        assert_eq!(n(g::APPLY_VEHICLE_PRESET_BY_HASH), 1);
+        assert_eq!(j.preset, Some(0x1234));
+        assert_eq!(n(g::SET_VEHICLE_TYRE_BURST), 1, "uma vez (depois ja esta posto)");
+        assert_eq!(n(g::SET_VEHICLE_BODY_HEALTH), 1);
+        assert_eq!(j.pneus_furados, 0b1);
+        assert!(c.log.iter().any(|l| l.contains("estado do carro do jogador 7")), "{:?}", c.log);
+        // carro_estado = 0: nada
+        let mut c = Carros::novo(Config { jogadores: true, estado: false, ..Default::default() });
+        let mut j = Falso { dentro: true, existe: true, model: 77, ..Default::default() };
+        c.tick(&mut j, 0);
+        assert!(c.ext_local.carro.unwrap().estado.is_none());
     }
 }

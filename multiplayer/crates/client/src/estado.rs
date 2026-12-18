@@ -10,8 +10,87 @@
 //!   se num carro: u64 modelo | i8 assento (o que GET_SEAT_PED_IS_USING devolveu) | 3×f32 posição do carro
 //!                 | 3×i16 rotação (rad × 10000, ordem 2 do GET_ENTITY_ROTATION) | 3×i16 velocidade (m/s × 50)
 //! Um leitor de versão 1 ignora bytes a mais (versões futuras acrescentam no fim).
+//!
+//! v140, depois do bloco do carro (só o motorista manda; leitores antigos ignoram):
+//!   u8 marca 'E' (0x45) | u8 portas abertas | u8 portas quebradas | u8 pneus furados | u8 janelas faltando
+//!   (bit = índice 0..5) | u8 lataria 0..250 | u8 motor 0..250 (a saúde 0..1 do jogo × 250) | u32 preset (0 = não lido)
+//! Total com carro e estado: 48 bytes (37 + 11) (o servidor e o lv.rs só passam extensão até 64: `kMaxExt`, server.cpp:601).
+//! O servidor não lê estes bytes (só guarda e repassa): nada muda nele.
 
 pub const VERSAO: u8 = 1;
+pub const MARCA_ESTADO: u8 = 0x45;
+/// Tamanho máximo da extensão que o servidor aceita (`kMaxExt` em `online/net/protocol.h`).
+pub const MAX_EXT: usize = 64;
+
+/// Portas, pneus, janelas, saúde e preset de um carro (bit = índice 0..5). Formato e escala: VI:MP `vehstate.h:20-22,115-118`
+/// (que portou do ReVIved-MP, GPL: só os fatos).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EstadoCarro {
+    pub portas_abertas: u8,
+    pub portas_quebradas: u8,
+    pub pneus: u8,
+    pub janelas: u8,
+    /// 0..250 (saúde 0..1 do jogo × 250).
+    pub lataria: u8,
+    pub motor: u8,
+    /// Preset do carro (componente de aparência +0x2E4); 0 = não lido.
+    pub preset: u32,
+}
+
+impl Default for EstadoCarro {
+    fn default() -> Self {
+        EstadoCarro { portas_abertas: 0, portas_quebradas: 0, pneus: 0, janelas: 0, lataria: 250, motor: 250, preset: 0 }
+    }
+}
+
+/// Saúde 0..1 do jogo -> 0..250 (não-número = inteiro, como o VI:MP).
+pub fn saude(v: f32) -> u8 {
+    if v.is_nan() {
+        return 250;
+    }
+    if v <= 0.0 {
+        0
+    } else if v >= 1.0 {
+        250
+    } else {
+        (v * 250.0 + 0.5) as u8
+    }
+}
+
+impl EstadoCarro {
+    /// Vale mandar/aplicar: mudou uma parte, ou a saúde mudou 8 ou mais (oscila um ou dois pontos).
+    pub fn diferente(&self, o: &EstadoCarro) -> bool {
+        self.portas_abertas != o.portas_abertas
+            || self.portas_quebradas != o.portas_quebradas
+            || self.pneus != o.pneus
+            || self.janelas != o.janelas
+            || self.lataria.abs_diff(o.lataria) >= 8
+            || self.motor.abs_diff(o.motor) >= 8
+    }
+    /// O motorista consertou (está inteiro) e a nossa cópia está quebrada: SET_VEHICLE_FIXED antes do resto.
+    pub fn precisa_consertar(tem: &EstadoCarro, quer: &EstadoCarro) -> bool {
+        let quebrado = tem.portas_quebradas & !quer.portas_quebradas != 0 || tem.pneus & !quer.pneus != 0 || tem.janelas & !quer.janelas != 0;
+        quebrado || (quer.lataria == 250 && quer.motor == 250 && (tem.lataria <= 242 || tem.motor <= 242))
+    }
+    fn encode(&self, o: &mut Vec<u8>) {
+        o.extend_from_slice(&[MARCA_ESTADO, self.portas_abertas, self.portas_quebradas, self.pneus, self.janelas, self.lataria, self.motor]);
+        o.extend_from_slice(&self.preset.to_le_bytes());
+    }
+    fn decode(b: &[u8]) -> Option<EstadoCarro> {
+        if b.len() < 11 || b[0] != MARCA_ESTADO {
+            return None;
+        }
+        Some(EstadoCarro {
+            portas_abertas: b[1] & 0x3F,
+            portas_quebradas: b[2] & 0x3F,
+            pneus: b[3] & 0x3F,
+            janelas: b[4] & 0x3F,
+            lataria: b[5].min(250),
+            motor: b[6].min(250),
+            preset: u32::from_le_bytes([b[7], b[8], b[9], b[10]]),
+        })
+    }
+}
 pub const CORPO_PULO: u16 = 1;
 pub const CORPO_QUEDA: u16 = 2;
 pub const CORPO_RAGDOLL: u16 = 4;
@@ -26,6 +105,8 @@ pub struct Carro {
     /// Radianos, como o GET_ENTITY_ROTATION com ordem 2 devolve (x, y, z).
     pub rot: [f32; 3],
     pub vel: [f32; 3],
+    /// v140: portas/pneus/janelas/saúde/preset (só o motorista manda).
+    pub estado: Option<EstadoCarro>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -61,6 +142,9 @@ impl Ext {
                 for v in c.vel {
                     o.extend_from_slice(&q(v, 50.0).to_le_bytes());
                 }
+                if let Some(s) = &c.estado {
+                    s.encode(&mut o);
+                }
             }
         }
         o
@@ -95,6 +179,7 @@ impl Ext {
                 pos,
                 rot: [s(21) / 10000.0, s(23) / 10000.0, s(25) / 10000.0],
                 vel: [s(27) / 50.0, s(29) / 50.0, s(31) / 50.0],
+                estado: EstadoCarro::decode(&r[33..]),
             }),
         })
     }
@@ -220,7 +305,7 @@ mod tests {
         assert_eq!(Ext::decode(&b), Some(a));
         let c = Ext {
             corpo: CORPO_PULO | CORPO_QUEDA,
-            carro: Some(Carro { modelo: 0xFBF1_DAE4_1545_B75D, assento: -1, motorista: true, pos: [10.5, -20.25, 3.0], rot: [0.1, -0.2, 3.1], vel: [12.0, -3.5, 0.0] }),
+            carro: Some(Carro { modelo: 0xFBF1_DAE4_1545_B75D, assento: -1, motorista: true, pos: [10.5, -20.25, 3.0], rot: [0.1, -0.2, 3.1], vel: [12.0, -3.5, 0.0], estado: None }),
         };
         let e = c.encode();
         assert_eq!(e.len(), 4 + 8 + 1 + 12 + 6 + 6);
@@ -235,6 +320,39 @@ mod tests {
         assert_eq!(Ext::decode(&f), Some(d));
         assert_eq!(Ext::decode(&e[..10]), None);
         assert_eq!(Ext::decode(&[]), None);
+    }
+
+    #[test]
+    fn estado_do_carro_no_fim_e_leitor_antigo() {
+        let st = EstadoCarro { portas_abertas: 0b10, portas_quebradas: 0b1, pneus: 0b1000, janelas: 0b100, lataria: 180, motor: 240, preset: 0x25A2_17E7 };
+        let c = Ext {
+            corpo: 0,
+            carro: Some(Carro { modelo: 9, assento: -1, motorista: true, pos: [1.0, 2.0, 3.0], rot: [0.0; 3], vel: [0.0; 3], estado: Some(st) }),
+        };
+        let e = c.encode();
+        assert_eq!(e.len(), 48);
+        assert!(e.len() <= MAX_EXT, "o servidor (kMaxExt) e o lv.rs jogam fora extensao maior que 64");
+        assert_eq!(Ext::decode(&e), Some(c));
+        // leitor sem o bloco (v139): os 37 primeiros bytes são os mesmos e ele para aí
+        let sem = Ext { carro: Some(Carro { estado: None, ..c.carro.unwrap() }), ..c };
+        assert_eq!(&e[..37], &sem.encode()[..]);
+        assert_eq!(Ext::decode(&e[..37]), Some(sem));
+        // marca errada = sem estado
+        let mut x = e.clone();
+        x[37] = 0;
+        assert_eq!(Ext::decode(&x).unwrap().carro.unwrap().estado, None);
+    }
+
+    #[test]
+    fn saude_e_diferencas() {
+        assert_eq!((saude(1.0), saude(0.0), saude(0.5), saude(-3.0), saude(f32::NAN), saude(9.0)), (250, 0, 125, 0, 250, 250));
+        let a = EstadoCarro::default();
+        assert!(!a.diferente(&EstadoCarro { lataria: 245, ..a }), "oscila pouco");
+        assert!(a.diferente(&EstadoCarro { lataria: 240, ..a }));
+        assert!(a.diferente(&EstadoCarro { pneus: 1, ..a }));
+        let batido = EstadoCarro { lataria: 100, pneus: 3, ..a };
+        assert!(EstadoCarro::precisa_consertar(&batido, &a), "o motorista consertou");
+        assert!(!EstadoCarro::precisa_consertar(&a, &batido), "piorar nao precisa consertar");
     }
 
     #[test]
