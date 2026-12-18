@@ -25,20 +25,20 @@ end
 
 function Banco.depositar(src, valor)
     valor = Regras.inteiroPositivo(valor)
-    if not valor then return false, 'Valor inválido.' end
-    if not Core.tirarDinheiro(src, valor, 'carteira') then return false, 'Você não tem esse dinheiro na carteira.' end
+    if not valor then return false, 'Invalid amount.' end
+    if not Core.tirarDinheiro(src, valor, 'carteira') then return false, 'You do not have that much in your wallet.' end
     Core.darDinheiro(src, valor, 'banco')
-    Core.extrato(Core.personagemId(src), 'deposito', valor, 'Depósito')
-    return true, ('Depositou %s.'):format(Regras.dinheiro(valor))
+    Core.extrato(Core.personagemId(src), 'deposito', valor, 'Deposit')
+    return true, ('Deposited %s.'):format(Regras.dinheiro(valor))
 end
 
 function Banco.sacar(src, valor)
     valor = Regras.inteiroPositivo(valor)
-    if not valor then return false, 'Valor inválido.' end
-    if not Core.tirarDinheiro(src, valor, 'banco') then return false, 'Saldo insuficiente.' end
+    if not valor then return false, 'Invalid amount.' end
+    if not Core.tirarDinheiro(src, valor, 'banco') then return false, 'Insufficient balance.' end
     Core.darDinheiro(src, valor, 'carteira')
-    Core.extrato(Core.personagemId(src), 'saque', -valor, 'Saque')
-    return true, ('Sacou %s.'):format(Regras.dinheiro(valor))
+    Core.extrato(Core.personagemId(src), 'saque', -valor, 'Withdrawal')
+    return true, ('Withdrew %s.'):format(Regras.dinheiro(valor))
 end
 
 -- transferência para outra conta (número = id do personagem), mesmo offline
@@ -46,24 +46,24 @@ function Banco.transferir(src, conta, valor)
     valor = Regras.inteiroPositivo(valor)
     conta = tonumber(conta)
     local meu = Core.personagemId(src)
-    if not valor then return false, 'Valor inválido.' end
-    if not conta or conta == meu or not DB.get('personagens', conta) then return false, 'Conta não encontrada.' end
-    if not Core.tirarDinheiro(src, valor, 'banco') then return false, 'Saldo insuficiente.' end
+    if not valor then return false, 'Invalid amount.' end
+    if not conta or conta == meu or not DB.get('personagens', conta) then return false, 'Account not found.' end
+    if not Core.tirarDinheiro(src, valor, 'banco') then return false, 'Insufficient balance.' end
     local destino = Core.conta_bancaria(conta)
     destino.banco = destino.banco + valor
     local eu, ele = DB.get('personagens', meu), DB.get('personagens', conta)
-    Core.extrato(meu, 'transferencia', -valor, ('Para %s %s (#%d)'):format(ele.nome, ele.sobrenome, conta))
-    Core.extrato(conta, 'transferencia', valor, ('De %s %s (#%d)'):format(eu.nome, eu.sobrenome, meu))
+    Core.extrato(meu, 'transferencia', -valor, ('To %s %s (#%d)'):format(ele.nome, ele.sobrenome, conta))
+    Core.extrato(conta, 'transferencia', valor, ('From %s %s (#%d)'):format(eu.nome, eu.sobrenome, meu))
     DB.salvar()
     local srcDestino = Core.sourceDe(conta)
-    if srcDestino then Core.notificar(srcDestino, 'sucesso', ('Recebeu %s de %s %s.'):format(Regras.dinheiro(valor), eu.nome, eu.sobrenome)) end
-    return true, ('Transferiu %s para %s %s.'):format(Regras.dinheiro(valor), ele.nome, ele.sobrenome)
+    if srcDestino then Core.notificar(srcDestino, 'sucesso', ('You received %s from %s %s.'):format(Regras.dinheiro(valor), eu.nome, eu.sobrenome)) end
+    return true, ('Transferred %s to %s %s.'):format(Regras.dinheiro(valor), ele.nome, ele.sobrenome)
 end
 
 local function operar(src, fn, ...)
     if not Banco.perto(src) then
         TriggerClientEvent('rp:banco', src, { fechar = true })
-        return Core.notificar(src, 'erro', 'Você saiu do banco.')
+        return Core.notificar(src, 'erro', 'You left the bank.')
     end
     local ok, msg = fn(src, ...)
     Core.notificar(src, ok and 'sucesso' or 'erro', msg)
@@ -73,7 +73,7 @@ end
 RegisterNetEvent('rp:banco:abrir', function()
     local src = source
     if not Core.personagemId(src) then return end
-    if not Banco.mandar(src, true) then Core.notificar(src, 'erro', 'Nenhum banco aqui perto.') end
+    if not Banco.mandar(src, true) then Core.notificar(src, 'erro', 'No bank nearby.') end
 end)
 RegisterNetEvent('rp:banco:depositar', function(v) operar(source, Banco.depositar, v) end)
 RegisterNetEvent('rp:banco:sacar', function(v) operar(source, Banco.sacar, v) end)

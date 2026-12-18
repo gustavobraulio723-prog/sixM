@@ -35,13 +35,13 @@ local E = {
     paredecel   = { 0x289A69E5, 0x21E44859 },            -- encostado na parede no celular (feminina / masculina)
 }
 
-local function aviso(t) TriggerEvent('chat:addMessage', { args = { 'Animações', t } }) end
+local function aviso(t) TriggerEvent('chat:addMessage', { args = { 'Animations', t } }) end
 
 local function lista()
     local n = {}
     for k in pairs(E) do n[#n + 1] = k end
     table.sort(n)
-    aviso('/e ' .. table.concat(n, ', /e ') .. '  |  /e parar ou X para parar')
+    aviso('/e ' .. table.concat(n, ', /e ') .. '  |  /e parar or X to stop')
 end
 
 local tem = SixmPlayScenario ~= nil and (SixmScenarioAvailable == nil or SixmScenarioAvailable())
@@ -49,12 +49,12 @@ local tem = SixmPlayScenario ~= nil and (SixmScenarioAvailable == nil or SixmSce
 RegisterCommand('e', function(_, args)
     local nome = args and args[1] and tostring(args[1]):lower() or nil
     if not nome then return lista() end
-    if not tem then return aviso('Este cliente não tem animações; atualize o multiSIX.') end
+    if not tem then return aviso('This client has no animations; update multiSIX.') end
     if nome == 'parar' or nome == 'p' then SixmStopScenario() return end
     local l = E[nome]
-    if not l then return aviso(('"%s" não existe. Digite /e para ver a lista.'):format(nome)) end
-    if not SixmPlayScenario(table.unpack(l)) then aviso('Não deu para pedir a animação agora.') end
+    if not l then return aviso(('"%s" does not exist. Type /e to see the list.'):format(nome)) end
+    if not SixmPlayScenario(table.unpack(l)) then aviso('Could not play the animation right now.') end
 end)
 
 RegisterCommand('e_parar', function() if tem then SixmStopScenario() end end)
-RegisterKeyMapping('e_parar', 'Parar a animação', 'keyboard', 'X')
+RegisterKeyMapping('e_parar', 'Stop the animation', 'keyboard', 'X')

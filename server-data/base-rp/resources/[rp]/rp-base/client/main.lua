@@ -27,11 +27,11 @@ local function dinheiro(v)
     local s = tostring(math.floor(tonumber(v) or 0))
     local neg = s:sub(1, 1) == '-'
     if neg then s = s:sub(2) end
-    s = s:reverse():gsub('(%d%d%d)', '%1.'):reverse():gsub('^%.', '')
+    s = s:reverse():gsub('(%d%d%d)', '%1,'):reverse():gsub('^,', '')
     return (neg and '- $ ' or '$ ') .. s
 end
 local function kg(v)
-    return (('%.1f'):format(tonumber(v) or 0):gsub('%.', ','))
+    return (('%.1f'):format(tonumber(v) or 0))
 end
 -- maiúsculas com acento: o string.upper do Lua não mexe em á, ç, õ... (cada recurso tem o seu Lua; só vale aqui)
 do
@@ -217,7 +217,7 @@ CreateThread(function()
     end
 end)
 
-local titulos = { sucesso = 'FEITO', erro = 'NÃO DEU', aviso = 'ATENÇÃO', info = 'AVISO' }
+local titulos = { sucesso = 'DONE', erro = 'FAILED', aviso = 'WARNING', info = 'NOTICE' }
 local selos = { sucesso = { '+', OURO_BOTAO }, erro = { 'X', '#c8321e' }, aviso = { '!', OURO_BOTAO }, info = { 'i', OURO_BOTAO } }
 local function desenharAvisos()
     if not temUi or not jogando then return end
@@ -225,7 +225,7 @@ local function desenharAvisos()
     if aberto then SetUi('rp_avisos', t) return end -- inventário/banco abertos mostram o aviso dentro deles (notaNaTela)
     if anuncioAtual then
         t[#t + 1] = { tipo = 'coluna', largura = 400, padding = 18, espaco = 6, fundo = CAIXA,
-            rotulo(('ANÚNCIO · %s'):format(tostring(anuncioAtual.por or 'Servidor')):upper(), OURO),
+            rotulo(('ANNOUNCEMENT · %s'):format(tostring(anuncioAtual.por or 'Server')):upper(), OURO),
             txt(tostring(anuncioAtual.texto or ''), 24, BRANCO, 'display'),
         }
     end
@@ -236,7 +236,7 @@ local function desenharAvisos()
             { tipo = 'espaco', largura = 14 },
             { tipo = 'coluna', espaco = 2, largura = 310,
                 { tipo = 'espaco', altura = 8 },
-                txt(titulos[n.tipo] or 'AVISO', 20, BRANCO, 'display'),
+                txt(titulos[n.tipo] or 'NOTICE', 20, BRANCO, 'display'),
                 txt(n.texto, 15, '#d8d4cc'),
                 { tipo = 'espaco', altura = 8 } },
         }
@@ -251,7 +251,7 @@ local function notaNaTela()
     local sl = selos[n.tipo] or selos.info
     return { tipo = 'linha', fundo = CAIXA,
         selo(sl[1], 64, sl[2], n.tipo == 'erro' and BRANCO or ESCURO_TXT, 28), { tipo = 'espaco', largura = 14 },
-        { tipo = 'coluna', espaco = 2, txt(titulos[n.tipo] or 'AVISO', 20, BRANCO, 'display'), txt(n.texto, 15, '#d8d4cc') },
+        { tipo = 'coluna', espaco = 2, txt(titulos[n.tipo] or 'NOTICE', 20, BRANCO, 'display'), txt(n.texto, 15, '#d8d4cc') },
         { tipo = 'espaco', largura = 22 } }
 end
 
@@ -262,7 +262,7 @@ local function desenharDica()
         t.fundo = CAIXA
         t[1] = selo(tostring(dicaAtual.tecla), 60, OURO_BOTAO, ESCURO_TXT, 36)
         t[2] = { tipo = 'espaco', largura = 16 }
-        t[3] = { tipo = 'coluna', espaco = 2, rotulo('USAR', OURO), txt(tostring(dicaAtual.texto):upper(), 26, BRANCO, 'display') }
+        t[3] = { tipo = 'coluna', espaco = 2, rotulo('USE', OURO), txt(tostring(dicaAtual.texto):upper(), 26, BRANCO, 'display') }
         t[4] = { tipo = 'espaco', largura = 26 }
     end
     SetUi('rp_dica', t)
@@ -272,7 +272,7 @@ local abrir -- definida mais embaixo (notificar redesenha a tela aberta)
 local function notificar(tipo, texto)
     if not jogando then
         -- ainda na tela de personagem: não cria tela nova por cima dela (roubaria o teclado); vai pelo chat
-        TriggerEvent('chat:addMessage', { args = { titulos[tipo] or 'Aviso', tostring(texto or '') } })
+        TriggerEvent('chat:addMessage', { args = { titulos[tipo] or 'Notice', tostring(texto or '') } })
         return
     end
     table.insert(notas, 1, { tipo = titulos[tipo] and tipo or 'info', texto = tostring(texto or ''), ate = GetGameTimer() + 4500 })
@@ -334,11 +334,11 @@ local function telaInventario()
     for _, x in ipairs(itens) do porItem[x.item] = x end
 
     local esquerda = { tipo = 'coluna', largura = 552, altura = 740, espaco = 12,
-        cabecalho('I', 'INVENTÁRIO', 'O que você carrega', kg(d.peso), (' / %s kg'):format(kg(d.max))),
+        cabecalho('I', 'INVENTORY', 'What you carry', kg(d.peso), (' / %s kg'):format(kg(d.max))),
         barra((tonumber(d.peso) or 0) / math.max(1, tonumber(d.max) or 1), 552, 4, OURO),
         grade(itens, N_GRADE, 5, function(x) return ladrilho(x, 'inv_sel', x and { item = x.item }, x and inv.sel == x.item) end),
         { tipo = 'espaco', altura = 6 },
-        { tipo = 'linha', espaco = 14, txt('ACESSO RÁPIDO', 24, BRANCO, 'display'), txt('teclas 1 a 5, dentro e fora da mochila', 14, SUAVE) },
+        { tipo = 'linha', espaco = 14, txt('QUICK ACCESS', 24, BRANCO, 'display'), txt('keys 1 to 5, inside and outside the backpack', 14, SUAVE) },
         grade({}, 5, 5, function(_, i)
             local x = atalhos[i] and porItem[atalhos[i]]
             return ladrilho(x, 'inv_sel', x and { item = x.item }, x and inv.sel == x.item, i)
@@ -348,20 +348,20 @@ local function telaInventario()
     local meio = { tipo = 'coluna', largura = 430, altura = 740, alinhar = 'centro' }
     if it then
         local painel = { tipo = 'coluna', largura = 430, padding = 26, espaco = 12, fundo = CAIXA,
-            rotulo('ITEM ESCOLHIDO', OURO),
+            rotulo('SELECTED ITEM', OURO),
             txt(it.nome:upper(), 44, BRANCO, 'display'),
-            txt(('%d na mochila · %s kg cada'):format(tonumber(it.qtd) or 0, kg(it.peso)), 15, SUAVE),
+            txt(('%d in backpack · %s kg each'):format(tonumber(it.qtd) or 0, kg(it.peso)), 15, SUAVE),
             { tipo = 'espaco', altura = 4 },
-            { tipo = 'botao', texto = it.usavel and 'USAR' or 'NÃO DÁ PARA USAR', acao = 'inv_usar', desligado = not it.usavel,
+            { tipo = 'botao', texto = it.usavel and 'USE' or 'CANNOT USE', acao = 'inv_usar', desligado = not it.usavel,
                 altura = 70, fonte = 'display', tamanho = 32, fundo = OURO_BOTAO, cor = ESCURO_TXT },
-            rotulo('QUANTIDADE'),
+            rotulo('QUANTITY'),
             { tipo = 'linha', espaco = 8,
                 { tipo = 'entrada', id = 'qtd', valor = '1', largura = 110, altura = 52, max = 4, fundo = LADRILHO, fonte = 'display', tamanho = 26 },
-                { tipo = 'botao', texto = 'LARGAR NO CHÃO', acao = 'inv_largar', largura = 252, altura = 52, fonte = 'forte', tamanho = 15, fundo = LADRILHO, cor = BRANCO },
+                { tipo = 'botao', texto = 'DROP ON GROUND', acao = 'inv_largar', largura = 252, altura = 52, fonte = 'forte', tamanho = 15, fundo = LADRILHO, cor = BRANCO },
             },
         }
         for i = 1, math.min(3, #perto) do
-            painel[#painel + 1] = { tipo = 'botao', texto = ('DAR A %s'):format(tostring(perto[i].nome):upper()), acao = 'inv_dar',
+            painel[#painel + 1] = { tipo = 'botao', texto = ('GIVE TO %s'):format(tostring(perto[i].nome):upper()), acao = 'inv_dar',
                 dados = { alvo = perto[i].id }, altura = 52, fonte = 'forte', tamanho = 15, fundo = LADRILHO, cor = BRANCO }
         end
         local at = { tipo = 'linha', espaco = 8 }
@@ -369,19 +369,19 @@ local function telaInventario()
             at[#at + 1] = { tipo = 'botao', texto = tostring(i), acao = 'inv_atalho', dados = { slot = i }, largura = 66, altura = 48,
                 fonte = 'display', tamanho = 24, fundo = atalhos[i] == it.item and OURO_BOTAO or LADRILHO, cor = atalhos[i] == it.item and ESCURO_TXT or BRANCO }
         end
-        painel[#painel + 1] = rotulo('ATALHO NO TECLADO')
+        painel[#painel + 1] = rotulo('KEYBOARD SHORTCUT')
         painel[#painel + 1] = at
         meio[#meio + 1] = { tipo = 'espaco', altura = 40 }
         meio[#meio + 1] = painel
     end
 
     local direita = { tipo = 'coluna', largura = 552, altura = 740, espaco = 12,
-        cabecalho('C', 'NO CHÃO', 'Perto de você', tostring(#chao), ' por perto'),
+        cabecalho('G', 'ON THE GROUND', 'Near you', tostring(#chao), ' nearby'),
         barra(0, 552, 4, OURO),
     }
     if #perto == 0 then
         direita[#direita + 1] = { tipo = 'linha', largura = 552, altura = 64, fundo = '#ffffff08', { tipo = 'espaco', largura = 18 },
-            txt('Ninguém perto para dar itens.', 15, SUAVE) }
+            txt('Nobody nearby to give items to.', 15, SUAVE) }
     end
     direita[#direita + 1] = grade(chao, math.max(N_GRADE, math.ceil(#chao / 5) * 5), 5, function(x)
         return ladrilho(x, 'inv_pegar', x and { id = x.id }, false)
@@ -395,14 +395,14 @@ local function telaInventario()
         { tipo = 'linha', { tipo = 'espaco', estica = true }, notaNaTela(), { tipo = 'espaco', estica = true } },
         { tipo = 'espaco', altura = 12 },
         txt(nome, 46, BRANCO, 'display'),
-        txt(('Passaporte %s · Carteira %s'):format(tostring(personagem or '-'), dinheiro(hudDados and hudDados.carteira)), 15, SUAVE),
+        txt(('Passport %s · Wallet %s'):format(tostring(personagem or '-'), dinheiro(hudDados and hudDados.carteira)), 15, SUAVE),
         { tipo = 'espaco', altura = 18 },
-        dicas({ { 'CLIQUE', 'Escolhe' }, { '2 CLIQUES', 'Usa' }, { '1 A 5', 'Atalho' }, { 'ESC', 'Fecha' } }),
+        dicas({ { 'CLICK', 'Select' }, { 'DOUBLE CLICK', 'Use' }, { '1 TO 5', 'Shortcut' }, { 'ESC', 'Close' } }),
     }
 end
 
 -- ---------- banco ----------
-local abas = { { 'depositar', 'DEPOSITAR', 196 }, { 'sacar', 'SACAR', 126 }, { 'transferir', 'TRANSFERIR', 222 } }
+local abas = { { 'depositar', 'DEPOSIT', 172 }, { 'sacar', 'WITHDRAW', 204 }, { 'transferir', 'TRANSFER', 192 } }
 local function telaBanco()
     local d = bancoDados or {}
     local tabs = { tipo = 'linha', espaco = 30 }
@@ -413,36 +413,36 @@ local function telaBanco()
                 fundo = '#00000001', cor = ativa and BRANCO or '#77736b' },
             { tipo = 'espaco', largura = a[3], altura = 4, fundo = ativa and OURO or '#00000000' } }
     end
-    local nomeAba = banco.aba == 'sacar' and 'SACAR' or banco.aba == 'transferir' and 'TRANSFERIR' or 'DEPOSITAR'
+    local nomeAba = banco.aba == 'sacar' and 'WITHDRAW' or banco.aba == 'transferir' and 'TRANSFER' or 'DEPOSIT'
     local esquerda = { tipo = 'coluna', largura = 560, altura = 860, espaco = 12,
-        { tipo = 'linha', espaco = 14, rotulo(tostring(d.agencia or ''):upper(), OURO), rotulo(('CONTA Nº %s'):format(tostring(d.conta or ''))) },
+        { tipo = 'linha', espaco = 14, rotulo(tostring(d.agencia or ''):upper(), OURO), rotulo(('ACCOUNT NO. %s'):format(tostring(d.conta or ''))) },
         { tipo = 'espaco', altura = 24 },
-        rotulo('SALDO'),
+        rotulo('BALANCE'),
         { tipo = 'linha', espaco = 10, txt('$', 64, OURO, 'display'), txt(semCifrao(d.banco), 150, BRANCO, 'display') },
-        { tipo = 'linha', espaco = 14, rotulo('NA CARTEIRA'), txt(dinheiro(d.carteira), 34, BRANCO, 'display') },
+        { tipo = 'linha', espaco = 14, rotulo('IN WALLET'), txt(dinheiro(d.carteira), 34, BRANCO, 'display') },
         { tipo = 'espaco', altura = 30 },
         tabs,
         { tipo = 'espaco', altura = 6 },
-        rotulo('VALOR'),
+        rotulo('AMOUNT'),
         { tipo = 'entrada', id = 'valor', valor = banco.valor, dica = '$ 0', max = 10, altura = 80, fundo = LADRILHO, fonte = 'display', tamanho = 40, acao = 'banco_ok' },
     }
     if banco.aba == 'transferir' then
-        esquerda[#esquerda + 1] = rotulo('CONTA DE DESTINO')
-        esquerda[#esquerda + 1] = { tipo = 'entrada', id = 'conta', dica = 'Nº da conta', max = 10, altura = 56, fundo = LADRILHO, tamanho = 20, acao = 'banco_ok' }
+        esquerda[#esquerda + 1] = rotulo('DESTINATION ACCOUNT')
+        esquerda[#esquerda + 1] = { tipo = 'entrada', id = 'conta', dica = 'Account no.', max = 10, altura = 56, fundo = LADRILHO, tamanho = 20, acao = 'banco_ok' }
     end
     local rap = { tipo = 'linha', espaco = 8 }
-    for _, v in ipairs({ { '+ 100', 100 }, { '+ 500', 500 }, { '+ 1.000', 1000 }, { 'TUDO', 'tudo' } }) do
+    for _, v in ipairs({ { '+ 100', 100 }, { '+ 500', 500 }, { '+ 1,000', 1000 }, { 'ALL', 'tudo' } }) do
         rap[#rap + 1] = { tipo = 'botao', texto = v[1], acao = 'banco_rapido', dados = { v = v[2] }, largura = 134, altura = 44, fonte = 'forte', tamanho = 14, fundo = LADRILHO, cor = BRANCO }
     end
     esquerda[#esquerda + 1] = rap
     esquerda[#esquerda + 1] = { tipo = 'botao', texto = nomeAba, acao = 'banco_ok', altura = 80, fonte = 'display', tamanho = 38, fundo = OURO_BOTAO, cor = ESCURO_TXT }
 
     local direita = { tipo = 'coluna', largura = 500, altura = 860,
-        rotulo('EXTRATO', OURO), { tipo = 'espaco', altura = 14 }, { tipo = 'espaco', largura = 500, altura = 1, fundo = '#ffffff24' } }
+        rotulo('STATEMENT', OURO), { tipo = 'espaco', altura = 14 }, { tipo = 'espaco', largura = 500, altura = 1, fundo = '#ffffff24' } }
     local ex = d.extrato or {}
     if #ex == 0 then
         direita[#direita + 1] = { tipo = 'espaco', altura = 18 }
-        direita[#direita + 1] = txt('Sem movimentações ainda.', 16, SUAVE)
+        direita[#direita + 1] = txt('No transactions yet.', 16, SUAVE)
     end
     for i = 1, math.min(8, #ex) do
         local e = ex[i]
@@ -458,7 +458,7 @@ local function telaBanco()
         { tipo = 'espaco', altura = 60 },
         { tipo = 'linha', esquerda, { tipo = 'espaco', estica = true }, direita },
         { tipo = 'espaco', estica = true },
-        { tipo = 'linha', dicas({ { 'TAB', 'Muda de campo' }, { 'ENTER', 'Confirma' }, { 'ESC', 'Fecha' } }), { tipo = 'espaco', estica = true }, notaNaTela() },
+        { tipo = 'linha', dicas({ { 'TAB', 'Next field' }, { 'ENTER', 'Confirm' }, { 'ESC', 'Close' } }), { tipo = 'espaco', estica = true }, notaNaTela() },
     }
 end
 
@@ -528,7 +528,7 @@ end)
 RegisterNetEvent('rp:anuncio', function(d)
     d = type(d) == 'table' and d or {}
     if not jogando then
-        TriggerEvent('chat:addMessage', { args = { 'Anúncio', tostring(d.texto or '') } })
+        TriggerEvent('chat:addMessage', { args = { 'Announcement', tostring(d.texto or '') } })
         return
     end
     anuncioAtual = { texto = d.texto, por = d.por, ate = GetGameTimer() + 9000 }
@@ -647,20 +647,20 @@ end
 RegisterCommand('inventario', function()
     if jogando and not aberto then TriggerServerEvent('rp:inv:abrir') end
 end)
-RegisterKeyMapping('inventario', 'Abrir o inventário', 'keyboard', 'I')
+RegisterKeyMapping('inventario', 'Open inventory', 'keyboard', 'I')
 
 for i = 1, 5 do
     RegisterCommand('atalho' .. i, function()
         if jogando and not aberto and atalhos[i] then TriggerServerEvent('rp:inv:usar', atalhos[i]) end
     end)
-    RegisterKeyMapping('atalho' .. i, 'Acesso rápido ' .. i, 'keyboard', tostring(i))
+    RegisterKeyMapping('atalho' .. i, 'Quick access ' .. i, 'keyboard', tostring(i))
 end
 
 local bancoPerto = nil
 RegisterCommand('usarbanco', function()
     if jogando and not aberto and bancoPerto then TriggerServerEvent('rp:banco:abrir') end
 end)
-RegisterKeyMapping('usarbanco', 'Usar o banco', 'keyboard', 'E')
+RegisterKeyMapping('usarbanco', 'Use the bank', 'keyboard', 'E')
 
 -- dica "[E] Banco" quando chega perto de um ponto de Config.bancos
 CreateThread(function()

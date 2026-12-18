@@ -27,8 +27,8 @@ local function nomeCorpo(s) return s == 'F' and 'LUCIA' or 'JASON' end
 local function corpoBate() return corpoReal() == estado.sexo end
 local function avisoCorpo()
     local c = corpoReal()
-    if c == nil then return 'Aguarde: lendo o corpo do personagem no jogo.' end
-    return ('Aguarde: seu personagem ainda está trocando para %s (o corpo no jogo é %s).'):format(nomeCorpo(estado.sexo), nomeCorpo(c))
+    if c == nil then return 'Please wait: reading your character\'s body in the game.' end
+    return ('Please wait: your character is still switching to %s (the body in the game is %s).'):format(nomeCorpo(estado.sexo), nomeCorpo(c))
 end
 local desenhar
 -- v156: personagem mostrado no palco da tela de personagem (rp-personagens manda 'rp:roupas:previa'); nil depois de entrar
@@ -63,7 +63,7 @@ end
 
 local function dinheiro(v)
     local s = tostring(math.floor(tonumber(v) or 0))
-    return '$ ' .. s:reverse():gsub('(%d%d%d)', '%1.'):reverse():gsub('^%.', '')
+    return '$ ' .. s:reverse():gsub('(%d%d%d)', '%1,'):reverse():gsub('^,', '')
 end
 local function txt(t, tam, cor, fonte, extra)
     local x = { tipo = 'texto', texto = tostring(t), tamanho = tam, cor = cor, fonte = fonte }
@@ -83,14 +83,14 @@ local function categorias()
     return l
 end
 
-local function nomeCat(c) return c.nome end
+local function nomeCat(c) return (estado.sexo == 'F' and c.lucia or c.jason) or c.chave or c.nome end
 
 local function telaLoja()
     local cats = categorias()
     estado.cat = math.max(1, math.min(#cats, estado.cat))
     local cat = cats[estado.cat]
 
-    local esquerda = { tipo = 'coluna', largura = 380, espaco = 3, rotulo('CATEGORIAS', OURO), { tipo = 'espaco', altura = 8 } }
+    local esquerda = { tipo = 'coluna', largura = 380, espaco = 3, rotulo('CATEGORIES', OURO), { tipo = 'espaco', altura = 8 } }
     for i, c in ipairs(cats) do
         local sel = i == estado.cat
         esquerda[#esquerda + 1] = { tipo = 'botao', texto = nomeCat(c):upper(), acao = 'roupas_cat', dados = { i = i }, largura = 380, altura = 24,
@@ -100,17 +100,17 @@ local function telaLoja()
     local meio = { tipo = 'coluna', largura = 760, espaco = 10 }
     local bate = corpoBate()
     if not bate then
-        meio[#meio + 1] = txt('AGUARDE', 60, BRANCO, 'display')
+        meio[#meio + 1] = txt('PLEASE WAIT', 60, BRANCO, 'display')
         meio[#meio + 1] = txt(avisoCorpo(), 18, OURO, 'forte')
-        meio[#meio + 1] = txt('A loja abre sozinha quando o corpo do jogo for o do seu personagem.', 14, SUAVE)
+        meio[#meio + 1] = txt('The shop opens by itself once the game body matches your character.', 14, SUAVE)
     elseif cat then
         local itens, pagina, paginas, total = Roupas.pagina(cat, estado.sexo, estado.busca, estado.pagina, ConfigRoupas.porPagina)
         estado.pagina = pagina
         meio[#meio + 1] = txt(nomeCat(cat):upper(), 60, BRANCO, 'display')
         meio[#meio + 1] = { tipo = 'linha', espaco = 12,
-            txt(('%d PEÇAS · %s CADA'):format(total, dinheiro(Roupas.preco(cat))), 13, SUAVE, 'forte'),
+            txt(('%d ITEMS · %s EACH'):format(total, dinheiro(Roupas.preco(cat))), 13, SUAVE, 'forte'),
             { tipo = 'espaco', estica = true },
-            { tipo = 'entrada', id = 'busca', dica = 'Buscar', valor = estado.busca, max = 24, largura = 220, altura = 40, fundo = LADRILHO, tamanho = 15, acao = 'roupas_buscar' },
+            { tipo = 'entrada', id = 'busca', dica = 'Search', valor = estado.busca, max = 24, largura = 220, altura = 40, fundo = LADRILHO, tamanho = 15, acao = 'roupas_buscar' },
         }
         for _, it in ipairs(itens) do
             local vestindo = estado.usando[cat.chave] == it[1]
@@ -121,21 +121,21 @@ local function telaLoja()
                     txt(it[3] ~= '' and it[3] or ('0x' .. it[1]), 13, SUAVE),
                 },
                 { tipo = 'espaco', estica = true },
-                { tipo = 'botao', texto = vestindo and 'VESTINDO' or 'VESTIR', acao = 'roupas_comprar', dados = { h = it[1] }, desligado = vestindo,
+                { tipo = 'botao', texto = vestindo and 'WEARING' or 'WEAR', acao = 'roupas_comprar', dados = { h = it[1] }, desligado = vestindo,
                     largura = 150, altura = 42, fonte = 'forte', tamanho = 14, fundo = vestindo and '#ffffff10' or OURO_BOTAO, cor = vestindo and SUAVE or ESCURO_TXT },
                 { tipo = 'espaco', largura = 8 },
             }
         end
         meio[#meio + 1] = { tipo = 'linha', espaco = 10,
-            { tipo = 'botao', texto = '‹ ANTERIOR', acao = 'roupas_pagina', dados = { d = -1 }, desligado = pagina <= 1, largura = 160, altura = 42, fonte = 'forte', tamanho = 13, fundo = LADRILHO, cor = BRANCO },
+            { tipo = 'botao', texto = '‹ PREVIOUS', acao = 'roupas_pagina', dados = { d = -1 }, desligado = pagina <= 1, largura = 160, altura = 42, fonte = 'forte', tamanho = 13, fundo = LADRILHO, cor = BRANCO },
             txt(('%d / %d'):format(pagina, paginas), 26, BRANCO, 'display'),
-            { tipo = 'botao', texto = 'PRÓXIMA ›', acao = 'roupas_pagina', dados = { d = 1 }, desligado = pagina >= paginas, largura = 160, altura = 42, fonte = 'forte', tamanho = 13, fundo = LADRILHO, cor = BRANCO },
+            { tipo = 'botao', texto = 'NEXT ›', acao = 'roupas_pagina', dados = { d = 1 }, desligado = pagina >= paginas, largura = 160, altura = 42, fonte = 'forte', tamanho = 13, fundo = LADRILHO, cor = BRANCO },
         }
     end
 
     -- direita: o que está vestindo (da loja) e as roupas salvas
     local idx = Roupas.indice()
-    local direita = { tipo = 'coluna', largura = 440, padding = 24, espaco = 8, fundo = CAIXA, rotulo('VESTINDO', OURO) }
+    local direita = { tipo = 'coluna', largura = 440, padding = 24, espaco = 8, fundo = CAIXA, rotulo('WEARING', OURO) }
     local n = 0
     for chave, h in pairs(estado.usando) do
         local e = idx[h]
@@ -143,40 +143,40 @@ local function telaLoja()
         direita[#direita + 1] = { tipo = 'linha', largura = 392, altura = 40, espaco = 8,
             { tipo = 'coluna', largura = 280, txt(e and e.item[2] or ('0x' .. h), 14, BRANCO, 'forte'), txt(e and nomeCat(e.cat) or chave, 11, SUAVE) },
             { tipo = 'espaco', estica = true },
-            { tipo = 'botao', texto = 'TIRAR', acao = 'roupas_tirar', dados = { c = chave }, largura = 90, altura = 34, fonte = 'forte', tamanho = 12, fundo = LADRILHO, cor = BRANCO },
+            { tipo = 'botao', texto = 'REMOVE', acao = 'roupas_tirar', dados = { c = chave }, largura = 90, altura = 34, fonte = 'forte', tamanho = 12, fundo = LADRILHO, cor = BRANCO },
         }
     end
-    if n == 0 then direita[#direita + 1] = txt('Nada comprado aqui ainda.', 14, APAGADO) end
+    if n == 0 then direita[#direita + 1] = txt('Nothing bought here yet.', 14, APAGADO) end
     direita[#direita + 1] = { tipo = 'espaco', altura = 10 }
-    direita[#direita + 1] = rotulo('ROUPAS SALVAS', OURO)
+    direita[#direita + 1] = rotulo('SAVED OUTFITS', OURO)
     for i, s in ipairs(estado.salvas) do
         direita[#direita + 1] = { tipo = 'linha', largura = 392, altura = 40, espaco = 8,
-            { tipo = 'coluna', largura = 200, txt(s.nome, 14, BRANCO, 'forte'), txt(('%d peças'):format(tonumber(s.pecas) or 0), 11, SUAVE) },
+            { tipo = 'coluna', largura = 200, txt(s.nome, 14, BRANCO, 'forte'), txt(('%d items'):format(tonumber(s.pecas) or 0), 11, SUAVE) },
             { tipo = 'espaco', estica = true },
-            { tipo = 'botao', texto = 'USAR', acao = 'roupas_usar', dados = { i = i }, desligado = not bate, largura = 80, altura = 34, fonte = 'forte', tamanho = 12, fundo = OURO_BOTAO, cor = ESCURO_TXT },
-            { tipo = 'botao', texto = 'APAGAR', acao = 'roupas_apagar', dados = { i = i }, largura = 90, altura = 34, fonte = 'forte', tamanho = 12, fundo = LADRILHO, cor = BRANCO },
+            { tipo = 'botao', texto = 'USE', acao = 'roupas_usar', dados = { i = i }, desligado = not bate, largura = 80, altura = 34, fonte = 'forte', tamanho = 12, fundo = OURO_BOTAO, cor = ESCURO_TXT },
+            { tipo = 'botao', texto = 'DELETE', acao = 'roupas_apagar', dados = { i = i }, largura = 90, altura = 34, fonte = 'forte', tamanho = 12, fundo = LADRILHO, cor = BRANCO },
         }
     end
     direita[#direita + 1] = { tipo = 'linha', espaco = 8,
-        { tipo = 'entrada', id = 'nome', dica = 'Nome da roupa', max = 24, largura = 250, altura = 44, fundo = LADRILHO, tamanho = 15, acao = 'roupas_salvar' },
-        { tipo = 'botao', texto = 'SALVAR', acao = 'roupas_salvar', largura = 134, altura = 44, fonte = 'forte', tamanho = 14, fundo = OURO_BOTAO, cor = ESCURO_TXT },
+        { tipo = 'entrada', id = 'nome', dica = 'Outfit name', max = 24, largura = 250, altura = 44, fundo = LADRILHO, tamanho = 15, acao = 'roupas_salvar' },
+        { tipo = 'botao', texto = 'SAVE', acao = 'roupas_salvar', largura = 134, altura = 44, fonte = 'forte', tamanho = 14, fundo = OURO_BOTAO, cor = ESCURO_TXT },
     }
     if not temRoupa then
-        direita[#direita + 1] = txt('Atualize o multiSIX: este cliente não veste roupas.', 13, '#ff6a55')
+        direita[#direita + 1] = txt('Update multiSIX: this client cannot wear clothes.', 13, '#ff6a55')
     end
 
     return {
         tipo = 'coluna', posicao = 'centro', largura = 9000, altura = 1080, padding = 56, fundo = '#060505d9', esc = 'roupas_fechar',
         { tipo = 'linha',
-            txt('LOJA DE', 34, BRANCO, 'display'), { tipo = 'espaco', largura = 12 }, txt('ROUPAS', 34, OURO, 'display'),
+            txt('CLOTHING', 34, BRANCO, 'display'), { tipo = 'espaco', largura = 12 }, txt('STORE', 34, OURO, 'display'),
             { tipo = 'espaco', estica = true },
             txt(estado.sexo == 'F' and 'LUCIA' or 'JASON', 14, OURO, 'forte'), { tipo = 'espaco', largura = 24 },
-            txt('CARTEIRA ' .. dinheiro(estado.carteira), 14, BRANCO, 'forte'),
+            txt('WALLET ' .. dinheiro(estado.carteira), 14, BRANCO, 'forte'),
         },
         { tipo = 'espaco', altura = 30 },
         { tipo = 'linha', espaco = 40, esquerda, meio, { tipo = 'espaco', estica = true }, direita },
         { tipo = 'espaco', estica = true },
-        txt('ESC fecha · as peças são do próprio GTA VI (catálogo do jogo)', 14, SUAVE),
+        txt('ESC closes · items come from GTA VI itself (the game catalog)', 14, SUAVE),
     }
 end
 

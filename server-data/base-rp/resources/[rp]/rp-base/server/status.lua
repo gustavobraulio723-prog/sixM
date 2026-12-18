@@ -53,7 +53,7 @@ function Status.cair()
             if dano and not IsEntityDead(GetPlayerPed(src)) then
                 -- multiSIX: a vida do jogo e a verdade; o dano entra no personagem do jogador (o HUD le de la)
                 TriggerClientEvent('rp:vidaMudar', src, Config.status.danoZerado)
-                Core.notificar(src, 'aviso', p.fome == 0 and 'Você está com muita fome.' or 'Você está com muita sede.')
+                Core.notificar(src, 'aviso', p.fome == 0 and 'You are very hungry.' or 'You are very thirsty.')
             end
         end
     end

@@ -26,7 +26,7 @@ RegisterCommand('ooc', function(src, _, raw)
     falar(src, raw, '[OOC]', { 170, 170, 170 }, todos)
 end)
 RegisterCommand('a', function(src, _, raw)
-    if not Core.ehAdmin(src) then return Core.notificar(src, 'erro', 'Você não tem permissão.') end
+    if not Core.ehAdmin(src) then return Core.notificar(src, 'erro', 'You do not have permission.') end
     local staff = {}
     for id in pairs(Core.online) do if Core.ehAdmin(id) then staff[#staff + 1] = id end end
     local texto = resto(raw)

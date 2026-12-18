@@ -15,8 +15,8 @@ function Conexao.ban(lic)
 end
 
 function Conexao.textoBan(b)
-    local quando = (b.ate or 0) > 0 and ('até ' .. os.date('%d/%m/%Y %H:%M', b.ate)) or 'para sempre'
-    return ('Você está banido %s. Motivo: %s'):format(quando, b.motivo or 'sem motivo')
+    local quando = (b.ate or 0) > 0 and ('until ' .. os.date('%Y-%m-%d %H:%M', b.ate)) or 'forever'
+    return ('You are banned %s. Reason: %s'):format(quando, b.motivo or 'no reason')
 end
 
 -- 'aprovado' | 'pendente' (e o código do pedido)
@@ -69,11 +69,11 @@ end
 AddEventHandler('playerConnecting', function(nome, setKickReason, deferrals)
     local src = source
     deferrals.defer()
-    deferrals.update('Conferindo sua conta...')
+    deferrals.update('Checking your account...')
     local lic = GetPlayerIdentifierByType(src, 'license')
     if not lic then
         if Config.exigirLicenca then
-            return deferrals.done('Este servidor exige entrar pelo launcher 6M.')
+            return deferrals.done('This server requires joining through the 6M launcher.')
         end
         lic = 'name:' .. tostring(nome)
     end
@@ -91,7 +91,7 @@ AddEventHandler('playerConnecting', function(nome, setKickReason, deferrals)
     end
     local estado, codigo = Conexao.whitelist(lic, nome)
     if estado ~= 'aprovado' then
-        return deferrals.done(('Whitelist: seu pedido nº %d está esperando aprovação. Peça a um admin: /aprovar %d'):format(codigo, codigo))
+        return deferrals.done(('Whitelist: your request #%d is waiting for approval. Ask an admin: /aprovar %d'):format(codigo, codigo))
     end
     deferrals.done()
 end)
@@ -99,47 +99,47 @@ end)
 -- ---------- comandos de staff (whitelist e banimento) ----------
 local function staff(src)
     if Core.ehAdmin(src) then return true end
-    Core.notificar(src, 'erro', 'Você não tem permissão.')
+    Core.notificar(src, 'erro', 'You do not have permission.')
 end
 
 RegisterCommand('pendentes', function(src)
     if not staff(src) then return end
     local l = Conexao.pendentes()
-    if #l == 0 then return Core.avisar(src, 'Nenhum pedido de whitelist.') end
+    if #l == 0 then return Core.avisar(src, 'No whitelist requests.') end
     local t = {}
-    for _, w in ipairs(l) do t[#t + 1] = ('nº %d %s'):format(w.codigo, w.nome or '?') end
-    Core.avisar(src, 'Pendentes: ' .. table.concat(t, ' | '))
+    for _, w in ipairs(l) do t[#t + 1] = ('#%d %s'):format(w.codigo, w.nome or '?') end
+    Core.avisar(src, 'Pending: ' .. table.concat(t, ' | '))
 end)
 
 RegisterCommand('aprovar', function(src, args)
     if not staff(src) then return end
     local ok, w = Conexao.aprovar(args[1])
-    if not ok then return Core.notificar(src, 'erro', 'Uso: /aprovar número (veja /pendentes)') end
+    if not ok then return Core.notificar(src, 'erro', 'Usage: /aprovar number (see /pendentes)') end
     print(('rp-base: whitelist nº %d (%s) aprovada por %s'):format(w.codigo, w.nome or '?', src == 0 and 'console' or GetPlayerName(src)))
-    Core.notificar(src, 'sucesso', ('Whitelist nº %d (%s) aprovada.'):format(w.codigo, w.nome or '?'))
+    Core.notificar(src, 'sucesso', ('Whitelist #%d (%s) approved.'):format(w.codigo, w.nome or '?'))
 end)
 
 RegisterCommand('reprovar', function(src, args)
     if not staff(src) then return end
     local lic, w = Conexao.pedido(args[1])
-    if not w then return Core.notificar(src, 'erro', 'Uso: /reprovar número') end
+    if not w then return Core.notificar(src, 'erro', 'Usage: /reprovar number') end
     DB.del('whitelist', lic)
-    Core.notificar(src, 'sucesso', ('Pedido nº %d apagado.'):format(w.codigo))
+    Core.notificar(src, 'sucesso', ('Request #%d deleted.'):format(w.codigo))
 end)
 
 -- /banir id horas motivo   (horas 0 = para sempre)
 RegisterCommand('banir', function(src, args, raw)
     if not staff(src) then return end
     local alvo, horas = Core.alvo(args[1]), tonumber(args[2])
-    if not alvo or not horas or horas < 0 then return Core.notificar(src, 'erro', 'Uso: /banir id horas motivo (0 horas = para sempre)') end
-    local motivo = raw:match('^%S+%s+%S+%s+%S+%s+(.+)$') or 'sem motivo'
+    if not alvo or not horas or horas < 0 then return Core.notificar(src, 'erro', 'Usage: /banir id hours reason (0 hours = forever)') end
+    local motivo = raw:match('^%S+%s+%S+%s+%S+%s+(.+)$') or 'no reason'
     local o = Core.online[alvo]
     local b = { usuario = o.usuario, motivo = motivo, por = src == 0 and 'console' or GetPlayerName(src), quando = os.time(),
         ate = horas > 0 and (os.time() + math.floor(horas * 3600)) or 0 }
     DB.set('bans', o.licenca, b)
     DB.salvar()
     print(('rp-base: usuário #%d banido por %s: %s'):format(o.usuario, b.por, motivo))
-    Core.notificar(src, 'sucesso', ('Usuário #%d banido.'):format(o.usuario))
+    Core.notificar(src, 'sucesso', ('User #%d banned.'):format(o.usuario))
     DropPlayer(alvo, Conexao.textoBan(b))
 end)
 
@@ -151,15 +151,15 @@ RegisterCommand('desbanir', function(src, args)
         if b.usuario == u then
             DB.del('bans', lic)
             DB.salvar()
-            return Core.notificar(src, 'sucesso', ('Usuário #%d desbanido.'):format(u))
+            return Core.notificar(src, 'sucesso', ('User #%d unbanned.'):format(u))
         end
     end
-    Core.notificar(src, 'erro', 'Uso: /desbanir idDoUsuario (veja /banidos)')
+    Core.notificar(src, 'erro', 'Usage: /desbanir userId (see /banidos)')
 end)
 
 RegisterCommand('banidos', function(src)
     if not staff(src) then return end
     local t = {}
     for _, b in pairs(DB.todos('bans')) do t[#t + 1] = ('#%s %s'):format(tostring(b.usuario), b.motivo or '') end
-    Core.avisar(src, #t > 0 and ('Banidos: ' .. table.concat(t, ' | ')) or 'Ninguém banido.')
+    Core.avisar(src, #t > 0 and ('Banned: ' .. table.concat(t, ' | ')) or 'Nobody banned.')
 end)

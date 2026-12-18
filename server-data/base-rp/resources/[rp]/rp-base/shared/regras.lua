@@ -19,20 +19,20 @@ function Regras.posicaoBoa(c, limboZ)
 end
 
 function Regras.validarPersonagem(d, cfg)
-    if type(d) ~= 'table' then return nil, 'Dados inválidos.' end
+    if type(d) ~= 'table' then return nil, 'Invalid data.' end
     local nome, sobrenome, idade, sexo = d.nome, d.sobrenome, tonumber(d.idade), d.sexo
-    if type(nome) ~= 'string' or type(sobrenome) ~= 'string' then return nil, 'Preencha nome e sobrenome.' end
+    if type(nome) ~= 'string' or type(sobrenome) ~= 'string' then return nil, 'Fill in first and last name.' end
     nome, sobrenome = nome:gsub('^%s+', ''):gsub('%s+$', ''), sobrenome:gsub('^%s+', ''):gsub('%s+$', '')
     -- letras (inclui acentos em UTF-8), espaço não
     local function soLetras(s) return #s > 0 and not s:find('[%c%p%d%s]') end
-    if not soLetras(nome) or not soLetras(sobrenome) then return nil, 'Nome e sobrenome só com letras.' end
-    if utf8.len(nome) == nil or utf8.len(sobrenome) == nil then return nil, 'Nome inválido.' end
-    if utf8.len(nome) < 2 or utf8.len(sobrenome) < 2 then return nil, 'Nome e sobrenome com pelo menos 2 letras.' end
-    if utf8.len(nome) > 16 or utf8.len(sobrenome) > 16 then return nil, 'Nome e sobrenome com até 16 letras.' end
+    if not soLetras(nome) or not soLetras(sobrenome) then return nil, 'First and last name with letters only.' end
+    if utf8.len(nome) == nil or utf8.len(sobrenome) == nil then return nil, 'Invalid name.' end
+    if utf8.len(nome) < 2 or utf8.len(sobrenome) < 2 then return nil, 'First and last name need at least 2 letters.' end
+    if utf8.len(nome) > 16 or utf8.len(sobrenome) > 16 then return nil, 'First and last name up to 16 letters.' end
     if not idade or idade ~= math.floor(idade) or idade < cfg.idadeMin or idade > cfg.idadeMax then
-        return nil, ('Idade entre %d e %d.'):format(cfg.idadeMin, cfg.idadeMax)
+        return nil, ('Age between %d and %d.'):format(cfg.idadeMin, cfg.idadeMax)
     end
-    if sexo ~= 'M' and sexo ~= 'F' then return nil, 'Escolha o sexo.' end
+    if sexo ~= 'M' and sexo ~= 'F' then return nil, 'Choose a character (Jason or Lucia).' end
     return { nome = nome, sobrenome = sobrenome, idade = math.floor(idade), sexo = sexo }
 end
 
@@ -49,8 +49,8 @@ end
 -- cabe mais `qtd` de `item`?
 function Regras.cabe(inv, item, qtd, itens, maximo)
     local def = itens[item]
-    if not def then return false, 'Item não existe.' end
-    if Regras.peso(inv, itens) + def.peso * qtd > maximo + 1e-9 then return false, 'Mochila cheia.' end
+    if not def then return false, 'Item does not exist.' end
+    if Regras.peso(inv, itens) + def.peso * qtd > maximo + 1e-9 then return false, 'Backpack full.' end
     return true
 end
 
@@ -88,6 +88,6 @@ function Regras.dinheiro(v)
     local s = tostring(math.floor(tonumber(v) or 0))
     local neg = s:sub(1, 1) == '-'
     if neg then s = s:sub(2) end
-    s = s:reverse():gsub('(%d%d%d)', '%1.'):reverse():gsub('^%.', '')
+    s = s:reverse():gsub('(%d%d%d)', '%1,'):reverse():gsub('^,', '')
     return (neg and '-$ ' or '$ ') .. s
 end

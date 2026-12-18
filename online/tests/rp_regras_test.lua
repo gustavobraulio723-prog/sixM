@@ -19,9 +19,9 @@ ok(not Regras.posicaoBoa(nil, -60), 'nil recusado')
 local v, e = Regras.validarPersonagem({ nome = 'Ana', sobrenome = 'Silva', idade = 30, sexo = 'F' }, Config)
 ok(v and v.nome == 'Ana' and v.idade == 30, 'personagem válido: ' .. tostring(e))
 ok(Regras.validarPersonagem({ nome = 'João', sobrenome = 'Araújo', idade = 25, sexo = 'M' }, Config) ~= nil, 'acentos aceitos')
-ok(select(2, Regras.validarPersonagem({ nome = 'An4', sobrenome = 'Silva', idade = 30, sexo = 'F' }, Config)) == 'Nome e sobrenome só com letras.', 'número no nome')
-ok(select(2, Regras.validarPersonagem({ nome = 'Ana', sobrenome = 'Silva', idade = 12, sexo = 'F' }, Config)) == 'Idade entre 18 e 90.', 'idade baixa')
-ok(select(2, Regras.validarPersonagem({ nome = 'Ana', sobrenome = 'Silva', idade = 30, sexo = 'X' }, Config)) == 'Escolha o sexo.', 'sexo')
+ok(select(2, Regras.validarPersonagem({ nome = 'An4', sobrenome = 'Silva', idade = 30, sexo = 'F' }, Config)) == 'First and last name with letters only.', 'número no nome')
+ok(select(2, Regras.validarPersonagem({ nome = 'Ana', sobrenome = 'Silva', idade = 12, sexo = 'F' }, Config)) == 'Age between 18 and 90.', 'idade baixa')
+ok(select(2, Regras.validarPersonagem({ nome = 'Ana', sobrenome = 'Silva', idade = 30, sexo = 'X' }, Config)) == 'Choose a character (Jason or Lucia).', 'sexo')
 ok(Regras.validarPersonagem({ nome = 'Ana Maria', sobrenome = 'Silva', idade = 30, sexo = 'F' }, Config) == nil, 'espaço no nome')
 
 -- inventário
@@ -38,7 +38,7 @@ ok(c.fome == 0 and c.sede == 48 and dano, 'queda e dano no zero')
 -- banco e dinheiro
 ok(Regras.bancoPerto({ x = -37.0, y = -1852.0, z = 4.8 }, Config.bancos, 3) == 1, 'perto do banco 1')
 ok(Regras.bancoPerto({ x = 0, y = 0, z = 0 }, Config.bancos, 3) == nil, 'longe dos bancos')
-ok(Regras.dinheiro(1250000) == '$ 1.250.000' and Regras.dinheiro(-50) == '-$ 50' and Regras.dinheiro(999) == '$ 999', 'formato de dinheiro')
+ok(Regras.dinheiro(1250000) == '$ 1,250,000' and Regras.dinheiro(-50) == '-$ 50' and Regras.dinheiro(999) == '$ 999', 'formato de dinheiro')
 
 -- config: todas as coordenadas são do chão medido e nada no lugar sem colisão
 ok(Regras.posicaoBoa(Config.spawn, Config.limboZ), 'spawn bom')

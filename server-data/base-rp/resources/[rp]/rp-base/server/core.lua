@@ -146,7 +146,7 @@ end
 function Core.darItem(src, item, qtd)
     local id = Core.personagemId(src)
     qtd = Regras.inteiroPositivo(qtd)
-    if not id or not qtd then return false, 'Quantidade inválida.' end
+    if not id or not qtd then return false, 'Invalid amount.' end
     local inv = Core.inventario(id)
     local ok, err = Regras.cabe(inv, item, qtd, Config.itens, Config.pesoMaximo)
     if not ok then return false, err end

@@ -56,48 +56,48 @@ end
 
 function Inventario.usar(src, item)
     local def = Config.itens[item]
-    if not def or not def.consumivel then return false, 'Esse item não dá para usar.' end
-    if IsEntityDead(GetPlayerPed(src)) then return false, 'Você está desmaiado.' end
-    if not Core.tirarItem(src, item, 1) then return false, 'Você não tem esse item.' end
+    if not def or not def.consumivel then return false, 'This item cannot be used.' end
+    if IsEntityDead(GetPlayerPed(src)) then return false, 'You are unconscious.' end
+    if not Core.tirarItem(src, item, 1) then return false, 'You do not have this item.' end
     Status.consumir(src, def.consumivel)
-    return true, ('Usou %s.'):format(def.nome)
+    return true, ('Used %s.'):format(def.nome)
 end
 
 function Inventario.largar(src, item, qtd)
     qtd = Regras.inteiroPositivo(qtd)
-    if not qtd or not Config.itens[item] then return false, 'Quantidade inválida.' end
-    if not Core.tirarItem(src, item, qtd) then return false, 'Você não tem tudo isso.' end
+    if not qtd or not Config.itens[item] then return false, 'Invalid amount.' end
+    if not Core.tirarItem(src, item, qtd) then return false, 'You do not have that many.' end
     proximoChao = proximoChao + 1
     local p = posDe(src)
     Inventario.chao[proximoChao] = { item = item, qtd = qtd, x = p.x, y = p.y, z = p.z, ate = os.time() + Config.chaoMinutos * 60 }
-    return true, ('Largou %dx %s.'):format(qtd, Config.itens[item].nome)
+    return true, ('Dropped %dx %s.'):format(qtd, Config.itens[item].nome)
 end
 
 function Inventario.pegar(src, chaoId)
     local d = Inventario.chao[tonumber(chaoId) or -1]
-    if not d or d.ate <= os.time() then return false, 'Não tem mais nada aí.' end
-    if Regras.distancia(posDe(src), d) > Config.distanciaChao then return false, 'Longe demais.' end
+    if not d or d.ate <= os.time() then return false, 'There is nothing there anymore.' end
+    if Regras.distancia(posDe(src), d) > Config.distanciaChao then return false, 'Too far away.' end
     local ok, err = Core.darItem(src, d.item, d.qtd)
     if not ok then return false, err end
     Inventario.chao[tonumber(chaoId)] = nil
-    return true, ('Pegou %dx %s.'):format(d.qtd, Config.itens[d.item].nome)
+    return true, ('Picked up %dx %s.'):format(d.qtd, Config.itens[d.item].nome)
 end
 
 function Inventario.dar(src, item, qtd, alvo)
     qtd = Regras.inteiroPositivo(qtd)
     alvo = tonumber(alvo)
     local def = Config.itens[item]
-    if not qtd or not def then return false, 'Quantidade inválida.' end
-    if not alvo or alvo == src or not Core.personagemId(alvo) then return false, 'Escolha alguém perto.' end
-    if Regras.distancia(posDe(src), posDe(alvo)) > Config.distanciaDar then return false, 'A pessoa está longe.' end
-    if Core.quantidade(src, item) < qtd then return false, 'Você não tem tudo isso.' end
+    if not qtd or not def then return false, 'Invalid amount.' end
+    if not alvo or alvo == src or not Core.personagemId(alvo) then return false, 'Choose someone nearby.' end
+    if Regras.distancia(posDe(src), posDe(alvo)) > Config.distanciaDar then return false, 'That person is too far away.' end
+    if Core.quantidade(src, item) < qtd then return false, 'You do not have that many.' end
     local ok = Regras.cabe(Core.inventario(Core.personagemId(alvo)), item, qtd, Config.itens, Config.pesoMaximo)
-    if not ok then return false, 'A mochila da pessoa está cheia.' end
+    if not ok then return false, 'Their backpack is full.' end
     Core.tirarItem(src, item, qtd)
     Core.darItem(alvo, item, qtd)
-    Core.notificar(alvo, 'sucesso', ('Recebeu %dx %s de %s.'):format(qtd, def.nome, Core.nomeRP(src)))
+    Core.notificar(alvo, 'sucesso', ('You received %dx %s from %s.'):format(qtd, def.nome, Core.nomeRP(src)))
     Inventario.mandar(alvo)
-    return true, ('Entregou %dx %s.'):format(qtd, def.nome)
+    return true, ('Gave %dx %s.'):format(qtd, def.nome)
 end
 
 local function responder(src, ok, msg)

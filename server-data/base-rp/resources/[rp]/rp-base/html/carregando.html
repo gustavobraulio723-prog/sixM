@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="pt-BR">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <title>multiSIX</title>
@@ -61,26 +61,26 @@
   <svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="i-ok" viewBox="0 0 24 24"><path d="M9.500 16.200 5.300 12l-1.400 1.400 5.600 5.600 11-11-1.400-1.400z"/></symbol></svg>
   <img class="foto" src="plus-a/img/costa-wide.jpg" alt="">
   <div class="veu"></div><div class="pa-grain"></div>
-  <header class="topo"><img src="plus-a/logo/multisix-logo.svg" alt="multiSIX"><span class="pa-kicker" id="servidor">Conectando</span></header>
+  <header class="topo"><img src="plus-a/logo/multisix-logo.svg" alt="multiSIX"><span class="pa-kicker" id="servidor">Connecting</span></header>
   <main class="principal">
-    <p class="pa-kicker">Entrando em</p>
+    <p class="pa-kicker">Entering</p>
     <span class="mask"><span class="nome pa-display">Leonida</span></span>
     <span class="mask"><span class="pct pa-display pa-num"><span id="pct"><span class="d">0</span></span><i class="pa-gold-text">%</i></span></span>
   </main>
   <aside class="lado"><ul class="passos" id="passos"></ul></aside>
   <div class="barra"><i id="barra"></i></div>
   <footer class="pe">
-    <dl><dt>Dica</dt><dd id="dica"></dd></dl>
+    <dl><dt>Tip</dt><dd id="dica"></dd></dl>
     <span class="marca">multiSIX</span>
   </footer>
 <script>
   const dicas = [
-    'Use /me para descrever o que seu personagem faz.',
-    'Respeite a história dos outros: aqui todo mundo está atuando.',
-    'Aperte T para falar no chat e F8 para abrir o console.',
-    'Seu dinheiro, roupas e carros ficam salvos no servidor.',
+    'Use /me to describe what your character does.',
+    'Respect other people\'s stories: everyone here is acting.',
+    'Press T to talk in chat and F8 to open the console.',
+    'Your money, clothes and cars are saved on the server.',
   ];
-  const etapas = [[0, 'Preparando a cidade'], [.25, 'Baixando os recursos do servidor'], [.6, 'Carregando o mapa'], [.9, 'Entrando na cidade']];
+  const etapas = [[0, 'Preparing the city'], [.25, 'Downloading server resources'], [.6, 'Loading the map'], [.9, 'Entering the city']];
   const $ = id => document.getElementById(id);
   $('passos').innerHTML = etapas.map((e, i) => `<li style="--n:${i}"><span class="m"><svg class="ic"><use href="#i-ok"/></svg></span>${e[1]}</li>`).join('');
   const passos = [...$('passos').children];

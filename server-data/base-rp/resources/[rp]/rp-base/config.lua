@@ -60,10 +60,10 @@ Config.extratoMax = 15 -- quantas linhas o extrato do banco guarda
 -- ---------- Grupos ----------
 -- permissoes: textos livres. 'admin' libera os comandos de staff. Use exports['rp-base']:HasPermission(src, 'policia').
 Config.grupos = {
-    admin    = { nome = 'Administração', permissoes = { 'admin' } },
-    policia  = { nome = 'Polícia',       permissoes = { 'policia' } },
-    medico   = { nome = 'Médico',        permissoes = { 'medico' } },
-    mecanico = { nome = 'Mecânico',      permissoes = { 'mecanico' } },
+    admin    = { nome = 'Administration', permissoes = { 'admin' } },
+    policia  = { nome = 'Police',         permissoes = { 'policia' } },
+    medico   = { nome = 'Medic',         permissoes = { 'medico' } },
+    mecanico = { nome = 'Mechanic',      permissoes = { 'mecanico' } },
 }
 
 -- ---------- Fome e sede ----------
@@ -77,13 +77,13 @@ Config.status = {
 -- ---------- Inventário ----------
 -- peso em kg. consumivel = quanto devolve de fome/sede (0 a 100) e de vida.
 Config.itens = {
-    agua        = { nome = 'Água',        peso = 0.5, consumivel = { sede = 40 } },
-    refrigerante= { nome = 'Refrigerante',peso = 0.4, consumivel = { sede = 25, fome = 5 } },
-    sanduiche   = { nome = 'Sanduíche',   peso = 0.3, consumivel = { fome = 35 } },
-    hamburguer  = { nome = 'Hambúrguer',  peso = 0.4, consumivel = { fome = 50, sede = -5 } },
-    bandagem    = { nome = 'Bandagem',    peso = 0.2, consumivel = { vida = 25 } },
-    celular     = { nome = 'Celular',     peso = 0.2 },
-    documento   = { nome = 'Documento',   peso = 0.1 },
+    agua        = { nome = 'Water',       peso = 0.5, consumivel = { sede = 40 } },
+    refrigerante= { nome = 'Soda',        peso = 0.4, consumivel = { sede = 25, fome = 5 } },
+    sanduiche   = { nome = 'Sandwich',    peso = 0.3, consumivel = { fome = 35 } },
+    hamburguer  = { nome = 'Burger',      peso = 0.4, consumivel = { fome = 50, sede = -5 } },
+    bandagem    = { nome = 'Bandage',     peso = 0.2, consumivel = { vida = 25 } },
+    celular     = { nome = 'Phone',       peso = 0.2 },
+    documento   = { nome = 'ID Card',     peso = 0.1 },
 }
 Config.pesoMaximo = 30.0
 Config.itensIniciais = { agua = 2, sanduiche = 2, documento = 1 }
@@ -95,8 +95,8 @@ Config.chaoMinutos = 10        -- item largado some depois disso
 -- Lugares MEDIDOS nos logs (o jogador ficou parado ali). Não são agências do mapa: são pontos de teste
 -- perto do nascer. Troque pelos lugares que quiser (fique no lugar e use /coords).
 Config.bancos = {
-    { nome = 'Banco Central', x = -37.51, y = -1852.50, z = 4.82 },
-    { nome = 'Banco Norte',   x = -51.55, y = -1765.47, z = 5.08 },
+    { nome = 'Central Bank', x = -37.51, y = -1852.50, z = 4.82 },
+    { nome = 'North Bank',    x = -51.55, y = -1765.47, z = 5.08 },
 }
 Config.distanciaBanco = 3.0
 

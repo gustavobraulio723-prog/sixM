@@ -90,16 +90,16 @@ function Personagens.entrarCom(src, p)
     TriggerClientEvent('rp:entrou', src, { id = p.id, nome = p.nome, sobrenome = p.sobrenome, idade = p.idade, sexo = p.sexo,
         pos = { x = s.x, y = s.y, z = s.z }, descida = (desc and desc.ligada) and desc or nil })
     TriggerEvent('rp:personagemEntrou', src, p.id)
-    Core.notificar(src, 'sucesso', ('Bem-vindo, %s %s.'):format(p.nome, p.sobrenome))
+    Core.notificar(src, 'sucesso', ('Welcome, %s %s.'):format(p.nome, p.sobrenome))
 end
 
 function Personagens.criar(src, d)
     local o = Core.online[src]
-    if not o then return false, 'Conta não carregada.' end
-    if o.personagem then return false, 'Você já está jogando.' end
+    if not o then return false, 'Account not loaded.' end
+    if o.personagem then return false, 'You are already playing.' end
     local v, err = Regras.validarPersonagem(d, Config)
     if not v then return false, err end
-    if #listaDa(o.usuario) >= Config.personagensMax then return false, ('Limite de %d personagens.'):format(Config.personagensMax) end
+    if #listaDa(o.usuario) >= Config.personagensMax then return false, ('Limit of %d characters.'):format(Config.personagensMax) end
     local id = DB.proximo('personagem')
     local p = { id = id, usuario = o.usuario, nome = v.nome, sobrenome = v.sobrenome, idade = v.idade, sexo = v.sexo,
         criado = os.time(), fome = 100, sede = 100 }
@@ -117,17 +117,17 @@ end
 
 function Personagens.escolher(src, id)
     local o = Core.online[src]
-    if not o then return false, 'Conta não carregada.' end
-    if o.personagem then return false, 'Você já está jogando.' end
+    if not o then return false, 'Account not loaded.' end
+    if o.personagem then return false, 'You are already playing.' end
     local p = DB.get('personagens', tonumber(id) or -1)
-    if not p or p.usuario ~= o.usuario then return false, 'Personagem não encontrado.' end
+    if not p or p.usuario ~= o.usuario then return false, 'Character not found.' end
     Personagens.entrarCom(src, p)
     return true
 end
 
 local function chegou(src)
     local lic = Core.licencaDe(src)
-    if not lic then return DropPlayer(src, 'Sem identificação.') end
+    if not lic then return DropPlayer(src, 'No identification.') end
     local c = Core.conta(lic, GetPlayerName(src))
     Core.online[src] = { usuario = c.id, licenca = lic }
     print(('rp-base: %s entrou (usuário #%d)'):format(GetPlayerName(src), c.id))

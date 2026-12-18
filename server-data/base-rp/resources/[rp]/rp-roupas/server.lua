@@ -102,7 +102,7 @@ local function corpoErrado(src, corpo)
     if corpo ~= 'M' and corpo ~= 'F' then return false end
     local sexo = sexoDe(src)
     if corpo == sexo then return false end
-    avisar(src, 'erro', ('Aguarde: seu personagem ainda está trocando para %s.'):format(sexo == 'F' and 'LUCIA' or 'JASON'))
+    avisar(src, 'erro', ('Please wait: your character is still switching to %s.'):format(sexo == 'F' and 'LUCIA' or 'JASON'))
     return true
 end
 
@@ -122,18 +122,18 @@ RegisterNetEvent('rp:roupas:comprar', function(hash, corpo)
     local r = doPersonagem(src)
     if not r or corpoErrado(src, corpo) then return end
     local e = Roupas.achar(hash, sexoDe(src))
-    if not e then return avisar(src, 'erro', 'Essa peça não existe para o seu personagem.') end
+    if not e then return avisar(src, 'erro', 'That item does not exist for your character.') end
     local h, cat = e.item[1], e.cat
-    if r.usando[cat.chave] == h then return avisar(src, 'info', 'Você já está usando essa peça.') end
+    if r.usando[cat.chave] == h then return avisar(src, 'info', 'You are already wearing that item.') end
     local preco = Roupas.preco(cat)
     if preco > 0 and not rp():TakeMoney(src, preco, 'carteira') then
-        return avisar(src, 'erro', ('Dinheiro insuficiente na carteira ($ %d).'):format(preco))
+        return avisar(src, 'erro', ('Not enough money in your wallet ($ %d).'):format(preco))
     end
     local antiga = r.usando[cat.chave]
     r.usando[cat.chave] = h
     sujo = true
     aplicar(src, { antiga }, { h })
-    avisar(src, 'sucesso', preco > 0 and ('%s comprado por $ %d.'):format(e.item[2], preco) or (e.item[2] .. ' vestido.'))
+    avisar(src, 'sucesso', preco > 0 and ('%s bought for $ %d.'):format(e.item[2], preco) or (e.item[2] .. ' put on.'))
     mandar(src)
 end)
 
@@ -153,20 +153,20 @@ RegisterNetEvent('rp:roupas:salvar', function(nome)
     local r = doPersonagem(src)
     if not r then return end
     nome = type(nome) == 'string' and nome:gsub('^%s+', ''):gsub('%s+$', ''):sub(1, 24) or ''
-    if nome == '' then nome = 'Roupa ' .. (#r.salvas + 1) end
+    if nome == '' then nome = 'Outfit ' .. (#r.salvas + 1) end
     local copia = {}
     for k, v in pairs(r.usando) do copia[k] = v end
     for _, s in ipairs(r.salvas) do
         if s.nome == nome then
             s.usando, sujo = copia, true
-            avisar(src, 'sucesso', 'Roupa "' .. nome .. '" atualizada.')
+            avisar(src, 'sucesso', 'Outfit "' .. nome .. '" updated.')
             return mandar(src)
         end
     end
-    if #r.salvas >= (tonumber(ConfigRoupas.salvasMax) or 5) then return avisar(src, 'erro', 'Você já tem o máximo de roupas salvas.') end
+    if #r.salvas >= (tonumber(ConfigRoupas.salvasMax) or 5) then return avisar(src, 'erro', 'You already have the maximum number of saved outfits.') end
     r.salvas[#r.salvas + 1] = { nome = nome, usando = copia }
     sujo = true
-    avisar(src, 'sucesso', 'Roupa "' .. nome .. '" salva.')
+    avisar(src, 'sucesso', 'Outfit "' .. nome .. '" saved.')
     mandar(src)
 end)
 
