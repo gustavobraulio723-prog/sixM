@@ -13,6 +13,7 @@ pub mod opcoes;
 pub mod protagonista;
 pub mod vida;
 pub mod combustivel;
+pub mod roupa;
 pub mod primeira;
 pub mod proprio;
 pub mod servidor_cfg;

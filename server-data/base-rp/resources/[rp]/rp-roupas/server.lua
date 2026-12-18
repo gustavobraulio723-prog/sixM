@@ -1,0 +1,195 @@
+-- rp-roupas (servidor): decide tudo da loja e guarda a roupa de cada personagem em dados/roupas.json.
+--   [personagem] = { usando = { [categoria] = 'HASH' }, salvas = { { nome, usando = {...} } } }
+-- Gravação atômica (SaveResourceFile do multiSIX grava num .tmp e troca de uma vez), como o rp-base/server/db.lua.
+--
+-- Cliente -> servidor: 'rp:roupas:abrir' | 'rp:roupas:comprar' (hash) | 'rp:roupas:tirar' (categoria)
+--   | 'rp:roupas:salvar' (nome) | 'rp:roupas:usarSalva' (i) | 'rp:roupas:apagarSalva' (i)
+-- Servidor -> cliente: 'rp:roupas' { sexo, usando, salvas, carteira, abrir }
+--   | 'rp:roupas:aplicar' { tirar = { hash... }, vestir = { hash... } } (o cliente chama SixmRemoveItem / SixmWearItem)
+-- Sincronia com os outros jogadores: o cliente multiSIX lê a roupa do jogo e manda '6m:aparencia'; aqui ela é
+-- repassada a todos (mesmo formato do base-6m/server/aparencia.lua), e os bonecos dos outros vestem.
+local recurso = GetCurrentResourceName()
+local ARQ = 'dados/roupas.json'
+local dados, sujo = nil, false
+
+local function tabela()
+    if dados then return dados end
+    local txt = LoadResourceFile(recurso, ARQ)
+    local ok, t = pcall(function() return txt and txt ~= '' and json.decode(txt) or nil end)
+    if txt and txt ~= '' and not (ok and type(t) == 'table') then
+        print('rp-roupas: ERRO lendo ' .. ARQ .. '; começando vazio só na memória (o arquivo não é sobrescrito)')
+        dados, Roupas.travado = {}, true
+        return dados
+    end
+    dados = (ok and type(t) == 'table') and t or {}
+    return dados
+end
+
+local function salvarArquivo()
+    if not sujo or Roupas.travado then return end
+    if SaveResourceFile(recurso, ARQ, json.encode(tabela()), -1) then sujo = false end
+end
+
+local function rp() return exports['rp-base'] end
+
+local function doPersonagem(src)
+    local id = rp():GetCharId(src)
+    if not id then return nil end
+    local t = tabela()
+    local k = tostring(id)
+    t[k] = type(t[k]) == 'table' and t[k] or {}
+    local r = t[k]
+    r.usando = type(r.usando) == 'table' and r.usando or {}
+    r.salvas = type(r.salvas) == 'table' and r.salvas or {}
+    return r, id
+end
+
+local function sexoDe(src)
+    local i = rp():GetIdentity(src)
+    return i and i.sexo == 'F' and 'F' or 'M'
+end
+
+local function lista(usando)
+    local l = {}
+    for _, h in pairs(usando) do l[#l + 1] = h end
+    table.sort(l)
+    return l
+end
+
+local function mandar(src, abrir)
+    local r = doPersonagem(src)
+    if not r then return end
+    local m = rp():GetMoney(src) or {}
+    local salvas = {}
+    for i, s in ipairs(r.salvas) do salvas[i] = { nome = s.nome, pecas = #lista(s.usando or {}) } end
+    TriggerClientEvent('rp:roupas', src, { sexo = sexoDe(src), usando = r.usando, salvas = salvas, carteira = m.carteira, abrir = abrir or nil })
+end
+
+local function avisar(src, tipo, texto) rp():Notify(src, tipo, texto) end
+
+RegisterNetEvent('rp:roupas:abrir', function() mandar(source, true) end)
+
+RegisterNetEvent('rp:roupas:comprar', function(hash)
+    local src = source
+    local r = doPersonagem(src)
+    if not r then return end
+    local e = Roupas.achar(hash, sexoDe(src))
+    if not e then return avisar(src, 'erro', 'Essa peça não existe para o seu personagem.') end
+    local h, cat = e.item[1], e.cat
+    if r.usando[cat.chave] == h then return avisar(src, 'info', 'Você já está usando essa peça.') end
+    local preco = Roupas.preco(cat)
+    if preco > 0 and not rp():TakeMoney(src, preco, 'carteira') then
+        return avisar(src, 'erro', ('Dinheiro insuficiente na carteira ($ %d).'):format(preco))
+    end
+    local antiga = r.usando[cat.chave]
+    r.usando[cat.chave] = h
+    sujo = true
+    TriggerClientEvent('rp:roupas:aplicar', src, { tirar = { antiga }, vestir = { h } })
+    avisar(src, 'sucesso', preco > 0 and ('%s comprado por $ %d.'):format(e.item[2], preco) or (e.item[2] .. ' vestido.'))
+    mandar(src)
+end)
+
+RegisterNetEvent('rp:roupas:tirar', function(chave)
+    local src = source
+    local r = doPersonagem(src)
+    if not r or type(chave) ~= 'string' or not r.usando[chave] then return end
+    local h = r.usando[chave]
+    r.usando[chave] = nil
+    sujo = true
+    TriggerClientEvent('rp:roupas:aplicar', src, { tirar = { h }, vestir = {} })
+    mandar(src)
+end)
+
+RegisterNetEvent('rp:roupas:salvar', function(nome)
+    local src = source
+    local r = doPersonagem(src)
+    if not r then return end
+    nome = type(nome) == 'string' and nome:gsub('^%s+', ''):gsub('%s+$', ''):sub(1, 24) or ''
+    if nome == '' then nome = 'Roupa ' .. (#r.salvas + 1) end
+    local copia = {}
+    for k, v in pairs(r.usando) do copia[k] = v end
+    for _, s in ipairs(r.salvas) do
+        if s.nome == nome then
+            s.usando, sujo = copia, true
+            avisar(src, 'sucesso', 'Roupa "' .. nome .. '" atualizada.')
+            return mandar(src)
+        end
+    end
+    if #r.salvas >= (tonumber(ConfigRoupas.salvasMax) or 5) then return avisar(src, 'erro', 'Você já tem o máximo de roupas salvas.') end
+    r.salvas[#r.salvas + 1] = { nome = nome, usando = copia }
+    sujo = true
+    avisar(src, 'sucesso', 'Roupa "' .. nome .. '" salva.')
+    mandar(src)
+end)
+
+RegisterNetEvent('rp:roupas:usarSalva', function(i)
+    local src = source
+    local r = doPersonagem(src)
+    local s = r and r.salvas[tonumber(i) or 0]
+    if not s then return end
+    local sexo, nova = sexoDe(src), {}
+    for k, h in pairs(s.usando or {}) do
+        if Roupas.achar(h, sexo) then nova[k] = h end
+    end
+    local tirar = {}
+    for k, h in pairs(r.usando) do if nova[k] ~= h then tirar[#tirar + 1] = h end end
+    local vestir = {}
+    for k, h in pairs(nova) do if r.usando[k] ~= h then vestir[#vestir + 1] = h end end
+    r.usando, sujo = nova, true
+    TriggerClientEvent('rp:roupas:aplicar', src, { tirar = tirar, vestir = vestir })
+    mandar(src)
+end)
+
+RegisterNetEvent('rp:roupas:apagarSalva', function(i)
+    local src = source
+    local r = doPersonagem(src)
+    i = tonumber(i)
+    if not r or not i or not r.salvas[i] then return end
+    table.remove(r.salvas, i)
+    sujo = true
+    mandar(src)
+end)
+
+-- personagem entrou: veste o que ele usava (o jogo começa com a roupa do protagonista)
+AddEventHandler('rp:personagemEntrou', function(src)
+    local r = doPersonagem(src)
+    if not r then return end
+    local v = lista(r.usando)
+    if #v > 0 then
+        SetTimeout(4000, function() TriggerClientEvent('rp:roupas:aplicar', src, { tirar = {}, vestir = v }) end)
+    end
+end)
+
+-- ---------- sincronia: a roupa de cada jogador para os bonecos dos outros (igual ao base-6m) ----------
+local MAX_ITENS = 96
+local visto = {} -- [src] = { modelo, itens }
+local function valido(modelo, itens)
+    if type(modelo) ~= 'string' or type(itens) ~= 'string' then return false end
+    if #modelo < 1 or #modelo > 16 or not modelo:match('^%x+$') or modelo:match('^0+$') then return false end
+    if #itens % 16 ~= 0 or #itens > 16 * MAX_ITENS then return false end
+    return #itens == 0 or itens:match('^%x+$') ~= nil
+end
+RegisterNetEvent('6m:aparencia', function(modelo, itens)
+    local src = source
+    if not valido(modelo, itens) then return end
+    local antes = visto[src]
+    visto[src] = { modelo, itens }
+    if not antes or antes[1] ~= modelo or antes[2] ~= itens then
+        TriggerClientEvent('6m:aparencia', -1, src, modelo, itens)
+    end
+    if not antes then
+        for outro, v in pairs(visto) do
+            if outro ~= src then TriggerClientEvent('6m:aparencia', src, outro, v[1], v[2]) end
+        end
+    end
+end)
+
+AddEventHandler('playerDropped', function() visto[source] = nil end)
+
+CreateThread(function()
+    while true do
+        Wait(30000)
+        salvarArquivo()
+    end
+end)
+AddEventHandler('onResourceStop', function(nome) if nome == recurso then sujo = true; salvarArquivo() end end)

@@ -605,6 +605,9 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     for l in crate::vida::vivo::iniciar(mem, base) {
         log.line(&l);
     }
+    for l in crate::roupa::vivo::iniciar(mem, base) {
+        log.line(&l);
+    }
     for l in crate::combustivel::vivo::iniciar(mem, base) {
         log.line(&l);
     }
@@ -812,6 +815,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     let mut tela_canvas_limpa = false; // a imagem só tem pixels dentro das áreas guardadas (chat, nomes, telas)
     let mut look_sent: Option<crate::look::Look> = None;
     let mut look_next = Instant::now();
+    let mut roupa_ler = false;
     let mut look_error = String::new();
     let tela_started = Instant::now();
     // Tela de carregamento do servidor dentro do jogo (carregando.rs): o conteúdo vem do info.json do servidor.
@@ -1651,6 +1655,9 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
         for l in crate::combustivel::vivo::drenar() {
             log.line(&l);
         }
+        for l in crate::roupa::drenar() {
+            log.line(&l);
+        }
         for l in crate::protagonista::vivo::drenar() {
             log.line(&l);
         }
@@ -2127,13 +2134,21 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             prev = Some((p, now));
         }
         // Our model + outfit for the other players' puppets (`aparencia_ler = 1`, look.rs).
-        if cfg.look.ler && pos.is_some() && now >= look_next {
+        // v140: a roupa mudou por SixmWearItem/SixmRemoveItem (roupa.rs): lê de novo em 1,5 s (o jogo troca a peça
+        // alguns quadros depois) e manda; a leitura também alimenta SixmGetWornItems (mesmo sem aparencia_ler).
+        if crate::roupa::tirar_mudou() {
+            look_next = now + Duration::from_millis(1500);
+            roupa_ler = true;
+        }
+        if (cfg.look.ler || roupa_ler) && pos.is_some() && now >= look_next {
             look_next = now + Duration::from_secs(10);
+            roupa_ler = false;
             let read = if hook::installed() { Ok(()) } else { hook::install(base).map_err(|e| e.to_string()) }.and_then(|()| read_local_look(mem, base));
             match read {
                 Ok(look) => {
                     look_error.clear();
-                    if look_sent.as_ref() != Some(&look) {
+                    crate::roupa::guardar_usando(&look.items);
+                    if cfg.look.ler && look_sent.as_ref() != Some(&look) {
                         let sent = s.send_event(crate::look::EVENT, &crate::look::encode_args(&look));
                         log.line(&format!("aparencia: {} {}", look.summary(), if sent { "enviada ao servidor" } else { "NAO enviada (protocolo sem eventos)" }));
                         if sent {

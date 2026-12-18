@@ -546,6 +546,13 @@ end
 function GiveWeaponToPed(ped, arma, municao) return __arma_dar(_armanome(arma), tonumber(municao)) end
 function RemoveAllPedWeapons(ped) return __arma_tirar() end
 function SetPedAmmo(ped, arma, n) return __arma_municao(_armanome(arma), tonumber(n) or 0) end
+-- v140: roupa por hash de item (o GTA VI não tem drawable/texture). hash = "0x5A25A67E" (ou com pacote
+-- "0x44E21C905A25A67E"). true = pedido aceito (o cliente põe/tira no jogo e escreve "roupa:" no sixm-client.log).
+-- Vestir NÃO tira a peça antiga do mesmo lugar: tire antes com SixmRemoveItem.
+function SixmWearItem(h) return __roupa_vestir(h) end
+function SixmRemoveItem(h) return __roupa_tirar(h) end
+-- lista de "0x..." (item | pacote << 32) do que o personagem veste, lida do jogo (nil antes da primeira leitura)
+function SixmGetWornItems() return __roupa_usando() end
 local function _camargs(x, y, z, o)
     if type(x) == 'table' then o, x, y, z = y, x.x, x.y, x.z end
     local t = {}
@@ -1016,6 +1023,24 @@ impl Runtime {
                     t.raw_set(i + 1, e)?;
                 }
                 Ok(t)
+            })?,
+        )?;
+        // v140 (roupa.rs): roupa por hash de item; o hash vem como texto "0x..." (u64 não cabe em número do Lua sem sinal)
+        let item_lua = |v: LuaValue| -> Option<u64> {
+            match v {
+                LuaValue::Integer(n) if n > 0 => Some(n as u64),
+                LuaValue::Number(n) if n > 0.0 && n <= u32::MAX as f64 && n.fract() == 0.0 => Some(n as u64),
+                LuaValue::String(s) => s.to_str().ok().and_then(|s| crate::roupa::item_de_texto(&s)),
+                _ => None,
+            }
+        };
+        g.set("__roupa_vestir", lua.create_function(move |_, v: LuaValue| Ok(item_lua(v).is_some_and(|i| crate::roupa::pedir(crate::roupa::Pedido::Vestir(i)))))?)?;
+        g.set("__roupa_tirar", lua.create_function(move |_, v: LuaValue| Ok(item_lua(v).is_some_and(|i| crate::roupa::pedir(crate::roupa::Pedido::Tirar(i)))))?)?;
+        g.set(
+            "__roupa_usando",
+            lua.create_function(|lua, ()| match crate::roupa::usando() {
+                Some(v) => Ok(LuaValue::Table(lua.create_sequence_from(v.into_iter().map(crate::roupa::hex))?)),
+                None => Ok(LuaValue::Nil),
             })?,
         )?;
         g.set("__cam_tela", lua.create_function(|_, ()| Ok(crate::camera::NA_TELA.load(std::sync::atomic::Ordering::Acquire)))?)?;
@@ -1609,6 +1634,76 @@ mod tests {
         let chat: Vec<String> = out.chat.iter().cloned().collect();
         let tudo = format!("{chat:?} {:?}", out.logs);
         assert!(tudo.contains("/e dancar") || tudo.contains("dancar"), "{tudo}");
+    }
+
+    #[test]
+    fn base_rp_loja_de_roupas() {
+        // v140: rp-roupas de verdade (catálogo do Kerosene, MIT): abre pelo comando, mostra a loja do sexo certo,
+        // compra manda o hash ao servidor, e o 'rp:roupas:aplicar' do servidor vira pedidos ao roupa.rs (tirar, vestir)
+        use crate::tela::Key;
+        let mut f = crate::tela::Fonts::load();
+        let base = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../server-data/base-rp/resources/[rp]/");
+        let rd = |p: &str| std::fs::read_to_string(format!("{base}{p}")).unwrap();
+        // o servidor ao menos compila (roda no servidor C++, com exports do rp-base)
+        mlua::Lua::new().load(rd("rp-roupas/server.lua")).into_function().expect("server.lua compila");
+        let mut s = Scripts::default();
+        s.start(vec![Loaded {
+            name: "rp-roupas".into(),
+            scripts: vec![
+                ("config.lua".into(), rd("rp-roupas/config.lua")),
+                ("catalogo.lua".into(), rd("rp-roupas/catalogo.lua")),
+                ("shared.lua".into(), rd("rp-roupas/shared.lua")),
+                ("client.lua".into(), rd("rp-roupas/client.lua")),
+            ],
+        }]);
+        let out = s.poll();
+        assert!(out.logs.iter().all(|l| !l.contains("rro")), "{:?}", out.logs);
+        let rt = s.runtimes.iter().position(|r| r.name == "rp-roupas").unwrap();
+        // catálogo e regras puras
+        let lua = s.runtimes[rt].lua.clone();
+        let (total, jason, lucia, achou, nao_serve, hash): (i64, i64, i64, bool, bool, String) = lua
+            .load(
+                r#"
+                local function conta(sexo) local n = 0
+                    for _, c in ipairs(RoupasCatalogo.categorias) do local _, _, _, t = Roupas.pagina(c, sexo, '', 1, 9); n = n + t end
+                    return n end
+                return RoupasCatalogo.total, conta('M'), conta('F'), Roupas.achar('0x5A25A67E', 'M') ~= nil,
+                    Roupas.achar('0x5A25A67E', 'F') == nil, Roupas.hashDe('0x44E21C905a25a67e')
+            "#,
+            )
+            .eval()
+            .unwrap();
+        assert!(total > 4000, "{total}");
+        assert!(jason > 1000 && lucia > 1000 && jason + lucia >= total, "{jason} {lucia} {total}");
+        assert!(achou && nao_serve, "a camiseta 5A25A67E é do Jason (Kerosene: gender 1)");
+        assert_eq!(hash, "5A25A67E");
+        assert!(s.run_command("roupas"));
+        assert!(s.poll().server_events.contains(&("rp:roupas:abrir".to_string(), "[]".to_string())));
+        s.server_event("rp:roupas", r#"[{"sexo":"M","usando":{"Shoes":"0BADF00D"},"salvas":[{"nome":"Praia","pecas":3}],"carteira":500,"abrir":true}]"#);
+        let out = s.poll();
+        assert!(out.logs.iter().all(|l| !l.contains("rro")), "{:?}", out.logs);
+        assert!(s.screens.focused());
+        assert_eq!(s.screens.names().last().unwrap().1, "rp_roupas");
+        s.runtimes[rt].nui("roupas_pagina", &json!({"dados": {"d": 1}})).unwrap();
+        s.runtimes[rt].nui("roupas_cat", &json!({"dados": {"i": 3}})).unwrap();
+        s.runtimes[rt].nui("roupas_buscar", &json!({"valores": {"busca": "hoodie"}})).unwrap();
+        s.runtimes[rt].nui("roupas_comprar", &json!({"dados": {"h": "5A25A67E"}})).unwrap();
+        s.runtimes[rt].nui("roupas_tirar", &json!({"dados": {"c": "Shoes"}})).unwrap();
+        s.runtimes[rt].nui("roupas_salvar", &json!({"valores": {"nome": "Festa"}})).unwrap();
+        s.runtimes[rt].nui("roupas_usar", &json!({"dados": {"i": 1}})).unwrap();
+        let ev = s.poll().server_events;
+        for e in [("rp:roupas:comprar", r#"["5A25A67E"]"#), ("rp:roupas:tirar", r#"["Shoes"]"#), ("rp:roupas:salvar", r#"["Festa"]"#), ("rp:roupas:usarSalva", "[1]")] {
+            assert!(ev.contains(&(e.0.to_string(), e.1.to_string())), "{e:?} em {ev:?}");
+        }
+        let _ = crate::roupa::fila_para_teste();
+        s.server_event("rp:roupas:aplicar", r#"[{"tirar":["0BADF00D"],"vestir":["5A25A67E"]}]"#);
+        let out = s.poll();
+        assert!(out.logs.iter().all(|l| !l.contains("rro")), "{:?}", out.logs);
+        assert_eq!(crate::roupa::fila_para_teste(), [crate::roupa::Pedido::Tirar(0x0BAD_F00D), crate::roupa::Pedido::Vestir(0x5A25_A67E)]);
+        // Esc fecha
+        s.input(&Key::Escape, false, 1920.0, &mut f);
+        s.poll();
+        assert!(!s.screens.focused());
     }
 
     #[test]

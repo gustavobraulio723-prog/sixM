@@ -1,0 +1,185 @@
+-- rp-roupas (cliente): loja de roupas com a tela NATIVA do multiSIX (SetUi), no desenho plus-a da Base RP
+-- (ouro, preto quente, Archivo Black Italic). Aqui não tem regra: o servidor decide e manda 'rp:roupas:aplicar';
+-- o cliente põe/tira no jogo com SixmRemoveItem / SixmWearItem (cliente multiSIX v140+).
+local TELA = 'rp_roupas'
+local OURO, BRANCO, SUAVE, APAGADO = '#e2b95f', '#f3efe6', '#96938c', '#5b5853'
+local OURO_BOTAO, ESCURO_TXT, LADRILHO, CAIXA = '#d9ad55', '#0d0b08', '#ffffff12', '#0c0b0af0'
+local temUi = SetUi ~= nil
+local temRoupa = SixmWearItem ~= nil
+
+local estado = { sexo = 'M', usando = {}, salvas = {}, carteira = 0, cat = 1, pagina = 1, busca = '' }
+local aberta = false
+
+-- maiúsculas com acento: o string.upper do Lua não mexe em á, ç, õ... (cada recurso tem o seu Lua; só vale aqui)
+do
+    local upper0 = string.upper
+    local ACENTOS = { ['á'] = 'Á', ['à'] = 'À', ['â'] = 'Â', ['ã'] = 'Ã', ['é'] = 'É', ['ê'] = 'Ê', ['í'] = 'Í', ['ó'] = 'Ó',
+        ['ô'] = 'Ô', ['õ'] = 'Õ', ['ú'] = 'Ú', ['ü'] = 'Ü', ['ç'] = 'Ç' }
+    string.upper = function(s) return (upper0(s):gsub('\xC3[\x80-\xBF]', function(c) return ACENTOS[c] or c end)) end
+end
+
+local function dinheiro(v)
+    local s = tostring(math.floor(tonumber(v) or 0))
+    return '$ ' .. s:reverse():gsub('(%d%d%d)', '%1.'):reverse():gsub('^%.', '')
+end
+local function txt(t, tam, cor, fonte, extra)
+    local x = { tipo = 'texto', texto = tostring(t), tamanho = tam, cor = cor, fonte = fonte }
+    for k, v in pairs(extra or {}) do x[k] = v end
+    return x
+end
+local function rotulo(t, cor) return txt(t, 12, cor or SUAVE, 'forte') end
+
+-- categorias que têm alguma peça para o personagem
+local function categorias()
+    local l = {}
+    for _, c in ipairs(RoupasCatalogo.categorias) do
+        for _, it in ipairs(c.itens) do
+            if Roupas.serve(it, estado.sexo) then l[#l + 1] = c break end
+        end
+    end
+    return l
+end
+
+local function nomeCat(c) return c.nome end
+
+local function telaLoja()
+    local cats = categorias()
+    estado.cat = math.max(1, math.min(#cats, estado.cat))
+    local cat = cats[estado.cat]
+
+    local esquerda = { tipo = 'coluna', largura = 380, espaco = 3, rotulo('CATEGORIAS', OURO), { tipo = 'espaco', altura = 8 } }
+    for i, c in ipairs(cats) do
+        local sel = i == estado.cat
+        esquerda[#esquerda + 1] = { tipo = 'botao', texto = nomeCat(c):upper(), acao = 'roupas_cat', dados = { i = i }, largura = 380, altura = 24,
+            fonte = 'forte', tamanho = 12, fundo = sel and OURO_BOTAO or '#ffffff08', cor = sel and ESCURO_TXT or BRANCO }
+    end
+
+    local meio = { tipo = 'coluna', largura = 760, espaco = 10 }
+    if cat then
+        local itens, pagina, paginas, total = Roupas.pagina(cat, estado.sexo, estado.busca, estado.pagina, ConfigRoupas.porPagina)
+        estado.pagina = pagina
+        meio[#meio + 1] = txt(nomeCat(cat):upper(), 60, BRANCO, 'display')
+        meio[#meio + 1] = { tipo = 'linha', espaco = 12,
+            txt(('%d PEÇAS · %s CADA'):format(total, dinheiro(Roupas.preco(cat))), 13, SUAVE, 'forte'),
+            { tipo = 'espaco', estica = true },
+            { tipo = 'entrada', id = 'busca', dica = 'Buscar', valor = estado.busca, max = 24, largura = 220, altura = 40, fundo = LADRILHO, tamanho = 15, acao = 'roupas_buscar' },
+        }
+        for _, it in ipairs(itens) do
+            local vestindo = estado.usando[cat.chave] == it[1]
+            meio[#meio + 1] = { tipo = 'linha', largura = 760, altura = 58, fundo = vestindo and '#d9ad5530' or LADRILHO, espaco = 14,
+                { tipo = 'espaco', largura = 8 },
+                { tipo = 'coluna', espaco = 4, largura = 520,
+                    txt(it[2], 18, BRANCO, 'forte'),
+                    txt(it[3] ~= '' and it[3] or ('0x' .. it[1]), 13, SUAVE),
+                },
+                { tipo = 'espaco', estica = true },
+                { tipo = 'botao', texto = vestindo and 'VESTINDO' or 'VESTIR', acao = 'roupas_comprar', dados = { h = it[1] }, desligado = vestindo,
+                    largura = 150, altura = 42, fonte = 'forte', tamanho = 14, fundo = vestindo and '#ffffff10' or OURO_BOTAO, cor = vestindo and SUAVE or ESCURO_TXT },
+                { tipo = 'espaco', largura = 8 },
+            }
+        end
+        meio[#meio + 1] = { tipo = 'linha', espaco = 10,
+            { tipo = 'botao', texto = '‹ ANTERIOR', acao = 'roupas_pagina', dados = { d = -1 }, desligado = pagina <= 1, largura = 160, altura = 42, fonte = 'forte', tamanho = 13, fundo = LADRILHO, cor = BRANCO },
+            txt(('%d / %d'):format(pagina, paginas), 26, BRANCO, 'display'),
+            { tipo = 'botao', texto = 'PRÓXIMA ›', acao = 'roupas_pagina', dados = { d = 1 }, desligado = pagina >= paginas, largura = 160, altura = 42, fonte = 'forte', tamanho = 13, fundo = LADRILHO, cor = BRANCO },
+        }
+    end
+
+    -- direita: o que está vestindo (da loja) e as roupas salvas
+    local idx = Roupas.indice()
+    local direita = { tipo = 'coluna', largura = 440, padding = 24, espaco = 8, fundo = CAIXA, rotulo('VESTINDO', OURO) }
+    local n = 0
+    for chave, h in pairs(estado.usando) do
+        local e = idx[h]
+        n = n + 1
+        direita[#direita + 1] = { tipo = 'linha', largura = 392, altura = 40, espaco = 8,
+            { tipo = 'coluna', largura = 280, txt(e and e.item[2] or ('0x' .. h), 14, BRANCO, 'forte'), txt(e and nomeCat(e.cat) or chave, 11, SUAVE) },
+            { tipo = 'espaco', estica = true },
+            { tipo = 'botao', texto = 'TIRAR', acao = 'roupas_tirar', dados = { c = chave }, largura = 90, altura = 34, fonte = 'forte', tamanho = 12, fundo = LADRILHO, cor = BRANCO },
+        }
+    end
+    if n == 0 then direita[#direita + 1] = txt('Nada comprado aqui ainda.', 14, APAGADO) end
+    direita[#direita + 1] = { tipo = 'espaco', altura = 10 }
+    direita[#direita + 1] = rotulo('ROUPAS SALVAS', OURO)
+    for i, s in ipairs(estado.salvas) do
+        direita[#direita + 1] = { tipo = 'linha', largura = 392, altura = 40, espaco = 8,
+            { tipo = 'coluna', largura = 200, txt(s.nome, 14, BRANCO, 'forte'), txt(('%d peças'):format(tonumber(s.pecas) or 0), 11, SUAVE) },
+            { tipo = 'espaco', estica = true },
+            { tipo = 'botao', texto = 'USAR', acao = 'roupas_usar', dados = { i = i }, largura = 80, altura = 34, fonte = 'forte', tamanho = 12, fundo = OURO_BOTAO, cor = ESCURO_TXT },
+            { tipo = 'botao', texto = 'APAGAR', acao = 'roupas_apagar', dados = { i = i }, largura = 90, altura = 34, fonte = 'forte', tamanho = 12, fundo = LADRILHO, cor = BRANCO },
+        }
+    end
+    direita[#direita + 1] = { tipo = 'linha', espaco = 8,
+        { tipo = 'entrada', id = 'nome', dica = 'Nome da roupa', max = 24, largura = 250, altura = 44, fundo = LADRILHO, tamanho = 15, acao = 'roupas_salvar' },
+        { tipo = 'botao', texto = 'SALVAR', acao = 'roupas_salvar', largura = 134, altura = 44, fonte = 'forte', tamanho = 14, fundo = OURO_BOTAO, cor = ESCURO_TXT },
+    }
+    if not temRoupa then
+        direita[#direita + 1] = txt('Atualize o multiSIX: este cliente não veste roupas.', 13, '#ff6a55')
+    end
+
+    return {
+        tipo = 'coluna', posicao = 'centro', largura = 9000, altura = 1080, padding = 56, fundo = '#060505d9', esc = 'roupas_fechar',
+        { tipo = 'linha',
+            txt('LOJA DE', 34, BRANCO, 'display'), { tipo = 'espaco', largura = 12 }, txt('ROUPAS', 34, OURO, 'display'),
+            { tipo = 'espaco', estica = true },
+            txt(estado.sexo == 'F' and 'LUCIA' or 'JASON', 14, OURO, 'forte'), { tipo = 'espaco', largura = 24 },
+            txt('CARTEIRA ' .. dinheiro(estado.carteira), 14, BRANCO, 'forte'),
+        },
+        { tipo = 'espaco', altura = 30 },
+        { tipo = 'linha', espaco = 40, esquerda, meio, { tipo = 'espaco', estica = true }, direita },
+        { tipo = 'espaco', estica = true },
+        txt('ESC fecha · as peças são do próprio GTA VI (catálogo do jogo)', 14, SUAVE),
+    }
+end
+
+local function desenhar()
+    if not temUi or not aberta then return end
+    SetUi(TELA, telaLoja())
+end
+
+local function abrir()
+    if not temUi then return end
+    aberta = true
+    SetUi(TELA, telaLoja())
+    SetNuiFocus(true, true)
+end
+
+local function fechar()
+    if not aberta then return end
+    RemoveUi(TELA)
+    SetNuiFocus(false, false)
+    aberta = false
+end
+
+RegisterNetEvent('rp:roupas', function(d)
+    if type(d) ~= 'table' then return end
+    estado.sexo = d.sexo == 'F' and 'F' or 'M'
+    estado.usando = type(d.usando) == 'table' and d.usando or {}
+    estado.salvas = type(d.salvas) == 'table' and d.salvas or {}
+    estado.carteira = tonumber(d.carteira) or estado.carteira
+    if d.abrir then abrir() else desenhar() end
+end)
+
+-- o servidor decidiu: tira o que saiu e veste o que entrou (o multiSIX faz um por vez e escreve "roupa:" no log)
+RegisterNetEvent('rp:roupas:aplicar', function(d)
+    if type(d) ~= 'table' or not temRoupa then return end
+    for _, h in ipairs(type(d.tirar) == 'table' and d.tirar or {}) do SixmRemoveItem('0x' .. tostring(h)) end
+    for _, h in ipairs(type(d.vestir) == 'table' and d.vestir or {}) do SixmWearItem('0x' .. tostring(h)) end
+end)
+
+if RegisterNuiCallback then
+    RegisterNuiCallback('roupas_fechar', fechar)
+    RegisterNuiCallback('roupas_cat', function(d) estado.cat = tonumber(d.dados and d.dados.i) or 1; estado.pagina = 1; estado.busca = ''; desenhar() end)
+    RegisterNuiCallback('roupas_pagina', function(d) estado.pagina = estado.pagina + (tonumber(d.dados and d.dados.d) or 0); desenhar() end)
+    RegisterNuiCallback('roupas_buscar', function(d) estado.busca = tostring(d.valores and d.valores.busca or ''); estado.pagina = 1; desenhar() end)
+    RegisterNuiCallback('roupas_comprar', function(d) if d.dados and d.dados.h then TriggerServerEvent('rp:roupas:comprar', d.dados.h) end end)
+    RegisterNuiCallback('roupas_tirar', function(d) if d.dados and d.dados.c then TriggerServerEvent('rp:roupas:tirar', d.dados.c) end end)
+    RegisterNuiCallback('roupas_salvar', function(d) TriggerServerEvent('rp:roupas:salvar', tostring(d.valores and d.valores.nome or '')) end)
+    RegisterNuiCallback('roupas_usar', function(d) TriggerServerEvent('rp:roupas:usarSalva', tonumber(d.dados and d.dados.i)) end)
+    RegisterNuiCallback('roupas_apagar', function(d) TriggerServerEvent('rp:roupas:apagarSalva', tonumber(d.dados and d.dados.i)) end)
+end
+
+RegisterCommand(ConfigRoupas.comando or 'roupas', function()
+    if aberta then return fechar() end
+    TriggerServerEvent('rp:roupas:abrir')
+end)
