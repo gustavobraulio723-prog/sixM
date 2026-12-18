@@ -665,6 +665,9 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     for l in crate::combustivel::vivo::iniciar(mem, base) {
         log.line(&l);
     }
+    for l in crate::painel::vivo::iniciar(mem, base).into_iter().chain(crate::palco::vivo::iniciar(mem, base)) {
+        log.line(&l);
+    }
     for l in crate::protagonista::vivo::iniciar(mem, base, &dir) {
         log.line(&l);
     }
@@ -1850,7 +1853,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
         for l in crate::vida::vivo::drenar() {
             log.line(&l);
         }
-        for l in crate::combustivel::vivo::drenar() {
+        for l in crate::combustivel::vivo::drenar().into_iter().chain(crate::painel::vivo::drenar()).chain(crate::palco::vivo::drenar()) {
             log.line(&l);
         }
         for l in crate::roupa::drenar() {
@@ -2281,8 +2284,9 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             if e != voz_estado {
                 voz_estado = e;
                 if let Some(e) = e {
-                    // TODO(HUD): entregar aos scripts como TriggerEvent('6m:voz', ...) quando o runtime Lua existir
+                    // v156: vira o evento local `6m:voz` dos scripts (o HUD do RP mostra o alcance e quem fala)
                     log.line(&format!("voz: estado 6m:voz {}", e.evento_json()));
+                    scripts.local_event("6m:voz", &e.evento_json());
                 }
             }
             let mut notes = false;

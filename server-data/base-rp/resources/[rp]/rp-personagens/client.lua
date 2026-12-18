@@ -4,7 +4,7 @@
 local TELA = 'rp_personagens'
 -- linguagem plus-a (design/plus-a, aprovada): ouro, preto quente, Archivo Black Italic nos títulos
 local OURO, BRANCO, SUAVE, APAGADO, ERRO = '#e2b95f', '#f3efe6', '#96938c', '#5b5853', '#ff6a55'
-local estado = { lista = {}, max = 3, erro = nil, sexo = 'M' }
+local estado = { lista = {}, max = 3, erro = nil, sexo = 'M', modo = nil, sel = nil } -- modo 'selecao' | 'criacao'; sel = id escolhido
 local jogando, aberta = false, false
 local temUi = SetUi ~= nil
 -- câmera da entrada (multiSIX camera.rs; config no rp-base/config.lua). Sem a função no cliente = sem câmera.
@@ -26,106 +26,107 @@ do
         ['ô'] = 'Ô', ['õ'] = 'Õ', ['ú'] = 'Ú', ['ü'] = 'Ü', ['ç'] = 'Ç' }
     string.upper = function(s) return (upper0(s):gsub('\xC3[\x80-\xBF]', function(c) return ACENTOS[c] or c end)) end
 end
-local function tecla(t)
-    return { tipo = 'linha', padding = 7, fundo = '#ffffff24', { tipo = 'texto', texto = t, fonte = 'forte', tamanho = 13, cor = BRANCO } }
-end
-local function dica(t) return { tipo = 'texto', texto = t, tamanho = 15, cor = '#c9c6bf' } end
+-- v156: desenho do Ian (selecao.png / criacao.png), em ouro: coluna na esquerda (título, subtítulo, cartões de campo com
+-- borda fina, o escolhido com borda de ouro, CONFIRMAR largo com letras espaçadas), faixa de ouro na beirada, a palavra
+-- PERSONAGEM enorme só no contorno no fundo, traços diagonais de ouro na direita e o logotipo do multiSIX. Na direita
+-- aparece o JOGO: o palco (o seu personagem parado, a câmera olhando para ele) ou a câmera de cinema.
+local OURO_BOTAO, ESCURO_TXT, CINZA, BORDA, CAMPO = '#d9ad55', '#0d0b08', '#9a968e', '#ffffff38', '#0000004d'
 
-local function cartao(i, p)
-    local meta = { tipo = 'linha', espaco = 18,
-        { tipo = 'texto', texto = ('%d ANOS'):format(tonumber(p.idade) or 0), fonte = 'forte', tamanho = 13, cor = SUAVE },
-        { tipo = 'texto', texto = p.sexo == 'F' and 'LUCIA' or 'JASON', fonte = 'forte', tamanho = 13, cor = SUAVE },
-        { tipo = 'texto', texto = dinheiro(p.dinheiro), fonte = 'forte', tamanho = 13, cor = SUAVE },
-    }
-    for _, g in ipairs(type(p.grupos) == 'table' and p.grupos or {}) do
-        meta[#meta + 1] = { tipo = 'texto', texto = tostring(g):upper(), fonte = 'forte', tamanho = 13, cor = OURO }
-    end
-    return { tipo = 'linha', acao = 'rpp_jogar_cartao', dados = { id = p.id }, largura = 860, altura = 94, fundo = '#ffffff12',
-        { tipo = 'espaco', largura = 22 },
-        { tipo = 'texto', texto = ('%02d'):format(i), fonte = 'display', tamanho = 46, cor = '#77736b', largura = 92 },
-        { tipo = 'coluna', espaco = 8,
-            { tipo = 'texto', texto = ((p.nome or '') .. ' ' .. (p.sobrenome or '')):upper(), fonte = 'display', tamanho = 42, cor = BRANCO },
-            meta,
-        },
-    }
-end
-
-local function vaga(i)
-    return { tipo = 'linha', largura = 860, altura = 94, fundo = '#ffffff08',
-        { tipo = 'espaco', largura = 22 },
-        { tipo = 'texto', texto = ('%02d'):format(i), fonte = 'display', tamanho = 46, cor = '#4a4740', largura = 92 },
-        { tipo = 'coluna', espaco = 8,
-            { tipo = 'texto', texto = 'VAGA LIVRE', fonte = 'display', tamanho = 42, cor = APAGADO },
-            { tipo = 'texto', texto = 'CRIE UM PERSONAGEM AO LADO', fonte = 'forte', tamanho = 13, cor = '#77736b' },
-        },
-    }
-end
-
-local function formulario()
-    local n, max = #estado.lista, estado.max
-    local f = { tipo = 'coluna', largura = 490, padding = 30, espaco = 12, fundo = '#0c0b0af2',
-        { tipo = 'linha',
-            { tipo = 'texto', texto = 'NOVO PERSONAGEM', fonte = 'forte', tamanho = 13, cor = OURO },
+local function cartaoPersonagem(p)
+    local sel = estado.sel == p.id
+    return { tipo = 'coluna', acao = 'rpp_sel', dados = { id = p.id }, largura = 404, altura = 78, padding = 16, espaco = 3, raio = 6,
+        fundo = CAMPO, borda = sel and OURO or BORDA, borda_largura = sel and 1.5 or 1, borda_foco = sel and OURO or '#e2b95f99',
+        { tipo = 'linha', largura = 372,
+            { tipo = 'texto', texto = 'NAME/ID', tamanho = 14, cor = CINZA },
             { tipo = 'espaco', estica = true },
-            { tipo = 'texto', texto = ('%d DE %d'):format(math.min(n + 1, max), max), fonte = 'forte', tamanho = 13, cor = SUAVE },
+            { tipo = 'texto', texto = ('%s · %d YEARS'):format(p.sexo == 'F' and 'LUCIA' or 'JASON', tonumber(p.idade) or 0), tamanho = 12, cor = '#77736b' },
         },
-        { tipo = 'texto', texto = 'SEU NOME', fonte = 'display', tamanho = 60, cor = '#4a4740' },
+        { tipo = 'linha', espaco = 7,
+            { tipo = 'texto', texto = ((p.nome or '') .. ' ' .. (p.sobrenome or '')):upper(), tamanho = 20, cor = BRANCO },
+            { tipo = 'texto', texto = '#' .. tostring(p.id), tamanho = 20, cor = OURO },
+        },
     }
-    if n >= max then
-        f[#f + 1] = { tipo = 'texto', texto = 'Você já usou todas as vagas de personagem.', tamanho = 17, cor = SUAVE }
-        return f
+end
+
+local function cartaoNovo()
+    return { tipo = 'coluna', acao = 'rpp_novo', largura = 404, altura = 78, padding = 16, espaco = 3, raio = 6,
+        fundo = '#00000026', borda = '#ffffff1f', borda_foco = '#e2b95f99',
+        { tipo = 'texto', texto = 'FREE SLOT', tamanho = 14, cor = '#77736b' },
+        { tipo = 'linha', espaco = 7, { tipo = 'texto', texto = '+', tamanho = 20, cor = OURO }, { tipo = 'texto', texto = 'CREATE CHARACTER', tamanho = 20, cor = CINZA } },
+    }
+end
+
+local function campo(id, rotulo, dica, max, acao)
+    return { tipo = 'entrada', id = id, rotulo = rotulo, dica = dica, max = max, acao = acao, largura = 404, altura = 78, raio = 6,
+        fundo = CAMPO, borda = BORDA, borda_foco = OURO, tamanho = 20 }
+end
+
+local function corpo(s, nome)
+    local sel = estado.sexo == s
+    return { tipo = 'botao', texto = nome, acao = 'rpp_sexo', dados = { s = s }, largura = 198, altura = 56, raio = 6, fonte = 'forte', tamanho = 15,
+        espacamento = 6, fundo = sel and '#e2b95f1f' or CAMPO, borda = sel and OURO or BORDA, borda_foco = OURO, cor = sel and OURO or BRANCO }
+end
+
+local function confirmar(acao)
+    return { tipo = 'botao', texto = 'CONFIRM', acao = acao, largura = 404, altura = 78, raio = 6, fonte = 'forte', tamanho = 22,
+        espacamento = 25, fundo = OURO_BOTAO, cor = ESCURO_TXT, brilho = 10 }
+end
+
+local function coluna()
+    local criando = estado.modo == 'criacao'
+    local c = { tipo = 'coluna', largura = 404, espaco = 8, posicao = 'topo-esquerda', x = 88, y = criando and 330 or 292,
+        { tipo = 'texto', texto = criando and 'CREATION' or 'SELECTION', tamanho = 44, cor = BRANCO },
+        { tipo = 'texto', texto = criando and 'CREATE YOUR CHARACTER BELOW' or 'SELECT YOUR CHARACTER BELOW', tamanho = 20, cor = CINZA },
+        { tipo = 'espaco', altura = 12 },
+    }
+    if criando then
+        if #estado.lista >= estado.max then
+            c[#c + 1] = { tipo = 'texto', texto = 'You have used all your character slots.', tamanho = 17, cor = CINZA, largura = 404 }
+        else
+            c[#c + 1] = campo('nome', 'FIRST NAME', 'e.g. Rafael', 20)
+            c[#c + 1] = campo('sobrenome', 'LAST NAME', 'e.g. Moura', 20)
+            c[#c + 1] = campo('idade', 'AGE', 'e.g. 24', 2, 'rpp_criar')
+            c[#c + 1] = { tipo = 'linha', espaco = 8, corpo('M', 'JASON'), corpo('F', 'LUCIA') }
+            c[#c + 1] = confirmar('rpp_criar')
+        end
+        if #estado.lista > 0 then
+            c[#c + 1] = { tipo = 'botao', texto = 'BACK TO SELECTION', acao = 'rpp_voltar', largura = 404, altura = 40, fundo = '#00000000',
+                cor = CINZA, fonte = 'forte', tamanho = 13, espacamento = 3 }
+        end
+    else
+        for _, p in ipairs(estado.lista) do c[#c + 1] = cartaoPersonagem(p) end
+        if #estado.lista < estado.max then c[#c + 1] = cartaoNovo() end
+        c[#c + 1] = confirmar('rpp_confirmar')
     end
-    f[#f + 1] = { tipo = 'texto', texto = 'NOME', fonte = 'forte', tamanho = 12, cor = SUAVE }
-    f[#f + 1] = { tipo = 'entrada', id = 'nome', dica = 'Ex.: Rafael', max = 20, altura = 56, fundo = '#ffffff12', tamanho = 20 }
-    f[#f + 1] = { tipo = 'texto', texto = 'SOBRENOME', fonte = 'forte', tamanho = 12, cor = SUAVE }
-    f[#f + 1] = { tipo = 'entrada', id = 'sobrenome', dica = 'Ex.: Moura', max = 20, altura = 56, fundo = '#ffffff12', tamanho = 20 }
-    f[#f + 1] = { tipo = 'linha', espaco = 8,
-        { tipo = 'entrada', id = 'idade', dica = 'Idade', max = 2, largura = 110, altura = 56, fundo = '#ffffff12', tamanho = 20, acao = 'rpp_criar' },
-        { tipo = 'botao', texto = 'JASON', acao = 'rpp_sexo', dados = { s = 'M' }, largura = 160, altura = 56, fonte = 'forte', tamanho = 15,
-            fundo = estado.sexo == 'M' and '#d9ad55' or '#ffffff12', cor = estado.sexo == 'M' and '#0d0b08' or BRANCO },
-        { tipo = 'botao', texto = 'LUCIA', acao = 'rpp_sexo', dados = { s = 'F' }, largura = 160, altura = 56, fonte = 'forte', tamanho = 15,
-            fundo = estado.sexo == 'F' and '#d9ad55' or '#ffffff12', cor = estado.sexo == 'F' and '#0d0b08' or BRANCO },
-    }
-    if estado.erro then f[#f + 1] = { tipo = 'texto', texto = estado.erro, cor = ERRO, tamanho = 16 } end
-    f[#f + 1] = { tipo = 'espaco', altura = 12 }
-    f[#f + 1] = { tipo = 'botao', texto = 'CRIAR E ENTRAR', acao = 'rpp_criar', altura = 78, fonte = 'display', tamanho = 36, fundo = '#d9ad55', cor = '#0d0b08' }
-    return f
+    if estado.erro then c[#c + 1] = { tipo = 'texto', texto = estado.erro, cor = ERRO, tamanho = 16, largura = 404 } end
+    return c
 end
 
 local function tela()
-    local cartoes = { tipo = 'coluna', espaco = 8 }
-    for i = 1, math.max(estado.max, #estado.lista) do
-        local p = estado.lista[i]
-        cartoes[#cartoes + 1] = p and cartao(i, p) or vaga(i)
+    local criando = estado.modo == 'criacao'
+    local t = { tipo = 'camada', posicao = 'topo-esquerda', largura = 9000, altura = 1080, esc = criando and 'rpp_voltar' or nil }
+    -- fundo: sem a câmera do 6M na tela, escuro; com ela, só a esquerda escurece (o jogo aparece na direita)
+    if cinema then
+        t[#t + 1] = { tipo = 'espaco', largura = 1300, altura = 1080, fundo = '#050404f5', fundo_fim = '#05040400' }
+    else
+        t[#t + 1] = { tipo = 'espaco', largura = 9000, altura = 1080, fundo = '#070605f2' }
     end
-    local esquerda = { tipo = 'coluna', largura = 880,
-        { tipo = 'texto', texto = 'SEUS PERSONAGENS', fonte = 'forte', tamanho = 15, cor = OURO },
-        { tipo = 'espaco', altura = 14 },
-        { tipo = 'texto', texto = 'QUEM VOCÊ', fonte = 'display', tamanho = 124, cor = BRANCO },
-        { tipo = 'linha', espaco = 26,
-            { tipo = 'texto', texto = 'VAI SER', fonte = 'display', tamanho = 124, cor = BRANCO },
-            { tipo = 'texto', texto = 'HOJE', fonte = 'display', tamanho = 124, cor = OURO },
-        },
-        { tipo = 'espaco', altura = 44 },
-        cartoes,
-    }
-    return {
-        tipo = 'coluna', posicao = 'centro', largura = 9000, altura = 1080, padding = 56, fundo = cinema and '#060505a6' or '#060505e6',
-        { tipo = 'linha',
-            { tipo = 'texto', texto = 'MULTI', fonte = 'display', tamanho = 34, cor = BRANCO },
-            { tipo = 'texto', texto = 'SIX', fonte = 'display', tamanho = 34, cor = OURO },
-            { tipo = 'espaco', estica = true },
-            { tipo = 'texto', texto = 'ROLEPLAY', fonte = 'forte', tamanho = 14, cor = OURO },
-        },
-        { tipo = 'espaco', altura = 70 },
-        { tipo = 'linha', esquerda, { tipo = 'espaco', estica = true }, formulario() },
-        { tipo = 'espaco', estica = true },
-        { tipo = 'linha', espaco = 12,
-            tecla('TAB'), dica('Muda de campo'), { tipo = 'espaco', largura = 18 },
-            tecla('SETAS'), dica('Escolhe'), { tipo = 'espaco', largura = 18 },
-            tecla('ENTER'), dica('Confirma'),
-        },
-    }
+    t[#t + 1] = { tipo = 'espaco', largura = 9000, altura = 420, posicao = 'baixo-esquerda', fundo = '#e2b95f00', fundo_fim = '#e2b95f14', gradiente = 'vertical' }
+    t[#t + 1] = { tipo = 'texto', texto = 'CHARACTER', tamanho = 252, fonte = 'forte', contorno = 2, cor = '#ffffff0e', x = 26, y = -26 }
+    -- traços de ouro na direita
+    t[#t + 1] = { tipo = 'diagonal', largura = 215, altura = 1080, posicao = 'topo-direita', x = -110, cor = '#e2b95f99', grossura = 2 }
+    t[#t + 1] = { tipo = 'diagonal', largura = 190, altura = 1080, posicao = 'topo-direita', x = -30, cor = '#e2b95f73', grossura = 2 }
+    t[#t + 1] = { tipo = 'diagonal', largura = 62, altura = 290, posicao = 'baixo-direita', cor = '#e2b95f80', grossura = 2 }
+    -- faixa de ouro na beirada
+    t[#t + 1] = { tipo = 'espaco', largura = 10, altura = 1080, fundo = '#e2b95f55', fundo_fim = OURO, gradiente = 'vertical' }
+    -- logotipo: no meio na seleção, em cima da coluna na criação
+    if criando then
+        t[#t + 1] = { tipo = 'imagem', imagem = 'logo', largura = 470, x = 74, y = 92 }
+    else
+        t[#t + 1] = { tipo = 'imagem', imagem = 'logo', largura = 440, posicao = 'centro', x = -40 }
+    end
+    t[#t + 1] = coluna()
+    return t
 end
 
 local function mostrar()
@@ -185,25 +186,91 @@ local function descer(d)
     cinema = false
 end
 
+-- v156: palco (Config.palco no rp-base): o personagem parado num lugar e a câmera olhando para ele
+local palcoAtivo = false
+local corpoMostrado = nil
+local avisouPalco = false
+local function ligarPalco(p)
+    if type(p) ~= 'table' or type(p.personagem) ~= 'table' then
+        if not avisouPalco then avisouPalco = true; print('rp-personagens: palco sem coordenadas (Config.palco.personagem); camera de cinema') end
+        return false
+    end
+    if not (temCamera and SixmStage) then print('rp-personagens: cliente sem SixmStage/camera; palco desligado') return false end
+    local a = p.personagem
+    if not (numero(a.x) and numero(a.y) and numero(a.z)) then return false end
+    if not SixmStage(a.x, a.y, a.z, tonumber(a.heading) or 0.0) then print('rp-personagens: SixmStage recusado (veja "palco:" no sixm-client.log)') return false end
+    -- câmera: a do config ou `distancia` m na frente dele (frente pelo heading como no GTA V; NÃO medido no VI)
+    local h = math.rad(tonumber(a.heading) or 0.0)
+    local dist, alt, lado = tonumber(p.distancia) or 3.2, tonumber(p.altura) or 0.45, tonumber(p.lado) or 0.85
+    local cam = p.camera or { x = a.x - math.sin(h) * dist, y = a.y + math.cos(h) * dist, z = a.z + alt }
+    local olhar = p.olhar
+    if not olhar then
+        -- mira um pouco para o lado: ele fica na direita da tela, a coluna na esquerda
+        local dx, dy = a.x - cam.x, a.y - cam.y
+        local n = math.sqrt(dx * dx + dy * dy)
+        if n < 0.01 then n, dx, dy = 1, 0, 1 end
+        dx, dy = dx / n, dy / n
+        olhar = { x = a.x - dy * lado, y = a.y + dx * lado, z = a.z + 0.3 }
+    end
+    local rx, ry = cam.x - olhar.x, cam.y - olhar.y
+    SixmCameraCinematic(olhar.x, olhar.y, olhar.z, { raio = math.sqrt(rx * rx + ry * ry), altura = cam.z - olhar.z,
+        angulo = math.deg(math.atan(ry, rx)), giro = 0.0, fov = tonumber(p.fov) or 40.0 })
+    cinema = temNaTela and SixmCameraOnScreen() or false
+    palcoAtivo = true
+    return true
+end
+
+local function acharSel()
+    for _, p in ipairs(estado.lista) do if p.id == estado.sel then return p end end
+end
+-- no palco o corpo (Jason/Lucia) e a roupa salva seguem o personagem escolhido / o corpo escolhido na criação
+local function previa()
+    if not palcoAtivo then return end
+    local sexo, id
+    if estado.modo == 'selecao' then
+        local p = acharSel()
+        if not p then return end
+        sexo, id = p.sexo == 'F' and 'F' or 'M', p.id
+    else
+        sexo = estado.sexo
+    end
+    if SixmSetProtagonist and corpoMostrado ~= sexo then
+        corpoMostrado = sexo
+        SixmSetProtagonist(sexo)
+    end
+    if id then TriggerEvent('rp:roupas:previa', id) end
+end
+
 RegisterNetEvent('rp:personagens', function(d)
     if jogando then return end
     escolhendo = 0
     d = type(d) == 'table' and d or {}
     estado.lista, estado.max, estado.erro = d.lista or {}, tonumber(d.max) or 3, d.erro
+    if #estado.lista == 0 then estado.modo = 'criacao'
+    elseif estado.modo == nil or (estado.modo == 'criacao' and not d.erro) then estado.modo = 'selecao' end
+    if not acharSel() then estado.sel = estado.lista[1] and estado.lista[1].id or nil end
     if not temUi then
-        TriggerEvent('chat:addMessage', { args = { 'Base', 'Este cliente não tem tela nativa; atualize o multiSIX.' } })
+        TriggerEvent('chat:addMessage', { args = { 'Base', 'This client has no native screens; update multiSIX.' } })
         return
     end
-    ligarCinema(d.camera)
+    if not palcoAtivo and not ligarPalco(d.palco) then ligarCinema(d.camera) end
+    previa()
     mostrar()
 end)
 
 RegisterNetEvent('rp:entrou', function(d)
     jogando = true
+    d = type(d) == 'table' and d or {}
     -- multiSIX v137: masculino = Jason, feminino = Lucia (troca do protagonista do jogo)
-    if SixmSetProtagonist and type(d) == 'table' then SixmSetProtagonist(d.sexo == 'F' and 'F' or 'M') end
+    if SixmSetProtagonist then SixmSetProtagonist(d.sexo == 'F' and 'F' or 'M') end
     fechar()
-    descer(type(d) == 'table' and d or {})
+    -- solta o personagem do palco e leva para onde ele nasce (a descida começa da câmera do palco)
+    if palcoAtivo and SixmStageRelease then
+        local p = d.pos
+        if type(p) == 'table' then SixmStageRelease(p.x, p.y, p.z, p.heading) else SixmStageRelease() end
+        palcoAtivo = false
+    end
+    descer(d)
 end)
 
 -- trava: um pedido por vez (até a resposta do servidor ou 8 s)
@@ -222,7 +289,24 @@ end
 
 if RegisterNuiCallback then
     RegisterNuiCallback('rpp_jogar_cartao', function(d) entrar(d.dados and d.dados.id) end)
-    RegisterNuiCallback('rpp_sexo', function(d) estado.sexo = (d.dados and d.dados.s) or 'M'; mostrar() end)
+    -- escolher um cartão mostra o personagem; escolher o mesmo de novo (2 cliques / Enter de novo) entra
+    RegisterNuiCallback('rpp_sel', function(d)
+        local id = d.dados and tonumber(d.dados.id)
+        if not id then return end
+        if id == estado.sel then entrar(id) return end
+        estado.sel, estado.erro = id, nil
+        previa()
+        mostrar()
+    end)
+    RegisterNuiCallback('rpp_confirmar', function() entrar(estado.sel) end)
+    RegisterNuiCallback('rpp_novo', function() estado.modo, estado.erro = 'criacao', nil; previa(); mostrar() end)
+    RegisterNuiCallback('rpp_voltar', function()
+        if #estado.lista == 0 then return end
+        estado.modo, estado.erro = 'selecao', nil
+        previa()
+        mostrar()
+    end)
+    RegisterNuiCallback('rpp_sexo', function(d) estado.sexo = (d.dados and d.dados.s) or 'M'; previa(); mostrar() end)
     RegisterNuiCallback('rpp_criar', function(d)
         if jogando or not livre() then return end
         local v = d.valores or {}

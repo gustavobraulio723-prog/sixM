@@ -23,6 +23,16 @@ pub enum Kind {
     Input,
     List,
     Space,
+    /// v156: `camada`: os filhos ficam um por cima do outro, cada um posto por `posicao`/`x`/`y` dentro da caixa
+    Layer,
+    /// v156: `arco`: velocímetro (nui_vetor::desenhar_arco)
+    Gauge,
+    /// v156: `icone`: ícone vetorial nosso (nui_vetor::NOMES)
+    Icon,
+    /// v156: `imagem`: imagem embutida no cliente (só 'logo' = logotipo multiSIX)
+    Image,
+    /// v156: `diagonal`: traço de uma ponta à outra da caixa
+    Diagonal,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,6 +73,32 @@ pub struct Node {
     pub grow: bool,
     /// v122c: `sombra = true` (texto): sombra escura embaixo, para ler por cima do jogo sem painel
     pub shadow: bool,
+    /// v156: `borda = '#rrggbbaa'`: contorno fino (por dentro) de linha/coluna/espaço/botão/entrada
+    pub border: Option<Rgba>,
+    /// v156: `borda_foco`: cor da borda com foco ou mouse em cima (cartão, entrada, botão); no lugar da faixa de ouro
+    pub border_focus: Option<Rgba>,
+    /// v156: `borda_largura` (padrão 1)
+    pub border_w: f32,
+    /// v156: `brilho = px`: halo da cor do fundo em volta (barras do HUD), ou atrás do ícone
+    pub glow: f32,
+    /// v156: `fundo_fim`: degradê do `fundo` até esta cor (`gradiente = 'vertical'`, padrão horizontal); só canto reto
+    pub bg_end: Option<Rgba>,
+    pub grad_vertical: bool,
+    /// v156: `espacamento = px` entre as letras (texto/botão; texto com espaçamento não quebra linha)
+    pub spacing: f32,
+    /// v156: `contorno = px`: o texto vira só o contorno das letras
+    pub outline: f32,
+    /// v156: `rotulo` (entrada): rótulo pequeno em cima do valor, dentro da caixa (cartão de campo)
+    pub label: String,
+    /// v156: filho de `camada`: onde fica dentro dela (`posicao`, `x`, `y`)
+    pub place: Anchor,
+    /// v156: `icone`/`imagem`: o nome
+    pub name: String,
+    /// v156: `arco`: valor, máximo, passo dos números, pontas
+    pub gauge: (f32, f32, f32, f32, f32),
+    /// v156: `diagonal`: `de = 'baixo-esquerda'` (padrão: de baixo à esquerda até em cima à direita) ou 'topo-esquerda'; `grossura`
+    pub diag_down: bool,
+    pub thickness: f32,
 }
 
 /// Onde a raiz fica na tela.
@@ -116,7 +152,20 @@ pub fn parse(v: &Value) -> Result<(Node, Anchor, String), String> {
     let o = v.as_object().ok_or("a tela precisa ser uma tabela com campos (tipo = 'coluna', ...)")?;
     let mut count = 0;
     let node = parse_node(v, 0, &mut count)?;
-    let (ax, ay) = match o.get("posicao").and_then(Value::as_str).unwrap_or("centro") {
+    let anchor = anchor_from(o, "centro")?;
+    Ok((node, anchor, text_of(o.get("esc"))))
+}
+
+/// v156: brilho máximo (px de 1080p); fica dentro da folga de `px_rect` (24), então o redesenho por pedaços continua certo.
+pub const MAX_BRILHO: f32 = 16.0;
+
+/// Filho de camada: padrão topo-esquerda.
+fn anchor_of(o: &Map<String, Value>) -> Result<Anchor, String> {
+    anchor_from(o, "topo-esquerda")
+}
+
+fn anchor_from(o: &Map<String, Value>, padrao: &str) -> Result<Anchor, String> {
+    let (ax, ay) = match o.get("posicao").and_then(Value::as_str).unwrap_or(padrao) {
         "centro" => (0.5, 0.5),
         "esquerda" => (0.0, 0.5),
         "direita" => (1.0, 0.5),
@@ -128,8 +177,7 @@ pub fn parse(v: &Value) -> Result<(Node, Anchor, String), String> {
         "baixo-direita" => (1.0, 1.0),
         p => return Err(format!("posicao '{p}' desconhecida")),
     };
-    let anchor = Anchor { ax, ay, dx: num(o, "x").unwrap_or(0.0), dy: num(o, "y").unwrap_or(0.0) };
-    Ok((node, anchor, text_of(o.get("esc"))))
+    Ok(Anchor { ax, ay, dx: num(o, "x").unwrap_or(0.0), dy: num(o, "y").unwrap_or(0.0) })
 }
 
 fn parse_node(v: &Value, depth: usize, count: &mut usize) -> Result<Node, String> {
@@ -150,10 +198,15 @@ fn parse_node(v: &Value, depth: usize, count: &mut usize) -> Result<Node, String
         "entrada" => Kind::Input,
         "lista" => Kind::List,
         "espaco" | "espaço" => Kind::Space,
+        "camada" => Kind::Layer,
+        "arco" => Kind::Gauge,
+        "icone" | "ícone" => Kind::Icon,
+        "imagem" => Kind::Image,
+        "diagonal" => Kind::Diagonal,
         t => return Err(format!("tipo '{t}' desconhecido")),
     };
     let mut children = Vec::new();
-    if matches!(kind, Kind::Column | Kind::Row) {
+    if matches!(kind, Kind::Column | Kind::Row | Kind::Layer) {
         for c in children_of(o) {
             if c.get("visivel") == Some(&Value::Bool(false)) {
                 continue;
@@ -199,7 +252,7 @@ fn parse_node(v: &Value, depth: usize, count: &mut usize) -> Result<Node, String
         gap: pos("espaco").unwrap_or(0.0),
         align,
         text: text_of(o.get("texto")),
-        size: num(o, "tamanho").unwrap_or(20.0).clamp(6.0, 200.0),
+        size: num(o, "tamanho").unwrap_or(20.0).clamp(6.0, 320.0),
         color: color("cor")?,
         face: match o.get("fonte").and_then(Value::as_str) {
             Some("titulo") => Face::Cond,
@@ -219,6 +272,33 @@ fn parse_node(v: &Value, depth: usize, count: &mut usize) -> Result<Node, String
         disabled: o.get("desligado").and_then(Value::as_bool).unwrap_or(false),
         grow: kind == Kind::Space && o.get("estica").and_then(Value::as_bool).unwrap_or(false),
         shadow: o.get("sombra").and_then(Value::as_bool).unwrap_or(false),
+        border: color("borda")?,
+        border_focus: color("borda_foco")?,
+        border_w: num(o, "borda_largura").map_or(1.0, |v| v.clamp(0.5, 12.0)),
+        glow: num(o, "brilho").map_or(0.0, |v| v.clamp(0.0, MAX_BRILHO)),
+        bg_end: color("fundo_fim")?,
+        grad_vertical: o.get("gradiente").and_then(Value::as_str) == Some("vertical"),
+        spacing: num(o, "espacamento").map_or(0.0, |v| v.clamp(-4.0, 80.0)),
+        outline: num(o, "contorno").map_or(0.0, |v| v.clamp(0.0, 8.0)),
+        label: text_of(o.get("rotulo")),
+        place: anchor_of(o)?,
+        name: {
+            let n = text_of(o.get(if kind == Kind::Image { "imagem" } else { "icone" }));
+            match kind {
+                Kind::Icon if crate::nui_vetor::icone(&n).is_none() => return Err(format!("icone '{n}' desconhecido (use um de {:?})", crate::nui_vetor::NOMES)),
+                Kind::Image if n != "logo" => return Err(format!("imagem '{n}' desconhecida (só 'logo')")),
+                _ => n,
+            }
+        },
+        gauge: (
+            num(o, "valor").unwrap_or(0.0).max(0.0),
+            num(o, "maximo").map_or(200.0, |v| v.clamp(1.0, 100_000.0)),
+            num(o, "marcas").map_or(20.0, |v| v.clamp(1.0, 100_000.0)),
+            num(o, "inicio").map_or(-140.0, |v| v.clamp(-360.0, 360.0)),
+            num(o, "fim").map_or(140.0, |v| v.clamp(-360.0, 360.0)),
+        ),
+        diag_down: o.get("de").and_then(Value::as_str) == Some("topo-esquerda"),
+        thickness: num(o, "grossura").map_or(2.0, |v| v.clamp(0.5, 40.0)),
     })
 }
 
@@ -250,6 +330,8 @@ pub struct Placed {
 }
 
 pub const INPUT_H: f32 = 44.0;
+/// v156: entrada com `rotulo` (cartão de campo das telas de personagem)
+pub const INPUT_ROTULO_H: f32 = 78.0;
 pub const ROW_H: f32 = 40.0;
 const BUTTON_PAD_X: f32 = 18.0;
 const BUTTON_H: f32 = 44.0;
@@ -273,14 +355,45 @@ fn cartao(n: &Node) -> bool {
 }
 
 fn px(size: f32) -> u16 {
-    size.round().clamp(6.0, 200.0) as u16
+    size.round().clamp(6.0, 640.0) as u16
 }
 
 /// Tamanho do elemento. `avail` = largura que o pai oferece; `stretch` = ocupar toda.
 fn measure(n: &Node, avail: f32, stretch: bool, f: &mut Fonts) -> (f32, f32) {
     let fixed_w = n.width.map(|w| w.min(avail.max(0.0)));
     match n.kind {
-        Kind::Space => (n.width.unwrap_or(0.0), n.height.unwrap_or(0.0)),
+        Kind::Space | Kind::Diagonal => (n.width.unwrap_or(0.0), n.height.unwrap_or(0.0)),
+        Kind::Icon => {
+            let l = n.width.or(n.height).unwrap_or(16.0);
+            (n.width.unwrap_or(l), n.height.unwrap_or(l))
+        }
+        Kind::Gauge => {
+            let w = n.width.unwrap_or(260.0);
+            (w, n.height.unwrap_or(w))
+        }
+        Kind::Image => {
+            let (iw, ih) = crate::nui_vetor::logo().map_or((4.0, 1.0), |l| (l.0 as f32, l.1 as f32));
+            match (n.width, n.height) {
+                (Some(w), Some(h)) => (w, h),
+                (Some(w), None) => (w, w * ih / iw),
+                (None, Some(h)) => (h * iw / ih, h),
+                (None, None) => (iw, ih),
+            }
+        }
+        Kind::Layer => {
+            let inner = fixed_w.unwrap_or(avail) - n.padding * 2.0;
+            let (mut w, mut h): (f32, f32) = (0.0, 0.0);
+            for c in &n.children {
+                let (cw, ch) = measure(c, inner.max(0.0), false, f);
+                w = w.max(cw + c.place.dx.max(0.0));
+                h = h.max(ch + c.place.dy.max(0.0));
+            }
+            (fixed_w.unwrap_or((w + n.padding * 2.0).min(avail)), n.height.unwrap_or(h + n.padding * 2.0))
+        }
+        Kind::Text if n.spacing != 0.0 || n.outline > 0.0 => {
+            let tw = f.width_esp(face(n), px(n.size), &n.text, n.spacing);
+            (fixed_w.unwrap_or(if stretch { avail } else { tw.min(avail) }), n.height.unwrap_or(line_h_de(n)))
+        }
         Kind::Text => {
             let max = fixed_w.unwrap_or(avail);
             let lines = f.wrap(face(n), px(n.size), &n.text, max + 1.0, 0.0); // +1: mesma folga do place()
@@ -288,11 +401,14 @@ fn measure(n: &Node, avail: f32, stretch: bool, f: &mut Fonts) -> (f32, f32) {
             (w, n.height.unwrap_or(lines.len() as f32 * line_h_de(n)))
         }
         Kind::Button => {
-            let tw = f.width(face(n), px(n.size), &n.text) + BUTTON_PAD_X * 2.0;
+            let tw = f.width_esp(face(n), px(n.size), &n.text, n.spacing) + BUTTON_PAD_X * 2.0;
             let w = fixed_w.unwrap_or(if stretch { avail } else { tw.min(avail) });
             (w, n.height.unwrap_or(BUTTON_H.max(line_h(n.size) + 12.0)))
         }
-        Kind::Input => (fixed_w.unwrap_or(if stretch { avail } else { 260.0_f32.min(avail) }), n.height.unwrap_or(INPUT_H)),
+        Kind::Input => (
+            fixed_w.unwrap_or(if stretch { avail } else { 260.0_f32.min(avail) }),
+            n.height.unwrap_or(if n.label.is_empty() { INPUT_H } else { INPUT_ROTULO_H }),
+        ),
         Kind::List => {
             let rows = n.rows.min(n.items.len().max(1));
             (fixed_w.unwrap_or(if stretch { avail } else { 320.0_f32.min(avail) }), n.height.unwrap_or(rows as f32 * ROW_H))
@@ -328,6 +444,7 @@ fn measure(n: &Node, avail: f32, stretch: bool, f: &mut Fonts) -> (f32, f32) {
 
 fn place(n: &Node, x: f32, y: f32, w: f32, h: f32, path: &mut Vec<usize>, out: &mut Vec<Placed>, f: &mut Fonts) {
     let lines = match n.kind {
+        Kind::Text if n.spacing != 0.0 || n.outline > 0.0 => vec![n.text.clone()],
         // +1: a largura medida é exatamente a do texto; sem folga o arredondamento quebrava "24 ANOS" em duas linhas
         Kind::Text => f.wrap(face(n), px(n.size), &n.text, w + 1.0, 0.0),
         Kind::Button => vec![n.text.clone()],
@@ -397,6 +514,18 @@ fn place(n: &Node, x: f32, y: f32, w: f32, h: f32, path: &mut Vec<usize>, out: &
                 place(c, cx, cy, cw, ch, path, out, f);
                 path.pop();
                 cx += cw + n.gap;
+            }
+        }
+        Kind::Layer => {
+            let inner_h = (h - n.padding * 2.0).max(0.0);
+            for (i, c) in n.children.iter().enumerate() {
+                let (cw, ch) = measure(c, inner_w, false, f);
+                let a = c.place;
+                let cx = x + n.padding + (inner_w - cw) * a.ax + a.dx;
+                let cy = y + n.padding + (inner_h - ch) * a.ay + a.dy;
+                path.push(i);
+                place(c, cx, cy, cw, ch, path, out, f);
+                path.pop();
             }
         }
         _ => {}
@@ -498,7 +627,7 @@ impl Screen {
         self.esc = esc;
         self.placed_vw = 0.0;
         self.sync_inputs();
-        if self.focus.as_ref().is_some_and(|p| node_at(&self.root, p).is_none_or(|n| !matches!(n.kind, Kind::Input | Kind::List))) {
+        if self.focus.as_ref().is_some_and(|p| node_at(&self.root, p).is_none_or(|n| !(matches!(n.kind, Kind::Input | Kind::List) || cartao(n)))) {
             self.focus = None;
         }
         Ok(())
@@ -728,15 +857,20 @@ impl Screen {
             let size = px(n.size * s);
             let fc = face(n);
             match n.kind {
-                Kind::Column | Kind::Row | Kind::Space => {
+                Kind::Column | Kind::Row | Kind::Space | Kind::Layer => {
                     let ativo = cartao(n) && (hovered || focused);
-                    match n.bg {
-                        Some(bg) if ativo => cv.rect(x, y, w, h, n.radius * s, lighten(bg)),
-                        Some(bg) => cv.rect(x, y, w, h, n.radius * s, bg),
-                        None if ativo => cv.rect(x, y, w, h, n.radius * s, Rgba(255, 255, 255, 0.06)),
-                        None => {}
+                    if let (Some(bg), true) = (n.bg, n.glow > 0.0) {
+                        cv.brilho(x, y, w, h, n.radius * s, n.glow * s, bg);
                     }
-                    if cartao(n) && focused {
+                    match (n.bg, n.bg_end) {
+                        (Some(bg), Some(fim)) => cv.rect_degrade(x, y, w, h, bg, fim, n.grad_vertical),
+                        (Some(bg), None) if ativo && n.border_focus.is_none() => cv.rect(x, y, w, h, n.radius * s, lighten(bg)),
+                        (Some(bg), None) => cv.rect(x, y, w, h, n.radius * s, bg),
+                        (None, _) if ativo => cv.rect(x, y, w, h, n.radius * s, Rgba(255, 255, 255, 0.05)),
+                        (None, _) => {}
+                    }
+                    borda(cv, n, x, y, w, h, s, ativo);
+                    if cartao(n) && focused && n.border_focus.is_none() {
                         // cartão escolhido: faixa de ouro na esquerda (como a linha escolhida da lista)
                         cv.rect(x, y, (4.0 * s).max(2.0), h, 0.0, ACCENT);
                     }
@@ -748,14 +882,39 @@ impl Screen {
                     let c = n.color.unwrap_or(TEXT);
                     let mut ty = y;
                     for l in &p.lines {
-                        let lw = f.width(fc, size, l);
+                        let lw = f.width_esp(fc, size, l, n.spacing * s);
                         let tx = match n.align {
                             Align::Start => x,
                             Align::Center => x + (w - lw) / 2.0,
                             Align::End => x + w - lw,
                         };
-                        f.draw(cv, fc, size, tx, ty, l, c, n.shadow);
+                        f.draw_esp(cv, fc, size, tx, ty, l, c, n.shadow, n.spacing * s, n.outline * s);
                         ty += line_h_de(n) * s;
+                    }
+                }
+                Kind::Icon => {
+                    if let Some(ops) = crate::nui_vetor::icone(&n.name) {
+                        let l = w.min(h);
+                        crate::nui_vetor::desenhar_icone(cv, ops, x + (w - l) / 2.0, y + (h - l) / 2.0, l, n.color.unwrap_or(TEXT), n.glow * s);
+                    }
+                }
+                Kind::Gauge => {
+                    let (valor, max, marcas, inicio, fim) = n.gauge;
+                    let a = crate::nui_vetor::Arco { valor, max, marcas, inicio, fim, cor: n.color.unwrap_or(ACCENT) };
+                    crate::nui_vetor::desenhar_arco(cv, f, &a, x, y, w, s);
+                }
+                Kind::Image => {
+                    if let Some((iw, ih, px)) = crate::nui_vetor::logo() {
+                        cv.imagem(x, y, w, h, *iw, *ih, px, n.color.map_or(1.0, |c| c.3));
+                    }
+                }
+                Kind::Diagonal => {
+                    let c = n.color.unwrap_or(ACCENT);
+                    let t = n.thickness * s;
+                    if n.diag_down {
+                        cv.traco(x, y, x + w, y + h, t, c);
+                    } else {
+                        cv.traco(x, y + h, x + w, y, t, c);
                     }
                 }
                 Kind::Button => {
@@ -765,22 +924,33 @@ impl Screen {
                     } else if hovered {
                         bg = lighten(bg);
                     }
+                    if n.glow > 0.0 && !n.disabled {
+                        cv.brilho(x, y, w, h, n.radius * s, n.glow * s, bg);
+                    }
                     cv.rect(x, y, w, h, n.radius * s, bg);
+                    borda(cv, n, x, y, w, h, s, hovered && !n.disabled);
                     let mut c = n.color.unwrap_or(TEXT);
                     if n.disabled {
                         c.3 *= 0.5;
                     }
-                    let tw = f.width(fc, size, &n.text);
+                    let tw = f.width_esp(fc, size, &n.text, n.spacing * s);
                     let ty = y + (h - f32::from(size) * 1.15) / 2.0;
-                    f.draw(cv, fc, size, x + (w - tw) / 2.0, ty, &n.text, c, false);
+                    f.draw_esp(cv, fc, size, x + (w - tw) / 2.0, ty, &n.text, c, false, n.spacing * s, 0.0);
                 }
                 Kind::Input => {
                     cv.rect(x, y, w, h, n.radius * s, n.bg.unwrap_or(FIELD));
-                    if focused {
+                    borda(cv, n, x, y, w, h, s, focused || hovered);
+                    if focused && n.border_focus.is_none() {
                         cv.rect(x, y, (3.0 * s).max(2.0), h, 1.5 * s, ACCENT);
                     }
-                    let pad = 12.0 * s;
-                    let ty = y + (h - f32::from(size) * 1.15) / 2.0;
+                    let pad = if n.label.is_empty() { 12.0 } else { 18.0 } * s;
+                    let ty = if n.label.is_empty() {
+                        y + (h - f32::from(size) * 1.15) / 2.0
+                    } else {
+                        let lt = px(14.0 * s);
+                        f.draw(cv, Face::Medium, lt, x + pad, y + 16.0 * s, &n.label, DIM, false);
+                        y + 38.0 * s
+                    };
                     let value = self.values.get(&n.id).cloned().unwrap_or_default();
                     let mut shown: &str = &value;
                     while f.width(fc, size, shown) > w - pad * 2.0 - 4.0 * s && !shown.is_empty() {
@@ -835,6 +1005,14 @@ fn walk(n: &Node, path: &mut Vec<usize>, f: &mut dyn FnMut(&Node, &[usize])) {
         path.push(i);
         walk(c, path, f);
         path.pop();
+    }
+}
+
+/// v156: borda fina (`borda`; com foco/mouse `borda_foco`).
+fn borda(cv: &mut Canvas, n: &Node, x: f32, y: f32, w: f32, h: f32, s: f32, ativo: bool) {
+    let c = if ativo { n.border_focus.or(n.border) } else { n.border };
+    if let Some(c) = c {
+        cv.rect_borda(x, y, w, h, n.radius * s, (n.border_w * s).max(1.0), c);
     }
 }
 
@@ -1517,6 +1695,121 @@ mod tests {
         let r = parcial(&mut all, &mut cv, &mut f);
         assert!(r.2 * r.3 > w * h / 2, "SetUi novo: tudo ({r:?})");
         confere(&mut all, &cv, &mut f, "SetUi novo");
+    }
+
+    #[test]
+    fn camada_poe_os_filhos_pela_posicao() {
+        // v156: filhos de camada um por cima do outro, cada um na sua posição dentro da caixa
+        let mut f = Fonts::load();
+        let v = json!({"tipo": "camada", "posicao": "topo-esquerda", "largura": 400, "altura": 300,
+            "1": {"tipo": "espaco", "largura": 50, "altura": 20},
+            "2": {"tipo": "espaco", "largura": 50, "altura": 20, "posicao": "baixo-direita", "x": -10},
+            "3": {"tipo": "texto", "texto": "61", "posicao": "topo", "y": 100}});
+        let mut sc = Screen::new(&v).unwrap();
+        let p = sc.placed(1920.0, &mut f).to_vec();
+        assert_eq!(p[0].rect, Rect { x: 0.0, y: 0.0, w: 400.0, h: 300.0 });
+        assert_eq!(p[1].rect, Rect { x: 0.0, y: 0.0, w: 50.0, h: 20.0 });
+        assert_eq!(p[2].rect, Rect { x: 340.0, y: 280.0, w: 50.0, h: 20.0 });
+        assert!((p[3].rect.x + p[3].rect.w / 2.0 - 200.0).abs() < 0.6 && p[3].rect.y == 100.0, "{:?}", p[3].rect);
+        // camada sem tamanho: cobre os filhos (com o deslocamento)
+        let (n, ..) = parse(&json!({"tipo": "camada", "1": {"tipo": "espaco", "largura": 30, "altura": 10, "x": 5, "y": 7}})).unwrap();
+        assert_eq!(measure(&n, 1920.0, false, &mut f), (35.0, 17.0));
+        // erros claros
+        assert!(parse(&json!({"tipo": "icone", "icone": "dragao"})).unwrap_err().contains("dragao"));
+        assert!(parse(&json!({"tipo": "imagem", "imagem": "foto"})).unwrap_err().contains("foto"));
+        assert!(parse(&json!({"tipo": "camada", "1": {"tipo": "espaco", "posicao": "lua"}})).is_err());
+    }
+
+    #[test]
+    fn espacamento_contorno_rotulo_e_borda() {
+        let mut f = Fonts::load();
+        let w = |v: Value, f: &mut Fonts| {
+            let (n, ..) = parse(&v).unwrap();
+            measure(&n, 1920.0, false, f)
+        };
+        let normal = w(json!({"tipo": "texto", "texto": "CONFIRMAR"}), &mut f).0;
+        let esp = w(json!({"tipo": "texto", "texto": "CONFIRMAR", "espacamento": 10}), &mut f).0;
+        assert!((esp - normal - 80.0).abs() < 0.6, "8 espaços entre 9 letras: {normal} -> {esp}");
+        // texto com espaçamento/contorno não quebra linha (palavra gigante numa tela estreita)
+        let (n, ..) = parse(&json!({"tipo": "texto", "texto": "PERSONAGEM", "tamanho": 250, "contorno": 2})).unwrap();
+        assert_eq!(layout(&n, Anchor { ax: 0.0, ay: 0.0, dx: 0.0, dy: 0.0 }, 900.0, &mut f)[0].lines.len(), 1);
+        // contorno pinta bem menos que a letra cheia, e a borda do cartão só a beirada
+        let tinta = |v: Value, f: &mut Fonts| {
+            let mut all = Screens::default();
+            all.set("a", "t", &v).unwrap();
+            let mut cv = Canvas::new(1920, 1080);
+            all.draw(&mut cv, f);
+            cv.px.chunks(4).map(|p| u64::from(p[3])).sum::<u64>()
+        };
+        let cheia = tinta(json!({"tipo": "texto", "texto": "PERSONAGEM", "tamanho": 200, "posicao": "topo-esquerda"}), &mut f);
+        let contorno = tinta(json!({"tipo": "texto", "texto": "PERSONAGEM", "tamanho": 200, "contorno": 2, "posicao": "topo-esquerda"}), &mut f);
+        assert!(contorno > 0 && contorno < cheia / 2, "{contorno} vs {cheia}");
+        let caixa = tinta(json!({"tipo": "espaco", "largura": 400, "altura": 78, "fundo": "#ffffff"}), &mut f);
+        let borda = tinta(json!({"tipo": "espaco", "largura": 400, "altura": 78, "borda": "#ffffff"}), &mut f);
+        assert!(borda > 0 && borda < caixa / 20, "{borda} vs {caixa}");
+        // entrada com rótulo: cartão de campo de 78
+        assert_eq!(w(json!({"tipo": "entrada", "id": "n", "rotulo": "NOME"}), &mut f).1, INPUT_ROTULO_H);
+        assert_eq!(w(json!({"tipo": "entrada", "id": "n"}), &mut f).1, INPUT_H);
+    }
+
+    #[test]
+    fn foco_do_cartao_fica_depois_de_redesenhar_e_brilho_no_pedaco() {
+        // v156: a tela de personagem redesenha a cada escolha; o cartão com foco continua com foco
+        let mut f = Fonts::load();
+        let tela = |sel: i64| json!({"tipo": "coluna", "largura": 500,
+            "1": {"tipo": "coluna", "acao": "sel", "dados": {"id": 1}, "altura": 78, "borda": if sel == 1 {"#e2b95f"} else {"#ffffff38"}, "borda_foco": "#e2b95f"},
+            "2": {"tipo": "coluna", "acao": "sel", "dados": {"id": 2}, "altura": 78, "borda": if sel == 2 {"#e2b95f"} else {"#ffffff38"}, "borda_foco": "#e2b95f"}});
+        let mut sc = Screen::new(&tela(1)).unwrap();
+        sc.key(UiKey::Down);
+        sc.key(UiKey::Down);
+        assert_eq!(sc.focus, Some(vec![1]));
+        sc.update(&tela(2)).unwrap();
+        assert_eq!(sc.focus, Some(vec![1]), "o foco do cartão ficou");
+        assert_eq!(sc.key(UiKey::Enter).unwrap().data["dados"]["id"], 2);
+        // barra com brilho (HUD): o redesenho por pedaços continua igual ao inteiro (o brilho cabe na folga)
+        let mut all = Screens::default();
+        let hud = |frac: f64| json!({"tipo": "linha", "posicao": "baixo-direita", "x": -30, "y": -50, "espaco": 6,
+            "1": {"tipo": "linha", "largura": 44, "altura": 7, "raio": 3.5, "fundo": "#ffffff2b",
+                "1": {"tipo": "espaco", "largura": 44.0 * frac, "altura": 7, "raio": 3.5, "fundo": "#ff2a43", "brilho": 16}},
+            "2": {"tipo": "icone", "icone": "coracao", "largura": 17, "brilho": 5}});
+        all.set("r", "hud", &hud(1.0)).unwrap();
+        let (w, h) = (1920u32, 1080u32);
+        let mut cv = Canvas::new(w, h);
+        all.draw(&mut cv, &mut f);
+        let (ax, ay, aw, ah) = all.area(w, h, &mut f).unwrap();
+        for y in 0..h {
+            for x in 0..w {
+                if cv.px[((y * w + x) * 4 + 3) as usize] != 0 {
+                    assert!(x >= ax && x < ax + aw && y >= ay && y < ay + ah, "brilho fora de area() em {x},{y}");
+                }
+            }
+        }
+        all.damage(w, h, &mut f);
+        all.set("r", "hud", &hud(0.4)).unwrap();
+        let r = all.damage(w, h, &mut f).unwrap();
+        cv.clear_rect(r);
+        cv.set_clip(Some(r));
+        all.draw(&mut cv, &mut f);
+        cv.set_clip(None);
+        let mut cheio = Canvas::new(w, h);
+        all.draw(&mut cheio, &mut f);
+        assert!(cv.px == cheio.px, "pedaço = inteiro");
+    }
+
+    #[test]
+    fn diagonal_arco_e_logo_desenham() {
+        let mut f = Fonts::load();
+        let mut all = Screens::default();
+        all.set("r", "t", &json!({"tipo": "camada", "posicao": "topo-esquerda", "largura": 600, "altura": 400,
+            "1": {"tipo": "diagonal", "largura": 100, "altura": 400, "cor": "#e2b95f"},
+            "2": {"tipo": "arco", "largura": 260, "altura": 230, "valor": 61, "x": 120},
+            "3": {"tipo": "imagem", "imagem": "logo", "largura": 200, "x": 390}})).unwrap();
+        let mut cv = Canvas::new(1920, 1080);
+        all.draw(&mut cv, &mut f);
+        let a = |x: usize, y: usize| cv.px[(y * 1920 + x) * 4 + 3];
+        assert!(a(1, 398) > 0 && a(98, 2) > 0 && a(98, 398) == 0, "diagonal de baixo-esquerda a cima-direita");
+        assert!((0..1080).any(|y| (120..380).any(|x| a(x, y) > 0)), "arco");
+        assert!((0..100).any(|y| (390..590).any(|x| a(x, y) == 255)), "logo");
     }
 
     #[test]

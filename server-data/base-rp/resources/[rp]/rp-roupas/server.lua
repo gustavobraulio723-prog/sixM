@@ -74,6 +74,29 @@ local function aplicar(src, tirar, vestir)
     TriggerClientEvent('rp:roupas:aplicar', src, { tirar = tirar, vestir = vestir, sexo = sexoDe(src) })
 end
 
+-- v156: prévia no palco da tela de personagem: veste a roupa salva do personagem `id` (só da própria conta e só antes de
+-- entrar) e tira as peças dos outros personagens da conta
+RegisterNetEvent('rp:roupas:previa', function(id)
+    local src = source
+    id = tonumber(id)
+    if not id or rp():GetCharId(src) then return end
+    local meus, sexo = rp():GetUserChars(src) or {}, nil
+    for _, c in ipairs(meus) do if c.id == id then sexo = c.sexo == 'F' and 'F' or 'M' end end
+    if not sexo then return end
+    local t, tirar, visto = tabela(), {}, {}
+    for _, c in ipairs(meus) do
+        local r = t[tostring(c.id)]
+        for _, h in pairs(type(r) == 'table' and type(r.usando) == 'table' and r.usando or {}) do
+            if not visto[h] then visto[h] = true; tirar[#tirar + 1] = h end
+        end
+    end
+    local r, vestir = t[tostring(id)], {}
+    for _, h in ipairs(lista(type(r) == 'table' and type(r.usando) == 'table' and r.usando or {})) do
+        if Roupas.achar(h, sexo) then vestir[#vestir + 1] = h end
+    end
+    TriggerClientEvent('rp:roupas:aplicar', src, { tirar = tirar, vestir = vestir, sexo = sexo, previa = id })
+end)
+
 -- v155: o corpo de verdade no jogo (mandado pelo cliente) tem que ser o do personagem; nil = cliente antigo (passa)
 local function corpoErrado(src, corpo)
     if corpo ~= 'M' and corpo ~= 'F' then return false end

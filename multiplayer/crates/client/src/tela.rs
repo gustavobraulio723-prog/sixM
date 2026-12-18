@@ -227,6 +227,175 @@ impl Canvas {
         }
     }
 
+    /// v156: pinta `c` com a cobertura (0..1) que `cov(cx, cy)` dá para o centro de cada pixel dentro de (x0, y0)-(x1, y1).
+    /// Base dos desenhos vetoriais da NUI (borda, brilho, traço, arco, ícones): o laço já fica dentro do recorte.
+    pub fn cobrir(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, c: Rgba, mut cov: impl FnMut(f32, f32) -> f32) {
+        let (lx0, ly0, lx1, ly1) = self.lim();
+        let (ix0, iy0) = ((x0.floor() as i32).max(lx0), (y0.floor() as i32).max(ly0));
+        let (ix1, iy1) = ((x1.ceil() as i32).min(lx1), (y1.ceil() as i32).min(ly1));
+        let row = self.w as usize * 4;
+        for py in iy0..iy1 {
+            let linha = py as usize * row;
+            for px in ix0..ix1 {
+                let k = cov(px as f32 + 0.5, py as f32 + 0.5);
+                if k > 0.0 {
+                    self.blend_at(linha + px as usize * 4, c, k.min(1.0));
+                }
+            }
+        }
+    }
+
+    /// v156: só a borda (espessura `t`, por dentro) de um retângulo de cantos arredondados.
+    pub fn rect_borda(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, t: f32, c: Rgba) {
+        let r = r.min(w / 2.0).min(h / 2.0).max(0.0);
+        let t = t.max(0.5);
+        self.cobrir(x, y, x + w, y + h, c, |cx, cy| {
+            let d = sdf_rrect(cx, cy, x, y, w, h, r);
+            (0.5 - d).clamp(0.0, 1.0) - (0.5 - (d + t)).clamp(0.0, 1.0)
+        });
+    }
+
+    /// v156: brilho suave em volta de um retângulo (só por fora, até `raio` px), mais forte encostado nele.
+    pub fn brilho(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, raio: f32, c: Rgba) {
+        if raio <= 0.0 {
+            return;
+        }
+        let r = r.min(w / 2.0).min(h / 2.0).max(0.0);
+        self.cobrir(x - raio, y - raio, x + w + raio, y + h + raio, c, |cx, cy| {
+            let d = sdf_rrect(cx, cy, x, y, w, h, r);
+            if d <= 0.0 {
+                return 0.0;
+            }
+            let f = (1.0 - d / raio).max(0.0);
+            f * f * 0.55
+        });
+    }
+
+    /// v156: retângulo (canto reto) com degradê de `c0` para `c1`, na horizontal (esquerda -> direita) ou vertical.
+    pub fn rect_degrade(&mut self, x: f32, y: f32, w: f32, h: f32, c0: Rgba, c1: Rgba, vertical: bool) {
+        if w <= 0.0 || h <= 0.0 {
+            return;
+        }
+        let (lx0, ly0, lx1, ly1) = self.lim();
+        let (ix0, iy0) = ((x.floor() as i32).max(lx0), (y.floor() as i32).max(ly0));
+        let (ix1, iy1) = (((x + w).ceil() as i32).min(lx1), ((y + h).ceil() as i32).min(ly1));
+        let row = self.w as usize * 4;
+        let mix = |f: f32| {
+            let f = f.clamp(0.0, 1.0);
+            let m = |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * f).round() as u8;
+            Rgba(m(c0.0, c1.0), m(c0.1, c1.1), m(c0.2, c1.2), c0.3 + (c1.3 - c0.3) * f)
+        };
+        for py in iy0..iy1 {
+            let cy = ((py as f32 + 1.0).min(y + h) - (py as f32).max(y)).clamp(0.0, 1.0);
+            let linha = py as usize * row;
+            let cor_linha = mix((py as f32 + 0.5 - y) / h);
+            for px in ix0..ix1 {
+                let cx = ((px as f32 + 1.0).min(x + w) - (px as f32).max(x)).clamp(0.0, 1.0);
+                let c = if vertical { cor_linha } else { mix((px as f32 + 0.5 - x) / w) };
+                self.blend_at(linha + px as usize * 4, c, cx * cy);
+            }
+        }
+    }
+
+    /// v156: traço de (x0, y0) a (x1, y1), espessura `t`, pontas redondas, borda suavizada. Só percorre a faixa perto do traço.
+    pub fn traco(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, t: f32, c: Rgba) {
+        let m = t / 2.0 + 1.5;
+        let (dx, dy) = (x1 - x0, y1 - y0);
+        let l2 = (dx * dx + dy * dy).max(1e-6);
+        let (lx0, ly0, lx1, ly1) = self.lim();
+        let iy0 = ((y0.min(y1) - m).floor() as i32).max(ly0);
+        let iy1 = ((y0.max(y1) + m).ceil() as i32).min(ly1);
+        let row = self.w as usize * 4;
+        for py in iy0..iy1 {
+            let cy = py as f32 + 0.5;
+            // faixa de x onde o traço passa nesta linha
+            let (xa, xb) = if dy.abs() > 1e-3 {
+                let s0 = ((cy - m - y0) / dy).clamp(0.0, 1.0);
+                let s1 = ((cy + m - y0) / dy).clamp(0.0, 1.0);
+                let (a, b) = (x0 + s0 * dx, x0 + s1 * dx);
+                (a.min(b) - m, a.max(b) + m)
+            } else {
+                (x0.min(x1) - m, x0.max(x1) + m)
+            };
+            let linha = py as usize * row;
+            for px in ((xa.floor() as i32).max(lx0))..((xb.ceil() as i32).min(lx1)) {
+                let cx = px as f32 + 0.5;
+                let s = (((cx - x0) * dx + (cy - y0) * dy) / l2).clamp(0.0, 1.0);
+                let d = ((cx - x0 - s * dx).powi(2) + (cy - y0 - s * dy).powi(2)).sqrt();
+                let k = (t / 2.0 + 0.5 - d).clamp(0.0, 1.0);
+                if k > 0.0 {
+                    self.blend_at(linha + px as usize * 4, c, k);
+                }
+            }
+        }
+    }
+
+    /// v156: arco de círculo (centro, raio no meio do traço, espessura `t`) de `a0` a `a1` graus, contados no sentido horário a
+    /// partir do topo (0 = 12 h, 90 = 3 h). Pontas retas com borda suavizada.
+    pub fn arco(&mut self, cx: f32, cy: f32, r: f32, t: f32, a0: f32, a1: f32, c: Rgba) {
+        if a1 <= a0 || r <= 0.0 {
+            return;
+        }
+        let m = r + t / 2.0 + 1.0;
+        let varre = a1 - a0;
+        self.cobrir(cx - m, cy - m, cx + m, cy + m, c, |x, y| {
+            let (dx, dy) = (x - cx, y - cy);
+            let dist = (dx * dx + dy * dy).sqrt();
+            let k = (t / 2.0 + 0.5 - (dist - r).abs()).clamp(0.0, 1.0);
+            if k <= 0.0 {
+                return 0.0;
+            }
+            if varre >= 360.0 {
+                return k;
+            }
+            let ang = dx.atan2(-dy).to_degrees();
+            let d = (ang - a0).rem_euclid(360.0);
+            if d <= varre {
+                // dentro: suaviza a ponta (meio pixel)
+                let px_ini = d.to_radians() * dist;
+                let px_fim = (varre - d).to_radians() * dist;
+                return k * (px_ini + 0.5).min(1.0) * (px_fim + 0.5).min(1.0);
+            }
+            0.0
+        });
+    }
+
+    /// v156: imagem RGBA (alfa NÃO pré-multiplicado, `iw` x `ih`) escalada para (x, y, w, h), amostra bilinear, opacidade `a`.
+    pub fn imagem(&mut self, x: f32, y: f32, w: f32, h: f32, iw: u32, ih: u32, rgba: &[u8], a: f32) {
+        if w < 1.0 || h < 1.0 || iw == 0 || ih == 0 || rgba.len() < (iw * ih * 4) as usize {
+            return;
+        }
+        let (sx, sy) = (iw as f32 / w, ih as f32 / h);
+        let px = |i: i32, j: i32| -> [f32; 4] {
+            let (i, j) = (i.clamp(0, iw as i32 - 1) as usize, j.clamp(0, ih as i32 - 1) as usize);
+            let k = (j * iw as usize + i) * 4;
+            let al = f32::from(rgba[k + 3]) / 255.0;
+            [f32::from(rgba[k]) * al, f32::from(rgba[k + 1]) * al, f32::from(rgba[k + 2]) * al, al]
+        };
+        let (lx0, ly0, lx1, ly1) = self.lim();
+        let (ix0, iy0) = ((x.floor() as i32).max(lx0), (y.floor() as i32).max(ly0));
+        let (ix1, iy1) = (((x + w).ceil() as i32).min(lx1), ((y + h).ceil() as i32).min(ly1));
+        let row = self.w as usize * 4;
+        for py in iy0..iy1 {
+            let v = (py as f32 + 0.5 - y) * sy - 0.5;
+            let (j, fy) = (v.floor() as i32, v - v.floor());
+            for qx in ix0..ix1 {
+                let u = (qx as f32 + 0.5 - x) * sx - 0.5;
+                let (i, fx) = (u.floor() as i32, u - u.floor());
+                let (p00, p10, p01, p11) = (px(i, j), px(i + 1, j), px(i, j + 1), px(i + 1, j + 1));
+                let mut o = [0.0f32; 4];
+                for k in 0..4 {
+                    o[k] = (p00[k] * (1.0 - fx) + p10[k] * fx) * (1.0 - fy) + (p01[k] * (1.0 - fx) + p11[k] * fx) * fy;
+                }
+                if o[3] <= 0.001 {
+                    continue;
+                }
+                let c = Rgba((o[0] / o[3]).round().min(255.0) as u8, (o[1] / o[3]).round().min(255.0) as u8, (o[2] / o[3]).round().min(255.0) as u8, a);
+                self.blend_at(py as usize * row + qx as usize * 4, c, o[3]);
+            }
+        }
+    }
+
     /// Máscara de cobertura (0..255) de `w` x `h` posta em (x, y).
     fn mask(&mut self, x: i32, y: i32, w: usize, h: usize, m: &[u8], c: Rgba) {
         // v147: o laço já fica dentro do recorte (antes: cada pixel da letra conferia o recorte)
@@ -244,6 +413,14 @@ impl Canvas {
             }
         }
     }
+}
+
+/// v156: distância (negativa dentro) do ponto ao retângulo de cantos arredondados (mesma conta de `Canvas::rect`).
+pub fn sdf_rrect(cx: f32, cy: f32, x: f32, y: f32, w: f32, h: f32, r: f32) -> f32 {
+    let qx = (cx - (x + w / 2.0)).abs() - (w / 2.0 - r);
+    let qy = (cy - (y + h / 2.0)).abs() - (h / 2.0 - r);
+    let len = if qx > 0.0 && qy > 0.0 { qx.hypot(qy) } else { qx.max(0.0) + qy.max(0.0) };
+    len + qx.max(qy).min(0.0) - r
 }
 
 /// v147: `blend` com cobertura 1 para uma cor, em tabela (saída = tabela[canal][valor antes]).
@@ -277,6 +454,8 @@ impl Cheio {
 pub struct Fonts {
     fonts: [fontdue::Font; 5],
     cache: HashMap<(u8, char, u16), (fontdue::Metrics, Vec<u8>)>,
+    /// v156: contornos de letra já calculados (face, letra, px, raio) -> (largura, altura, máscara)
+    contornos: HashMap<(u8, char, u16, u8), (usize, usize, std::sync::Arc<Vec<u8>>)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -302,7 +481,7 @@ impl Fonts {
         let display = fontdue::Font::from_bytes(&include_bytes!("../../../../res/Archivo-Display.ttf")[..], opts()).expect("Archivo-Display.ttf");
         let medium = fontdue::Font::from_bytes(&include_bytes!("../../../../res/Archivo-Medium.ttf")[..], opts()).expect("Archivo-Medium.ttf");
         let bold = fontdue::Font::from_bytes(&include_bytes!("../../../../res/Archivo-Bold.ttf")[..], opts()).expect("Archivo-Bold.ttf");
-        Fonts { fonts: [body, cond, display, medium, bold], cache: HashMap::new() }
+        Fonts { fonts: [body, cond, display, medium, bold], cache: HashMap::new(), contornos: HashMap::new() }
     }
 
     fn glyph(&mut self, face: Face, ch: char, px: u16) -> &(fontdue::Metrics, Vec<u8>) {
@@ -340,6 +519,88 @@ impl Fonts {
             pen += m.advance_width;
         }
         pen
+    }
+
+    /// v156: largura com `esp` px a mais entre as letras (espaçamento, como o letter-spacing do CSS; sem sobra depois da última).
+    pub fn width_esp(&mut self, face: Face, px: u16, text: &str, esp: f32) -> f32 {
+        let n = text.chars().count();
+        self.width(face, px, text) + esp * n.saturating_sub(1) as f32
+    }
+
+    /// v156: `draw` com espaçamento entre as letras e, com `contorno` > 0, só o contorno das letras (espessura em px).
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_esp(&mut self, cv: &mut Canvas, face: Face, px: u16, x: f32, y: f32, text: &str, c: Rgba, shadow: bool, esp: f32, contorno: f32) -> f32 {
+        if esp == 0.0 && contorno <= 0.0 {
+            return self.draw(cv, face, px, x, y, text, c, shadow);
+        }
+        let base = y + self.ascent(face, px);
+        let mut pen = x;
+        let raio = contorno.ceil().clamp(0.0, 12.0) as u8;
+        for ch in text.chars() {
+            let m = self.glyph(face, ch, px).0;
+            let gx = (pen + m.xmin as f32).round() as i32;
+            let gy = (base - m.height as f32 - m.ymin as f32).round() as i32;
+            if raio > 0 {
+                let (w, h, bm) = self.contorno_de(face, ch, px, raio);
+                let r = i32::from(raio);
+                cv.mask(gx - r, gy - r, w, h, &bm, c);
+            } else {
+                let (m, bitmap) = self.glyph(face, ch, px);
+                let (mw, mh) = (m.width, m.height);
+                if shadow {
+                    let off = (f32::from(px) / 18.0).max(1.0).round() as i32;
+                    cv.mask(gx + off, gy + off, mw, mh, bitmap, Rgba(0, 0, 0, 0.65 * c.3));
+                }
+                cv.mask(gx, gy, mw, mh, bitmap, c);
+            }
+            pen += m.advance_width + esp;
+        }
+        pen - esp
+    }
+
+    /// v156: o contorno de uma letra (máscara crescida `raio` px menos a letra), guardado (a letra grande do fundo
+    /// das telas de personagem só é calculada uma vez).
+    fn contorno_de(&mut self, face: Face, ch: char, px: u16, raio: u8) -> (usize, usize, std::sync::Arc<Vec<u8>>) {
+        let k = (face as u8, ch, px, raio);
+        if let Some(v) = self.contornos.get(&k) {
+            return v.clone();
+        }
+        let (m, src) = self.glyph(face, ch, px);
+        let (sw, sh) = (m.width, m.height);
+        let r = raio as usize;
+        let (w, h) = (sw + 2 * r, sh + 2 * r);
+        let at = |i: isize, j: isize| -> u8 { if i < 0 || j < 0 || i >= sw as isize || j >= sh as isize { 0 } else { src[j as usize * sw + i as usize] } };
+        // máximo separável (horizontal e depois vertical): letra crescida
+        let mut tmp = vec![0u8; w * sh];
+        for j in 0..sh {
+            for i in 0..w {
+                let mut mx = 0u8;
+                for d in 0..=2 * r {
+                    mx = mx.max(at(i as isize + d as isize - 2 * r as isize, j as isize));
+                }
+                tmp[j * w + i] = mx;
+            }
+        }
+        let mut out = vec![0u8; w * h];
+        for j in 0..h {
+            for i in 0..w {
+                let mut mx = 0u8;
+                for d in 0..=2 * r {
+                    let jj = j as isize + d as isize - 2 * r as isize;
+                    if jj >= 0 && (jj as usize) < sh {
+                        mx = mx.max(tmp[jj as usize * w + i]);
+                    }
+                }
+                let dentro = at(i as isize - r as isize, j as isize - r as isize);
+                out[j * w + i] = (f32::from(mx) * (1.0 - f32::from(dentro) / 255.0)).round() as u8;
+            }
+        }
+        if self.contornos.len() > 400 {
+            self.contornos.clear();
+        }
+        let v = (w, h, std::sync::Arc::new(out));
+        self.contornos.insert(k, v.clone());
+        v
     }
 
     /// Quebra `text` em linhas de até `max` de largura (por palavra; palavra

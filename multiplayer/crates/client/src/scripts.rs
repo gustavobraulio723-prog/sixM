@@ -525,6 +525,19 @@ function SixmSetVehicleFuel(f) return __comb_por(tonumber(f) or -1) end
 -- v140: piso do tanque 0..1 (1.0 = combustivel infinito, 0.0 = normal)
 function SixmSetVehicleMinFuel(f) return __comb_min(tonumber(f) or -1) end
 function SixmSetProtagonist(v) return __protagonista(tostring(v or '')) end
+-- v156: HUD: { carro, kmh, motor, porta, oxigenio (0..1), submerso }; nil antes da primeira leitura ou sem as nativas
+-- (painel.rs). A primeira chamada liga a leitura (a cada 0,15 s) por 10 s depois da última chamada.
+function SixmGetHudInfo() return __painel_ler() end
+-- v156: palco da tela de personagem (palco.rs): segura o personagem parado em x, y, z, heading (graus); true se aceito.
+function SixmStage(x, y, z, h)
+    if type(x) == 'table' then x, y, z, h = x.x, x.y, x.z, x.heading or y end
+    return __palco_por(tonumber(x) or 0, tonumber(y) or 0, tonumber(z) or 0, tonumber(h))
+end
+-- solta o personagem; com x, y, z (heading), leva para lá depois de soltar (o ponto de nascer)
+function SixmStageRelease(x, y, z, h)
+    if type(x) == 'table' then x, y, z, h = x.x, x.y, x.z, x.heading or y end
+    return __palco_soltar(tonumber(x), tonumber(y), tonumber(z), tonumber(h))
+end
 -- v140: o protagonista de verdade lido no jogo: 'jason', 'lucia' (ou hash em hex); nil antes da primeira leitura
 function SixmGetProtagonist() return __protagonista_real() end
 -- v140: armas do SEU personagem (armas.rs; o cliente precisa de armas = 1). Nome = id do catalogo do jogo
@@ -961,6 +974,37 @@ impl Runtime {
         g.set("__cena_ok", lua.create_function(|_, ()| Ok(crate::cena::pronto()))?)?;
         g.set("__vida_ler", lua.create_function(|_, ()| { let r = crate::vida::ler(); Ok((r.map(|x| x.0), r.map(|x| x.1))) })?)?;
         g.set("__comb_ler", lua.create_function(|_, ()| { let r = crate::combustivel::ler(); Ok((r.map(|x| x.0), r.map(|x| x.1))) })?)?;
+        // v156: HUD (painel.rs) e palco das telas de personagem (palco.rs)
+        g.set(
+            "__painel_ler",
+            lua.create_function(|lua, ()| {
+                let Some(p) = crate::painel::ler() else { return Ok(LuaValue::Nil) };
+                let t = lua.create_table()?;
+                t.set("carro", p.carro)?;
+                t.set("kmh", p.kmh)?;
+                t.set("motor", p.motor)?;
+                t.set("porta", p.porta)?;
+                t.set("oxigenio", p.oxigenio)?;
+                t.set("submerso", p.submerso)?;
+                Ok(LuaValue::Table(t))
+            })?,
+        )?;
+        g.set(
+            "__palco_por",
+            lua.create_function(|_, (x, y, z, h): (f64, f64, f64, Option<f64>)| {
+                Ok(crate::palco::ponto(x, y, z, h.unwrap_or(0.0)).is_some_and(crate::palco::por))
+            })?,
+        )?;
+        g.set(
+            "__palco_soltar",
+            lua.create_function(|_, (x, y, z, h): (Option<f64>, Option<f64>, Option<f64>, Option<f64>)| {
+                let d = match (x, y, z) {
+                    (Some(x), Some(y), Some(z)) => crate::palco::ponto(x, y, z, h.unwrap_or(0.0)),
+                    _ => None,
+                };
+                Ok(crate::palco::soltar(d))
+            })?,
+        )?;
         g.set("__comb_por", lua.create_function(|_, f: f64| Ok(crate::combustivel::por(f)))?)?;
         g.set("__comb_min", lua.create_function(|_, f: f64| Ok(crate::combustivel::minimo(f)))?)?;
         g.set("__vida_dano", lua.create_function(|_, n: f64| Ok(n.is_finite() && crate::vida::danificar(n.round() as i32)))?)?;
@@ -1183,6 +1227,8 @@ pub struct Scripts {
     /// Recurso com página HTML que está com o foco (SetNuiFocus): teclado/mouse vão para ela.
     pub html_focus: Option<(String, bool)>,
     pending: Vec<(String, Value)>,
+    /// v156: último `6m:voz` (os recursos que começam depois também recebem)
+    voz: Option<Value>,
     out: Out,
     /// Um script chamou ShutdownLoadingScreenNui()/ShutdownLoadingScreen() (win.rs tira a tela de carregamento).
     pub loadscreen_shutdown: bool,
@@ -1298,6 +1344,19 @@ impl Scripts {
                 self.after(i, r);
             }
         }
+        if let Some(v) = self.voz.clone() {
+            self.pending.push(("6m:voz".into(), v));
+        }
+        self.settle();
+    }
+
+    /// v156: evento local do próprio cliente (TriggerEvent) para todos os recursos, ex. `6m:voz` (args = lista JSON).
+    pub fn local_event(&mut self, name: &str, args_json: &str) {
+        let args: Value = serde_json::from_str(args_json).unwrap_or(Value::Array(Vec::new()));
+        if name == "6m:voz" {
+            self.voz = Some(args.clone());
+        }
+        self.pending.push((name.to_string(), args));
         self.settle();
     }
 
@@ -1777,10 +1836,20 @@ mod tests {
         let out = s.poll();
         assert!(out.logs.iter().all(|l| !l.contains("rro")), "{:?}", out.logs);
         assert!(!s.screens.is_empty() && s.screens.focused(), "tela nativa aberta com o foco");
-        assert!(s.input(&Key::Down, false, 1920.0, &mut f));
+        // v156: o primeiro já vem escolhido (borda de ouro): seta para cima dá o foco a ele e Enter entra
+        // (embaixo dele fica o cartão "criar personagem" e o CONFIRMAR)
+        assert!(s.input(&Key::Up, false, 1920.0, &mut f));
         assert!(s.input(&Key::Enter, false, 1920.0, &mut f));
         let ev = s.poll().server_events;
         assert!(ev.contains(&("rp:escolherPersonagem".to_string(), "[7]".to_string())), "{ev:?}");
+        // o CONFIRMAR também entra com o escolhido
+        let rt = s.runtimes.iter().position(|r| r.name == "rp-personagens").unwrap();
+        s.server_event("rp:personagens", r#"[{"lista":[{"id":7,"nome":"Ian","sobrenome":"Oliveira","idade":20,"sexo":"M","dinheiro":1500,"grupos":[]},{"id":9,"nome":"Lu","sobrenome":"Reis","idade":30,"sexo":"F","dinheiro":10,"grupos":[]}],"max":3}]"#);
+        s.poll();
+        s.runtimes[rt].nui("rpp_sel", &json!({"dados": {"id": 9}})).unwrap();
+        s.runtimes[rt].nui("rpp_confirmar", &json!({})).unwrap();
+        let ev = s.poll().server_events;
+        assert!(ev.contains(&("rp:escolherPersonagem".to_string(), "[9]".to_string())), "{ev:?}");
         // sem personagem: abre a criação; digita, Tab entre os campos, Enter na idade cria
         s.server_event("rp:personagens", r#"[{"lista":[],"max":3}]"#);
         s.poll();
@@ -1924,7 +1993,7 @@ mod tests {
             std::fs::write(format!("{pasta}/{nome}.rgba"), &cv.px).unwrap();
         };
         let _ = s1;
-        let lista = r#"[{"lista":[{"id":1,"nome":"Ian","sobrenome":"Oliveira","idade":24,"sexo":"M","dinheiro":2500,"grupos":["Admin"]},{"id":2,"nome":"Lu","sobrenome":"Reis","idade":31,"sexo":"F","dinheiro":980,"grupos":[]}],"max":3}]"#;
+        let lista = r#"[{"lista":[{"id":1,"nome":"Ian","sobrenome":"Oliveira","idade":24,"sexo":"M","dinheiro":2500,"grupos":["Admin"]},{"id":2,"nome":"Lu","sobrenome":"Reis","idade":31,"sexo":"F","dinheiro":980,"grupos":[]}],"max":3,"camera":{"ligada":true,"centro":{"x":-59.35,"y":-1873.96,"z":5.0}}}]"#;
         let mut s = novo();
         s.server_event("rp:personagens", lista);
         s.poll();
@@ -1959,6 +2028,206 @@ mod tests {
         s.server_event("rp:banco", r#"[{"abrir":true,"agencia":"Banco Central de Leonida","conta":1,"carteira":2500,"banco":14600,"extrato":[{"quando":1,"valor":-200,"detalhe":"Saque"},{"quando":2,"valor":1500,"detalhe":"Salário"},{"quando":3,"valor":-80,"detalhe":"Transferência para conta 2"}]}]"#);
         s.poll();
         grava(&mut s, "banco", &mut f);
+    }
+
+    #[test]
+    fn palco_da_tela_de_personagem() {
+        // v156: com Config.palco preenchido o personagem fica no palco (SixmStage), a câmera é uma órbita parada olhando
+        // para ele, escolher outro personagem troca o corpo e pede a roupa dele; entrar solta o palco no ponto de nascer.
+        // Sem coordenadas: câmera de cinema de antes.
+        let base = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../server-data/base-rp/resources/[rp]/");
+        let rd = |p: &str| std::fs::read_to_string(format!("{base}{p}")).unwrap();
+        let espia = "chamadas = {}
+            function SixmStage(x, y, z, h) chamadas[#chamadas + 1] = ('palco %.1f %.1f %.1f %.0f'):format(x, y, z, h) return true end
+            function SixmStageRelease(x, y, z) chamadas[#chamadas + 1] = ('solta %.1f %.1f %.1f'):format(x or 0, y or 0, z or 0) return true end
+            function SixmSetProtagonist(v) chamadas[#chamadas + 1] = 'corpo ' .. v return true end
+            AddEventHandler('rp:roupas:previa', function(id) chamadas[#chamadas + 1] = 'roupa ' .. id end)";
+        let novo = || {
+            let mut s = Scripts::default();
+            s.start(vec![Loaded { name: "rp-personagens".into(), scripts: vec![("espia.lua".into(), espia.into()), ("client.lua".into(), rd("rp-personagens/client.lua"))] }]);
+            s.poll();
+            s
+        };
+        let chamadas = |s: &Scripts| -> Vec<String> {
+            match s.runtimes[0].eval("return chamadas").unwrap() {
+                Value::Array(a) => a.iter().map(|v| v.as_str().unwrap_or("").to_string()).collect(),
+                _ => Vec::new(),
+            }
+        };
+        let lista = r#""lista":[{"id":7,"nome":"Ian","sobrenome":"O","idade":20,"sexo":"M"},{"id":9,"nome":"Lu","sobrenome":"R","idade":30,"sexo":"F"}],"max":3"#;
+        let mut s = novo();
+        s.server_event("rp:personagens", &format!(r#"[{{{lista},"palco":{{"personagem":{{"x":100.0,"y":200.0,"z":30.0,"heading":0.0}},"distancia":3.0,"altura":0.5,"lado":0.0,"fov":40}}}}]"#));
+        let out = s.poll();
+        assert!(out.logs.iter().all(|l| !l.contains("rro")), "{:?}", out.logs);
+        assert_eq!(chamadas(&s), ["palco 100.0 200.0 30.0 0", "corpo M", "roupa 7"]);
+        // heading 0: câmera 3 m ao norte (+y), olhando para ele (órbita parada: giro 0, ângulo 90 = norte)
+        match &out.camera[..] {
+            [crate::camera::Pedido::Cinematica(o)] => {
+                assert!((o.centro[0] - 100.0).abs() < 1e-3 && (o.centro[1] - 200.0).abs() < 1e-3 && (o.centro[2] - 30.3).abs() < 1e-3, "{o:?}");
+                assert!((o.raio - 3.0).abs() < 1e-3 && (o.altura - 0.2).abs() < 1e-3 && (o.angulo - 90.0).abs() < 1e-3 && o.giro == 0.0, "{o:?}");
+            }
+            c => panic!("{c:?}"),
+        }
+        s.runtimes[0].nui("rpp_sel", &json!({"dados": {"id": 9}})).unwrap();
+        s.poll();
+        assert_eq!(chamadas(&s)[3..], ["corpo F", "roupa 9"]);
+        s.server_event("rp:entrou", r#"[{"id":9,"sexo":"F","pos":{"x":-59.35,"y":-1873.96,"z":5.0}}]"#);
+        s.poll();
+        assert!(chamadas(&s).contains(&"solta -59.4 -1874.0 5.0".to_string()), "{:?}", chamadas(&s));
+        // sem coordenadas: câmera de cinema, nada de palco
+        let mut s = novo();
+        s.server_event("rp:personagens", &format!(r#"[{{{lista},"camera":{{"centro":{{"x":1.5,"y":2.5,"z":3.0}}}}}}]"#));
+        let out = s.poll();
+        assert!(chamadas(&s).is_empty(), "{:?}", chamadas(&s));
+        assert!(matches!(&out.camera[..], [crate::camera::Pedido::Cinematica(o)] if o.centro == [1.5, 2.5, 3.0] && o.giro != 0.0), "{:?}", out.camera);
+    }
+
+    /// v156: prévia do HUD e das telas de personagem do desenho do Ian, em PNG 1920x1080 por cima de uma cena do jogo
+    /// (a foto de referência desfocada) e lado a lado com a referência:
+    /// `SIXM_PREVIA_PNG=<pasta> cargo test previa_png_hud_personagem -- --ignored`. Precisa de `.ref/` na raiz do repositório.
+    #[test]
+    #[ignore]
+    fn previa_png_hud_personagem() {
+        use crate::tela::{Canvas, Key};
+        let Ok(pasta) = std::env::var("SIXM_PREVIA_PNG") else { return };
+        let raiz = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../");
+        let ler_png = |p: &str| crate::nui_vetor::decodificar_png(&std::fs::read(format!("{raiz}.ref/{p}")).unwrap()).unwrap();
+        let (w, h) = (1920u32, 1080u32);
+        // fundo: a cena do jogo da referência, desfocada (o HUD do desenho some) e redimensionada para 1920x1080
+        let cena = {
+            let (iw, ih, px) = ler_png("hud-no-jogo.png");
+            let mut img: Vec<f32> = (0..(w * h) as usize)
+                .flat_map(|i| {
+                    let (x, y) = ((i as u32 % w) * iw / w, (i as u32 / w) * ih / h);
+                    let k = ((y * iw + x) * 4) as usize;
+                    [f32::from(px[k]), f32::from(px[k + 1]), f32::from(px[k + 2])]
+                })
+                .collect();
+            for _ in 0..3 {
+                for horiz in [true, false] {
+                    let r = 14i32;
+                    let src = img.clone();
+                    let (n, m) = if horiz { (h, w) } else { (w, h) };
+                    for a in 0..n as i32 {
+                        for b in 0..m as i32 {
+                            let mut acc = [0.0f32; 3];
+                            let mut c = 0.0;
+                            let mut t = b - r;
+                            while t <= b + r {
+                                if t >= 0 && t < m as i32 {
+                                    let (x, y) = if horiz { (t, a) } else { (a, t) };
+                                    let k = ((y as u32 * w + x as u32) * 3) as usize;
+                                    acc[0] += src[k];
+                                    acc[1] += src[k + 1];
+                                    acc[2] += src[k + 2];
+                                    c += 1.0;
+                                }
+                                t += 3;
+                            }
+                            let (x, y) = if horiz { (b, a) } else { (a, b) };
+                            let k = ((y as u32 * w + x as u32) * 3) as usize;
+                            for q in 0..3 {
+                                img[k + q] = acc[q] / c;
+                            }
+                        }
+                    }
+                }
+            }
+            img
+        };
+        let salvar = |nome: &str, rgb: &[u8], ww: u32, hh: u32| {
+            let f = std::fs::File::create(format!("{pasta}/{nome}.png")).unwrap();
+            let mut e = png::Encoder::new(std::io::BufWriter::new(f), ww, hh);
+            e.set_color(png::ColorType::Rgb);
+            e.set_depth(png::BitDepth::Eight);
+            e.write_header().unwrap().write_image_data(rgb).unwrap();
+        };
+        let mut f = crate::tela::Fonts::load();
+        let base = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../server-data/base-rp/resources/[rp]/");
+        let rd = |p: &str| std::fs::read_to_string(format!("{base}{p}")).unwrap();
+        let novo = || {
+            let mut s = Scripts::default();
+            s.start(vec![
+                Loaded {
+                    name: "rp-base".into(),
+                    scripts: vec![
+                        ("config.lua".into(), rd("rp-base/config.lua")),
+                        ("shared/regras.lua".into(), rd("rp-base/shared/regras.lua")),
+                        ("client/main.lua".into(), rd("rp-base/client/main.lua")),
+                    ],
+                },
+                Loaded {
+                    name: "rp-personagens".into(),
+                    // a câmera do 6M "na tela": o fundo da esquerda escurece e o jogo aparece na direita
+                    scripts: vec![("previa.lua".into(), "function SixmCameraOnScreen() return true end".into()), ("client.lua".into(), rd("rp-personagens/client.lua"))],
+                },
+            ]);
+            s.poll();
+            s
+        };
+        let grava = |s: &mut Scripts, nome: &str, f: &mut crate::tela::Fonts, refimg: &str| {
+            let mut cv = Canvas::new(w, h);
+            s.screens.cursor = None;
+            s.screens.draw(&mut cv, f);
+            let mut rgb = vec![0u8; (w * h * 3) as usize];
+            for i in 0..(w * h) as usize {
+                let a = f32::from(cv.px[i * 4 + 3]) / 255.0;
+                for q in 0..3 {
+                    rgb[i * 3 + q] = (f32::from(cv.px[i * 4 + q]) + cena[i * 3 + q] * (1.0 - a)).round().clamp(0.0, 255.0) as u8;
+                }
+            }
+            salvar(nome, &rgb, w, h);
+            // lado a lado: referência | nossa (metade do tamanho cada)
+            let (rw, rh, rpx) = ler_png(refimg);
+            let (lw, lh) = (w, h / 2);
+            let mut lado = vec![12u8; (lw * lh * 3) as usize];
+            for y in 0..lh {
+                for x in 0..lw / 2 {
+                    let (sx, sy) = (x * rw / (lw / 2), y * rh / lh);
+                    let k = ((sy * rw + sx) * 4) as usize;
+                    let o = ((y * lw + x) * 3) as usize;
+                    lado[o..o + 3].copy_from_slice(&rpx[k..k + 3]);
+                    let k2 = (((y * 2) * w + x * 2) * 3) as usize;
+                    let o2 = ((y * lw + lw / 2 + x) * 3) as usize;
+                    lado[o2..o2 + 3].copy_from_slice(&rgb[k2..k2 + 3]);
+                }
+            }
+            salvar(&format!("{nome}-lado-a-lado"), &lado, lw, lh);
+        };
+        std::fs::create_dir_all(&pasta).unwrap();
+        // telas de personagem
+        let lista = r#"[{"lista":[{"id":15023,"nome":"Oliveira","sobrenome":"Lua","idade":24,"sexo":"M","dinheiro":2500,"grupos":[]},{"id":15024,"nome":"Lucia","sobrenome":"Reflexo","idade":27,"sexo":"F","dinheiro":980,"grupos":[]}],"max":3,"camera":{"ligada":true,"centro":{"x":-59.35,"y":-1873.96,"z":5.0}}}]"#;
+        let mut s = novo();
+        s.server_event("rp:personagens", lista);
+        s.poll();
+        grava(&mut s, "selecao", &mut f, "selecao.png");
+        let mut s = novo();
+        s.server_event("rp:personagens", r#"[{"lista":[],"max":3,"camera":{"ligada":true,"centro":{"x":-59.35,"y":-1873.96,"z":5.0}}}]"#);
+        s.poll();
+        for c in "Oliveira".chars() {
+            s.input(&Key::Char(c), false, 1920.0, &mut f);
+        }
+        s.input(&Key::Tab, false, 1920.0, &mut f);
+        for c in "Lua".chars() {
+            s.input(&Key::Char(c), false, 1920.0, &mut f);
+        }
+        s.poll();
+        grava(&mut s, "criacao", &mut f, "criacao.png");
+        // HUD a pé e no carro (direção Sul: heading do jogo 270 = horário 180 a partir do norte)
+        let mut s = novo();
+        s.world.borrow_mut().heading = 270.0;
+        s.server_event("rp:entrou", r#"[{"id":1}]"#);
+        s.local_event("6m:voz", r#"[{"alcance":2,"nome":"Normal","metros":8,"falando":false,"ligada":true,"mudo":false}]"#);
+        let hud = r#"[{"vida":175,"vidaMax":200,"colete":64,"fome":72,"sede":45,"carteira":2500,"banco":14600,"hora":"21:03","id":1,"personagem":1}]"#;
+        crate::painel::TESTE.with(|t| *t.borrow_mut() = Some(crate::painel::Painel { oxigenio: Some(0.8), ..Default::default() }));
+        s.server_event("rp:hud", hud);
+        s.poll();
+        grava(&mut s, "hud-a-pe", &mut f, "hud-no-jogo.png");
+        crate::painel::TESTE.with(|t| *t.borrow_mut() = Some(crate::painel::Painel { carro: true, kmh: 61.0, motor: true, porta: false, oxigenio: Some(1.0), submerso: false }));
+        s.server_event("rp:hud", hud);
+        s.poll();
+        grava(&mut s, "hud-carro", &mut f, "hud-no-jogo.png");
+        crate::painel::TESTE.with(|t| *t.borrow_mut() = None);
     }
 
     #[test]

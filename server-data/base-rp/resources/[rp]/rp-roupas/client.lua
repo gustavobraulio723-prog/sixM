@@ -31,6 +31,13 @@ local function avisoCorpo()
     return ('Aguarde: seu personagem ainda está trocando para %s (o corpo no jogo é %s).'):format(nomeCorpo(estado.sexo), nomeCorpo(c))
 end
 local desenhar
+-- v156: personagem mostrado no palco da tela de personagem (rp-personagens manda 'rp:roupas:previa'); nil depois de entrar
+local previaId = nil
+AddEventHandler('rp:roupas:previa', function(id)
+    previaId = tonumber(id)
+    if previaId then TriggerServerEvent('rp:roupas:previa', previaId) end
+end)
+RegisterNetEvent('rp:entrou', function() previaId = nil end)
 -- confere o corpo: mudou para o certo e ficou roupa por vestir -> pede a roupa salva de novo
 local function conferirCorpo()
     if not sexoConhecido then return end
@@ -41,7 +48,7 @@ local function conferirCorpo()
     if c == estado.sexo and precisaRevestir then
         precisaRevestir = false
         print('roupas: o corpo ficou certo; pedindo a roupa salva do personagem de novo')
-        TriggerServerEvent('rp:roupas:revestir')
+        if previaId then TriggerServerEvent('rp:roupas:previa', previaId) else TriggerServerEvent('rp:roupas:revestir') end
     end
     if aberta then desenhar() end
 end

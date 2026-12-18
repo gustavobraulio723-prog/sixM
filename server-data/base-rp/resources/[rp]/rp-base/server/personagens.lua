@@ -24,12 +24,30 @@ function Personagens.resumo(usuario)
     return r
 end
 
+-- v156: o palco (Config.palco) só vai para o cliente com as coordenadas do personagem preenchidas
+local avisouPalco = false
+function Personagens.palco()
+    local p = Config.palco
+    if not (p and p.ligado) then return nil end
+    local function num(v) return type(v) == 'number' and v == v end
+    local function ponto(t) return type(t) == 'table' and num(t.x) and num(t.y) and num(t.z) end
+    if not ponto(p.personagem) then
+        if not avisouPalco then
+            avisouPalco = true
+            print('rp-base: palco sem coordenadas (Config.palco.personagem); a tela de personagem usa a camera de cinema')
+        end
+        return nil
+    end
+    return { personagem = p.personagem, camera = ponto(p.camera) and p.camera or nil, olhar = ponto(p.olhar) and p.olhar or nil,
+        fov = p.fov, distancia = p.distancia, altura = p.altura, lado = p.lado }
+end
+
 function Personagens.mandarLista(src, erro)
     local o = Core.online[src]
     if not o then return end
     local cam = Config.cameraEntrada
     TriggerClientEvent('rp:personagens', src, { lista = Personagens.resumo(o.usuario), max = Config.personagensMax, erro = erro,
-        camera = (cam and cam.ligada) and cam or nil })
+        camera = (cam and cam.ligada) and cam or nil, palco = Personagens.palco() })
 end
 
 -- guarda a posição atual (nunca a do limbo)

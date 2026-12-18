@@ -86,6 +86,18 @@ Só na raiz: `posicao` = `'centro'` (padrão), `'esquerda'`, `'direita'`, `'topo
 | `'entrada'` | `id`, `valor` (texto inicial), `dica`, `max` (letras), `acao` (Enter chama) |
 | `'lista'` | `itens = { {texto='...', dados=...}, ... }`, `acao`, `selecionado` (número), `linhas` (quantos aparecem; rola) |
 | `'espaco'` | só ocupa `largura`/`altura` |
+| `'camada'` | (v156) filhos um POR CIMA do outro; cada filho escolhe onde fica com `posicao` (como a raiz, padrão `'topo-esquerda'`), `x`, `y` |
+| `'arco'` | (v156) velocímetro: `largura` = diâmetro, `valor`, `maximo` (200), `marcas` (20, de quanto em quanto vai um número), `inicio`/`fim` (graus, -140/140), `cor` (arco de dentro). O número do meio é um `texto` numa `camada` |
+| `'icone'` | (v156) ícone nosso: `icone = 'coracao'/'escudo'/'mic'/'seta'/'comida'/'bebida'/'estresse'/'oxigenio'/'farol'/'motor'/'porta'`, `largura`, `cor`, `brilho` |
+| `'imagem'` | (v156) `imagem = 'logo'` (logotipo multiSIX); `largura` e/ou `altura` (mantém a proporção) |
+| `'diagonal'` | (v156) traço de baixo-esquerda a cima-direita da caixa (`de = 'topo-esquerda'`: de cima-esquerda a baixo-direita); `cor`, `grossura` |
+
+Campos novos (v156): `borda`, `borda_foco` (com foco/mouse em cima; no lugar da faixa de ouro), `borda_largura`;
+`brilho = px` (halo da cor do `fundo`, até 16); `fundo_fim` + `gradiente = 'vertical'` (degradê, padrão horizontal);
+texto/botão: `espacamento = px` entre as letras, `contorno = px` (só o contorno das letras); entrada: `rotulo`
+(rótulo pequeno em cima do valor, caixa de 78). `SixmGetHudInfo()` (carro, km/h, motor, porta, fôlego),
+`SixmStage(x, y, z, heading)` / `SixmStageRelease(x, y, z)` (palco da tela de personagem) e o evento local `'6m:voz'`
+(alcance, nome, falando, mudo) servem o HUD e a tela de personagem da Base RP.
 
 O callback recebe `d` com: `d.acao`, `d.dados` (do botão ou do item), `d.indice` (item da lista),
 `d.valores` (texto de **todas** as `entrada` da mesma tela, por `id`).

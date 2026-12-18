@@ -94,59 +94,128 @@ local function atalhoDe(item)
 end
 
 -- ---------- HUD, avisos e dica (sempre na tela, sem foco) ----------
+-- v156: HUD do desenho do Ian (hud-no-jogo): embaixo à direita vida e colete em 5 barrinhas com ícone e, só dentro do
+-- carro, o velocímetro; embaixo à esquerda (em volta do minimapa) voz, direção e fome/sede em barrinhas com ícone.
+-- Dados: vida do jogo (SixmGetHealth), colete/fome/sede do servidor (rp:hud), carro/fôlego do jogo (SixmGetHudInfo,
+-- multiSIX v156), voz do evento local '6m:voz'. Sem dado = a peça não aparece (nada inventado).
+local VERMELHO, VIOLETA, LARANJA, AZUL, AMARELO, ROXO = '#ff2a43', '#6a3bff', '#ff7a1a', '#2b55ff', '#ffd21f', '#a524ff'
+local voz = nil -- { alcance, nome, metros, falando, ligada, mudo } do multiSIX
+local painel = nil -- SixmGetHudInfo()
+local DIRECOES = { 'North', 'Northeast', 'East', 'Southeast', 'South', 'Southwest', 'West', 'Northwest' }
+-- o jogo dá a direção do personagem em graus anti-horário a partir do leste (+x); a bússola é horária a partir do norte (+y)
+local function direcao()
+    local h = GetEntityHeading and GetEntityHeading(PlayerPedId()) or nil
+    if not h then return nil end
+    local b = (90.0 - h) % 360.0
+    return DIRECOES[math.floor((b + 22.5) / 45.0) % 8 + 1]
+end
+
+-- uma barra arredondada com o enchimento por cima (fração 0..1) e brilho da cor
+local function barrinha(frac, larg, alt, cor, brilho)
+    frac = math.max(0, math.min(1, tonumber(frac) or 0))
+    local b = { tipo = 'linha', largura = larg, altura = alt, raio = alt / 2, fundo = '#ffffff2b' }
+    local w = math.floor(larg * frac + 0.5)
+    if w > 0 then b[1] = { tipo = 'espaco', largura = math.max(w, alt), altura = alt, raio = alt / 2, fundo = cor, brilho = brilho } end
+    return b
+end
+-- vida/colete: 5 pedaços de 20 pontos, o último pela metade, e o ícone na direita
+local function segmentos(pct, cor, icone)
+    local l = { tipo = 'linha', espaco = 6 }
+    for i = 1, 5 do
+        l[#l + 1] = barrinha((pct - (i - 1) * 20) / 20, 44, 7, cor, 6)
+    end
+    l[#l + 1] = { tipo = 'espaco', largura = 4 }
+    l[#l + 1] = { tipo = 'icone', icone = icone, largura = 17, cor = '#f3efe6', brilho = 5 }
+    return l
+end
+local function velocimetro(p)
+    local kmh = math.floor((tonumber(p.kmh) or 0) + 0.5)
+    local function luz(nome, aceso) return { tipo = 'icone', icone = nome, largura = 15, cor = aceso and '#f3efe6' or '#ffffff47' } end
+    return { tipo = 'camada', largura = 270, altura = 236,
+        { tipo = 'arco', largura = 270, altura = 236, valor = kmh, maximo = 200, marcas = 20, cor = OURO },
+        { tipo = 'texto', texto = tostring(kmh), tamanho = 50, fonte = 'display', cor = BRANCO, posicao = 'topo', y = 98 },
+        { tipo = 'texto', texto = 'Km/h', tamanho = 14, fonte = 'display', cor = '#ffffff66', posicao = 'topo', y = 154 },
+        { tipo = 'linha', espaco = 12, posicao = 'topo', y = 206, luz('motor', p.motor), luz('porta', p.porta) },
+    }
+end
+local function chip(icone, linhas)
+    local c = { tipo = 'linha', padding = 6, espaco = 7, raio = 3, fundo = '#0000004d', borda = '#ffffff5c',
+        { tipo = 'icone', icone = icone, largura = 14, cor = BRANCO } }
+    local col = { tipo = 'coluna' }
+    for i, t in ipairs(linhas) do col[#col + 1] = txt(t, 13, BRANCO, i == 1 and #linhas > 1 and 'forte' or nil, { sombra = true }) end
+    c[#c + 1] = col
+    c[#c + 1] = { tipo = 'espaco', largura = 2 }
+    return c
+end
+
 local function desenharHud()
     if not temUi or not jogando then return end
     local d = hudDados
-    -- v156: um bloco só, embaixo à direita, sem painel: dinheiro, vida grande e três medidores finos
-    local L = 248
-    local canto = { tipo = 'coluna', posicao = 'baixo-direita', x = -44, y = -44, largura = L, espaco = 8 }
+    painel = SixmGetHudInfo and SixmGetHudInfo() or painel
+    local direita = { tipo = 'coluna', posicao = 'baixo-direita', x = -30, y = -50, espaco = 9, alinhar = 'direita' }
+    local esquerda = { tipo = 'camada', posicao = 'baixo-esquerda', x = 26, y = -70, largura = 440, altura = 220 }
     if d and not aberto then -- com inventário/banco aberto o HUD some (como no design)
-        -- multiSIX: a vida mostrada e a do jogo (SixmGetHealth, 0..200); sem ela, a do servidor
+        -- multiSIX: a vida mostrada é a do jogo (SixmGetHealth, 0..200); sem ela, a do servidor
         local vj = SixmGetHealth and SixmGetHealth() or nil
-        local vida = vj and math.floor(vj / 2 + 0.5)
-            or math.floor(math.max(0, math.min(100, (tonumber(d.vida) or 0) / (tonumber(d.vidaMax) or 200) * 100)) + 0.5)
-        local fome, sede, colete = math.floor(tonumber(d.fome) or 0), math.floor(tonumber(d.sede) or 0), math.floor(tonumber(d.colete) or 0)
-        local function cor(v, normal) return v <= 20 and ERRO or normal end
-        local S = { sombra = true }
+        local vida = vj and vj / 2 or math.max(0, math.min(100, (tonumber(d.vida) or 0) / (tonumber(d.vidaMax) or 200) * 100))
+        local colete = math.max(0, math.min(100, tonumber(d.colete) or 0))
+        if painel and painel.carro then direita[#direita + 1] = velocimetro(painel) end
+        direita[#direita + 1] = { tipo = 'espaco', altura = 2 }
+        direita[#direita + 1] = segmentos(vida, VERMELHO, 'coracao')
+        direita[#direita + 1] = segmentos(colete, VIOLETA, 'escudo')
 
-        -- hora e voz
-        canto[#canto + 1] = { tipo = 'linha', largura = L,
-            txt(d.hora or '--:--', 14, SUAVE, 'forte', S), { tipo = 'espaco', estica = true },
-            d.falando and txt('FALANDO', 13, VERDE, 'titulo', S) or nil }
-        -- carteira grande, banco pequeno
-        canto[#canto + 1] = { tipo = 'linha', largura = L, { tipo = 'espaco', estica = true },
-            txt(dinheiro(d.carteira), 30, BRANCO, 'display', S) }
-        canto[#canto + 1] = { tipo = 'linha', largura = L, txt('BANCO', 13, APAGADO, 'titulo', S), { tipo = 'espaco', estica = true },
-            txt(dinheiro(d.banco), 14, SUAVE, 'forte', S) }
-        canto[#canto + 1] = { tipo = 'espaco', largura = L, altura = 1, fundo = '#ffffff26' }
-        -- vida: o número manda
-        canto[#canto + 1] = { tipo = 'linha', largura = L,
-            txt('VIDA', 13, APAGADO, 'titulo', S), { tipo = 'espaco', estica = true },
-            txt(tostring(vida), 58, cor(vida, BRANCO), 'display', S) }
-        canto[#canto + 1] = barra(vida / 100, L, 3, cor(vida, OURO))
-        -- colete, fome e sede: três medidores finos lado a lado
-        local function medidor(nome, v, normal)
-            local w = math.floor((L - 2 * 16) / 3)
-            return { tipo = 'coluna', largura = w, espaco = 5,
-                { tipo = 'linha', largura = w, txt(nome, 12, APAGADO, 'titulo', S), { tipo = 'espaco', estica = true },
-                    txt(tostring(v), 13, cor(v, BRANCO), 'forte', S) },
-                barra(v / 100, w, 2, cor(v, normal)) }
+        -- voz e direção (em cima do minimapa)
+        local ALCANCES = { 'Whisper', 'Normal', 'Shout' }
+        local nomeVoz = voz and (voz.mudo and 'Muted' or (voz.ligada == false and 'No voice') or ALCANCES[tonumber(voz.alcance) or 0] or 'Voice') or 'Voice'
+        local cv = chip('mic', { nomeVoz })
+        if (voz and voz.falando) or (not voz and d.falando) then cv.borda, cv[1].cor = OURO, OURO end
+        esquerda[#esquerda + 1] = cv
+        local dir = direcao()
+        if dir then
+            local cn = chip('seta', { dir }) -- nome da rua: sem nativa de texto da rua nesta versão do jogo
+            cn.y = 32
+            esquerda[#esquerda + 1] = cn
         end
-        canto[#canto + 1] = { tipo = 'espaco', altura = 2 }
-        canto[#canto + 1] = { tipo = 'linha', largura = L, espaco = 16,
-            medidor('COLETE', colete, '#d8d4cc'), medidor('FOME', fome, BRANCO), medidor('SEDE', sede, BRANCO) }
+        -- 2 x 2 ao lado do minimapa, como no desenho: estresse | fome em cima, oxigênio | sede embaixo. Estresse só se o
+        -- servidor mandar (não existe sistema de estresse ainda); oxigênio só com a leitura do jogo. Sem dado = lugar vazio.
+        local function celula(frac, cor, icone)
+            if frac == nil then return { tipo = 'espaco', largura = 64, altura = 14 } end
+            return { tipo = 'linha', espaco = 6, barrinha(frac, 44, 6, cor, 4), { tipo = 'icone', icone = icone, largura = 14, cor = BRANCO } }
+        end
+        local estresse = tonumber(d.estresse) and tonumber(d.estresse) / 100 or nil
+        local oxi = painel and painel.oxigenio or nil
+        local bloco = { tipo = 'coluna', espaco = 8, posicao = 'topo-esquerda', x = 287, y = 176,
+            { tipo = 'linha', espaco = 16, celula(estresse, AMARELO, 'estresse'), celula((tonumber(d.fome) or 0) / 100, LARANJA, 'comida') },
+            { tipo = 'linha', espaco = 16, celula(oxi, ROXO, 'oxigenio'), celula((tonumber(d.sede) or 0) / 100, AZUL, 'bebida') },
+        }
+        esquerda[#esquerda + 1] = bloco
+    end
+    SetUi('rp_hud', direita)
+    SetUi('rp_hud_topo', esquerda)
+end
 
-        local atal = {}
-        for i = 1, 5 do if atalhos[i] then atal[#atal + 1] = ('%d %s'):format(i, atalhos[i]) end end
-        if #atal > 0 then
-            canto[#canto + 1] = { tipo = 'espaco', altura = 2 }
-            canto[#canto + 1] = { tipo = 'linha', largura = L, { tipo = 'espaco', estica = true },
-                txt(table.concat(atal, '   '):upper(), 12, APAGADO, 'titulo', S) }
+-- v156: voz do multiSIX (alcance e quem fala) e o painel do jogo (carro, fôlego) a cada 0,2 s: redesenha só quando muda
+AddEventHandler('6m:voz', function(v)
+    if type(v) ~= 'table' then return end
+    voz = v
+    if jogando then desenharHud() end
+end)
+CreateThread(function()
+    local antes = nil
+    while true do
+        Wait(200)
+        if jogando and not aberto then
+            painel = SixmGetHudInfo and SixmGetHudInfo() or nil
+            local p = painel or {}
+            local chave = ('%s|%d|%s|%s|%d|%s'):format(tostring(p.carro), math.floor((tonumber(p.kmh) or 0) + 0.5), tostring(p.motor),
+                tostring(p.porta), math.floor((tonumber(p.oxigenio) or -1) * 50), tostring(direcao()))
+            if chave ~= antes then
+                antes = chave
+                desenharHud()
+            end
         end
     end
-    SetUi('rp_hud', canto)
-    SetUi('rp_hud_topo', { tipo = 'coluna', posicao = 'topo-direita' }) -- vazio: tudo foi para o canto de baixo
-end
+end)
 
 local titulos = { sucesso = 'FEITO', erro = 'NÃO DEU', aviso = 'ATENÇÃO', info = 'AVISO' }
 local selos = { sucesso = { '+', OURO_BOTAO }, erro = { 'X', '#c8321e' }, aviso = { '!', OURO_BOTAO }, info = { 'i', OURO_BOTAO } }

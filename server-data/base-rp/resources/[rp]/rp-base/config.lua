@@ -29,6 +29,21 @@ Config.cameraDescida = {
     alturas = { 900, 320, 110, 35 }, primeiro = 1200, passo = 700, suave = 1100, fov = 50.0,
 }
 
+-- v156: PALCO da tela de personagem: o seu personagem fica parado num lugar e a câmera olha para ele (ele aparece do
+-- lado direito da tela, a lista do lado esquerdo). Escolher outro personagem na lista troca Jason/Lucia e a roupa salva
+-- dele ali mesmo. SEM as coordenadas (nil) a tela usa a câmera de cinema de cima (cameraEntrada), como antes.
+-- personagem = { x, y, z, heading } onde ele fica (meça com /coords parado no lugar);
+-- camera = { x, y, z } de onde a câmera olha (opcional: sem ela fica `distancia` m na frente dele, `altura` m acima do
+-- ponto dele, mirando `lado` m ao lado dele para ele ficar na direita da tela); olhar = { x, y, z } para onde mira (opcional).
+-- A "frente" vem do heading como no GTA V (NÃO medido no VI): se a câmera ficar nas costas dele, preencha `camera`.
+Config.palco = {
+    ligado = true,
+    personagem = nil, -- ex.: { x = 0.0, y = 0.0, z = 0.0, heading = 0.0 }
+    camera = nil,
+    olhar = nil,
+    fov = 40.0, distancia = 3.2, altura = 0.45, lado = 0.85,
+}
+
 -- ---------- Contas e entrada ----------
 Config.exigirLicenca = false -- true = só entra quem vem pelo launcher (licença). false = sem licença usa o nome
 Config.whitelist = true      -- true = quem é novo fica "pendente" até um admin usar /aprovar número

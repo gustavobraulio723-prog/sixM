@@ -198,3 +198,11 @@ exports('GiveItem', function(src, item, qtd) return (Core.darItem(src, item, qtd
 exports('TakeItem', function(src, item, qtd) return Core.tirarItem(src, item, qtd) end)
 exports('GetItemAmount', function(src, item) return Core.quantidade(src, item) end)
 exports('Notify', function(src, tipo, texto) Core.notificar(src, tipo, texto) end)
+-- v156: personagens da conta de quem está na tela de escolha (prévia da roupa no palco): { { id, sexo }, ... }
+exports('GetUserChars', function(src)
+    local u = Core.usuario(src)
+    if not u then return {} end
+    local l = {}
+    for _, p in ipairs(Personagens.listaDa(u)) do l[#l + 1] = { id = p.id, sexo = p.sexo } end
+    return l
+end)
