@@ -167,7 +167,7 @@ pub fn aplicar_guarda(mut cfg: Config, guarda_existia: bool) -> (Config, Option<
 // Ini
 // ---------------------------------------------------------------------------------------------------------------
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Config {
     /// Só despeja a árvore-fonte da lista de pausa e loga (não escreve nada no jogo).
     pub medir: bool,
@@ -181,6 +181,15 @@ pub struct Config {
     pub so_map: bool,
     /// v124 `menu_esc_mapa_textos = 0` desliga a procura (só leitura) dos textos "year(s) ago" e do uiConditionStore com o mapa aberto.
     pub sem_textos: bool,
+    /// v126 `menu_esc_mapa_so_map_v2 = 1`: corta as abas do mapa NA FONTE (antes do parser), como o corte do ESC. DESLIGADO por padrão.
+    pub abas_v2: bool,
+    /// v126 `menu_esc_abas_fonte = 0xHASH/N/T`: dword em nó+0x20 do nó-fonte da barra de abas e quantas abas ele tem (vem do log
+    /// `esc: abas FONTE candidata ...`). Sem isto o v2 não corta nada.
+    pub abas_fonte: Option<(u32, usize, usize)>,
+    /// v126 `menu_esc_abas_manter = 1`: índice (0..N-1, ordem da fonte) da aba a manter (MAP é a 2ª na tela hoje).
+    pub abas_manter: usize,
+    /// v126 `menu_esc_abas_teclas = 0` deixa Tab/Q passarem com o menu de pausa aberto (padrão: bloqueadas).
+    pub abas_teclas_livres: bool,
 }
 
 fn valor_hash(s: &str) -> Option<u32> {
@@ -207,6 +216,14 @@ impl Config {
             "menu_esc_manter" => self.manter = v.split(',').filter_map(valor_hash).collect(),
             "menu_esc_mapa_so_map" => self.so_map = v == "1",
             "menu_esc_mapa_textos" => self.sem_textos = v.trim() == "0",
+            "menu_esc_mapa_so_map_v2" => self.abas_v2 = v.trim() == "1",
+            "menu_esc_abas_fonte" => self.abas_fonte = fonte_abas(v),
+            "menu_esc_abas_manter" => {
+                if let Ok(n) = v.trim().parse::<usize>() {
+                    self.abas_manter = n.min(7);
+                }
+            }
+            "menu_esc_abas_teclas" => self.abas_teclas_livres = v.trim() == "0",
             "menu_esc_manter_linhas" => {
                 self.linhas = v.split(',').filter_map(|x| x.trim().parse::<u8>().ok()).filter(|n| *n < 6).collect();
             }
@@ -215,11 +232,33 @@ impl Config {
     }
 
     pub fn ligado(&self) -> bool {
-        self.medir || self.acao || self.so_map
+        self.medir || self.acao || self.so_map || self.abas_v2
     }
 }
 
-static CONFIG: Mutex<Config> = Mutex::new(Config { medir: false, acao: false, manter: Vec::new(), linhas: Vec::new(), so_map: false, sem_textos: false });
+impl Default for Config {
+    fn default() -> Config {
+        Config::PADRAO
+    }
+}
+
+impl Config {
+    /// Padrão: tudo desligado; se o corte v2 for ligado, mantém a aba 1 (MAP é a 2ª na tela hoje).
+    pub const PADRAO: Config = Config {
+        medir: false,
+        acao: false,
+        manter: Vec::new(),
+        linhas: Vec::new(),
+        so_map: false,
+        sem_textos: false,
+        abas_v2: false,
+        abas_fonte: None,
+        abas_manter: 1,
+        abas_teclas_livres: false,
+    };
+}
+
+static CONFIG: Mutex<Config> = Mutex::new(Config::PADRAO);
 
 pub const ABAS_GUARDA: &str = "sixm-abas-guarda.txt";
 
@@ -238,6 +277,105 @@ pub fn plano_abas(mem: &dyn Mem, base: u64, dono: u64, vetor: u64) -> Result<u64
         Some(1) => Err("ja tem 1 aba".into()),
         x => Err(format!("contagem {x:?}, esperava 3")),
     }
+}
+
+/// `0xHASH/N[/T]` -> (hash, N, T). N em 2..=8; T (nós por aba) opcional, 0 = não confere.
+pub fn fonte_abas(v: &str) -> Option<(u32, usize, usize)> {
+    let mut it = v.trim().split('/');
+    let h = it.next()?.trim();
+    let h = u32::from_str_radix(h.strip_prefix("0x").or_else(|| h.strip_prefix("0X")).unwrap_or(h), 16).ok()?;
+    let n: usize = it.next()?.trim().parse().ok()?;
+    let t: usize = match it.next() {
+        Some(x) => x.trim().parse().ok()?,
+        None => 0,
+    };
+    (2..=8).contains(&n).then_some((h, n, t))
+}
+
+/// O candidato casa com `menu_esc_abas_fonte`?
+pub fn casa_fonte(c: &CandAbas, f: Option<(u32, usize, usize)>) -> bool {
+    matches!(f, Some((h, n, t)) if h == c.hash && n == c.filhos.len() && (t == 0 || t == c.tamanho))
+}
+
+/// v126: dword em nó+0x20 do nó-fonte. Medido nos despejos (`sixm-out-mapa-*.txt`, v99c): repete em nós do mesmo tipo
+/// (ex.: 0x063fa3f2 em todo nó com atributo `type`), então serve de assinatura do elemento. O significado exato não é conhecido.
+pub const OFF_HASH_ELEM: u64 = 0x20;
+
+/// Candidato a lista-fonte de abas: 2..=8 filhos encadeados, todos com o mesmo dword +0x20 e cada um com sub-árvore de 6+ nós.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CandAbas {
+    pub no: u64,
+    pub hash: u32,
+    pub hash_filho: u32,
+    pub filhos: Vec<u64>,
+    /// Nós na sub-árvore da 1ª aba (o T de `menu_esc_abas_fonte`).
+    pub tamanho: usize,
+    pub tamanhos: Vec<usize>,
+}
+
+/// Quantos nós há na sub-árvore (só o encadeamento +0x48/+0x30, sem atributos: barato para o gancho).
+pub fn contar_nos(mem: &dyn Mem, no: u64, max_prof: usize, max: usize) -> usize {
+    let mut n = 0usize;
+    let mut pilha = vec![(no, 0usize)];
+    while let Some((a, p)) = pilha.pop() {
+        n += 1;
+        if n >= max {
+            break;
+        }
+        if p < max_prof {
+            if let Some(fs) = filhos(mem, a, 32) {
+                pilha.extend(fs.into_iter().map(|f| (f, p + 1)));
+            }
+        }
+    }
+    n
+}
+
+pub fn candidato_abas(mem: &dyn Mem, no: u64) -> Option<CandAbas> {
+    let f = filhos(mem, no, 9)?;
+    if !(2..=8).contains(&f.len()) || !f.iter().all(|c| tem_filho(mem, *c)) {
+        return None;
+    }
+    let hf = mem.u32(f[0] + OFF_HASH_ELEM)?;
+    if f.iter().any(|c| mem.u32(c + OFF_HASH_ELEM) != Some(hf)) {
+        return None;
+    }
+    let tam: Vec<usize> = f.iter().map(|c| contar_nos(mem, *c, 8, 200)).collect();
+    // abas de verdade têm sub-árvore (texto, sublinhado...): pelo menos 6 nós cada. Tamanhos podem diferir (JASON & LUCIA pode ter outra forma).
+    if tam.iter().any(|t| *t < 6) {
+        return None;
+    }
+    Some(CandAbas { no, hash: mem.u32(no + OFF_HASH_ELEM)?, hash_filho: hf, filhos: f, tamanho: tam[0], tamanhos: tam })
+}
+
+/// v126: escritas para o nó-fonte `no` ficar só com os filhos `manter` (crescente), como `plano` faz no ESC: encadeamento (+0x48 e +0x30
+/// dos mantidos) e a contagem u32 em +0x60 (só se ela vale o número de filhos de agora).
+pub fn plano_corte(mem: &dyn Mem, no: u64, filhos_: &[u64], manter: &[usize]) -> Result<Vec<Escrita>, String> {
+    if manter.is_empty() || manter.len() >= filhos_.len() || manter.iter().any(|i| *i >= filhos_.len()) || manter.windows(2).any(|w| w[0] >= w[1]) {
+        return Err("manter invalido".into());
+    }
+    let ler = |a: u64| mem.u64(a).ok_or(format!("nao li {a:#x}"));
+    let c = mem.u32(no + OFF_CONTAGEM).ok_or("nao li a contagem")?;
+    if c as usize != filhos_.len() {
+        return Err(format!("contagem em +0x60 vale {c}, o encadeamento tem {}: nao mexo", filhos_.len()));
+    }
+    let cadeia: Vec<u64> = manter.iter().map(|i| filhos_[*i]).collect();
+    let mut w = Vec::new();
+    let primeiro = ler(no + OFF_FILHO)?;
+    if primeiro != cadeia[0] {
+        w.push(Escrita { addr: no + OFF_FILHO, antigo: primeiro, novo: cadeia[0] });
+    }
+    for par in cadeia.windows(2) {
+        let atual = ler(par[0] + OFF_IRMAO)?;
+        if atual != par[1] {
+            w.push(Escrita { addr: par[0] + OFF_IRMAO, antigo: atual, novo: par[1] });
+        }
+    }
+    // O +0x30 do último mantido NÃO é zerado: igual ao corte do ESC que funciona (lá o último era o painel). O parser para pela
+    // contagem +0x60 (0x011CC480 / `cmp r15,r14` em 0x040628E6), não pelo fim do encadeamento.
+    let antigo = ler(no + OFF_CONTAGEM)?;
+    w.push(Escrita { addr: no + OFF_CONTAGEM, antigo, novo: (antigo & !0xFFFF_FFFF) | cadeia.len() as u64 });
+    Ok(w)
 }
 
 /// Chamado pelo `net::parse_ini`.
@@ -1170,7 +1308,16 @@ pub mod vivo {
         guarda: Option<std::path::PathBuf>,
         corte: Option<std::time::Instant>,
         mapa_vistos: Vec<u64>,
+        /// v126: candidatos a fonte das abas já registrados (máx. 16 por sessão).
+        abas_vistos: Vec<u64>,
+        /// v126: guarda do corte das abas (`sixm-abas-guarda.txt`) e quando foi gravada.
+        abas_guarda: Option<std::path::PathBuf>,
+        abas_corte: Option<std::time::Instant>,
+        abas_cortes: u32,
     }
+
+    /// v126: menu de pausa aberto agora (pausadores classe 1 > 0, lido pelo win.rs a cada ~100 ms).
+    pub static MENU_ABERTO: AtomicBool = AtomicBool::new(false);
 
     static ESTADO: Mutex<Option<Estado>> = Mutex::new(None);
 
@@ -1204,6 +1351,7 @@ pub mod vivo {
             return;
         }
         let Some(lista) = forma_pausa(&mem, elemento) else {
+            abas_fonte(&mem, elemento);
             despejo_mapa(&mem, elemento);
             return;
         };
@@ -1309,6 +1457,83 @@ pub mod vivo {
         st.arquivos.push((format!("sixm-out-mapa-{n}.txt"), t));
     }
 
+    /// v126: com o menu de pausa aberto e depois da lista do ESC, todo nó-fonte com forma de barra de abas é registrado (log + arquivo);
+    /// com `menu_esc_mapa_so_map_v2 = 1` e `menu_esc_abas_fonte` batendo, corta as outras abas ANTES do parser (mesmo jeito do ESC).
+    fn abas_fonte(mem: &dyn Mem, elemento: u64) {
+        if !MENU_ABERTO.load(Ordering::Acquire) || PAUSA_VISTA_MS.load(Ordering::Acquire) == 0 {
+            return;
+        }
+        let Some(c) = candidato_abas(mem, elemento) else { return };
+        let Ok(mut g) = ESTADO.try_lock() else { return };
+        let Some(st) = g.as_mut() else { return };
+        if !st.abas_vistos.contains(&elemento) && st.abas_vistos.len() < 16 {
+            st.abas_vistos.push(elemento);
+            let k = st.abas_vistos.len();
+            st.log.push(format!(
+                "esc: abas FONTE candidata {k}: no {elemento:#x} com {} filhos (nos por filho {:?}) -> menu_esc_abas_fonte = {:#010x}/{}/{}; contagem +0x60 = {:?}",
+                c.filhos.len(),
+                c.tamanhos,
+                c.hash,
+                c.filhos.len(),
+                c.tamanho,
+                mem.u32(elemento + OFF_CONTAGEM)
+            ));
+            let mut t = format!("# abas: fonte candidata {k} no {elemento:#x} hash {:#010x} filhos {:x?} (hash dos filhos {:#010x})\n", c.hash, c.filhos, c.hash_filho);
+            for (prof, no, attrs) in subarvore(mem, elemento, 9, 800) {
+                let a: Vec<String> = attrs.iter().map(|a| format!("{}={}", a.nome, a.valor.texto())).collect();
+                t.push_str(&format!("  {}{:#x}: {} {} | cru {}\n", "  ".repeat(prof), no, a.join(" "), atributos_brutos(mem, no), no_cru(mem, no)));
+            }
+            st.arquivos.push((format!("sixm-out-abas-fonte-{k}.txt"), t));
+        }
+        if !st.cfg.abas_v2 {
+            return;
+        }
+        if !casa_fonte(&c, st.cfg.abas_fonte) {
+            if st.cfg.abas_fonte.is_none() && st.abas_cortes == 0 {
+                st.abas_cortes = u32::MAX;
+                st.log.push("esc: abas v2 ligado mas sem menu_esc_abas_fonte: nada cortado (copie o valor da linha `abas FONTE candidata`)".into());
+            }
+            return;
+        }
+        let manter = st.cfg.abas_manter;
+        if manter >= c.filhos.len() {
+            st.log.push(format!("esc: abas: RECUSADO, menu_esc_abas_manter = {manter} mas a fonte tem {} abas", c.filhos.len()));
+            return;
+        }
+        let w = match plano_corte(mem, elemento, &c.filhos, &[manter]) {
+            Ok(w) => w,
+            Err(e) => {
+                st.log.push(format!("esc: abas: RECUSADO ao montar o corte: {e}"));
+                return;
+            }
+        };
+        match &st.abas_guarda {
+            Some(p) if std::fs::write(p, b"abas do mapa cortadas na fonte agora; se existe ao abrir, o jogo caiu logo depois\n").is_ok() => {}
+            _ => {
+                st.log.push("esc: abas: RECUSADO, sem arquivo de guarda".into());
+                return;
+            }
+        }
+        if w.iter().any(|e| mem.u64(e.addr) != Some(e.antigo)) {
+            st.log.push("esc: abas: RECUSADO, a fonte mudou durante o plano".into());
+            return;
+        }
+        let mut feitos: Vec<&Escrita> = Vec::new();
+        for e in &w {
+            if !escrever_u64(e.addr, e.novo) {
+                for f in feitos.iter().rev() {
+                    escrever_u64(f.addr, f.antigo);
+                }
+                st.log.push(format!("esc: abas: escrita em {:#x} falhou; desfeito", e.addr));
+                return;
+            }
+            feitos.push(e);
+        }
+        st.abas_cortes = st.abas_cortes.saturating_add(1);
+        st.abas_corte = Some(std::time::Instant::now());
+        st.log.push(format!("esc: abas do mapa cortadas NA FONTE: ficou so a aba {manter} de {} (no {elemento:#x}, {} escrita(s))", c.filhos.len(), w.len()));
+    }
+
     fn escrever_u64(addr: u64, v: u64) -> bool {
         let b = v.to_le_bytes();
         let mut w = 0usize;
@@ -1328,7 +1553,7 @@ pub mod vivo {
             return (false, linhas);
         }
         if let Ok(mut g) = ESTADO.lock() {
-            *g = Some(Estado { cfg: cfg.clone(), aplicados: vec![], cortado: 0, vistos: vec![], recusas: 0, log: vec![], arquivos: vec![], guarda: guarda.clone(), corte: None, mapa_vistos: vec![] });
+            *g = Some(Estado { cfg: cfg.clone(), aplicados: vec![], cortado: 0, vistos: vec![], recusas: 0, log: vec![], arquivos: vec![], guarda: guarda.clone(), corte: None, mapa_vistos: vec![], abas_vistos: vec![], abas_guarda: guarda.as_ref().map(|g| g.with_file_name(ABAS_GUARDA)), abas_corte: None, abas_cortes: 0 });
         }
         BASE.store(base, Ordering::Release);
         if let Err(e) = instalar(base) {
@@ -1465,6 +1690,13 @@ pub mod vivo {
                             let _ = std::fs::remove_file(p);
                             s.corte = None;
                             s.log.push(format!("esc: o jogo seguiu {GUARDA_SEGUNDOS} s depois do corte; guarda apagada"));
+                        }
+                    }
+                    if let (Some(t), Some(p)) = (s.abas_corte, &s.abas_guarda) {
+                        if t.elapsed() >= std::time::Duration::from_secs(GUARDA_SEGUNDOS) {
+                            let _ = std::fs::remove_file(p);
+                            s.abas_corte = None;
+                            s.log.push(format!("esc: abas: o jogo seguiu {GUARDA_SEGUNDOS} s depois do corte; guarda apagada"));
                         }
                     }
                     (std::mem::take(&mut s.log), std::mem::take(&mut s.arquivos))
@@ -1741,6 +1973,88 @@ mod tests {
         m1.put(dono + OFF_W_N, 1u32.to_le_bytes().to_vec());
         m1.put_u64(dono + OFF_W_VET, 0x3000_0000);
         assert!(plano_abas(&m1, base, dono, 0x3000_0000).is_err());
+    }
+
+    fn no_simples(m: &mut FakeMem, addr: u64, hash: u32, n: u32, filho: u64, irmao: u64) {
+        let mut raw = vec![0u8; 0x68];
+        raw[0x20..0x24].copy_from_slice(&hash.to_le_bytes());
+        raw[0x30..0x38].copy_from_slice(&irmao.to_le_bytes());
+        raw[0x48..0x50].copy_from_slice(&filho.to_le_bytes());
+        raw[0x60..0x64].copy_from_slice(&n.to_le_bytes());
+        m.put(addr, raw);
+    }
+
+    /// Fonte com `n` abas iguais (cada uma com 6 folhas encadeadas = 7 nós).
+    fn fonte_de_abas(n: usize) -> (FakeMem, u64, Vec<u64>) {
+        let mut m = FakeMem::default();
+        let raiz = 0x2000_0000u64;
+        let abas: Vec<u64> = (0..n as u64).map(|i| 0x2000_1000 + i * 0x1000).collect();
+        no_simples(&mut m, raiz, 0xAAAA_0001, n as u32, abas[0], 0);
+        for (i, a) in abas.iter().enumerate() {
+            let prox = abas.get(i + 1).copied().unwrap_or(0);
+            let folhas: Vec<u64> = (0..6u64).map(|k| a + 0x100 + k * 0x80).collect();
+            no_simples(&mut m, *a, 0xBBBB_0002, 6, folhas[0], prox);
+            for (k, f) in folhas.iter().enumerate() {
+                no_simples(&mut m, *f, 0xCCCC_0000 + k as u32, 0, 0, folhas.get(k + 1).copied().unwrap_or(0));
+            }
+        }
+        (m, raiz, abas)
+    }
+
+    #[test]
+    fn fonte_das_abas_candidata_e_corte() {
+        let (m, raiz, abas) = fonte_de_abas(4);
+        let c = candidato_abas(&m, raiz).expect("candidata");
+        assert_eq!((c.hash, c.hash_filho, c.filhos.len(), c.tamanho), (0xAAAA_0001, 0xBBBB_0002, 4, 7));
+        assert!(casa_fonte(&c, fonte_abas("0xAAAA0001/4/7")));
+        assert!(casa_fonte(&c, fonte_abas("0xaaaa0001/4")));
+        assert!(!casa_fonte(&c, fonte_abas("0xAAAA0001/3")));
+        assert!(!casa_fonte(&c, fonte_abas("0xAAAA0001/4/8")));
+        assert!(!casa_fonte(&c, None));
+        // manter a 2ª (MAP): +0x48 da raiz -> aba 1, contagem 4 -> 1; nada mais muda
+        let w = plano_corte(&m, raiz, &c.filhos, &[1]).unwrap();
+        assert_eq!(w.len(), 2);
+        assert_eq!(w[0], Escrita { addr: raiz + OFF_FILHO, antigo: abas[0], novo: abas[1] });
+        assert_eq!((w[1].addr, w[1].novo & 0xFFFF_FFFF), (raiz + OFF_CONTAGEM, 1));
+        // manter a 1ª: só a contagem
+        assert_eq!(plano_corte(&m, raiz, &c.filhos, &[0]).unwrap().len(), 1);
+        assert!(plano_corte(&m, raiz, &c.filhos, &[0, 1, 2, 3]).is_err());
+        assert!(plano_corte(&m, raiz, &c.filhos, &[4]).is_err());
+    }
+
+    #[test]
+    fn corte_recusa_contagem_diferente() {
+        let (mut m, raiz, abas) = fonte_de_abas(3);
+        no_simples(&mut m, 0x3000_0000, 0xAAAA_0001, 5, abas[0], 0);
+        let c = candidato_abas(&m, 0x3000_0000).unwrap();
+        assert!(plano_corte(&m, 0x3000_0000, &c.filhos, &[1]).unwrap_err().contains("vale 5"));
+        assert!(candidato_abas(&m, raiz).is_some());
+    }
+
+    #[test]
+    fn abas_diferentes_nao_sao_candidatas() {
+        let (mut m, raiz, abas) = fonte_de_abas(3);
+        // a 3ª aba com outro hash de elemento
+        no_simples(&mut m, 0x4000_0000, 0xDDDD_0000, 0, 0, 0);
+        let mut raw = m.bytes(abas[2], 0x68).unwrap();
+        raw[0x20..0x24].copy_from_slice(&0xEEEE_0000u32.to_le_bytes());
+        m.put_front(abas[2], raw);
+        assert!(candidato_abas(&m, raiz).is_none());
+    }
+
+    #[test]
+    fn config_abas_v2() {
+        let mut c = Config::default();
+        assert!(!c.abas_v2 && c.abas_fonte.is_none() && !c.abas_teclas_livres);
+        c.set("menu_esc_mapa_so_map_v2", "1");
+        c.set("menu_esc_abas_fonte", "0x12AB34CD/4/12");
+        c.set("menu_esc_abas_manter", "1");
+        c.set("menu_esc_abas_teclas", "0");
+        assert!(c.abas_v2 && c.ligado() && c.abas_teclas_livres);
+        assert_eq!((c.abas_fonte, c.abas_manter), (Some((0x12AB_34CD, 4, 12)), 1));
+        assert_eq!(fonte_abas("0x1/9"), None);
+        assert_eq!(fonte_abas("lixo"), None);
+        assert_eq!(Config::default().abas_manter, 1, "padrao: manter a aba 1 (MAP)");
     }
 
     #[test]

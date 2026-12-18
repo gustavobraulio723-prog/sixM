@@ -689,6 +689,18 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     let (mut esc_cfg, esc_aviso) = crate::esc::aplicar_guarda(crate::esc::config(), esc_guarda_existia);
     // v105c guarda das abas do mapa: existe ao abrir = o jogo caiu logo depois de encolher as abas; nesta abertura não encolhe.
     let abas_guarda = dir.join(crate::esc::ABAS_GUARDA);
+    // v126: a mesma guarda vale para o corte das abas na fonte (v2).
+    if esc_cfg.abas_v2 && abas_guarda.exists() {
+        esc_cfg.abas_v2 = false;
+        let _ = std::fs::remove_file(&abas_guarda);
+        log.line("esc: GUARDA ABAS v2: o jogo caiu logo depois do corte das abas na fonte na ultima vez; nesta abertura as abas ficam. A proxima tenta de novo.");
+    }
+    if esc_cfg.abas_v2 {
+        match esc_cfg.abas_fonte {
+            Some((h, n, t)) => log.line(&format!("esc: abas v2 LIGADO: corta na fonte o no {h:#010x} com {n} abas ({t} nos cada; 0 = nao confere), mantem a aba {}", esc_cfg.abas_manter)),
+            None => log.line("esc: abas v2 LIGADO sem menu_esc_abas_fonte: so registra candidatas"),
+        }
+    }
     if esc_cfg.so_map && abas_guarda.exists() {
         esc_cfg.so_map = false;
         let _ = std::fs::remove_file(&abas_guarda);
@@ -716,6 +728,16 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     let mut mapa_vivo_t0: Option<Instant> = None;
     let mut mapa_vivo_feitos = 0usize;
     let mut mapa_vivo_listas = 0u64;
+    // v126: "menu de pausa aberto" = pausadores classe 1 (u32 0x074462F0) > 0. Medido nos logs v104c..v108c: vai a 1 junto com o
+    // ESC (`pausadores 1/0` ~0,1 s antes de `lista de pausa VISTA`) e só volta a 0 no `pausa: fim` (fechou o menu/mapa). A classe 2
+    // (0x074462F4) são as pausas curtas de carregamento e NÃO conta. Código conferido por `pausa::conferir` antes de ler.
+    let menu_sinal_ok = crate::pausa::conferir(mem, base).is_ok();
+    let teclas_abas = !esc_cfg.abas_teclas_livres;
+    if !menu_sinal_ok {
+        log.line("esc: sinal do menu de pausa PARADO (codigo do contador de pausadores nao bate); Tab/Q nao sao bloqueadas");
+    }
+    let mut menu_prox = Instant::now();
+    let mut menu_aberto = false;
     let mut dev_next_keyhook = Instant::now();
     let mut chat = crate::chat::History::default();
     // Telas dentro do jogo (tela.rs): o chat desenhado pelo VODKA do 6M por cima do quadro.
@@ -1472,6 +1494,24 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             crate::camera::vivo::ligar(camera_pronto && pos.is_some() && hook::installed());
             for l in crate::camera::vivo::drenar() {
                 log.line(&l);
+            }
+        }
+
+        if menu_sinal_ok && now >= menu_prox {
+            menu_prox = now + Duration::from_millis(100);
+            let aberto = mem.u32(base + crate::pausa::CONT1 as u64).is_some_and(|c| c > 0);
+            if aberto != menu_aberto {
+                menu_aberto = aberto;
+                crate::esc::vivo::MENU_ABERTO.store(aberto, std::sync::atomic::Ordering::Release);
+                if teclas_abas {
+                    crate::tela::win::set_bloquear_abas(aberto);
+                }
+                if aberto {
+                    log.line(&format!("esc: menu de pausa ABERTO (pausadores classe 1 > 0); Tab/Q {}", if teclas_abas { "bloqueadas" } else { "livres (menu_esc_abas_teclas = 0)" }));
+                } else {
+                    let n = crate::tela::win::abas_engolidas();
+                    log.line(&format!("esc: menu de pausa FECHADO; Tab/Q apagadas {n} vez(es) enquanto aberto"));
+                }
             }
         }
 

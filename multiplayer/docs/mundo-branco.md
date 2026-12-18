@@ -94,6 +94,17 @@ Efeito visual de tudo acima: NÃO medido no jogo.
 - Procura de texto (só leitura, `menu_esc_mapa_textos = 0` desliga; até 2 vezes por sessão, ~10 s depois do ESC, até 180 s): "years ago",
   "year ago", "ago in " (e maiúsculas), ASCII e UTF-16, na memória toda; quem aponta para eles nos blocos dos widgets; e despejo do
   uiConditionStore marcando hashes iguais a joaat de nomes de aba (palpites). Arquivo `sixm-out-mapa-textos-N.txt`.
+### v126 (branch mapa-cobrir): abas do mapa cortadas NA FONTE, igual ao ESC
+- Medido no exe: os widgets das abas nascem por fábrica de tipo (ex.: 0x01FBD550 = `new 0x1C0` + construtor da vtable 0x0631AD00,
+  registrado em 0x05CDD060), ou seja, vêm do layout lido pelo parser 0x04062610 — o mesmo do corte do ESC que funciona.
+- Gancho do parser (esc.rs `abas_fonte`): com o menu de pausa aberto (u32 0x074462F0 > 0, lido a cada 100 ms; logs v104c..v108c: 1 do ESC
+  até o `pausa: fim`) e depois da lista do ESC, todo nó-fonte com 2..8 filhos de mesmo dword +0x20, cada um com 6+ nós, vira
+  `esc: abas FONTE candidata k: ... -> menu_esc_abas_fonte = 0xHASH/N/T` + `sixm-out-abas-fonte-k.txt`.
+- Corte (`menu_esc_mapa_so_map_v2 = 1` + `menu_esc_abas_fonte` igual ao candidato): como o `plano` do ESC, reescreve o 1º filho (+0x48)
+  e a contagem u32 +0x60 (só se ela = nº de filhos), mantendo a aba `menu_esc_abas_manter` (padrão 1 = MAP). Antes do parser: só 1 aba
+  é criada e a desmontagem (0x010DA4A0, anda até a contagem) solta essa 1 — consistente, ao contrário do 3 -> 1 do v105c (depois de criadas).
+  Guarda `sixm-abas-guarda.txt`: se o jogo cair até 15 s depois do corte, a próxima abertura não corta.
+- Tab/Q (`menu_esc_abas_teclas`, padrão ligado): apagadas no WH_GETMESSAGE só com o menu de pausa aberto (fora do chat e de tela de script).
 ## v106 (branch limpar-tudo): auditoria do que ainda é da história
 Fonte: logs v97c..v105c + dump do story000 (vmout/used.json, 806 nativas).
 - Scripts: com a lista branca só rodam story000, regions e o nosso thread (0xd65ed092). A abertura 0xf024c932 é

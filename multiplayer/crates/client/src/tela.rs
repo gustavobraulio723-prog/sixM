@@ -565,6 +565,15 @@ pub fn union(a: Option<(u32, u32, u32, u32)>, b: Option<(u32, u32, u32, u32)>) -
 
 // ---------------------------------------------------------------- Windows
 
+/// v126: com o menu de pausa (mapa) aberto, Tab (0x09) e Q (0x51) trocam as abas do mapa (JASON & LUCIA / MAP / BRIEF / PROGRESS,
+/// teclas mostradas na própria barra). Apagadas aqui (keydown e keyup), só com o menu aberto e fora do chat / de tela de script.
+pub const TECLAS_ABAS: [usize; 2] = [0x09, 0x51];
+
+pub fn engolir_aba(msg: u32, vk: usize, bloquear: bool, chat_aberto: bool, nui: bool) -> bool {
+    // WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP
+    bloquear && !chat_aberto && !nui && matches!(msg, 0x100 | 0x101 | 0x104 | 0x105) && TECLAS_ABAS.contains(&vk)
+}
+
 #[cfg(windows)]
 pub mod win {
     //! A memória compartilhada com o VODKA e as teclas da janela do jogo.
@@ -816,6 +825,18 @@ pub mod win {
     }
 
     static HOOK: AtomicIsize = AtomicIsize::new(0);
+    /// v126: Tab/Q apagadas enquanto o menu de pausa está aberto (win.rs liga/desliga).
+    static BLOQ_ABAS: AtomicBool = AtomicBool::new(false);
+    static ABAS_ENGOLIDAS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+    pub fn set_bloquear_abas(on: bool) {
+        BLOQ_ABAS.store(on, Ordering::Release);
+    }
+
+    /// Quantas vezes Tab/Q foram apagadas desde a última chamada (só keydown).
+    pub fn abas_engolidas() -> u32 {
+        ABAS_ENGOLIDAS.swap(0, Ordering::AcqRel)
+    }
     static ANY_INPUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
     /// O jogador já apertou alguma tecla ou clicou na janela do jogo?
@@ -839,6 +860,12 @@ pub mod win {
             }
             let nui = NUI_KEYS.load(Ordering::Acquire);
             let nui_mouse = NUI_MOUSE.load(Ordering::Acquire);
+            if super::engolir_aba(m.message, m.w, BLOQ_ABAS.load(Ordering::Acquire), open, nui) {
+                if matches!(m.message, WM_KEYDOWN | WM_SYSKEYDOWN) && m.l & (1 << 30) == 0 {
+                    ABAS_ENGOLIDAS.fetch_add(1, Ordering::AcqRel);
+                }
+                m.message = 0;
+            }
             match m.message {
                 WM_KEYDOWN if !open && !nui && m.w == 0x54 && m.l & (1 << 30) == 0 => {
                     // T abre o chat; apagada, a tecla não vira 't' (TranslateMessage)
@@ -984,6 +1011,18 @@ pub mod win {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn tab_e_q_so_com_menu_aberto() {
+        use super::engolir_aba;
+        assert!(engolir_aba(0x100, 0x09, true, false, false));
+        assert!(engolir_aba(0x101, 0x51, true, false, false));
+        assert!(!engolir_aba(0x100, 0x09, false, false, false), "menu fechado: passa");
+        assert!(!engolir_aba(0x100, 0x51, true, true, false), "chat aberto: o q e do chat");
+        assert!(!engolir_aba(0x100, 0x51, true, false, true), "tela de script com teclado");
+        assert!(!engolir_aba(0x100, 0x45, true, false, false), "E passa");
+        assert!(!engolir_aba(0x102, 0x71, true, false, false), "WM_CHAR nao e mexido");
+    }
+
     use super::*;
 
     #[test]

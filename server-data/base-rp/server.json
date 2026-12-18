@@ -70,7 +70,11 @@
     "hud_conversas": "1",
     "menu_esc_medir": "1",
     "menu_esc_manter_linhas": "0, 5",
-    "menu_esc_mapa_so_map": "0"
+    "menu_esc_mapa_so_map": "0",
+    "menu_esc_mapa_so_map_v2": "1",
+    "menu_esc_abas_fonte": "",
+    "menu_esc_abas_manter": "1",
+    "menu_esc_abas_teclas": "1"
   },
   "requiredClient": "137517c0d6d6"
 }
