@@ -1,3 +1,3 @@
 6M - multiplayer para GTA VI (versão de Xbox no PC).
 Baseado no VODKA (https://github.com/skuza-oss/vodka) v0.7.2, GPL-3.0-or-later.
-Código do 6M e as mudanças no VODKA: https://github.com/gustavobraulio723-prog/sixM (commit 421a3d70784fe3d71b820ae90124bd6c60169027).
+Código do 6M e as mudanças no VODKA: https://github.com/gustavobraulio723-prog/sixM (commit a36876767d56fe73429a794ae085b94b3d36475c).
