@@ -977,9 +977,25 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     let mut tela_modo_log = "";
     let mut tela_publicada: Vec<u8> = Vec::new(); // v136: a última imagem entregue inteira (telas com página HTML)
     let mut carregando_antes: Vec<u8> = Vec::new(); // a última imagem da tela de carregamento entregue (para mandar só o que mudou)
+    // v147: tempo de cada etapa da volta; volta de 20 ms ou mais vira uma linha "perf: volta lenta" (no máximo 1 a cada 2 s)
+    let mut etapas = crate::tela::Etapas::new(Instant::now());
+    let mut etapas_log = Instant::now();
+    let mut etapas_caladas = 0u32;
     loop {
         // Main-loop work of the previous iteration = time since its start minus the sleep.
         let t_loop = Instant::now();
+        etapas.marca_em("resto", t_loop);
+        if cfg.perf {
+            if let Some(l) = etapas.resumo(20.0) {
+                if t_loop.duration_since(etapas_log) >= Duration::from_secs(2) {
+                    etapas_log = t_loop;
+                    log.line(&if etapas_caladas > 0 { format!("{l} [+{etapas_caladas} outra(s) lenta(s) sem linha]") } else { l });
+                    etapas_caladas = 0;
+                } else {
+                    etapas_caladas += 1;
+                }
+            }
+        }
         // v131: com o flash da câmera na tela o laço anda a ~100/s para a curva do branco sair suave
         // v136: com qualquer tela nossa na frente (carregamento, telas de script, chat, flash) o laço anda a ~60/s (antes 20/s:
         // passar o mouse num botão e a tela de carregamento andavam a 20 e 10 quadros por segundo). Sem tela, 20/s como antes.
@@ -990,6 +1006,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             _ => std::thread::sleep(if flash_desenhando { Duration::from_millis(8) } else if ui_rapida { Duration::from_millis(12) } else { TICK }),
         }
         let now = Instant::now();
+        etapas = crate::tela::Etapas::new(now);
         {
             let work = t_loop.duration_since(perf_prev).as_secs_f64() * 1000.0;
             perf_prev = now;
@@ -1126,6 +1143,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                     }
                 }
                 if let Some(r) = hst.poll_frame() {
+                    etapas.nota(format!("pagina mudou {}x{}", r.2, r.3));
                     html_dirty = true;
                     html_mudou = crate::tela::union(html_mudou, Some(r));
                 }
@@ -1196,6 +1214,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             } else {
                 scripts.html_out.clear();
             }
+            etapas.marca("html");
             if scripts.screens.focus_mouse {
                 if let Some((fx, fy)) = crate::tela::win::cursor() {
                     let (x, y) = (fx * vw, fy * 1080.0);
@@ -1248,6 +1267,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 }
             }
             crate::tela::win::set_open(tela_chat.open);
+            etapas.marca("entrada");
             if let Some(rx) = carregando_rx.as_ref() {
                 if let Ok((info, image, linhas, ls)) = rx.try_recv() {
                     for l in linhas {
@@ -1374,9 +1394,12 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                             let r = if carregando_antes.is_empty() { Some((0, 0, cv.w, cv.h)) } else { html_mudou };
                             html_mudou = None;
                             if let Some(r) = r {
-                                cv.clear_rect(r);
-                                crate::nui_html::composite_rect(&mut cv.px, cv.w, cv.h, px, fw, fh, r);
+                                // v147: a página pinta a imagem toda: copia as linhas (antes: limpar + misturar pixel a pixel)
+                                crate::nui_html::copy_rect(&mut cv.px, cv.w, cv.h, px, fw, fh, r);
+                                etapas.marca("carregando");
                                 layer.publish(Some(cv), false, Some(r));
+                                etapas.marca("entrega");
+                                etapas.nota(format!("carregamento {}x{}", r.2, r.3));
                             }
                             if carregando_antes.is_empty() {
                                 carregando_antes.push(1);
@@ -1393,6 +1416,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                     tela_canvas_limpa = false; // a tela de carregamento pinta a imagem inteira
                 }
             }
+            etapas.marca("carregando");
             // primeira_vez_auto: antes do jogador existir (tela de brilho/calibração do jogo) nenhuma tela nossa
             // segura teclado ou mouse; a entrada vai toda para o jogo.
             let nui_livre = !cfg.primeira.ligado || had_player;
@@ -1506,7 +1530,10 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                             cv.cursor(cx as f32, cy as f32, escala);
                         }
                         cv.set_clip(None);
+                        etapas.marca("desenho");
                         layer.publish(Some(cv), quer_input_agora, Some(r));
+                        etapas.marca("entrega");
+                        etapas.nota(format!("html {}x{}", r.2, r.3));
                         tela_publicada.clear();
                     }
                     seta_desenhada = seta_agora;
@@ -1582,7 +1609,10 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                         }
                     };
                     if let Some(r) = part {
+                        etapas.marca("desenho");
                         layer.publish(Some(cv), quer_input, Some(r));
+                        etapas.marca("entrega");
+                        etapas.nota(format!("tela {}x{}", r.2, r.3));
                     }
                     tela_input_publicado = quer_input;
                     camada_velha = false;
@@ -1600,6 +1630,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 seta_desenhada = seta_agora;
                 }
             }
+            etapas.marca("desenho");
             // v140: o ritmo da imagem única (VODKA antigo) segurou uma entrega: vai agora, com a imagem como está
             if layer.pendente() {
                 if let Some(cv) = tela_canvas.as_ref() {
@@ -1614,6 +1645,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                     m => format!("tela: entrega {m} (VODKA sem a troca tripla): no maximo uma escrita por quadro do jogo"),
                 });
             }
+            etapas.marca("camada");
         }
 
         if crate::servidor_cfg::RECARREGAR.swap(false, Ordering::AcqRel) {

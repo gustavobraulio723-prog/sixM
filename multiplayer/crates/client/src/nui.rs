@@ -457,12 +457,23 @@ pub struct Screen {
     pub lists: HashMap<Vec<usize>, (Option<usize>, usize)>,
     pub focus: Option<Vec<usize>>,
     pub hover: Option<Vec<usize>>,
+    /// v147: impressão da árvore e da posição (feita uma vez por SetUi, não a cada quadro)
+    base: u64,
+}
+
+fn impressao_base(root: &Node, anchor: &Anchor) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    format!("{root:?}|{anchor:?}").hash(&mut h);
+    h.finish()
 }
 
 impl Screen {
     pub fn new(v: &Value) -> Result<Screen, String> {
         let (root, anchor, esc) = parse(v)?;
+        let base = impressao_base(&root, &anchor);
         let mut s = Screen {
+            base,
             root,
             anchor,
             esc,
@@ -481,6 +492,7 @@ impl Screen {
     /// Troca a árvore mantendo o que o jogador digitou/escolheu.
     pub fn update(&mut self, v: &Value) -> Result<(), String> {
         let (root, anchor, esc) = parse(v)?;
+        self.base = impressao_base(&root, &anchor);
         self.root = root;
         self.anchor = anchor;
         self.esc = esc;
@@ -525,8 +537,8 @@ impl Screen {
 
     /// O elemento clicável em (x, y) (pixels 1080p) e, numa lista, a linha.
     pub fn hit(&mut self, x: f32, y: f32, vw: f32, f: &mut Fonts) -> Option<(Vec<usize>, Option<usize>)> {
-        let placed = self.placed(vw, f).to_vec();
-        for p in placed.iter().rev() {
+        self.placed(vw, f);
+        for p in self.placed.iter().rev() {
             if !p.rect.contains(x, y) {
                 continue;
             }
@@ -694,11 +706,23 @@ impl Screen {
     pub fn draw(&mut self, cv: &mut Canvas, f: &mut Fonts) {
         let s = cv.h as f32 / 1080.0;
         let vw = cv.w as f32 / s;
-        let placed = self.placed(vw, f).to_vec();
-        for p in &placed {
+        self.placed(vw, f);
+        // v147: sem cópia das posições a cada quadro (antes: to_vec com todos os textos)
+        let placed = std::mem::take(&mut self.placed);
+        self.draw_placed(&placed, cv, f, s);
+        self.placed = placed;
+    }
+
+    fn draw_placed(&self, placed: &[Placed], cv: &mut Canvas, f: &mut Fonts, s: f32) {
+        for p in placed {
             let Some(n) = node_at(&self.root, &p.path) else { continue };
             let r = p.rect;
             let (x, y, w, h) = (r.x * s, r.y * s, r.w * s, r.h * s);
+            // v147: com recorte (só um pedaço muda: botão com o mouse em cima, seta), pula o que fica longe dele.
+            // Folga igual à de px_rect (letras passam um pouco da caixa).
+            if !cv.toca(x, y, w, h, (24.0 * s).max(n.size * s * 0.6) + 2.0) {
+                continue;
+            }
             let hovered = self.hover.as_ref() == Some(&p.path);
             let focused = self.focus.as_ref() == Some(&p.path);
             let size = px(n.size * s);
@@ -839,7 +863,7 @@ pub struct Screens {
     /// Precisa redesenhar.
     pub dirty: bool,
     /// v120c: o que cada tela pintou na última entrega (chave, retângulo em pixels, impressão do estado) e o cursor.
-    drawn: Vec<((String, String), (u32, u32, u32, u32), u64)>,
+    drawn: Vec<Desenho>,
     drawn_cursor: Option<(u32, u32, u32, u32)>,
 }
 
@@ -854,16 +878,82 @@ fn px_rect(x0: f32, y0: f32, x1: f32, y1: f32, cw: u32, ch: u32) -> Option<(u32,
     (x1 > x0 && y1 > y0).then_some((x0, y0, x1 - x0, y1 - y0))
 }
 
-/// Impressão do que a tela mostra (árvore, posição, texto digitado, listas, foco, mouse por cima).
-fn impressao(sc: &Screen) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut v: Vec<_> = sc.values.iter().collect();
-    v.sort();
-    let mut l: Vec<_> = sc.lists.iter().collect();
-    l.sort();
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    format!("{:?}|{:?}|{:?}|{:?}|{:?}|{:?}", sc.root, sc.anchor, v, l, sc.focus, sc.hover).hash(&mut h);
-    h.finish()
+/// v147: o que uma tela mostrava na última entrega, para achar o que mudou. A árvore e a posição vão numa impressão
+/// (`base`); o resto (mouse por cima, foco, texto digitado, listas) fica separado: quando só isso muda, o pedaço a
+/// redesenhar é só o elemento que mudou (antes: a tela inteira, 20 MB numa tela de 3440x1440 a cada botão com o
+/// mouse em cima, ~200 ms com a loja de roupas aberta).
+#[derive(Clone, Debug, PartialEq)]
+struct Desenho {
+    key: (String, String),
+    rect: (u32, u32, u32, u32),
+    base: u64,
+    hover: Option<Vec<usize>>,
+    focus: Option<Vec<usize>>,
+    values: Vec<(String, String)>,
+    lists: Vec<(Vec<usize>, (Option<usize>, usize))>,
+}
+
+impl Desenho {
+    fn de(key: &(String, String), sc: &Screen, rect: (u32, u32, u32, u32)) -> Desenho {
+        let mut values: Vec<_> = sc.values.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        values.sort();
+        let mut lists: Vec<_> = sc.lists.iter().map(|(k, v)| (k.clone(), *v)).collect();
+        lists.sort();
+        Desenho { key: key.clone(), rect, base: sc.base, hover: sc.hover.clone(), focus: sc.focus.clone(), values, lists }
+    }
+}
+
+/// O retângulo (pixels de `cw` x `ch`, com a folga de px_rect) do elemento em `path`. None = não achou.
+fn path_px(sc: &Screen, path: &[usize], cw: u32, ch: u32) -> Option<(u32, u32, u32, u32)> {
+    let s = ch as f32 / 1080.0;
+    let p = sc.placed.iter().find(|p| p.path == path)?;
+    let r = p.rect;
+    px_rect(r.x * s, r.y * s, (r.x + r.w) * s, (r.y + r.h) * s, cw, ch)
+}
+
+/// v147: o pedaço que mudou numa tela de mesma árvore e mesma posição (`a` = agora, `b` = antes). Só o elemento com o
+/// mouse em cima (antes e agora), o com foco, as entradas cujo texto mudou e as listas que mexeram. None no `Err`:
+/// não deu para dizer (redesenha a tela toda).
+fn pedaco_local(sc: &Screen, a: &Desenho, b: &Desenho, cw: u32, ch: u32) -> Result<Option<(u32, u32, u32, u32)>, ()> {
+    let mut d = None;
+    let mut add = |p: Option<&Vec<usize>>| -> Result<(), ()> {
+        if let Some(p) = p {
+            d = crate::tela::union(d, Some(path_px(sc, p, cw, ch).ok_or(())?));
+        }
+        Ok(())
+    };
+    if a.hover != b.hover {
+        add(a.hover.as_ref())?;
+        add(b.hover.as_ref())?;
+    }
+    if a.focus != b.focus {
+        add(a.focus.as_ref())?;
+        add(b.focus.as_ref())?;
+    }
+    if a.lists != b.lists {
+        let de = |l: &[(Vec<usize>, (Option<usize>, usize))], p: &Vec<usize>| l.iter().find(|q| q.0 == *p).map(|q| q.1);
+        for (p, _) in a.lists.iter().chain(&b.lists) {
+            if de(&a.lists, p) != de(&b.lists, p) {
+                add(Some(p))?;
+            }
+        }
+    }
+    if a.values != b.values {
+        let mudou = |id: &str| a.values.iter().find(|v| v.0 == id) != b.values.iter().find(|v| v.0 == id);
+        let mut achou = false;
+        let mut ids: Vec<&str> = a.values.iter().chain(&b.values).map(|v| v.0.as_str()).filter(|id| mudou(id)).collect();
+        ids.dedup();
+        for p in &sc.placed {
+            if p.kind == Kind::Input && node_at(&sc.root, &p.path).is_some_and(|n| ids.contains(&n.id.as_str())) {
+                add(Some(&p.path))?;
+                achou = true;
+            }
+        }
+        if !achou && !ids.is_empty() {
+            return Err(());
+        }
+    }
+    Ok(d)
 }
 
 impl Screens {
@@ -1012,7 +1102,7 @@ impl Screens {
         for (k, sc) in &mut self.list {
             let b = sc.bounds(vw, f);
             let r = px_rect(b.x * s, b.y * s, (b.x + b.w) * s, (b.y + b.h) * s, cw, ch).unwrap_or((0, 0, 0, 0));
-            now.push((k.clone(), r, impressao(sc)));
+            now.push(Desenho::de(k, sc, r));
         }
         // a seta (Canvas::cursor pinta de -2 a +15 em x e de -2 a +23 em y, em unidades de 1080p)
         let cursor = if self.focus_mouse {
@@ -1022,17 +1112,22 @@ impl Screens {
         };
         let some = |r: (u32, u32, u32, u32)| (r.2 > 0 && r.3 > 0).then_some(r);
         let mut d: Option<(u32, u32, u32, u32)> = None;
-        let mesma_ordem = now.len() == self.drawn.len() && now.iter().zip(&self.drawn).all(|(a, b)| a.0 == b.0);
+        let mesma_ordem = now.len() == self.drawn.len() && now.iter().zip(&self.drawn).all(|(a, b)| a.key == b.key);
         if !mesma_ordem {
             // entrou, saiu ou trocou de ordem (por cima/por baixo): tudo que tinha e tem
-            for (_, r, _) in self.drawn.iter().chain(now.iter()) {
-                d = crate::tela::union(d, some(*r));
+            for x in self.drawn.iter().chain(now.iter()) {
+                d = crate::tela::union(d, some(x.rect));
             }
         } else {
-            for (a, b) in now.iter().zip(&self.drawn) {
-                if a.1 != b.1 || a.2 != b.2 {
-                    d = crate::tela::union(crate::tela::union(d, some(a.1)), some(b.1));
+            for (i, (a, b)) in now.iter().zip(&self.drawn).enumerate() {
+                if a == b {
+                    continue;
                 }
+                let local = if a.rect == b.rect && a.base == b.base { pedaco_local(&self.list[i].1, a, b, cw, ch).ok() } else { None };
+                d = match local {
+                    Some(r) => crate::tela::union(d, r),
+                    None => crate::tela::union(crate::tela::union(d, some(a.rect)), some(b.rect)),
+                };
             }
         }
         if cursor != self.drawn_cursor {
@@ -1351,6 +1446,77 @@ mod tests {
         c2.clear_rect((2, 2, 3, 3));
         assert_eq!(c2.px[((3 * 8 + 3) * 4) as usize], 0);
         assert_eq!(c2.px[0], 9);
+    }
+
+    #[test]
+    fn mouse_em_cima_redesenha_so_o_botao() {
+        // v147: tela de fundo de tela cheia (como a loja de roupas): passar o mouse num botão redesenha só o botão
+        // (antes: a tela inteira, 20 MB em 3440x1440); o resultado é igual ao desenho inteiro
+        let mut f = Fonts::load();
+        let mut all = Screens::default();
+        let tela = json!({"tipo": "coluna", "posicao": "centro", "largura": 9000, "altura": 1080, "padding": 56, "fundo": "#060505d9",
+            "1": {"tipo": "texto", "texto": "LOJA", "tamanho": 60, "fonte": "display"},
+            "2": {"tipo": "botao", "texto": "VESTIR", "acao": "a", "largura": 150, "altura": 42},
+            "3": {"tipo": "botao", "texto": "TIRAR", "acao": "b", "largura": 150, "altura": 42},
+            "4": {"tipo": "entrada", "id": "busca", "dica": "Buscar", "largura": 220},
+            "5": {"tipo": "lista", "linhas": 2, "itens": [{"texto": "A"}, {"texto": "B"}, {"texto": "C"}]}});
+        all.set("r", "loja", &tela).unwrap();
+        all.set_focus(true, true);
+        let (w, h) = (3440u32, 1440u32);
+        let s = h as f32 / 1080.0;
+        let vw = w as f32 / s;
+        let mut cv = Canvas::new(w, h);
+        all.cursor = Some((5.0, 5.0));
+        all.draw(&mut cv, &mut f);
+        all.damage(w, h, &mut f);
+        let placed = all.list[0].1.placed(vw, &mut f).to_vec();
+        let centro = |path: Vec<usize>| {
+            let r = placed.iter().find(|p| p.path == path).unwrap().rect;
+            (r.x + r.w / 2.0, r.y + r.h / 2.0)
+        };
+        let parcial = |all: &mut Screens, cv: &mut Canvas, f: &mut Fonts| -> (u32, u32, u32, u32) {
+            let r = all.damage(w, h, f).unwrap();
+            cv.clear_rect(r);
+            cv.set_clip(Some(r));
+            all.draw(cv, f);
+            cv.set_clip(None);
+            r
+        };
+        let confere = |all: &mut Screens, cv: &Canvas, f: &mut Fonts, o_que: &str| {
+            let mut cheio = Canvas::new(w, h);
+            all.draw(&mut cheio, f);
+            assert!(cv.px == cheio.px, "{o_que}: redesenho do pedaço = desenho inteiro");
+        };
+        let pequeno = |r: (u32, u32, u32, u32), o_que: &str| assert!(r.2 * r.3 < w * h / 40, "{o_que}: pedaço {r:?} grande demais");
+        // mouse entra no VESTIR
+        let (x, y) = centro(vec![1]);
+        all.mouse_move(x, y, vw, &mut f);
+        assert_eq!(all.list[0].1.hover, Some(vec![1]));
+        let r = parcial(&mut all, &mut cv, &mut f);
+        pequeno(r, "entrar no botão");
+        confere(&mut all, &cv, &mut f, "entrar no botão");
+        // passa para o TIRAR (os dois mudam)
+        let (x, y) = centro(vec![2]);
+        all.mouse_move(x, y, vw, &mut f);
+        let r = parcial(&mut all, &mut cv, &mut f);
+        pequeno(r, "trocar de botão");
+        confere(&mut all, &cv, &mut f, "trocar de botão");
+        // clica na entrada e digita: só a entrada
+        let (x, y) = centro(vec![3]);
+        all.mouse_move(x, y, vw, &mut f);
+        all.click(x, y, vw, &mut f);
+        parcial(&mut all, &mut cv, &mut f);
+        all.key(UiKey::Char('j'));
+        let r = parcial(&mut all, &mut cv, &mut f);
+        pequeno(r, "digitar");
+        confere(&mut all, &cv, &mut f, "digitar");
+        // a tela trocou (SetUi novo): a tela inteira
+        let mut t2 = tela.clone();
+        t2["1"]["texto"] = json!("LOJA 2");
+        all.set("r", "loja", &t2).unwrap();
+        let r = parcial(&mut all, &mut cv, &mut f);
+        assert!(r.2 * r.3 > w * h / 2, "SetUi novo: tudo ({r:?})");
+        confere(&mut all, &cv, &mut f, "SetUi novo");
     }
 
     #[test]
