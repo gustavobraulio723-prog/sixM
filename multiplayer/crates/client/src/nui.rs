@@ -10,7 +10,7 @@ use serde_json::{Map, Value};
 use std::collections::HashMap;
 
 const MAX_DEPTH: usize = 24;
-const MAX_NODES: usize = 2000;
+const MAX_NODES: usize = 6000;
 const MAX_TEXT: usize = 2000;
 const MAX_ITEMS: usize = 500;
 
@@ -33,6 +33,9 @@ pub enum Kind {
     Image,
     /// v156: `diagonal`: traço de uma ponta à outra da caixa
     Diagonal,
+    /// v158b: `rolagem`: coluna de altura fixa que rola com a roda do mouse (suave), arrastando a barrinha de ouro ou com
+    /// as setas (o cartão com foco aparece); recorta o conteúdo e esmaece as beiradas
+    Scroll,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -203,10 +206,11 @@ fn parse_node(v: &Value, depth: usize, count: &mut usize) -> Result<Node, String
         "icone" | "ícone" => Kind::Icon,
         "imagem" => Kind::Image,
         "diagonal" => Kind::Diagonal,
+        "rolagem" => Kind::Scroll,
         t => return Err(format!("tipo '{t}' desconhecido")),
     };
     let mut children = Vec::new();
-    if matches!(kind, Kind::Column | Kind::Row | Kind::Layer) {
+    if matches!(kind, Kind::Column | Kind::Row | Kind::Layer | Kind::Scroll) {
         for c in children_of(o) {
             if c.get("visivel") == Some(&Value::Bool(false)) {
                 continue;
@@ -332,6 +336,15 @@ pub struct Placed {
 }
 
 pub const INPUT_H: f32 = 44.0;
+/// v158b: rolagem: altura padrão, largura reservada para a barrinha, quanto anda por passo da roda, esmaecido das beiradas,
+/// e o tempo (ms) que a rolagem suave leva para chegar ~63% do caminho
+pub const ROLAGEM_ALTURA: f32 = 400.0;
+pub const ROLAGEM_BARRA: f32 = 12.0;
+pub const ROLAGEM_PASSO: f32 = 96.0;
+pub const ROLAGEM_BEIRA: f32 = 28.0;
+pub const ROLAGEM_TAU_MS: f32 = 70.0;
+/// v158b: a esta distância do fim (1080p), a rolagem com `acao` pede mais conteúdo
+pub const ROLAGEM_FIM: f32 = 360.0;
 /// v156: entrada com `rotulo` (cartão de campo das telas de personagem)
 pub const INPUT_ROTULO_H: f32 = 78.0;
 pub const ROW_H: f32 = 40.0;
@@ -416,6 +429,10 @@ fn measure(n: &Node, avail: f32, stretch: bool, f: &mut Fonts) -> (f32, f32) {
             let rows = n.rows.min(n.items.len().max(1));
             (fixed_w.unwrap_or(if stretch { avail } else { 320.0_f32.min(avail) }), n.height.unwrap_or(rows as f32 * ROW_H))
         }
+        Kind::Scroll => {
+            let (w, _) = measure(&Node { kind: Kind::Column, height: None, ..n.clone() }, avail, stretch, f);
+            (w, n.height.unwrap_or(ROLAGEM_ALTURA))
+        }
         Kind::Column => {
             let inner = fixed_w.unwrap_or(avail) - n.padding * 2.0;
             let mut w: f32 = 0.0;
@@ -456,6 +473,18 @@ fn place(n: &Node, x: f32, y: f32, w: f32, h: f32, path: &mut Vec<usize>, out: &
     out.push(Placed { rect: Rect { x, y, w, h }, path: path.clone(), kind: n.kind, lines });
     let inner_w = (w - n.padding * 2.0).max(0.0);
     match n.kind {
+        // v158b: o conteúdo fica na posição de rolagem 0; o deslocamento entra no desenho e no clique (sem refazer o layout)
+        Kind::Scroll => {
+            let mut cy = y + n.padding;
+            for (i, c) in n.children.iter().enumerate() {
+                let stretch = c.width.is_none() && c.kind != Kind::Space;
+                let (cw, ch) = measure(c, (inner_w - ROLAGEM_BARRA).max(0.0), stretch, f);
+                path.push(i);
+                place(c, x + n.padding, cy, cw, ch, path, out, f);
+                path.pop();
+                cy += ch + n.gap;
+            }
+        }
         Kind::Column => {
             let mut cy = y + n.padding;
             // espaços que esticam dividem a sobra da altura
@@ -591,6 +620,16 @@ pub struct Screen {
     pub hover: Option<Vec<usize>>,
     /// v147: impressão da árvore e da posição (feita uma vez por SetUi, não a cada quadro)
     base: u64,
+    /// v158b: rolagens: caminho -> (alvo, atual) em 1080p (a atual anda suave até o alvo em `Screens::damage`)
+    pub rolagens: HashMap<Vec<usize>, (f32, f32)>,
+    /// v158b: arrastando a barrinha de uma rolagem (caminho, deslocamento do clique dentro do polegar)
+    arrastando: Option<(Vec<usize>, f32)>,
+    /// v158b: rolagem com `acao` (carregar mais): o máximo em que já avisou (avisa de novo só com o conteúdo maior)
+    fim_avisado: HashMap<Vec<usize>, f32>,
+    /// v158b: `id` de cada rolagem na última árvore
+    rol_ids: HashMap<Vec<usize>, String>,
+    /// v158b: ações que nasceram sem clique/tecla (chegou perto do fim de uma rolagem com `acao`)
+    pub pendentes: Vec<Action>,
     /// v156b: animação da tela inteira (raiz `anima = 'subir'` ou `'sumir'`, `anima_ms`, `anima_y`): (ms, deslocamento em y de
     /// 1080p, entra animando?). 'subir' entra subindo e aparecendo e sai descendo e sumindo; 'sumir' aparece na hora e sai
     /// sumindo (véu da tela de personagem). Telas animadas são enfeite: nunca recebem teclado nem clique.
@@ -644,6 +683,11 @@ impl Screen {
         let mut s = Screen {
             anim: anim_de(v),
             mov: None,
+            rolagens: HashMap::new(),
+            arrastando: None,
+            fim_avisado: HashMap::new(),
+            rol_ids: HashMap::new(),
+            pendentes: Vec::new(),
             cache: None,
             base,
             root,
@@ -698,6 +742,116 @@ impl Screen {
             keep.insert(p, (s, top.min(len.saturating_sub(1))));
         }
         self.lists = keep;
+        // v158b: rolagens que continuam na árvore mantêm a posição (a tela se redesenha sem voltar ao topo)
+        // (`id` da rolagem diferente = outra lista, ex.: outra categoria: volta ao topo)
+        let mut rol = Vec::new();
+        let mut ids = HashMap::new();
+        walk(&self.root, &mut Vec::new(), &mut |n, p| {
+            if n.kind == Kind::Scroll {
+                rol.push(p.to_vec());
+                ids.insert(p.to_vec(), n.id.clone());
+            }
+        });
+        let antes = std::mem::replace(&mut self.rol_ids, ids);
+        let rol_ids = &self.rol_ids;
+        self.rolagens.retain(|k, _| rol.contains(k) && antes.get(k).is_none_or(|i| rol_ids.get(k) == Some(i)));
+        self.fim_avisado.clear();
+        if self.arrastando.as_ref().is_some_and(|(k, _)| !rol.contains(k)) {
+            self.arrastando = None;
+        }
+    }
+
+    /// v158b: quanto o elemento em `path` está deslocado para cima pelas rolagens em volta dele (1080p).
+    pub fn desloc(&self, path: &[usize]) -> f32 {
+        let mut d = 0.0;
+        for k in 0..path.len() {
+            if let Some((_, atual)) = self.rolagens.get(&path[..k]) {
+                d += atual;
+            }
+        }
+        d
+    }
+
+    /// v158b: o retângulo na tela de um elemento já posicionado (com o deslocamento das rolagens).
+    fn rect_na_tela(&self, p: &Placed) -> Rect {
+        Rect { y: p.rect.y - self.desloc(&p.path), ..p.rect }
+    }
+
+    /// v158b: (x, y) cai dentro de todas as rolagens em volta de `path`? (o que rolou para fora não se clica)
+    fn visivel(&self, path: &[usize], x: f32, y: f32) -> bool {
+        (0..path.len()).all(|k| {
+            let anc = &path[..k];
+            match node_at(&self.root, anc) {
+                Some(n) if n.kind == Kind::Scroll => self.placed.iter().find(|q| q.path == anc).is_some_and(|q| self.rect_na_tela(q).contains(x, y)),
+                _ => true,
+            }
+        })
+    }
+
+    /// v158b: quanto a rolagem em `path` pode descer (altura do conteúdo - altura da caixa), 1080p.
+    pub fn max_rolagem(&self, path: &[usize]) -> f32 {
+        let Some(caixa) = self.placed.iter().find(|q| q.path == path) else { return 0.0 };
+        let pad = node_at(&self.root, path).map_or(0.0, |n| n.padding);
+        let fundo = self
+            .placed
+            .iter()
+            .filter(|q| q.path.len() == path.len() + 1 && q.path.starts_with(path))
+            .map(|q| q.rect.y + q.rect.h)
+            .fold(caixa.rect.y, f32::max);
+        (fundo + pad - (caixa.rect.y + caixa.rect.h)).max(0.0)
+    }
+
+    /// v158b: muda o alvo de uma rolagem (preso entre 0 e o máximo). true se mudou. Perto do fim de uma rolagem com
+    /// `acao` (lista que carrega aos poucos: roupas, peds), a ação vai para `pendentes` uma vez por tamanho de conteúdo.
+    fn rolar_para(&mut self, path: &[usize], alvo: f32) -> bool {
+        let max = self.max_rolagem(path);
+        let e = self.rolagens.entry(path.to_vec()).or_insert((0.0, 0.0));
+        let a = alvo.clamp(0.0, max);
+        let mudou = (a - e.0).abs() > 0.01;
+        e.0 = a;
+        if a >= max - ROLAGEM_FIM && max > 0.0 && self.fim_avisado.get(path).is_none_or(|m| *m < max) {
+            if let Some(n) = node_at(&self.root, path).filter(|n| !n.action.is_empty()) {
+                let (acao, dados) = (n.action.clone(), n.data.clone());
+                self.fim_avisado.insert(path.to_vec(), max);
+                if let Some(x) = self.action(&acao, dados, None) {
+                    self.pendentes.push(x);
+                }
+            }
+        }
+        mudou
+    }
+
+    /// v158b: a barrinha (polegar) de uma rolagem: (trilho y, trilho h, polegar y, polegar h) em 1080p; None = cabe tudo.
+    fn polegar(&self, path: &[usize]) -> Option<(f32, f32, f32, f32)> {
+        let caixa = self.placed.iter().find(|q| q.path == path)?;
+        let r = self.rect_na_tela(caixa);
+        let max = self.max_rolagem(path);
+        if max <= 0.5 {
+            return None;
+        }
+        let atual = self.rolagens.get(path).map_or(0.0, |v| v.1);
+        let th = (r.h * r.h / (r.h + max)).max(28.0).min(r.h);
+        Some((r.y, r.h, r.y + (r.h - th) * (atual / max).clamp(0.0, 1.0), th))
+    }
+
+    /// v158b: a rolagem (a mais de dentro) em (x, y).
+    fn rolagem_em(&self, x: f32, y: f32) -> Option<Vec<usize>> {
+        self.placed.iter().rev().find(|p| p.kind == Kind::Scroll && self.rect_na_tela(p).contains(x, y) && self.visivel(&p.path, x, y)).map(|p| p.path.clone())
+    }
+
+    /// v158b: faz o elemento em `path` aparecer inteiro nas rolagens em volta dele (setas / Tab).
+    fn mostrar_foco(&mut self, path: &[usize]) {
+        for k in (0..path.len()).rev() {
+            let anc = path[..k].to_vec();
+            if node_at(&self.root, &anc).is_none_or(|n| n.kind != Kind::Scroll) {
+                continue;
+            }
+            let (Some(caixa), Some(el)) = (self.placed.iter().find(|q| q.path == anc).map(|q| q.rect), self.placed.iter().find(|q| q.path == path).map(|q| q.rect)) else { continue };
+            let atual = self.rolagens.get(&anc).map_or(0.0, |v| v.0);
+            let topo = el.y - caixa.y; // posição do elemento no conteúdo
+            let alvo = if topo < atual { topo - 8.0 } else if topo + el.h > atual + caixa.h { topo + el.h - caixa.h + 8.0 } else { atual };
+            self.rolar_para(&anc, alvo);
+        }
     }
 
     pub fn placed(&mut self, vw: f32, f: &mut Fonts) -> &[Placed] {
@@ -712,7 +866,8 @@ impl Screen {
     pub fn hit(&mut self, x: f32, y: f32, vw: f32, f: &mut Fonts) -> Option<(Vec<usize>, Option<usize>)> {
         self.placed(vw, f);
         for p in self.placed.iter().rev() {
-            if !p.rect.contains(x, y) {
+            let r = self.rect_na_tela(p);
+            if !r.contains(x, y) || !self.visivel(&p.path, x, y) {
                 continue;
             }
             let n = node_at(&self.root, &p.path)?;
@@ -722,13 +877,26 @@ impl Screen {
                 Kind::Column | Kind::Row if cartao(n) => return Some((p.path.clone(), None)),
                 Kind::List => {
                     let top = self.lists.get(&p.path).map_or(0, |l| l.1);
-                    let row = top + ((y - p.rect.y) / ROW_H) as usize;
+                    let row = top + ((y - r.y) / ROW_H) as usize;
                     return Some((p.path.clone(), (row < n.items.len()).then_some(row)));
                 }
                 _ => {}
             }
         }
         None
+    }
+
+    /// v158b: arrastando a barrinha: o polegar segue o mouse. true se mudou.
+    pub fn arrastar(&mut self, y: f32) -> bool {
+        let Some((rp, pega)) = self.arrastando.clone() else { return false };
+        let Some((ty, th, _, ph)) = self.polegar(&rp) else { return false };
+        let max = self.max_rolagem(&rp);
+        self.rolar_para(&rp, ((y - pega - ty) / (th - ph).max(1.0)) * max)
+    }
+
+    /// v158b: soltou o botão do mouse.
+    pub fn soltar_mouse(&mut self) {
+        self.arrastando = None;
     }
 
     /// O mouse passou para (x, y). Devolve true se precisa redesenhar.
@@ -741,6 +909,21 @@ impl Screen {
 
     /// Clique esquerdo em (x, y). Pode virar uma ação.
     pub fn click(&mut self, x: f32, y: f32, vw: f32, f: &mut Fonts) -> Option<Action> {
+        // v158b: clique na barrinha de uma rolagem: pega o polegar (arrasta) ou pula para o ponto do trilho
+        self.placed(vw, f);
+        if let Some(rp) = self.rolagem_em(x, y) {
+            let caixa = self.placed.iter().find(|q| q.path == rp).map(|q| self.rect_na_tela(q));
+            if let (Some(c), Some((ty, th, py, ph))) = (caixa, self.polegar(&rp)) {
+                if x >= c.x + c.w - ROLAGEM_BARRA {
+                    let pega = if (py..py + ph).contains(&y) { y - py } else { ph / 2.0 };
+                    let max = self.max_rolagem(&rp);
+                    let alvo = ((y - pega - ty) / (th - ph).max(1.0)) * max;
+                    self.rolar_para(&rp, alvo);
+                    self.arrastando = Some((rp, pega));
+                    return None;
+                }
+            }
+        }
         let (path, row) = self.hit(x, y, vw, f)?;
         let n = node_at(&self.root, &path)?.clone();
         match n.kind {
@@ -766,6 +949,15 @@ impl Screen {
 
     /// Roda do mouse sobre uma lista.
     pub fn wheel(&mut self, x: f32, y: f32, steps: i32, vw: f32, f: &mut Fonts) -> bool {
+        self.placed(vw, f);
+        // v158b: lista nativa embaixo do mouse rola ela; senão, a rolagem mais de dentro
+        let lista = self.hit(x, y, vw, f).filter(|(p, _)| node_at(&self.root, p).is_some_and(|n| n.kind == Kind::List));
+        if lista.is_none() {
+            if let Some(rp) = self.rolagem_em(x, y) {
+                let alvo = self.rolagens.get(&rp).map_or(0.0, |v| v.0) - steps as f32 * ROLAGEM_PASSO;
+                return self.rolar_para(&rp, alvo);
+            }
+        }
         let Some((path, _)) = self.hit(x, y, vw, f) else { return false };
         let Some(n) = node_at(&self.root, &path) else { return false };
         if n.kind != Kind::List {
@@ -791,6 +983,18 @@ impl Screen {
 
     /// Uma tecla com esta tela na frente.
     pub fn key(&mut self, k: UiKey) -> Option<Action> {
+        let antes = self.focus.clone();
+        let r = self.key_interno(k);
+        // v158b: o foco mudou para algo dentro de uma rolagem: rola até ele aparecer
+        if self.focus != antes {
+            if let Some(p) = self.focus.clone() {
+                self.mostrar_foco(&p);
+            }
+        }
+        r
+    }
+
+    fn key_interno(&mut self, k: UiKey) -> Option<Action> {
         if self.focus.is_none() && matches!(k, UiKey::Char(_) | UiKey::Tab | UiKey::Up | UiKey::Down | UiKey::Enter) {
             self.focus = self.focusables().into_iter().next();
             if k == UiKey::Tab {
@@ -886,9 +1090,7 @@ impl Screen {
     fn desenhar(&mut self, cv: &mut Canvas, f: &mut Fonts, s: f32, vw: f32, ox: f32, oy: f32) {
         self.placed(vw, f);
         // v147: sem cópia das posições a cada quadro (antes: to_vec com todos os textos)
-        let placed = std::mem::take(&mut self.placed);
-        self.draw_placed(&placed, cv, f, s, ox, oy);
-        self.placed = placed;
+        self.draw_placed(&self.placed, cv, f, s, ox, oy);
     }
 
     /// v156b: desenha a tela no meio da animação: a imagem dela parada (feita uma vez por conteúdo), colada deslocada e
@@ -913,21 +1115,29 @@ impl Screen {
     }
 
     fn draw_placed(&self, placed: &[Placed], cv: &mut Canvas, f: &mut Fonts, s: f32, ox: f32, oy: f32) {
+        // v158b: rolagens abertas (caminho, recorte de antes, caixa em pixels): os filhos são recortados pela caixa
+        let mut pilha: Vec<Aberta> = Vec::new();
         for p in placed {
+            while pilha.last().is_some_and(|t| !(p.path.len() > t.path.len() && p.path.starts_with(&t.path))) {
+                let t = pilha.pop().unwrap();
+                self.fechar_rolagem(cv, &t, s);
+                cv.clip = t.clip_antes;
+            }
             let Some(n) = node_at(&self.root, &p.path) else { continue };
-            let r = p.rect;
+            let r = self.rect_na_tela(p);
             let (x, y, w, h) = (r.x * s - ox, r.y * s - oy, r.w * s, r.h * s);
+            'desenho: {
             // v147: com recorte (só um pedaço muda: botão com o mouse em cima, seta), pula o que fica longe dele.
             // Folga igual à de px_rect (letras passam um pouco da caixa).
             if !cv.toca(x, y, w, h, (24.0 * s).max(n.size * s * 0.6) + 2.0) {
-                continue;
+                break 'desenho;
             }
             let hovered = self.hover.as_ref() == Some(&p.path);
             let focused = self.focus.as_ref() == Some(&p.path);
             let size = px(n.size * s);
             let fc = face(n);
             match n.kind {
-                Kind::Column | Kind::Row | Kind::Space | Kind::Layer => {
+                Kind::Column | Kind::Row | Kind::Space | Kind::Layer | Kind::Scroll => {
                     let ativo = cartao(n) && (hovered || focused);
                     if let (Some(bg), true) = (n.bg, n.glow > 0.0) {
                         cv.brilho(x, y, w, h, n.radius * s, n.glow * s, bg);
@@ -1071,8 +1281,67 @@ impl Screen {
                     }
                 }
             }
+            }
+            if n.kind == Kind::Scroll {
+                // recorte = caixa da rolagem (dentro do recorte que já havia)
+                let antes = cv.clip;
+                let (bx0, by0, bx1, by1) = (x.floor() as i32, y.floor() as i32, (x + w).ceil() as i32, (y + h).ceil() as i32);
+                cv.clip = Some(match antes {
+                    Some((a0, b0, a1, b1)) => (a0.max(bx0), b0.max(by0), a1.min(bx1), b1.min(by1)),
+                    None => (bx0, by0, bx1, by1),
+                });
+                // beiradas: guarda o que há embaixo agora (o fundo), para o conteúdo sumir nele (`fechar_rolagem`)
+                let beira = (ROLAGEM_BEIRA * s).min(h / 3.0);
+                let cima = cv.copiar_faixa(x, y, x + w, y + beira);
+                let baixo = cv.copiar_faixa(x, y + h - beira, x + w, y + h);
+                pilha.push(Aberta { path: p.path.clone(), clip_antes: antes, caixa: (x, y, w, h), cima, baixo });
+            }
+        }
+        while let Some(t) = pilha.pop() {
+            self.fechar_rolagem(cv, &t, s);
+            cv.clip = t.clip_antes;
         }
     }
+
+    /// v158b: fim de uma rolagem no desenho (ainda com o recorte dela): beiradas esmaecidas (sem `fundo`: o conteúdo some
+    /// no transparente) e a barrinha de ouro.
+    fn fechar_rolagem(&self, cv: &mut Canvas, ab: &Aberta, s: f32) {
+        let path = &ab.path[..];
+        let (x, y, w, h) = ab.caixa;
+        let max = self.max_rolagem(path);
+        if max <= 0.5 {
+            return;
+        }
+        let atual = self.rolagens.get(path).map_or(0.0, |v| v.1);
+        let beira = (ROLAGEM_BEIRA * s).min(h / 3.0);
+        if atual > 0.5 {
+            cv.esmaecer_para(ab.cima.0, &ab.cima.1, y, y + beira, true);
+        }
+        if atual < max - 0.5 {
+            cv.esmaecer_para(ab.baixo.0, &ab.baixo.1, y + h - beira, y + h, false);
+        }
+        if let Some((_, _, py, ph)) = self.polegar(path) {
+            let oy = y - (path_y_1080(self, path) * s); // o mesmo deslocamento do desenho (imagem só da tela)
+            let bw = (3.0 * s).max(2.0);
+            let bx = x + w - bw - 2.0 * s;
+            cv.rect(bx, y, bw, h, bw / 2.0, Rgba(255, 255, 255, 0.10));
+            cv.rect(bx, py * s + oy, bw, ph * s, bw / 2.0, ACCENT);
+        }
+    }
+}
+
+/// v158b: uma rolagem aberta no desenho: recorte de antes, caixa em pixels e as faixas das beiradas antes do conteúdo.
+struct Aberta {
+    path: Vec<usize>,
+    clip_antes: Option<(i32, i32, i32, i32)>,
+    caixa: (f32, f32, f32, f32),
+    cima: ((i32, i32, i32, i32), Vec<u8>),
+    baixo: ((i32, i32, i32, i32), Vec<u8>),
+}
+
+/// v158b: y (1080p, na tela) da caixa de uma rolagem.
+fn path_y_1080(sc: &Screen, path: &[usize]) -> f32 {
+    sc.placed.iter().find(|q| q.path == path).map_or(0.0, |q| sc.rect_na_tela(q).y)
 }
 
 fn walk(n: &Node, path: &mut Vec<usize>, f: &mut dyn FnMut(&Node, &[usize])) {
@@ -1123,6 +1392,8 @@ pub struct Screens {
     pub tempo_ms: u64,
     /// v156b: telas que estavam animando na última entrega (a posição final ainda precisa ser desenhada)
     animaram: Vec<(String, String)>,
+    /// v158b: `tempo_ms` do último passo das rolagens
+    tempo_rolagem: u64,
 }
 
 /// Retângulo (x0, y0, x1, y1) em f32 -> (x, y, w, h) em pixels de uma imagem `cw` x `ch`, com folga: as letras
@@ -1149,6 +1420,8 @@ struct Desenho {
     focus: Option<Vec<usize>>,
     values: Vec<(String, String)>,
     lists: Vec<(Vec<usize>, (Option<usize>, usize))>,
+    /// v158b: posição atual de cada rolagem (décimos de pixel 1080p)
+    rolagens: Vec<(Vec<usize>, i32)>,
 }
 
 impl Desenho {
@@ -1157,7 +1430,9 @@ impl Desenho {
         values.sort();
         let mut lists: Vec<_> = sc.lists.iter().map(|(k, v)| (k.clone(), *v)).collect();
         lists.sort();
-        Desenho { key: key.clone(), rect, base: sc.base, hover: sc.hover.clone(), focus: sc.focus.clone(), values, lists }
+        let mut rolagens: Vec<_> = sc.rolagens.iter().map(|(k, v)| (k.clone(), (v.1 * 10.0).round() as i32)).collect();
+        rolagens.sort();
+        Desenho { key: key.clone(), rect, base: sc.base, hover: sc.hover.clone(), focus: sc.focus.clone(), values, lists, rolagens }
     }
 }
 
@@ -1165,7 +1440,7 @@ impl Desenho {
 fn path_px(sc: &Screen, path: &[usize], cw: u32, ch: u32) -> Option<(u32, u32, u32, u32)> {
     let s = ch as f32 / 1080.0;
     let p = sc.placed.iter().find(|p| p.path == path)?;
-    let r = p.rect;
+    let r = sc.rect_na_tela(p);
     px_rect(r.x * s, r.y * s, (r.x + r.w) * s, (r.y + r.h) * s, cw, ch)
 }
 
@@ -1187,6 +1462,15 @@ fn pedaco_local(sc: &Screen, a: &Desenho, b: &Desenho, cw: u32, ch: u32) -> Resu
     if a.focus != b.focus {
         add(a.focus.as_ref())?;
         add(b.focus.as_ref())?;
+    }
+    // v158b: rolagem que andou: só a caixa dela (o conteúdo fica recortado nela)
+    if a.rolagens != b.rolagens {
+        let de = |l: &[(Vec<usize>, i32)], p: &Vec<usize>| l.iter().find(|q| q.0 == *p).map(|q| q.1);
+        for (p, _) in a.rolagens.iter().chain(&b.rolagens) {
+            if de(&a.rolagens, p) != de(&b.rolagens, p) {
+                add(Some(p))?;
+            }
+        }
     }
     if a.lists != b.lists {
         let de = |l: &[(Vec<usize>, (Option<usize>, usize))], p: &Vec<usize>| l.iter().find(|q| q.0 == *p).map(|q| q.1);
@@ -1262,7 +1546,30 @@ impl Screens {
 
     /// v156b: alguma tela animando (quem desenha mantém o laço rápido e redesenha).
     pub fn animando(&self) -> bool {
-        self.list.iter().any(|(_, s)| s.mov.is_some()) || !self.animaram.is_empty()
+        self.list.iter().any(|(_, s)| s.mov.is_some() || s.rolagens.values().any(|v| (v.0 - v.1).abs() > 0.05)) || !self.animaram.is_empty()
+    }
+
+    /// v158b: anda as rolagens suaves até o alvo (exponencial, ROLAGEM_TAU_MS). Sem relógio (tempo 0: testes) vai direto.
+    fn passo_rolagens(&mut self) {
+        let t = self.tempo_ms;
+        let dt = t.saturating_sub(self.tempo_rolagem) as f32;
+        self.tempo_rolagem = t;
+        let k = if t == 0 || dt > 1000.0 { 1.0 } else { 1.0 - (-dt / ROLAGEM_TAU_MS).exp() };
+        for (_, sc) in &mut self.list {
+            for v in sc.rolagens.values_mut() {
+                v.1 += (v.0 - v.1) * k;
+                if (v.0 - v.1).abs() < 0.5 {
+                    v.1 = v.0;
+                }
+            }
+        }
+    }
+
+    /// v158b: botão do mouse solto (fim do arrasto da barrinha).
+    pub fn mouse_up(&mut self) {
+        for (_, s) in &mut self.list {
+            s.soltar_mouse();
+        }
     }
 
     /// v156b: o retângulo (1080p) que uma tela animada pode ocupar em toda a animação (parada e deslocada).
@@ -1322,6 +1629,10 @@ impl Screens {
         if !self.focus_mouse {
             return;
         }
+        // v158b: arrastando a barrinha de uma rolagem
+        for (_, s) in self.list.iter_mut() {
+            self.dirty |= s.arrastar(y);
+        }
         let mut over = false;
         for (_, s) in self.list.iter_mut().rev().filter(|(_, s)| s.anim.is_none()) {
             if over {
@@ -1355,6 +1666,17 @@ impl Screens {
             return s.click(x, y, vw, f).map(|a| (res.clone(), a));
         }
         None
+    }
+
+    /// v158b: as ações que as rolagens pediram (carregar mais), de todas as telas.
+    pub fn tomar_pendentes(&mut self) -> Vec<(String, Action)> {
+        let mut v = Vec::new();
+        for ((res, _), s) in &mut self.list {
+            for a in s.pendentes.drain(..) {
+                v.push((res.clone(), a));
+            }
+        }
+        v
     }
 
     pub fn wheel(&mut self, steps: i32, vw: f32, f: &mut Fonts) {
@@ -1418,6 +1740,7 @@ impl Screens {
         };
         let some = |r: (u32, u32, u32, u32)| (r.2 > 0 && r.3 > 0).then_some(r);
         let mut d: Option<(u32, u32, u32, u32)> = None;
+        self.passo_rolagens();
         // v156b: telas animando (e as que acabaram de parar): a faixa toda, todo quadro
         let t = self.tempo_ms;
         let mut animando_agora = Vec::new();
@@ -2040,6 +2363,125 @@ mod tests {
         c.remove("r", "veu");
         assert!(c.animando());
         assert_eq!(anim_em((800, 0.0, false), (5, false), 405), Some((0.0, 0.875)));
+    }
+
+    #[test]
+    fn rolagem_roda_recorta_clica_e_redesenha_so_a_caixa() {
+        // v158b: 'rolagem' de 300 de altura com 10 cartões de 78 (+ 8 de espaço): rola com a roda, recorta o conteúdo,
+        // o clique acha o cartão certo depois de rolar, a barrinha arrasta, as setas mostram o cartão com foco
+        let mut f = Fonts::load();
+        let mut filhos = serde_json::Map::new();
+        for i in 1..=10 {
+            filhos.insert(i.to_string(), json!({"tipo": "coluna", "acao": "sel", "dados": {"i": i}, "altura": 78, "fundo": "#ffffff20",
+                "1": {"tipo": "texto", "texto": format!("ITEM {i}")}}));
+        }
+        let mut raiz = json!({"tipo": "rolagem", "posicao": "topo-esquerda", "x": 100, "y": 100, "largura": 400, "altura": 300, "espaco": 8});
+        raiz.as_object_mut().unwrap().extend(filhos);
+        let mut all = Screens::default();
+        all.set("r", "lista", &raiz).unwrap();
+        all.set_focus(true, true);
+        let vw = 1920.0;
+        let sc = &mut all.list[0].1;
+        sc.placed(vw, &mut f);
+        let max = sc.max_rolagem(&[]);
+        assert!((max - (10.0 * 78.0 + 9.0 * 8.0 - 300.0)).abs() < 0.5, "conteúdo 852 - caixa 300: {max}");
+        // antes de rolar: o 1º embaixo do mouse; o 5º (y 100+4*86=444) fica fora da caixa (100..400): não se clica
+        assert_eq!(sc.click(150.0, 120.0, vw, &mut f).unwrap().data["dados"]["i"], 1);
+        assert!(sc.click(150.0, 450.0, vw, &mut f).is_none(), "fora da caixa");
+        // roda 2 passos para baixo (passo = 96): alvo 192; sem relógio vai direto
+        assert!(sc.wheel(150.0, 200.0, -2, vw, &mut f));
+        all.damage(1920, 1080, &mut f);
+        let sc = &mut all.list[0].1;
+        assert_eq!(sc.rolagens[&vec![]].1, 2.0 * ROLAGEM_PASSO);
+        // y 120 na tela = 20 na caixa + 192 rolados = 212 no conteúdo -> 212/86 = 2,5 -> o 3º cartão
+        assert_eq!(sc.click(150.0, 120.0, vw, &mut f).unwrap().data["dados"]["i"], 3);
+        // não passa do fim
+        sc.wheel(150.0, 200.0, -50, vw, &mut f);
+        all.damage(1920, 1080, &mut f);
+        let sc = &mut all.list[0].1;
+        assert!((sc.rolagens[&vec![]].1 - max).abs() < 0.01);
+        assert_eq!(sc.click(150.0, 390.0, vw, &mut f).unwrap().data["dados"]["i"], 10, "o último aparece no fim");
+        // arrastar a barrinha para o topo
+        let (ty, _, py, _) = sc.polegar(&[]).unwrap();
+        assert!(sc.click(497.0, py + 2.0, vw, &mut f).is_none(), "clique na barrinha não é clique em cartão");
+        sc.arrastar(ty);
+        all.mouse_up();
+        all.damage(1920, 1080, &mut f);
+        assert!(all.list[0].1.rolagens[&vec![]].1 < 1.0, "arrastou para o topo");
+        // setas: o foco vai descendo e a rolagem acompanha
+        all.list[0].1.focus = None;
+        for _ in 0..8 {
+            all.key(UiKey::Down);
+        }
+        all.damage(1920, 1080, &mut f);
+        let sc = &mut all.list[0].1;
+        let foco = sc.focus.clone().unwrap();
+        let el = sc.placed.iter().find(|q| q.path == foco).map(|q| sc.rect_na_tela(q)).unwrap();
+        assert!(el.y >= 100.0 - 0.5 && el.y + el.h <= 400.5, "cartão com foco inteiro na caixa: {el:?}");
+        // desenho: nada fora da caixa (recorte); redesenho de uma rolagem = só a caixa, igual ao desenho inteiro
+        let (w, h) = (1920u32, 1080u32);
+        let mut cv = Canvas::new(w, h);
+        all.draw(&mut cv, &mut f);
+        for y in 0..h {
+            for x in 0..w {
+                if cv.px[((y * w + x) * 4 + 3) as usize] != 0 {
+                    assert!((99..=501).contains(&x) && (99..=401).contains(&y), "pintou fora da rolagem em {x},{y}");
+                }
+            }
+        }
+        all.damage(w, h, &mut f);
+        let sc = &mut all.list[0].1;
+        sc.wheel(150.0, 200.0, 1, vw, &mut f);
+        all.tempo_ms = 0;
+        let r = all.damage(w, h, &mut f).unwrap();
+        assert!(r.2 <= 460 && r.3 <= 360, "só a caixa: {r:?}");
+        cv.clear_rect(r);
+        cv.set_clip(Some(r));
+        all.draw(&mut cv, &mut f);
+        cv.set_clip(None);
+        let mut cheio = Canvas::new(w, h);
+        all.draw(&mut cheio, &mut f);
+        assert!(cv.px == cheio.px, "pedaço = inteiro");
+        // rolagem suave: com relógio, anda aos poucos e para no alvo
+        let mut b = Screens::default();
+        b.set("r", "lista", &raiz).unwrap();
+        b.tempo_ms = 1000;
+        b.damage(w, h, &mut f);
+        let sc = &mut b.list[0].1;
+        sc.placed(vw, &mut f);
+        sc.wheel(150.0, 200.0, -1, vw, &mut f);
+        assert!(b.animando());
+        b.tempo_ms = 1035;
+        b.damage(w, h, &mut f);
+        let meio = b.list[0].1.rolagens[&vec![]].1;
+        assert!(meio > 10.0 && meio < ROLAGEM_PASSO - 10.0, "no meio do caminho: {meio}");
+        b.tempo_ms = 2000;
+        b.damage(w, h, &mut f);
+        assert_eq!(b.list[0].1.rolagens[&vec![]].1, ROLAGEM_PASSO);
+        assert!(!b.animando());
+        // a mesma tela de novo (SetUi) não volta ao topo
+        b.set("r", "lista", &raiz).unwrap();
+        assert_eq!(b.list[0].1.rolagens[&vec![]].1, ROLAGEM_PASSO);        // `id` diferente (outra lista): volta ao topo
+        let mut outra = raiz.clone();
+        outra["id"] = json!("outra");
+        b.set("r", "lista", &outra).unwrap();
+        assert!(b.list[0].1.rolagens.get(&vec![]).is_none());
+        // `acao`: perto do fim pede mais conteúdo, uma vez por tamanho
+        let mut mais = raiz.clone();
+        mais["acao"] = json!("mais");
+        let mut c = Screens::default();
+        c.set("r", "lista", &mais).unwrap();
+        c.set_focus(true, true);
+        c.cursor = Some((150.0, 200.0));
+        c.list[0].1.placed(vw, &mut f);
+        c.wheel(-1, vw, &mut f);
+        assert!(c.tomar_pendentes().is_empty(), "longe do fim");
+        c.wheel(-10, vw, &mut f);
+        let p = c.tomar_pendentes();
+        assert_eq!(p.len(), 1);
+        assert_eq!(p[0].1.action, "mais");
+        c.wheel(-10, vw, &mut f);
+        assert!(c.tomar_pendentes().is_empty(), "uma vez por tamanho");
     }
 
     #[test]

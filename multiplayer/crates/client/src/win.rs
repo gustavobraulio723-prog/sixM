@@ -1343,11 +1343,9 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                         || since > Duration::from_secs(45)
                         || {
                             if crate::cru::ABERTURA_ENCERRAR.load(Ordering::Acquire) {
-                                // v157b: com a NOSSA câmera (tela de personagem/palco) conferida na tela, a câmera da história não
-                                // aparece mais: 1,5 s bastam (antes: sempre 10 s, ~8 s de espera à toa no v157c)
-                                let nossa = crate::camera::CINEMA_PEDIDA.load(Ordering::Acquire) && crate::camera::NA_TELA.load(Ordering::Acquire);
-                                let extra = if nossa { Duration::from_millis(1500) } else { Duration::from_secs(10) };
-                                now.duration_since(*carregando_abertura.get_or_insert(now)) > extra
+                                // v158b: 10 s de novo (pedido do dono, v125c; o v157b tinha baixado para 1,5 s). Esses 10 s não são
+                                // perdidos: a tela de personagem (palco, corpo, roupa, hora, câmera, véu) fica pronta por baixo deles
+                                now.duration_since(*carregando_abertura.get_or_insert(now)) > Duration::from_secs(10)
                             } else {
                                 false
                             }
@@ -1383,6 +1381,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 } else if cfg.server.is_none() && had_player {
                     carregando.advance(Stage::Pronto, now);
                 }
+                crate::carregando::NA_TELA.store(carregando.active(), Ordering::Release);
                 if carregando.tick(now) {
                     log.line("carregando: tela de carregamento saiu, jogador no servidor");
                     tela_chat.dirty = true;

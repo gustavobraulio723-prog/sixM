@@ -7,7 +7,9 @@ local OURO_BOTAO, ESCURO_TXT, LADRILHO, CAIXA = '#d9ad55', '#0d0b08', '#ffffff12
 local temUi = SetUi ~= nil
 local temRoupa = SixmWearItem ~= nil
 
-local estado = { sexo = 'M', usando = {}, salvas = {}, carteira = 0, cat = 1, pagina = 1, busca = '' }
+local estado = { sexo = 'M', usando = {}, salvas = {}, carteira = 0, cat = 1, mostrar = 0, busca = '' }
+-- v158b: sem páginas: a lista rola e carrega mais um lote perto do fim
+local LOTE = 40
 local aberta = false
 
 -- v155: o CORPO de verdade no jogo (SixmGetProtagonist: 'jason'/'lucia'; nil antes da primeira leitura) pode não ser o do
@@ -98,9 +100,11 @@ local function telaLoja()
     local cat = cats[estado.cat]
 
     local esquerda = { tipo = 'coluna', largura = 380, espaco = 3, rotulo('CATEGORIES', OURO), { tipo = 'espaco', altura = 8 } }
+    local listaCats = { tipo = 'rolagem', id = 'cats', largura = 392, altura = 700, espaco = 3 }
+    esquerda[#esquerda + 1] = listaCats
     for i, c in ipairs(cats) do
         local sel = i == estado.cat
-        esquerda[#esquerda + 1] = { tipo = 'botao', texto = nomeCat(c):upper(), acao = 'roupas_cat', dados = { i = i }, largura = 380, altura = 24,
+        listaCats[#listaCats + 1] = { tipo = 'botao', texto = nomeCat(c):upper(), acao = 'roupas_cat', dados = { i = i }, largura = 380, altura = 24,
             fonte = 'forte', tamanho = 12, fundo = sel and OURO_BOTAO or '#ffffff08', cor = sel and ESCURO_TXT or BRANCO }
     end
 
@@ -115,17 +119,19 @@ local function telaLoja()
         meio[#meio + 1] = txt(avisoCorpo(), 18, OURO, 'forte')
         meio[#meio + 1] = txt('The shop opens by itself once the game body matches your character.', 14, SUAVE)
     elseif cat then
-        local itens, pagina, paginas, total = Roupas.pagina(cat, estado.sexo, estado.busca, estado.pagina, ConfigRoupas.porPagina)
-        estado.pagina = pagina
+        estado.mostrar = math.max(LOTE, estado.mostrar or 0)
+        local itens, _, _, total = Roupas.pagina(cat, estado.sexo, estado.busca, 1, estado.mostrar)
         meio[#meio + 1] = txt(nomeCat(cat):upper(), 60, BRANCO, 'display')
         meio[#meio + 1] = { tipo = 'linha', espaco = 12,
             txt(('%d ITEMS · %s EACH'):format(total, dinheiro(Roupas.preco(cat))), 13, SUAVE, 'forte'),
             { tipo = 'espaco', estica = true },
             { tipo = 'entrada', id = 'busca', dica = 'Search', valor = estado.busca, max = 24, largura = 220, altura = 40, fundo = LADRILHO, tamanho = 15, acao = 'roupas_buscar' },
         }
+        local lista = { tipo = 'rolagem', id = ('roupas:%d:%s'):format(estado.cat, estado.busca), largura = 772, altura = 640, espaco = 10, acao = 'roupas_mais' }
+        meio[#meio + 1] = lista
         for _, it in ipairs(itens) do
             local vestindo = estado.usando[cat.chave] == it[1]
-            meio[#meio + 1] = { tipo = 'linha', largura = 760, altura = 58, fundo = vestindo and '#d9ad5530' or LADRILHO, espaco = 14,
+            lista[#lista + 1] = { tipo = 'linha', largura = 760, altura = 58, fundo = vestindo and '#d9ad5530' or LADRILHO, espaco = 14,
                 { tipo = 'espaco', largura = 8 },
                 { tipo = 'coluna', espaco = 4, largura = 520,
                     txt(it[2], 18, BRANCO, 'forte'),
@@ -137,11 +143,7 @@ local function telaLoja()
                 { tipo = 'espaco', largura = 8 },
             }
         end
-        meio[#meio + 1] = { tipo = 'linha', espaco = 10,
-            { tipo = 'botao', texto = '‹ PREVIOUS', acao = 'roupas_pagina', dados = { d = -1 }, desligado = pagina <= 1, largura = 160, altura = 42, fonte = 'forte', tamanho = 13, fundo = LADRILHO, cor = BRANCO },
-            txt(('%d / %d'):format(pagina, paginas), 26, BRANCO, 'display'),
-            { tipo = 'botao', texto = 'NEXT ›', acao = 'roupas_pagina', dados = { d = 1 }, desligado = pagina >= paginas, largura = 160, altura = 42, fonte = 'forte', tamanho = 13, fundo = LADRILHO, cor = BRANCO },
-        }
+        estado.total = total
     end
 
     -- direita: o que está vestindo (da loja) e as roupas salvas
@@ -294,9 +296,14 @@ end)
 
 if RegisterNuiCallback then
     RegisterNuiCallback('roupas_fechar', fechar)
-    RegisterNuiCallback('roupas_cat', function(d) conferirCorpo() estado.cat = tonumber(d.dados and d.dados.i) or 1; estado.pagina = 1; estado.busca = ''; desenhar() end)
-    RegisterNuiCallback('roupas_pagina', function(d) estado.pagina = estado.pagina + (tonumber(d.dados and d.dados.d) or 0); desenhar() end)
-    RegisterNuiCallback('roupas_buscar', function(d) estado.busca = tostring(d.valores and d.valores.busca or ''); estado.pagina = 1; desenhar() end)
+    RegisterNuiCallback('roupas_cat', function(d) conferirCorpo() estado.cat = tonumber(d.dados and d.dados.i) or 1; estado.mostrar = LOTE; estado.busca = ''; desenhar() end)
+    -- v158b: a lista rolou até perto do fim: mais um lote
+    RegisterNuiCallback('roupas_mais', function()
+        if (estado.mostrar or 0) >= (estado.total or 0) then return end
+        estado.mostrar = (estado.mostrar or LOTE) + LOTE
+        desenhar()
+    end)
+    RegisterNuiCallback('roupas_buscar', function(d) estado.busca = tostring(d.valores and d.valores.busca or ''); estado.mostrar = LOTE; desenhar() end)
     RegisterNuiCallback('roupas_comprar', function(d)
         conferirCorpo()
         if not corpoBate() then print('roupas: compra parada: ' .. avisoCorpo()); return desenhar() end

@@ -142,7 +142,7 @@ local function chegou(src)
     local c = Core.conta(lic, GetPlayerName(src))
     Core.online[src] = { usuario = c.id, licenca = lic }
     print(('rp-base: %s entrou (usuário #%d)'):format(GetPlayerName(src), c.id))
-    SetTimeout(500, function() Personagens.mandarLista(src) end)
+    SetTimeout(0, function() Personagens.mandarLista(src) end) -- v158b: sem espera (antes 500 ms)
 end
 AddEventHandler('playerJoining', function() chegou(source) end)
 for _, id in ipairs(GetPlayers()) do chegou(tonumber(id)) end -- recurso reiniciado com gente online

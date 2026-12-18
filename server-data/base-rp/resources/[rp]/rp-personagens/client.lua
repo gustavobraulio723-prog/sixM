@@ -128,18 +128,25 @@ local function coluna()
                 cor = CINZA, fonte = 'forte', tamanho = 13, espacamento = 3 }
         end
     else
-        for _, p in ipairs(estado.lista) do c[#c + 1] = cartaoPersonagem(p) end
-        if #estado.lista < estado.max then c[#c + 1] = cartaoNovo() end
+        -- v158b: a lista rola (roda do mouse) quando passa de 5 cartões
+        local cartoes = {}
+        for _, p in ipairs(estado.lista) do cartoes[#cartoes + 1] = cartaoPersonagem(p) end
+        if #estado.lista < estado.max then cartoes[#cartoes + 1] = cartaoNovo() end
+        local rol = { tipo = 'rolagem', id = 'personagens', largura = 416, altura = math.min(#cartoes, 5) * 86 - 8, espaco = 8 }
+        for i, x in ipairs(cartoes) do rol[i] = x end
+        c[#c + 1] = rol
         c[#c + 1] = confirmar('rpp_confirmar')
     end
     if estado.erro then c[#c + 1] = { tipo = 'texto', texto = estado.erro, cor = ERRO, tamanho = 16, largura = 404 } end
     return c
 end
 
--- v157: grade OTHER: os peds do jogo, 5 x 3 por página, com a foto do rosto (multiSIX tira no jogo e guarda em
+-- v157: grade OTHER: os peds do jogo, 5 por linha, com a foto do rosto (multiSIX tira no jogo e guarda em
 -- mods\sixm-cache\rostos). Clicar mostra o ped no palco; USE THIS BODY escolhe.
-local grade = nil -- { pagina, filtro ('all' | 'M' | 'F'), sel = id, status = texto, fotos = texto }
-local COLS, LINHAS = 5, 3
+-- v158b: sem páginas: a grade ROLA (roda do mouse / barrinha de ouro) e carrega mais linhas perto do fim; as fotos só
+-- são lidas quando a linha aparece na tela
+local grade = nil -- { mostrar = quantos, filtro ('all' | 'M' | 'F'), sel = id, status = texto, fotos = texto }
+local COLS, LOTE = 5, 30
 local fotografando = false
 local function filtrados()
     local l = {}
@@ -148,14 +155,13 @@ local function filtrados()
     end
     return l
 end
-local function paginaAtual()
+-- os carregados até agora (a rolagem pede mais com 'rpp_npc_mais') e o total
+local function visiveis()
     local l = filtrados()
-    local por = COLS * LINHAS
-    local paginas = math.max(1, math.ceil(#l / por))
-    grade.pagina = math.max(1, math.min(paginas, grade.pagina or 1))
+    grade.mostrar = math.max(LOTE, math.min(#l, grade.mostrar or LOTE))
     local r = {}
-    for i = (grade.pagina - 1) * por + 1, math.min(#l, grade.pagina * por) do r[#r + 1] = l[i] end
-    return r, paginas, #l
+    for i = 1, math.min(#l, grade.mostrar) do r[#r + 1] = l[i] end
+    return r, #l
 end
 
 local function cartaoNpc(m)
@@ -182,7 +188,7 @@ local function botaoPeq(texto, acao, dados, largura, ligado, desligado)
 end
 
 local function colunaGrade()
-    local itens, paginas, total = paginaAtual()
+    local itens, total = visiveis()
     local c = { tipo = 'coluna', largura = 810, espaco = 10, posicao = 'topo-esquerda', x = 88, y = 120,
         { tipo = 'texto', texto = 'OTHER', tamanho = 44, cor = BRANCO },
         { tipo = 'texto', texto = 'PICK ANY PERSON FROM THE CITY AS YOUR BODY', tamanho = 20, cor = CINZA },
@@ -191,21 +197,22 @@ local function colunaGrade()
             botaoPeq('MALE', 'rpp_npc_filtro', { f = 'M' }, 90, grade.filtro == 'M'),
             botaoPeq('FEMALE', 'rpp_npc_filtro', { f = 'F' }, 100, grade.filtro == 'F'),
             { tipo = 'espaco', estica = true },
-            { tipo = 'texto', texto = ('%d PEOPLE · PAGE %d / %d'):format(total, grade.pagina, paginas), tamanho = 13, cor = CINZA },
+            { tipo = 'texto', texto = ('%d PEOPLE · SCROLL TO SEE MORE'):format(total), tamanho = 13, cor = CINZA },
         },
     }
-    for l = 0, LINHAS - 1 do
+    -- a grade rola; `acao` = perto do fim, carrega mais um lote; `id` muda com o filtro (volta ao topo)
+    local rol = { tipo = 'rolagem', id = 'npc:' .. grade.filtro, largura = 812, altura = 600, espaco = 10, acao = 'rpp_npc_mais' }
+    for l = 0, math.ceil(#itens / COLS) - 1 do
         local linha = { tipo = 'linha', espaco = 10 }
         for k = 1, COLS do
             local m = itens[l * COLS + k]
             if m then linha[#linha + 1] = cartaoNpc(m) end
         end
-        if #linha > 0 then c[#c + 1] = linha end
+        if #linha > 0 then rol[#rol + 1] = linha end
     end
+    c[#c + 1] = rol
     local podeFoto = SixmPedPhotoAvailable and SixmPedPhotoAvailable()
     c[#c + 1] = { tipo = 'linha', largura = 790, espaco = 8,
-        botaoPeq('‹ PREVIOUS', 'rpp_npc_pagina', { d = -1 }, 130, false, grade.pagina <= 1),
-        botaoPeq('NEXT ›', 'rpp_npc_pagina', { d = 1 }, 130, false, grade.pagina >= paginas),
         { tipo = 'espaco', estica = true },
         podeFoto and botaoPeq('TAKE MISSING PHOTOS', 'rpp_npc_fotos', nil, 220, false, fotografando) or nil,
     }
@@ -259,6 +266,7 @@ local palcoAtivo = false
 local palcoPedido = nil -- v157b: ponto do palco esperando a tela de verdade aparecer (carregamento e abertura acabados)
 local VEU = 'rp_personagens_veu'
 local veuFeito, veuDesde, veuSaiu = false, nil, false
+local carregandoVisto = false -- v158b: a tela de carregamento do 6M esteve na frente (o véu sai junto com ela)
 local function veu()
     if veuFeito then return end
     veuFeito = true
@@ -274,11 +282,15 @@ CreateThread(function()
         Wait(100)
         if veuFeito and not veuSaiu then
             local pronta = palcoAtivo or (not palcoPedido and (not temNaTela or SixmCameraOnScreen()))
+            -- v158b: com a tela de carregamento na frente, tudo se prepara por baixo dela e o véu some (0,8 s) no instante em
+            -- que ela sai: nada de espera depois do carregamento. Sem tela de carregamento: o véu fica 1,7 s, como antes.
+            local carregando = SixmLoadingScreenActive ~= nil and SixmLoadingScreenActive()
+            if carregando then carregandoVisto = true end
             if jogando then
                 veuSaiu = true
-            elseif pronta then
+            elseif pronta and not carregando then
                 veuDesde = veuDesde or GetGameTimer()
-                if GetGameTimer() - veuDesde >= 1700 then
+                if carregandoVisto or GetGameTimer() - veuDesde >= 1700 then
                     veuSaiu = true
                     RemoveUi(VEU)
                 end
@@ -586,7 +598,9 @@ end
 local function fotosDaPagina()
     if not grade or fotografando or not palcoAtivo then return end
     local faltam = {}
-    for _, m in ipairs((paginaAtual())) do if not m.foto then faltam[#faltam + 1] = m.id end end
+    for _, m in ipairs((visiveis())) do
+        if not m.foto and #faltam < COLS * 3 then faltam[#faltam + 1] = m.id end
+    end
     local volta = grade.sel
     for i, id in ipairs(faltam) do
         if not grade or jogando then break end
@@ -676,10 +690,10 @@ if RegisterNuiCallback then
         if not temOutro or jogando then return end
         carregarCatalogo()
         local m = estado.modelo and porId[estado.modelo]
-        grade = { pagina = 1, filtro = 'all', sel = estado.modelo }
+        grade = { mostrar = LOTE, filtro = 'all', sel = estado.modelo }
         if m then
-            -- abre na página do modelo já escolhido
-            for i, x in ipairs(catalogo) do if x.id == m.id then grade.pagina = math.floor((i - 1) / (COLS * LINHAS)) + 1 break end end
+            -- o modelo já escolhido já vem carregado na grade
+            for i, x in ipairs(catalogo) do if x.id == m.id then grade.mostrar = math.max(LOTE, (math.floor((i - 1) / COLS) + 2) * COLS) break end end
         end
         previa()
         mostrar()
@@ -693,12 +707,15 @@ if RegisterNuiCallback then
     end)
     RegisterNuiCallback('rpp_npc_filtro', function(d)
         if not grade then return end
-        grade.filtro, grade.pagina = (d.dados and d.dados.f) or 'all', 1
+        grade.filtro, grade.mostrar = (d.dados and d.dados.f) or 'all', LOTE
         mostrar()
     end)
-    RegisterNuiCallback('rpp_npc_pagina', function(d)
+    -- v158b: a rolagem chegou perto do fim: mais um lote (sem páginas)
+    RegisterNuiCallback('rpp_npc_mais', function()
         if not grade then return end
-        grade.pagina = (grade.pagina or 1) + (tonumber(d.dados and d.dados.d) or 0)
+        local total = #filtrados()
+        if (grade.mostrar or LOTE) >= total then return end
+        grade.mostrar = math.min(total, (grade.mostrar or LOTE) + LOTE)
         mostrar()
     end)
     RegisterNuiCallback('rpp_npc_usar', function()
