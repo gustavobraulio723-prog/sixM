@@ -1070,7 +1070,11 @@ impl Runtime {
         )?;
         g.set(
             "__npc_cabeca",
-            lua.create_function(|_, ()| Ok(crate::npc::cabeca().map(|c| (c.0[0] as f64, c.0[1] as f64, c.0[2] as f64)).map_or((None, None, None), |v| (Some(v.0), Some(v.1), Some(v.2)))))?,
+            lua.create_function(|_, ()| {
+                // v161b: só com o ped já no lugar do palco (antes a câmera mirava onde ele ainda não estava)
+                let c = crate::npc::cabeca().filter(|c| c.no_lugar).map(|c| c.cabeca);
+                Ok(c.map_or((None, None, None), |v| (Some(v[0] as f64), Some(v[1] as f64), Some(v[2] as f64))))
+            })?,
         )?;
         g.set("__npc_trocar", lua.create_function(|_, id: String| Ok(crate::npc_catalogo::achar(&id).is_some_and(|m| crate::npc::trocar(m.1))))?)?;
         g.set(

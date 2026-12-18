@@ -54,6 +54,12 @@ pub const CAM_COORD: Nat = Nat { nome: "GET_FINAL_RENDERED_CAM_COORD", hash: 0x1
 pub const CAM_ROT: Nat = Nat { nome: "GET_FINAL_RENDERED_CAM_ROT", hash: 0x7A22_D935_9FD9_7A42, rva: 0x03CD_3090 };
 pub const CAM_FOV: Nat = Nat { nome: "GET_FINAL_RENDERED_CAM_FOV", hash: 0xE1AF_7095_FB50_8868, rva: 0x03CD_2FD0 };
 pub const CABECA_NATIVAS: [Nat; 4] = [GET_PED_BONE_COORDS, CAM_COORD, CAM_ROT, CAM_FOV];
+/// v161b: o ped da prévia quieto (VISE + ViceHook NativeDB, corroborated; células: Entity = 2, BOOL = 1). Mesmo hash/RVA do
+/// historia_save.rs (CLEAR_PED_TASKS_IMMEDIATELY, 4 células).
+pub const CLEAR_PED_TASKS_IMMEDIATELY: Nat = Nat { nome: "CLEAR_PED_TASKS_IMMEDIATELY", hash: 0x834C_DF67_555C_B075, rva: 0x044B_D5C0 };
+pub const SET_BLOCKING_OF_NON_TEMPORARY_EVENTS: Nat = Nat { nome: "SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", hash: 0x9268_240B_6075_56B2, rva: 0x04BD_5CB0 };
+pub const TASK_CLEAR_LOOK_AT: Nat = Nat { nome: "TASK_CLEAR_LOOK_AT", hash: 0x4E64_6976_F07F_B0E2, rva: 0x044B_D2A0 };
+pub const QUIETO_NATIVAS: [Nat; 3] = [CLEAR_PED_TASKS_IMMEDIATELY, SET_BLOCKING_OF_NON_TEMPORARY_EVENTS, TASK_CLEAR_LOOK_AT];
 
 /// Uma leitura da câmera que está na tela: (relógio ms, posição, rotação em graus (ordem 2), fov vertical em graus).
 pub type Amostra = (u64, [f32; 3], [f32; 3], f32);
@@ -228,6 +234,20 @@ pub struct Plano {
     pub camera: Vec<Amostra>,
     /// v159b: guardar todos os peds da prévia longe (fim do palco)
     guardar: bool,
+    /// v161b: o ped da prévia está no lugar do jogador (palco), parado
+    pub no_lugar: bool,
+    /// v161b: nativas para deixar o ped quieto conferidas; o ped que já foi acalmado
+    pub ler_quieto: bool,
+    quieto: Option<Ped>,
+}
+
+/// v161b: o que a foto do rosto precisa saber do palco.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cena {
+    pub cabeca: [f32; 3],
+    pub modelo: u64,
+    pub no_lugar: bool,
+    pub camera: Vec<Amostra>,
 }
 
 impl Plano {
@@ -267,6 +287,12 @@ impl Plano {
     pub fn cabeca_agora(&self) -> Option<([f32; 3], u64)> {
         let m = self.mostrado?.0;
         self.cabeca.map(|c| (c.0, m))
+    }
+
+    /// v161b: a cena para a foto (None sem ped da prévia aparecendo).
+    pub fn cena(&self) -> Option<Cena> {
+        let (cabeca, modelo) = self.cabeca_agora()?;
+        Some(Cena { cabeca, modelo, no_lugar: self.no_lugar, camera: self.camera.clone() })
     }
 
     pub fn ocupado(&self) -> bool {
@@ -351,12 +377,15 @@ impl Plano {
         // Prévia: o que aparece mudou?
         if self.mostrado.map(|(m, _)| m) != self.previa {
             if let Some((m, p)) = self.mostrado.take() {
+                self.no_lugar = false;
+                self.cabeca = None;
                 mostrar(j, p, false, false);
                 self.log.push(format!("npc: previa de {} escondida", nome(m)));
             }
             match self.previa {
                 None => {
                     self.cabeca = None;
+                    self.no_lugar = false;
                     self.camera.clear();
                     if self.jogador_escondido {
                         j.chamar(SET_ENTITY_VISIBLE, &[eu[0], eu[1], 1]);
@@ -403,17 +432,37 @@ impl Plano {
                 self.segura = agora;
                 j.chamar(SET_ENTITY_VISIBLE, &[eu[0], eu[1], 0]);
                 self.jogador_escondido = true;
+                // v161b: MEDIDO no v161c: o ped ficava a 1,5 m do palco (onde nasceu): descongelado, movido (deferred) e
+                // congelado de novo no MESMO tick, o movimento nunca acontecia. Agora: solto até chegar (confere no
+                // próximo passo) e só congela no lugar.
+                let mut no_lugar = false;
                 if let Some(c) = coords(j, eu) {
                     if coords(j, p).is_none_or(|q| dist(q, c) > 0.3) {
                         j.chamar(FREEZE_ENTITY_POSITION, &[p[0], p[1], 0]);
                         j.mover(p, c);
+                        self.segura = agora.saturating_sub(SEGURA_MS) + PASSO_MS;
+                    } else {
+                        no_lugar = true;
                     }
                     let h = rumo(j, eu);
                     j.chamar(SET_ENTITY_HEADING, &[p[0], p[1], h.to_bits() as u64]);
                 }
                 j.chamar(SET_ENTITY_VISIBLE, &[p[0], p[1], 1]);
                 j.chamar(SET_ENTITY_COLLISION, &[p[0], p[1], 0, 0, 0]);
-                j.chamar(FREEZE_ENTITY_POSITION, &[p[0], p[1], 1]);
+                if no_lugar {
+                    j.chamar(FREEZE_ENTITY_POSITION, &[p[0], p[1], 1]);
+                }
+                self.no_lugar = no_lugar;
+                // v161b: parado e olhando para a frente (a câmera do rosto fica na frente dele): sem tarefas, sem reagir,
+                // sem virar a cabeça (foto 5 do v161c olhava para o lado)
+                if self.ler_quieto {
+                    if self.quieto != Some(p) {
+                        self.quieto = Some(p);
+                        j.chamar(CLEAR_PED_TASKS_IMMEDIATELY, &[p[0], p[1], 0, 0]);
+                        j.chamar(SET_BLOCKING_OF_NON_TEMPORARY_EVENTS, &[p[0], p[1], 1]);
+                    }
+                    j.chamar(TASK_CLEAR_LOOK_AT, &[p[0], p[1]]);
+                }
                 // v159b: onde a cabeça está (a câmera do rosto mira nela; a foto recorta em volta dela)
                 if let Some(c) = coords(j, p) {
                     let osso = if self.ler_cabeca { Some(vetor(j.chamar(GET_PED_BONE_COORDS, &[p[0], p[1], OSSO_CABECA, 0, 0]))) } else { None };
@@ -662,9 +711,9 @@ pub mod vivo {
     static SOLTAR: Mutex<Option<Instant>> = Mutex::new(None);
     static CONFERE: Mutex<Option<Instant>> = Mutex::new(None);
     /// v159b: (cabeça do ped da prévia, câmeras lidas, modelo que aparece) para a foto do rosto
-    static CABECA: Mutex<Option<([f32; 3], Vec<Amostra>, u64)>> = Mutex::new(None);
+    static CABECA: Mutex<Option<Cena>> = Mutex::new(None);
 
-    pub fn cabeca() -> Option<([f32; 3], Vec<Amostra>, u64)> {
+    pub fn cabeca() -> Option<Cena> {
         CABECA.lock().ok().and_then(|c| c.clone())
     }
 
@@ -751,8 +800,12 @@ pub mod vivo {
         if !ler_cabeca {
             log.push("npc: nativas da cabeca/camera final sem o hash esperado; foto do rosto recorta o meio da tela".into());
         }
+        let ler_quieto = QUIETO_NATIVAS.iter().all(|n| crate::cru::conferir_hash(mem, base, n.rva, n.hash));
+        if !ler_quieto {
+            log.push("npc: nativas para deixar o ped da previa quieto sem o hash esperado; ele fica como o jogo deixar".into());
+        }
         if let Ok(mut e) = ESTADO.lock() {
-            *e = Some((Plano { ler_cabeca, ..Plano::default() }, Instant::now()));
+            *e = Some((Plano { ler_cabeca, ler_quieto, ..Plano::default() }, Instant::now()));
         }
         PRONTO.store(true, Ordering::Release);
         log.push(format!("npc: nativas conferidas; corpo OTHER ligado ({} modelos no catalogo; guarda {GUARDA_ARQUIVO})", crate::npc_catalogo::MODELOS.len()));
@@ -816,7 +869,7 @@ pub mod vivo {
         }
         p.tick(agora, &mut j);
         if let Ok(mut c) = CABECA.try_lock() {
-            *c = p.cabeca_agora().map(|(h, m)| (h, p.camera.clone(), m));
+            *c = p.cena();
         }
         if p.ativo.is_some() && !p.ocupado() {
             if let Ok(mut c) = CONFERE.try_lock() {
@@ -863,11 +916,11 @@ pub fn estado(_: u64) -> Estado {
 
 /// v159b: a cabeça do ped da prévia e as últimas leituras da câmera (None sem prévia na tela).
 #[cfg(windows)]
-pub fn cabeca() -> Option<([f32; 3], Vec<Amostra>, u64)> {
+pub fn cabeca() -> Option<Cena> {
     vivo::cabeca()
 }
 #[cfg(not(windows))]
-pub fn cabeca() -> Option<([f32; 3], Vec<Amostra>, u64)> {
+pub fn cabeca() -> Option<Cena> {
     None
 }
 
@@ -943,7 +996,11 @@ mod tests {
                 "GET_ENTITY_MODEL" if [c[0], c[1]] == EU => [self.modelo_eu, 0, 0, 0],
                 "GET_ENTITY_MODEL" => [self.mundo.iter().find(|x| x.0 == [c[0], c[1]]).map_or(0, |x| x.1), 0, 0, 0],
                 "GET_ENTITY_COORDS" if [c[0], c[1]] == self.jogador => pos(100.0, 200.0, 30.0),
-                "GET_ENTITY_COORDS" => pos(101.5, 200.0, 30.0),
+                // o ped está onde foi movido por último (o "deferred" já aconteceu), senão onde nasceu (x + 1,5)
+                "GET_ENTITY_COORDS" => match self.movidos.iter().rev().find(|m| m.0 == [c[0], c[1]]) {
+                    Some(m) => pos(m.1[0], m.1[1], m.1[2]),
+                    None => pos(101.5, 200.0, 30.0),
+                },
                 "GET_ENTITY_HEADING" => [90.0f32.to_bits() as u64, 0, 0, 0],
                 "GET_PED_BONE_COORDS" => self.osso.map_or([0; 4], |o| pos(o[0], o[1], o[2])),
                 "GET_FINAL_RENDERED_CAM_COORD" => pos(102.0, 200.0, 30.6),
@@ -1181,18 +1238,18 @@ mod tests {
         assert!(!cabeca_plausivel([0.0, 0.0, 30.0], [0.0, f32::NAN, 30.6]));
         // sem as nativas conferidas: altura medida, sem câmera
         let mut p = Plano::default();
-        // (o Falso devolve as coordenadas dos peds em x = 101.5)
-        let mut j = Falso { osso: Some([101.5, 200.0, 30.7]), ..Falso::novo() };
+        // (o ped vai para o lugar do jogador: x = 100)
+        let mut j = Falso { osso: Some([100.0, 200.0, 30.7]), ..Falso::novo() };
         p.pedir_previa(Some(m(0)));
         rodar(&mut p, &mut j, 1000, 4000);
-        assert_eq!(p.cabeca_agora(), Some(([101.5, 200.0, 30.0 + CABECA_ALTURA], m(0))));
+        assert_eq!(p.cabeca_agora(), Some(([100.0, 200.0, 30.0 + CABECA_ALTURA], m(0))));
         assert!(p.camera.is_empty() && j.conta("GET_PED_BONE_COORDS") == 0);
         // conferidas: o osso (no lugar do ped) e a câmera a cada passo
         let mut p = Plano { ler_cabeca: true, ..Plano::default() };
-        let mut j = Falso { osso: Some([101.5, 200.0, 30.7]), ..Falso::novo() };
+        let mut j = Falso { osso: Some([100.0, 200.0, 30.7]), ..Falso::novo() };
         p.pedir_previa(Some(m(0)));
         rodar(&mut p, &mut j, 1000, 4000);
-        assert_eq!(p.cabeca_agora(), Some(([101.5, 200.0, 30.7], m(0))));
+        assert_eq!(p.cabeca_agora(), Some(([100.0, 200.0, 30.7], m(0))));
         assert!(p.log.iter().any(|l| l.contains("pelo osso")));
         assert!(p.camera.len() >= 3 && p.camera.len() <= AMOSTRAS);
         assert_eq!((p.camera[0].1, p.camera[0].3), ([102.0, 200.0, 30.6], 28.0));
@@ -1204,11 +1261,48 @@ mod tests {
         let mut j = Falso { osso: Some([0.0, 0.0, 0.0]), ..Falso::novo() };
         p.pedir_previa(Some(m(0)));
         rodar(&mut p, &mut j, 1000, 4000);
-        assert_eq!(p.cabeca_agora().unwrap().0, [101.5, 200.0, 30.0 + CABECA_ALTURA]);
+        assert_eq!(p.cabeca_agora().unwrap().0, [100.0, 200.0, 30.0 + CABECA_ALTURA]);
         assert!(p.log.iter().any(|l| l.contains("altura medida")));
         assert!(CABECA_NATIVAS.iter().all(|n| n.rva != 0x022D_3120));
         for (a, b) in [(CAM_COORD, crate::camera::GET_FINAL_RENDERED_CAM_COORD), (CAM_ROT, crate::camera::GET_FINAL_RENDERED_CAM_ROT), (CAM_FOV, crate::camera::GET_FINAL_RENDERED_CAM_FOV)] {
             assert_eq!((a.hash, a.rva, a.nome), (b.hash, b.rva, b.nome));
         }
+    }
+
+    /// v161b (MEDIDO no v161c: o ped da prévia ficou a 1,5 m do palco, onde nasceu): solto até chegar ao lugar do
+    /// jogador, só então congelado; quieto (sem tarefas, sem olhar para os lados); a foto só com ele no lugar.
+    #[test]
+    fn previa_chega_ao_lugar_antes_de_congelar_e_fica_quieta() {
+        let mut p = Plano { ler_quieto: true, ..Plano::default() };
+        let mut j = Falso::novo();
+        p.pedir_previa(Some(m(0)));
+        // até achar o ped criado
+        let (mut t, mut n) = (1000, 0);
+        while p.mostrado.is_none() && t < 5000 {
+            n = j.chamadas.len();
+            p.tick(t, &mut j);
+            t += 50;
+        }
+        // o passo em que ele apareceu: estava longe (x + 1,5): movido e NÃO congelado no mesmo passo
+        let agora: Vec<_> = j.chamadas[n..].to_vec();
+        assert!(agora.iter().any(|c| c.0 == "FREEZE_ENTITY_POSITION" && c.1 == vec![NOVO[0], NOVO[1], 0]));
+        assert!(!agora.iter().any(|c| c.0 == "FREEZE_ENTITY_POSITION" && c.1 == vec![NOVO[0], NOVO[1], 1]), "congelar agora prendia o ped longe");
+        assert!(!p.no_lugar && p.cena().is_some_and(|c| !c.no_lugar));
+        // no próximo passo (logo depois, não 400 ms) ele já está no lugar: congela
+        p.tick(t - 50 + PASSO_MS, &mut j);
+        assert!(p.no_lugar && p.cena().unwrap().no_lugar);
+        assert_eq!(j.chamadas.iter().rev().find(|c| c.0 == "FREEZE_ENTITY_POSITION").unwrap().1, vec![NOVO[0], NOVO[1], 1]);
+        assert_eq!(p.cena().unwrap().cabeca, [100.0, 200.0, 30.0 + CABECA_ALTURA], "cabeça no lugar do palco");
+        // quieto: tarefas limpas uma vez, sem reagir, sem virar a cabeça
+        assert_eq!(j.conta("CLEAR_PED_TASKS_IMMEDIATELY"), 1);
+        assert!(j.chamadas.iter().any(|c| c.0 == "CLEAR_PED_TASKS_IMMEDIATELY" && c.1 == vec![NOVO[0], NOVO[1], 0, 0]));
+        assert!(j.chamadas.iter().any(|c| c.0 == "SET_BLOCKING_OF_NON_TEMPORARY_EVENTS" && c.1 == vec![NOVO[0], NOVO[1], 1]));
+        assert!(j.conta("TASK_CLEAR_LOOK_AT") >= 2);
+        // outro modelo: a cena começa de novo (não fica "no lugar" com o ped velho)
+        p.pedir_previa(Some(m(1)));
+        p.tick(t + 2 * PASSO_MS, &mut j);
+        assert!(!p.no_lugar);
+        assert!(QUIETO_NATIVAS.iter().all(|n| n.rva != 0x022D_3120));
+        assert_eq!((CLEAR_PED_TASKS_IMMEDIATELY.hash, CLEAR_PED_TASKS_IMMEDIATELY.rva), (crate::historia_save::CLEAR_PED_TASKS_IMMEDIATELY.hash, crate::historia_save::CLEAR_PED_TASKS_IMMEDIATELY.rva));
     }
 }

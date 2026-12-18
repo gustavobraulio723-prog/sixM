@@ -497,6 +497,9 @@ impl Gatilho {
 /// v130: a última conferência viu a NOSSA câmera na tela (GET_FINAL_RENDERED_CAM_COORD perto da pedida). Zera ao soltar/limpar.
 /// Os scripts leem com `SixmCameraOnScreen()` (a tela de personagem só fica transparente com isto) e a tela de carregamento espera isto.
 pub static NA_TELA: AtomicBool = AtomicBool::new(false);
+/// v161b: o ponto para onde a nossa câmera está apontada (POINT_CAM_AT_COORD); a foto do rosto projeta a cabeça com ele
+/// (sem depender da unidade/ordem do GET_FINAL_RENDERED_CAM_ROT, que o v161c mostrou não ser a que supusemos).
+pub static OLHANDO: std::sync::Mutex<Option<V3>> = std::sync::Mutex::new(None);
 /// v130: a cutscene da abertura da história ainda roda (win.rs liga no começo com primeira_vez_auto e desliga quando ela sai).
 /// A câmera de cinema só é criada depois: criada antes, a abertura tirava a tela dela.
 pub static ESPERAR_ABERTURA: AtomicBool = AtomicBool::new(false);
@@ -592,6 +595,9 @@ impl Plano {
 
     fn soltar_com(&mut self, j: &mut dyn Jogo, cam: i32, suave_ms: u32, agora: u64, devolve: bool, log: &mut Vec<String>) {
         NA_TELA.store(false, Ordering::Release);
+        if let Ok(mut o) = OLHANDO.lock() {
+            *o = None;
+        }
         let suave = suave_ms > 0;
         j.chamar(RENDER_SCRIPT_CAMS, &[0, suave as u64, suave_ms as u64, 1, 0, 0]);
         log.push(format!("camera: RENDER_SCRIPT_CAMS desligado ({}); volta para a camera do jogo", if suave { format!("transicao {suave_ms} ms") } else { "corte seco".into() }));
@@ -600,6 +606,9 @@ impl Plano {
 
     fn limpar(&mut self, j: &mut dyn Jogo, cam: Option<i32>, log: &mut Vec<String>) {
         NA_TELA.store(false, Ordering::Release);
+        if let Ok(mut o) = OLHANDO.lock() {
+            *o = None;
+        }
         if let Some(c) = cam {
             j.chamar(DESTROY_CAM, &[c as u32 as u64, 1]);
         }
@@ -654,6 +663,9 @@ impl Plano {
     }
 
     fn mover(j: &mut dyn Jogo, cam: i32, q: Quadro) {
+        if let Ok(mut o) = OLHANDO.lock() {
+            *o = Some(q.olha);
+        }
         let p = celulas(q.pos);
         j.chamar(SET_CAM_COORD, &[cam as u32 as u64, p[0], p[1], 0]);
         let o = celulas(q.olha);

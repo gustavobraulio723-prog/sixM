@@ -48,7 +48,7 @@ Config.palco = {
     -- câmera ao rosto (m), `fov`. v159b: a câmera mira a CABEÇA do ped (o multiSIX acha onde ela está) e a foto é recortada
     -- em volta dela (0,46 m de lado); `altura` (acima do ponto do personagem) só vale se o multiSIX não achar a cabeça.
     -- A 0,9 m e fov 28 a cabeça enchia a tela e o recorte cortava o rosto; a 1,3 m e fov 30 sobra espaço em volta.
-    -- Fotos velhas: as do v159 (mods\sixm-cache\rostos\*.png) são apagadas e tiradas de novo (rostos\v2).
+    -- Fotos velhas: as do v159 (mods\sixm-cache\rostos\*.png) e as do v159b (rostos\v2) são apagadas e tiradas de novo (rostos\v3).
     rosto = { altura = 0.62, distancia = 1.3, fov = 30.0 },
 }
 

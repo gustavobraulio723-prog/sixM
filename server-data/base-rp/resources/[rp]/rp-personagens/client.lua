@@ -399,22 +399,23 @@ local function cameraPalco(log)
         angulo = math.deg(math.atan(ry, rx)), giro = 0.0, fov = tonumber(p.fov) or 40.0 })
 end
 
--- v157: câmera da foto do rosto (Config.palco.rosto): de frente, perto. v159b: mira a CABEÇA do ped (SixmStagePedHead:
--- osso da cabeça ou altura medida, multiSIX npc.rs), não uma altura fixa; o multiSIX recorta em volta da cabeça projetada.
+-- v157: câmera da foto do rosto (Config.palco.rosto): de frente, perto. v161b: mira a CABEÇA do ped da prévia
+-- (SixmStagePedHead: só quando ele já está no lugar do palco). Sem cabeça: sem foto (o v161c mirava o ponto do palco
+-- enquanto o ped estava a 1,5 m dali: 7 de 17 fotos eram só a parede). true = câmera pedida.
 local function cameraRosto()
     local p = palcoCfg
     local a, r = p.personagem, type(p.rosto) == 'table' and p.rosto or {}
-    local h = tonumber(a.heading) or 0.0
+    if not SixmStagePedHead then return false end
     local cx, cy, cz
-    if SixmStagePedHead then
-        local t0 = GetGameTimer()
-        repeat
-            cx, cy, cz = SixmStagePedHead()
-            if not cx then Wait(100) end
-        until cx or GetGameTimer() - t0 > 1500
-    end
-    if not cx then cx, cy, cz = a.x, a.y, a.z + (tonumber(r.altura) or 0.62) end
-    SixmCameraCinematic(cx, cy, cz, { raio = tonumber(r.distancia) or 0.9, altura = 0.02, angulo = h, giro = 0.0, fov = tonumber(r.fov) or 28.0 })
+    local t0 = GetGameTimer()
+    repeat
+        cx, cy, cz = SixmStagePedHead()
+        if not cx then Wait(100) end
+    until cx or jogando or GetGameTimer() - t0 > 4000
+    if not cx then return false end
+    SixmCameraCinematic(cx, cy, cz, { raio = tonumber(r.distancia) or 1.3, altura = 0.02, angulo = tonumber(a.heading) or 0.0,
+        giro = 0.0, fov = tonumber(r.fov) or 30.0 })
+    return true
 end
 
 local function ligarPalco(p)
@@ -630,26 +631,37 @@ end
 
 -- v157: foto do rosto do ped que está no palco (multiSIX rostos.rs): câmera no rosto, a tela some por um instante
 -- (a foto é do jogo, sem a nossa tela), a câmera volta. true quando a foto ficou pronta.
+local FOTO_TENTATIVAS = 3
 local function fotografar(id)
     if not (palcoCfg and SixmPedPhoto and SixmPedPhotoAvailable and SixmPedPhotoAvailable()) then return false, 'photos not available' end
     if jogando or not palcoAtivo then return false, 'the character screen is closed' end
     fotografando = true
-    cameraRosto()
-    Wait(1200) -- a câmera chega e o jogo carrega o detalhe do rosto
     local ok, why = false, 'busy'
-    if SixmPedPhoto(id) then
-        why = 'timeout'
-        local t0 = GetGameTimer()
-        while GetGameTimer() - t0 < 12000 do
-            Wait(150)
-            local st, w = SixmPedPhotoStatus(id)
-            if st == 'done' then ok, why = true, nil break end
-            if st == 'failed' then why = w or 'failed' break end
+    -- v161b: até 3 tentativas (o multiSIX recusa a foto sem o ped no lugar, com a câmera andando ou fora da cabeça)
+    for tentativa = 1, FOTO_TENTATIVAS do
+        if jogando or fotosCancelar then why = 'cancelled' break end
+        if not cameraRosto() then
+            why = 'the person is not on the stage'
+        else
+            Wait(1200) -- a câmera chega e o jogo carrega o detalhe do rosto
+            why = 'busy'
+            if SixmPedPhoto(id) then
+                why = 'timeout'
+                local t0 = GetGameTimer()
+                while GetGameTimer() - t0 < 12000 do
+                    Wait(150)
+                    local st, w = SixmPedPhotoStatus(id)
+                    if st == 'done' then ok, why = true, nil break end
+                    if st == 'failed' then why = w or 'failed' break end
+                end
+            end
         end
+        if ok or (why and why:find('left the stage')) then break end
+        print(('rp-personagens: foto do rosto de %s, tentativa %d/%d: %s'):format(id, tentativa, FOTO_TENTATIVAS, tostring(why)))
     end
     if not jogando then cameraPalco() end -- v159b: entrou no jogo no meio da foto: a câmera é da descida
     fotografando = false
-    if not ok then print(('rp-personagens: foto do rosto de %s falhou: %s'):format(id, tostring(why))) end
+    if not ok then print(('rp-personagens: foto do rosto de %s: sem foto (%s)'):format(id, tostring(why))) end
     return ok, why
 end
 
