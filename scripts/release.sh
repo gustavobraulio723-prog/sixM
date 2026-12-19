@@ -45,6 +45,9 @@ STAGE=$(mktemp -d); trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$STAGE/mods" "$STAGE/6M-launcher"
 SRC=${VODKA:-$OLD}
 cp "$SRC/vodka.exe" "$SRC/vodka-launcher.exe" "$STAGE/"
+# v167: os shaders de substituição do VODKA andam junto com o vodka.exe (o 0.8 confere o pacote; um vodka.exe novo
+# com os shaders antigos dá "Fix needed" e imagem errada). Vêm do artifact (--vodka) ou do que já está publicado.
+if [[ -d $SRC/shader-replace ]]; then cp -r "$SRC/shader-replace" "$STAGE/"; elif [[ -d $OLD/shader-replace ]]; then cp -r "$OLD/shader-replace" "$STAGE/"; fi
 for f in LICENSE-VODKA.txt LEIA-ME-6M.txt; do [[ -f $SRC/$f ]] && cp "$SRC/$f" "$STAGE/" || { [[ -f $OLD/$f ]] && cp "$OLD/$f" "$STAGE/"; }; done
 cp "$WIN/sixm-play.exe" "$STAGE/"
 cp "$WIN/sixm_loader.dll" "$STAGE/mods/sixm_client.dll"
