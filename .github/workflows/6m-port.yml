@@ -71,6 +71,19 @@ jobs:
           if ($LASTEXITCODE -ne 0) { rustup toolchain install; }
           rustc --version
 
+      - name: Shaders compilados do VODKA oficial (mesma versão)
+        shell: pwsh
+        run: |
+          # O DXC do GitHub gera bytes diferentes do DXC de quem faz o VODKA, e o script deles confere o pacote
+          # (SHADER_PACK_SHA256). O 6M não muda shader nenhum: usa os compilados do zip oficial da mesma versão
+          # (patch 0004).
+          $url = "https://github.com/skuza-oss/vodka/releases/download/$env:VODKA_TAG/vodka-win64.zip"
+          Invoke-WebRequest -Uri $url -OutFile upstream.zip
+          Expand-Archive upstream.zip -DestinationPath upstream
+          $dir = Get-ChildItem upstream -Recurse -Directory -Filter shader-replace | Select-Object -First 1
+          if (-not $dir) { throw "O zip oficial do VODKA $env:VODKA_TAG não tem shader-replace" }
+          "SIXM_UPSTREAM_SHADERS=$($dir.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
+
       - name: Montar (script de release do VODKA)
         shell: pwsh
         working-directory: vodka

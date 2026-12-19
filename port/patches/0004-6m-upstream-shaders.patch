@@ -1,0 +1,38 @@
+From 0ea4ac456d5444216bb008207c091e3fbdade31b Mon Sep 17 00:00:00 2001
+From: 6M <n@x>
+Date: Sat, 19 Dec 2026 12:41:59 -0800
+Subject: [PATCH] 0004-6m-upstream-shaders
+
+---
+ scripts/build-release.ps1 | 15 +++++++++++++++
+ 1 file changed, 15 insertions(+)
+
+diff --git a/scripts/build-release.ps1 b/scripts/build-release.ps1
+index d522ad1..ed9151c 100644
+--- a/scripts/build-release.ps1
++++ b/scripts/build-release.ps1
+@@ -420,6 +420,21 @@ Assert-BuildId 'vodka-launcher.exe' ([IO.File]::ReadAllBytes($launcherExe)) $bui
+ # build.rs writes shader output below the checkout, independent of CARGO_TARGET_DIR.
+ $shaderSource = Join-Path $repo 'shaders\replace'
+ $shaderOutput = Join-Path $repo 'target\shader-replace'
++# 6M: the shader pack pinned in pcsetup.rs comes from upstream's own DXC; the CI's DXC writes
++# different bytes for the same sources. With SIXM_UPSTREAM_SHADERS (the shader-replace folder of
++# the upstream release zip of the same tag), use those exact compiled shaders. The 6M changes no shader.
++if ($env:SIXM_UPSTREAM_SHADERS) {
++    $upstream = (Resolve-Path -LiteralPath $env:SIXM_UPSTREAM_SHADERS).Path
++    $now = [DateTime]::UtcNow
++    foreach ($file in Get-ChildItem -LiteralPath $upstream -File -Recurse -Filter '*.dxil') {
++        $relative = $file.FullName.Substring($upstream.Length).TrimStart('\', '/')
++        $target = Join-Path $shaderOutput $relative
++        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $target) | Out-Null
++        Copy-Item -LiteralPath $file.FullName -Destination $target -Force
++        (Get-Item -LiteralPath $target).LastWriteTimeUtc = $now
++    }
++    Write-Host "6M: compiled shaders taken from upstream release ($upstream)"
++}
+ # Exclude shaders listed in RETIRED (crates/larp-gpu/src/retired_shaders.rs) so clean installs
+ # do not ship retired replacements or log "is retired" lines on boot (#227).
+ $shaderReplaceRs = Get-Content -Raw -LiteralPath (Join-Path $repo 'crates\larp-gpu\src\retired_shaders.rs')
+-- 
+2.43.0
+
