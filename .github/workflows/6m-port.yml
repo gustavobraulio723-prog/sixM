@@ -32,6 +32,8 @@ jobs:
         run: |
           $tag = (Get-Content port/VODKA_VERSION -Raw).Trim()
           if ($tag -notmatch '^v\d+\.\d+\.\d+$') { throw "port/VODKA_VERSION inválido: '$tag'" }
+          # Sem trocar fim de linha: os arquivos de metadados dos shaders (.views...) entram no hash do pacote.
+          git config --global core.autocrlf false
           git clone --depth 1 --branch $tag https://github.com/skuza-oss/vodka.git vodka
           if ($LASTEXITCODE -ne 0) { throw "git clone falhou ($LASTEXITCODE)" }
           "VODKA_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append
