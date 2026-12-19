@@ -78,6 +78,7 @@ pub mod tripla;
 pub mod carregando;
 pub mod carro;
 pub mod vehicle;
+pub mod veiculo;
 pub mod voz;
 pub mod zerado;
 

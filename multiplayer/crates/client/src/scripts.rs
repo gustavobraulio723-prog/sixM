@@ -560,6 +560,25 @@ function SixmGetVehicleFuel() return __comb_ler() end
 function SixmSetVehicleFuel(f) return __comb_por(tonumber(f) or -1) end
 -- v140: piso do tanque 0..1 (1.0 = combustivel infinito, 0.0 = normal)
 function SixmSetVehicleMinFuel(f) return __comb_min(tonumber(f) or -1) end
+-- v165: o carro para os scripts (veiculo.rs). alvo: 'current' (o carro em que o jogador esta) ou 'nearby' (o mais
+-- perto, achado por SixmGetNearbyVehicle). Leituras: nil fora de carro / longe ou antes da primeira leitura (0,5 s).
+-- Acoes: true se foi para a fila (roda no proximo tick do jogo), ou false e o motivo.
+local function __veic_tab(driver, key, lock, engine, eh, bh, model, name, dist)
+  if driver == nil then return nil end
+  return { driver = driver, keyLocked = key, lockStatus = lock, engineOn = engine, engineHealth = eh,
+           bodyHealth = bh, model = model, modelName = name, distance = dist }
+end
+function SixmGetVehicle() return __veic_tab(__veic_ler()) end
+function SixmGetNearbyVehicle(r) return __veic_tab(__veic_perto(tonumber(r) or 5)) end
+function SixmSetVehicleDoorsLocked(alvo, n) return __veic_acao('tranca', tostring(alvo or 'current'), tonumber(n) or -1, false) end
+function SixmUnlockVehicleKeys(alvo) return __veic_acao('destravar', tostring(alvo or 'current'), 0, false) end
+function SixmLockVehicleKeys(alvo) return __veic_acao('travar', tostring(alvo or 'current'), 0, false) end
+function SixmSetVehicleEngine(on)
+  if on == nil then return __veic_acao('soltar', 'current', 0, false) end
+  return __veic_acao(on and 'ligar' or 'desligar', 'current', 0, false)
+end
+function SixmSetVehicleDoor(alvo, porta, abrir) return __veic_acao('porta', tostring(alvo or 'current'), tonumber(porta) or -1, abrir and true or false) end
+function SixmRepairVehicle(alvo) return __veic_acao('consertar', tostring(alvo or 'current'), 0, false) end
 function SixmSetProtagonist(v) return __protagonista(tostring(v or '')) end
 -- v157: corpo OTHER (npc.rs): peds comuns do jogo como corpo do personagem. Catálogo: { {id, label, sexo ('M'/'F'),
 -- hash ('0x...'), foto (true se a foto do rosto já existe)}, ... }. SixmStagePed(id) mostra o ped no palco (nil = o
@@ -1059,6 +1078,48 @@ impl Runtime {
             })?,
         )?;
         g.set("__comb_por", lua.create_function(|_, f: f64| Ok(crate::combustivel::por(f)))?)?;
+        // v165: carro (veiculo.rs)
+        fn veic_valores(i: Option<crate::veiculo::Info>) -> (Option<bool>, Option<bool>, Option<i32>, Option<bool>, Option<f32>, Option<f32>, Option<String>, Option<String>, Option<f32>) {
+            match i {
+                Some(i) => (
+                    Some(i.motorista),
+                    Some(i.chave_travada),
+                    Some(i.tranca),
+                    Some(i.motor),
+                    Some(i.saude_motor),
+                    Some(i.saude_lataria),
+                    Some(format!("0x{:016X}", i.modelo)),
+                    Some(crate::carro::nome_do_modelo(i.modelo)),
+                    Some(i.distancia),
+                ),
+                None => (None, None, None, None, None, None, None, None, None),
+            }
+        }
+        g.set("__veic_ler", lua.create_function(|_, ()| Ok(veic_valores(crate::veiculo::atual())))?)?;
+        g.set("__veic_perto", lua.create_function(|_, r: f64| Ok(veic_valores(crate::veiculo::perto(r))))?)?;
+        g.set(
+            "__veic_acao",
+            lua.create_function(|_, (o, alvo, n, abrir): (String, String, f64, bool)| {
+                use crate::veiculo::{Acao, Alvo};
+                let Some(alvo) = Alvo::de(&alvo) else { return Ok((false, Some("target must be 'current' or 'nearby'".to_string()))) };
+                let n = if n.is_finite() { n.round() as i32 } else { -1 };
+                let a = match o.as_str() {
+                    "tranca" => Acao::Tranca { alvo, estado: n },
+                    "destravar" => Acao::Chave { alvo, travar: false },
+                    "travar" => Acao::Chave { alvo, travar: true },
+                    "ligar" => Acao::Motor(Some(true)),
+                    "desligar" => Acao::Motor(Some(false)),
+                    "soltar" => Acao::Motor(None),
+                    "porta" => Acao::Porta { alvo, porta: n, abrir },
+                    "consertar" => Acao::Consertar { alvo },
+                    _ => return Ok((false, Some("unknown action".to_string()))),
+                };
+                Ok(match crate::veiculo::pedir(a) {
+                    Ok(()) => (true, None),
+                    Err(m) => (false, Some(m.to_string())),
+                })
+            })?,
+        )?;
         g.set("__comb_min", lua.create_function(|_, f: f64| Ok(crate::combustivel::minimo(f)))?)?;
         g.set("__vida_dano", lua.create_function(|_, n: f64| Ok(n.is_finite() && crate::vida::danificar(n.round() as i32)))?)?;
         g.set("__protagonista", lua.create_function(|_, v: String| Ok(crate::protagonista::alvo_de(&v).is_some_and(crate::protagonista::pedir)))?)?;
@@ -1825,6 +1886,20 @@ mod tests {
         );
         let out = s.poll();
         assert!(out.logs.iter().any(|l| l.contains("nil nil false false")), "{:?}", out.logs);
+    }
+
+    #[test]
+    fn veiculo_fora_do_jogo() {
+        // v165: sem o jogo, leituras nil; ações recusadas com motivo; alvo errado recusado antes
+        let mut s = one(
+            "local ok1, m1 = SixmUnlockVehicleKeys('current'); local ok2, m2 = SixmSetVehicleDoor('lua', 0, true); print(tostring(SixmGetVehicle()) .. '|' .. tostring(SixmGetNearbyVehicle(5)) .. '|' .. tostring(ok1) .. '|' .. tostring(m1) .. '|' .. tostring(ok2) .. '|' .. tostring(m2) .. '|' .. tostring(SixmSetVehicleEngine(nil)))",
+        );
+        let out = s.poll();
+        assert!(
+            out.logs.iter().any(|l| l.contains("nil|nil|false|vehicle functions only run in the game|false|target must be 'current' or 'nearby'|false")),
+            "{:?}",
+            out.logs
+        );
     }
 
     #[test]

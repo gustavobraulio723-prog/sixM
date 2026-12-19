@@ -613,6 +613,11 @@ pub mod carro {
     /// Sem chave ("Clone Key"): (Vehicle 2, BOOL @+0x10: `cmp dword [rax+0x10],0`). 0 limpa o bit 13 (0x2000).
     /// Kerosene (MIT) `research/vehicles/NOTES.md:196-204`, visto no jogo por eles; `src/nokey.cpp:8-12`.
     pub const SET_VEHICLE_NEEDS_KEYS: Nat = (0x04A9_3EA0, 0xE0EF_4FFB_6A7C_23C7);
+    /// v165: (Vehicle 2) -> BOOL. [file] 2026-12-19 objdump do handler no exe e95020b2…: copia os 16 bytes de
+    /// args[0] (`vmovups (%rax)`), chama 0x145E8B2C0 e grava `movzbl %al` no resultado; `movabs` com o hash no caminho
+    /// de argc negativo. Verdadeiro enquanto um dos dois bits da chave (12/13) está ligado (FasterMP `car_keys.rs`,
+    /// só o fato; o par de bits: Kerosene MIT `src/nokey.cpp`).
+    pub const VEHICLE_IS_KEY_LOCKED: Nat = (0x04A9_6D60, 0x4ED3_FB8C_7EAA_94AF);
     /// Idem, bit 12 (0x1000). (Vehicle 2, BOOL @+0x10).
     pub const SET_VEHICLE_NEVER_UNLOCKS: Nat = (0x04A9_3F00, 0xEF71_85CF_3B34_C7C6);
     /// Combustível (Kerosene `research/vehicles/NOTES.md:180-193`, visto no jogo): (Vehicle 2, f32 @+0x10: `vmovss`),

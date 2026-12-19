@@ -664,6 +664,9 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     for l in crate::roupa::vivo::iniciar(mem, base) {
         log.line(&l);
     }
+    for l in crate::veiculo::vivo::iniciar(mem, base) {
+        log.line(&l);
+    }
     for l in crate::combustivel::vivo::iniciar(mem, base) {
         log.line(&l);
     }
@@ -1881,7 +1884,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
         for l in crate::vida::vivo::drenar() {
             log.line(&l);
         }
-        for l in crate::combustivel::vivo::drenar().into_iter().chain(crate::painel::vivo::drenar()).chain(crate::palco::vivo::drenar()) {
+        for l in crate::combustivel::vivo::drenar().into_iter().chain(crate::veiculo::vivo::drenar()).chain(crate::painel::vivo::drenar()).chain(crate::palco::vivo::drenar()) {
             log.line(&l);
         }
         for l in crate::roupa::drenar() {
