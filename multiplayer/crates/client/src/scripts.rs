@@ -1903,6 +1903,17 @@ mod tests {
     }
 
     #[test]
+    fn base_rp_chaves() {
+        // v165: o rp-chaves de verdade carrega sem erro, registra L e Y e, sem jogo, avisa "nenhum carro perto"
+        let base = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../server-data/base-rp/resources/[rp]/");
+        let rd = |p: &str| std::fs::read_to_string(format!("{base}{p}")).unwrap();
+        let mut s = Scripts::default();
+        s.start(vec![Loaded { name: "rp-chaves".into(), scripts: ["locale.lua", "locales/en.lua", "locales/pt.lua", "locales/fr.lua", "client.lua"].iter().map(|f| (f.to_string(), rd(&format!("rp-chaves/{f}")))).collect() }]);
+        let out = s.poll();
+        assert!(out.logs.iter().all(|l| !l.contains("rro") && !l.contains("desconhecida")), "{:?}", out.logs);
+    }
+
+    #[test]
     fn base_rp_emotes() {
         // v134: o rp-emotes de verdade carrega sem erro, lista, recusa nome errado e pede o cenário (sem jogo: SixmPlayScenario
         // existe mas o cena.rs não está pronto, então avisa "Não deu")

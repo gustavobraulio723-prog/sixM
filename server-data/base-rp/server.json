@@ -24,6 +24,7 @@
     "rp-personagens",
     "rp-emotes",
     "rp-roupas",
+    "rp-chaves",
     "rp-exemplo"
   ],
   "admins": [
@@ -83,5 +84,5 @@
     "aparencia": "1",
     "aparencia_vestir": "1"
   },
-  "requiredClient": "4c2b599d7b83"
+  "requiredClient": "2064d6b15bd5"
 }
