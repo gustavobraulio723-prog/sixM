@@ -25,6 +25,12 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 120
     steps:
+      # Sem trocar fim de linha em nenhum checkout: os patches e o VODKA ficam iguais ao repositório (LF), e os
+      # metadados dos shaders (.views...) entram no SHADER_PACK_SHA256 do VODKA.
+      - name: Fim de linha como no repositório
+        shell: pwsh
+        run: git config --global core.autocrlf false
+
       - uses: actions/checkout@v4
 
       - name: Baixar o VODKA na versão anotada
@@ -32,8 +38,6 @@ jobs:
         run: |
           $tag = (Get-Content port/VODKA_VERSION -Raw).Trim()
           if ($tag -notmatch '^v\d+\.\d+\.\d+$') { throw "port/VODKA_VERSION inválido: '$tag'" }
-          # Sem trocar fim de linha: os arquivos de metadados dos shaders (.views...) entram no hash do pacote.
-          git config --global core.autocrlf false
           git clone --depth 1 --branch $tag https://github.com/skuza-oss/vodka.git vodka
           if ($LASTEXITCODE -ne 0) { throw "git clone falhou ($LASTEXITCODE)" }
           "VODKA_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append
