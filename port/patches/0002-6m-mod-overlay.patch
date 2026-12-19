@@ -1,21 +1,38 @@
+From 1fcaa833562d78804b4de24d00f6d9414615e15f Mon Sep 17 00:00:00 2001
+From: 6M <n@x>
+Date: Sat, 19 Dec 2026 12:27:05 -0800
+Subject: [PATCH 2/3] 0002-6m-mod-overlay
+
+---
+ crates/larp-gpu/src/dlssfg.rs                |   2 +
+ crates/larp-gpu/src/host.rs                  |   9 +
+ crates/larp-gpu/src/lib.rs                   |   1 +
+ crates/larp-gpu/src/modlayer.rs              | 445 +++++++++++++++++++
+ crates/larp-gpu/src/pipeline/manifest.rs     |  15 +-
+ crates/larp-hle/src/modules/gameinput.rs     |   2 +
+ crates/larp-hle/src/modules/gameinput/mnk.rs |   3 +-
+ crates/larp-hle/src/mouselook.rs             | 111 ++++-
+ 8 files changed, 576 insertions(+), 12 deletions(-)
+ create mode 100644 crates/larp-gpu/src/modlayer.rs
+
 diff --git a/crates/larp-gpu/src/dlssfg.rs b/crates/larp-gpu/src/dlssfg.rs
-index 864d5c1..6ffe949 100644
+index d540425..4d1a578 100644
 --- a/crates/larp-gpu/src/dlssfg.rs
 +++ b/crates/larp-gpu/src/dlssfg.rs
-@@ -1336,6 +1336,8 @@ impl Presenting {
+@@ -1603,6 +1603,8 @@ impl Presenting {
                          crate::planes::record(host, list, &back, size, format, plane, *viewed, true);
                      }
                  }
 +                // 6M: the mod's picture (`crate::modlayer`), drawn as last uploaded.
 +                let _ = crate::modlayer::record(host, list, &back, size, format, &mut || to(&mut state, D3D12_RESOURCE_STATE_RENDER_TARGET), false);
                  if crate::overlay::shown() {
-                     to(&mut state, D3D12_RESOURCE_STATE_COPY_DEST);
+                     to(&mut state, D3D12_RESOURCE_STATE_RENDER_TARGET);
                      panel = crate::overlay::record(host, list, &back, format, size[0], size[1]);
 diff --git a/crates/larp-gpu/src/host.rs b/crates/larp-gpu/src/host.rs
-index 36b9dc3..5550408 100644
+index 9b57c63..13f3fdd 100644
 --- a/crates/larp-gpu/src/host.rs
 +++ b/crates/larp-gpu/src/host.rs
-@@ -16299,6 +16299,12 @@ impl Host {
+@@ -18975,6 +18975,12 @@ impl Host {
                      crate::planes::record(self, list, &back, size, format, &plane.0.texture, plane.1, true);
                  }
              }
@@ -25,24 +42,24 @@ index 36b9dc3..5550408 100644
 +                    to(&mut state, D3D12_RESOURCE_STATE_RENDER_TARGET);
 +                }
 +            }, true);
-             let capture = crate::capture::wanted(frame)
-                 .then(|| {
-                     if drawn && !crate::capture::scene_only() {
-@@ -16348,6 +16354,9 @@ impl Host {
+ 
+             let diagnostic_composed = diagnostic_capture && drawn && !crate::capture::scene_only();
+             let composed_capture = (diagnostic_composed || photo.is_some())
+@@ -19024,6 +19030,9 @@ impl Host {
                  // Until the list that copies from it has run.
                  retire(panel);
              }
 +            if let Some(upload) = modlayer {
 +                retire(upload);
 +            }
-             if let Some((buffer, footprint)) = capture {
-                 crate::capture::save_read_back(frame, &buffer, &footprint);
-             }
+             let diagnostic = if diagnostic_composed { composed_capture.as_ref() } else { scene_capture.as_ref() };
+             if let Some((buffer, footprint)) = diagnostic {
+                 crate::capture::save_read_back(frame, buffer, footprint);
 diff --git a/crates/larp-gpu/src/lib.rs b/crates/larp-gpu/src/lib.rs
-index fe576dc..389f23c 100644
+index 460a157..d77a0bd 100644
 --- a/crates/larp-gpu/src/lib.rs
 +++ b/crates/larp-gpu/src/lib.rs
-@@ -65,6 +65,7 @@ pub mod xess;
+@@ -66,6 +66,7 @@ pub mod xess;
  pub mod xefg;
  mod fsrfg;
  pub mod capture;
@@ -502,10 +519,10 @@ index 0000000..d61eb54
 +    texture.filter(|_| made.is_ok())
 +}
 diff --git a/crates/larp-gpu/src/pipeline/manifest.rs b/crates/larp-gpu/src/pipeline/manifest.rs
-index aba9ec3..02da5e8 100644
+index 801189b..79e5875 100644
 --- a/crates/larp-gpu/src/pipeline/manifest.rs
 +++ b/crates/larp-gpu/src/pipeline/manifest.rs
-@@ -654,13 +654,14 @@ impl Parts {
+@@ -818,13 +818,14 @@ impl Parts {
  
  /// This run's identity, `None` (no manifest) if the executable cannot be read.
  fn identity_now(dir: &Path) -> Option<[u8; IDENTITY]> {
@@ -528,23 +545,23 @@ index aba9ec3..02da5e8 100644
      // selected adapter there is no reliable replacement identity to reuse.
      crate::host::host()?;
 diff --git a/crates/larp-hle/src/modules/gameinput.rs b/crates/larp-hle/src/modules/gameinput.rs
-index cc3769c..4b96018 100644
+index 8c82f56..fa5dff1 100644
 --- a/crates/larp-hle/src/modules/gameinput.rs
 +++ b/crates/larp-hle/src/modules/gameinput.rs
-@@ -556,6 +556,8 @@ fn menu_input(mut pad: PadState, mut keys: Vec<KeyState>, back: crate::settings:
+@@ -768,6 +768,8 @@ fn menu_input(
      let anything = !keys.is_empty() || pad.pressed();
      let raw_vks: Vec<u8> = keys.iter().map(|k| k.virtual_key).collect();
      let (taken, closing) = crate::settings::input_with_pad_ids(held, anything, &raw_vks, back.ids);
 +    // 6M: a mod's picture that takes the keyboard (a chat box) holds the title's input too.
 +    let taken = taken || larp_gpu::modlayer::input_taken();
      filter_menu_input(&mut pad, &mut keys, back.held, closing);
-     mnk::CLOSING_INPUTS.store(closing, Ordering::Release);
-     mnk::MENU_OPEN.store(taken, Ordering::Release);
+     if chord && closing & crate::settings::TOGGLE != 0 {
+         pad.buttons &= !(VIEW | MENU);
 diff --git a/crates/larp-hle/src/modules/gameinput/mnk.rs b/crates/larp-hle/src/modules/gameinput/mnk.rs
-index 0c91d48..af4a04c 100644
+index 2d822f2..58c42c9 100644
 --- a/crates/larp-hle/src/modules/gameinput/mnk.rs
 +++ b/crates/larp-hle/src/modules/gameinput/mnk.rs
-@@ -2481,7 +2481,8 @@ pub(super) fn sample(keys: &[KeyState], taps: &mut Taps) -> Option<Sample> {
+@@ -2648,7 +2648,8 @@ pub(super) fn sample(keys: &[KeyState], taps: &mut Taps) -> Option<Sample> {
      // (hotwiring / lockpicking / fishing), the mouse drives a positional 360°
      // virtual right stick that holds its exact angle steady when you stop moving.
      let in_world = ui == UiMode::None && crate::mouselook::menu_or_paused().is_none();
@@ -555,10 +572,10 @@ index 0c91d48..af4a04c 100644
      let radial_wheel = crate::mouselook::radial_wheel_active();
      let rs_mouse = native_eligible && rs_mouse_held;
 diff --git a/crates/larp-hle/src/mouselook.rs b/crates/larp-hle/src/mouselook.rs
-index 551eefa..c1eaf58 100644
+index c1dfb78..524dc4d 100644
 --- a/crates/larp-hle/src/mouselook.rs
 +++ b/crates/larp-hle/src/mouselook.rs
-@@ -312,7 +312,12 @@ unsafe extern "C" fn look_returned(_rax: u64, slot: *mut u64) {
+@@ -315,7 +315,12 @@ unsafe extern "C" fn look_returned(_rax: u64, slot: *mut u64) {
      let (sx, sy) = (zoom(0x30), zoom(0x34));
      let inv_y = INVERT_Y.load(Ordering::Relaxed);
      let scale = [sens * sx, if inv_y { sens * sy } else { -sens * sy }];
@@ -572,16 +589,16 @@ index 551eefa..c1eaf58 100644
      if dx == 0 && dy == 0 {
          return;
      }
-@@ -390,7 +395,7 @@ impl TickLock {
+@@ -393,7 +398,7 @@ impl TickLock {
  fn take_delta(block: usize, engine_ms: u32, scale: [f32; 2]) -> (i32, i32) {
      let now = now_us();
      let last = LAST_LOOK_US.swap(now, Ordering::Relaxed);
--    if !CAPTURED.load(Ordering::Relaxed)
+-    if !captured()
 +    if !look_on()
          || RIGHT_STICK_OVERRIDE.load(Ordering::Relaxed)
          || STICK_ROUTED.load(Ordering::Relaxed)
          || radial_wheel_active()
-@@ -482,6 +487,104 @@ pub(crate) fn set_invert_y(on: bool) {
+@@ -485,6 +490,104 @@ pub(crate) fn set_invert_y(on: bool) {
      INVERT_Y.store(on, Ordering::Relaxed);
  }
  
@@ -680,27 +697,30 @@ index 551eefa..c1eaf58 100644
 +/// takes the input. Checked where the counts are gathered and taken, so a screen
 +/// opened between two polls of the pad turns nothing.
 +fn look_on() -> bool {
-+    CAPTURED.load(Ordering::Relaxed) && !larp_gpu::modlayer::input_taken()
++    captured() && !larp_gpu::modlayer::input_taken()
 +}
 +
  /// Whether the mouse is captured for the look now.
  pub fn captured() -> bool {
-     CAPTURED.load(Ordering::Relaxed)
-@@ -534,7 +637,7 @@ unsafe extern "system" fn raw_wndproc(
+     CAPTURED.load(Ordering::Relaxed) && !crate::modules::gameinput::mnk::menu_open()
+@@ -538,7 +641,7 @@ unsafe extern "system" fn raw_wndproc(
      lparam: isize,
  ) -> isize {
      use windows_sys::Win32::UI::WindowsAndMessaging::{DefWindowProcW, WM_INPUT};
--    if msg == WM_INPUT && CAPTURED.load(Ordering::Relaxed) {
+-    if msg == WM_INPUT && captured() {
 +    if msg == WM_INPUT && look_on() {
          raw_input(lparam);
      }
      // SAFETY: Win32 requires DefWindowProcW on WM_INPUT so the system frees the input buffer.
-@@ -787,7 +890,7 @@ pub fn window_message(hwnd: *mut std::ffi::c_void, message: u32, lparam: isize)
+@@ -815,7 +918,7 @@ pub fn window_message(hwnd: *mut std::ffi::c_void, message: u32, lparam: isize)
      if foreground == hwnd && RAW_WINDOW.swap(hwnd as usize, Ordering::Relaxed) != hwnd as usize {
          register_raw(hwnd);
      }
--    if message == WM_INPUT && CAPTURED.load(Ordering::Relaxed) {
+-    if message == WM_INPUT && captured() {
 +    if message == WM_INPUT && look_on() {
          raw_input(lparam);
      }
  }
+-- 
+2.43.0
+

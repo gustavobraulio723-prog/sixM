@@ -1,35 +1,45 @@
+From ce0d975324eb835106b4f68c7b41479ced52ee95 Mon Sep 17 00:00:00 2001
+From: 6M <n@x>
+Date: Sat, 19 Dec 2026 12:27:06 -0800
+Subject: [PATCH 3/3] 0003-6m-face-photo
+
+---
+ crates/larp-gpu/src/host.rs     |  12 +-
+ crates/larp-gpu/src/modlayer.rs | 200 ++++++++++++++++++++++++++++++++
+ 2 files changed, 211 insertions(+), 1 deletion(-)
+
 diff --git a/crates/larp-gpu/src/host.rs b/crates/larp-gpu/src/host.rs
-index 5550408..def4ad8 100644
+index 13f3fdd..c10b837 100644
 --- a/crates/larp-gpu/src/host.rs
 +++ b/crates/larp-gpu/src/host.rs
-@@ -16198,7 +16198,9 @@ impl Host {
-         let texture = &shown.texture;
-         // Frame generation shows the frame itself, behind the frames it
+@@ -18865,7 +18865,9 @@ impl Host {
          // generates before it, unless the frame is read back at once.
--        let read_now = crate::capture::wanted(frame) || crate::capture::listed(frame);
+         let photo = crate::capture::photo::claim_pending();
+         let diagnostic_capture = crate::capture::wanted(frame);
+-        let read_now = diagnostic_capture || crate::capture::listed(frame) || photo.is_some();
 +        // 6M: a face photo for the mod (`modlayer::photo_wanted`) is read back at once too.
-+        let photo = crate::modlayer::photo_wanted();
-+        let read_now = crate::capture::wanted(frame) || crate::capture::listed(frame) || photo;
++        let face_photo = crate::modlayer::photo_wanted();
++        let read_now = diagnostic_capture || crate::capture::listed(frame) || photo.is_some() || face_photo;
          let laid: Vec<crate::dlssfg::Over> = over.iter().map(|plane| (plane.0, plane.1)).collect();
          let xefg = crate::xefg::presents();
-         let dlssfg_t0 = std::time::Instant::now();
-@@ -16299,6 +16301,11 @@ impl Host {
+         crate::sharpen::trim_disabled();
+@@ -18975,6 +18977,11 @@ impl Host {
                      crate::planes::record(self, list, &back, size, format, &plane.0.texture, plane.1, true);
                  }
              }
 +            // 6M: the frame the mod asked for, before its own picture goes over it.
-+            let photo = photo.then(|| {
++            let face_read = face_photo.then(|| {
 +                to(&mut state, D3D12_RESOURCE_STATE_COPY_SOURCE);
 +                crate::capture::read_back(&self.device, list, &back)
 +            });
              // 6M: a mod's picture over the frame (`crate::modlayer`), under the layer's panels.
              let modlayer = crate::modlayer::record(self, list, &back, size, format, &mut || {
                  if state != D3D12_RESOURCE_STATE_RENDER_TARGET {
-@@ -16360,6 +16367,9 @@ impl Host {
-             if let Some((buffer, footprint)) = capture {
-                 crate::capture::save_read_back(frame, &buffer, &footprint);
+@@ -19041,6 +19048,9 @@ impl Host {
+                 let hdr_paper_white = crate::hdr::hdr_active().then(crate::hdr::paper_white);
+                 let _ = photo.send(crate::capture::photo::PhotoFrame { buffer, footprint, hdr_paper_white });
              }
-+            if let Some(read) = photo {
++            if let Some(read) = face_read {
 +                crate::modlayer::photo_finish(read.as_ref());
 +            }
              {
@@ -250,3 +260,6 @@ index d61eb54..914b57e 100644
 +        assert!(photo_kind(DXGI_FORMAT_R8G8B8A8_UNORM).is_some() && photo_kind(DXGI_FORMAT_R32G32B32A32_FLOAT).is_none());
 +    }
 +}
+-- 
+2.43.0
+
