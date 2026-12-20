@@ -117,6 +117,13 @@ local function entrar(src, modo)
     if p.fase == 'jogando' then TriggerClientEvent('pvp:comecou', src) end
     atualizar(p)
     log(nome(src), 'entrou em', Config.modos[modo].nome, '(partida ' .. p.id .. ', ' .. n .. ' jogadores)')
+    -- bots de teste (nome Bot1, Bot2...) que estao no lobby seguem quem entrou
+    if Config.botsSeguem and not nome(src):match('^Bot%d') then
+        for _, s in ipairs(GetPlayers()) do
+            local b = tonumber(s)
+            if b ~= src and not naPartida[b] and nome(b):match('^Bot%d') then entrar(b, modo) end
+        end
+    end
 end
 
 -- ---------- fim ----------
@@ -321,4 +328,9 @@ end)
 RegisterCommand('pvpdano', function(src, args)
     if not admin(src) then return end
     ApplyDamageToPed(GetPlayerPed(tonumber(args[1])), tonumber(args[3] or 500), GetPlayerPed(tonumber(args[2])))
+end)
+-- pvpentrar <id> <modo>: coloca um jogador num modo (console ou admin)
+RegisterCommand('pvpentrar', function(src, args)
+    if not admin(src) then return end
+    entrar(tonumber(args[1]), args[2] or 'matamata')
 end)

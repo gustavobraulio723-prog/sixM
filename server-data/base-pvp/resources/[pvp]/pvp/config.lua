@@ -30,3 +30,6 @@ Config.zonaDano = 8           -- dano por segundo fora da zona
 Config.zonaMinimo = 8.0       -- raio final da zona (metros)
 Config.vidaKill = 50          -- vida devolvida a quem mata (mata-mata)
 Config.adminAce = 'command'   -- quem pode /pvpadmin e /anuncio
+
+-- teste: bots (Bot1, Bot2... do LIGAR-BOTS.bat) entram no mesmo modo que o jogador. false em servidor publico.
+Config.botsSeguem = true
