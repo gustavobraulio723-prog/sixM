@@ -3714,7 +3714,16 @@ mod tests {
         let mut s = Scripts::default();
         s.start_download(addr, cache);
         let voltas: usize = std::env::var("SIXM_VOLTAS").ok().and_then(|v| v.parse().ok()).unwrap_or(300);
-        for _ in 0..voltas {
+        let ev = std::env::var("SIXM_EV").ok();
+        for volta in 0..voltas {
+            if volta == voltas / 2 {
+                if let Some(e) = &ev {
+                    if let Some((n, a)) = e.split_once('|') {
+                        println!("EVENTO {n} {a}");
+                        s.server_event(n, a);
+                    }
+                }
+            }
             let out = s.poll();
             for l in out.logs {
                 println!("LOG {l}");
@@ -3725,6 +3734,23 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         println!("RUNTIMES {}", s.runtimes.len());
+        if let Ok(e) = std::env::var("SIXM_EVAL") {
+            if let Some((r, code)) = e.split_once('|') {
+                if let Some(rt) = s.runtimes.iter().find(|x| x.name == r) {
+                    println!("EVAL {:?}", rt.eval(code));
+                }
+            }
+            for _ in 0..30 {
+                for l in s.poll().logs {
+                    println!("LOG {l}");
+                }
+            }
+            if let Ok(e2) = std::env::var("SIXM_EVAL2") {
+                if let Some(rt) = s.runtimes.iter().find(|x| e.starts_with(&format!("{}|", x.name))) {
+                    println!("EVAL2 {:?}", rt.eval(&e2));
+                }
+            }
+        }
     }
 
     #[test]

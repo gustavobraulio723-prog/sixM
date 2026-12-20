@@ -369,7 +369,8 @@ do
     GetVehicleNeonLightsColour = true, GetPedBoneCoords = true, GetWorldPositionOfEntityBone = true }
   local dois = { GetVehicleExtraColours = true }
   -- devolvem (achou?, valor) no FiveM
-  local par = { GetAmmoInClip = true, GetMaxAmmo = true, GetPedLastWeaponImpactCoord = true, GetCurrentPedWeapon = true,
+  local par = { GetGroundZFor_3dCoord = true, GetGroundZExcludingObjectsFor_3dCoord = true, GetHudScreenPositionFromWorldPosition = true,
+    GetAmmoInClip = true, GetMaxAmmo = true, GetPedLastWeaponImpactCoord = true, GetCurrentPedWeapon = true,
     GetCurrentPedVehicleWeapon = true, GetPedLastDamageBone = true, GetGroundZAndNormalFor_3dCoord = true, GetClosestVehicleNode = true,
     GetNthClosestVehicleNode = true, GetSafeCoordForPed = true, GetClosestVehicleNodeWithHeading = true }
   -- v181: qualquer outro nome com cara de nativa do GTA V (Verbo + Palavra: SetPedX, GetAmmoInClip, NetworkOverride...)
@@ -381,7 +382,8 @@ do
     'Destroy', 'Render', 'Shake', 'Stat', 'Prepare', 'Trigger', 'Modify', 'Distant', 'Suppress', 'Block', 'Allow', 'Toggle',
     'Register', 'Unregister', 'Animpostfx', 'Pin', 'Unpin', 'Ped', 'Hud', 'On', 'Thefeed', 'Explode', 'Shoot', 'Give', 'Make',
     'Set', 'Simulate', 'Refill', 'Replace', 'Spawn', 'Unlock', 'Lock', 'Switch', 'Use', 'Update', 'Open', 'Close', 'Instantly',
-    'Place', 'Pause', 'Unpause', 'Fade', 'Do', 'Find', 'Advance', 'Cap', 'Bypass', 'Change', 'Request', 'Send', 'Point', 'Stop' }
+    'Place', 'Pause', 'Unpause', 'Fade', 'Do', 'Find', 'Advance', 'Cap', 'Bypass', 'Change', 'Request', 'Send', 'Point', 'Stop',
+    'Scaleform', 'Push', 'Pop', 'Call', 'Network', 'Task', 'Stat', 'Leaderboards', 'Ui', 'Cam', 'Interior', 'Water', 'Weapon' }
   local function nativa(k)
     if #k < 8 or not k:match('^%u%l+%u%w*$') then return false end
     for _, v in ipairs(verbos) do
@@ -401,7 +403,7 @@ do
     if (k:match('^Has') and k:match('Loaded$')) or (k:match('^Is') and (k:match('Ready$') or k:match('Loaded$'))) then
       return function() warn(k) return true end
     end
-    if k:match('^Is') or k:match('^Has') or k:match('^Does') or k:match('^Was') or k:match('^Can') then
+    if k:match('^Is') or k:match('^Has') or k:match('^Does') or k:match('^Was') or k:match('^Can') or k:match('^GetIs') or k:match('^GetHas') then
       return function() warn(k) return false end
     end
     if k:match('^Get') then
