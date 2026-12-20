@@ -631,6 +631,7 @@ pub struct Carros {
     /// v140: desde quando o personagem existe (ms do tick); None = ainda não / sumiu (load).
     me_desde: Option<u64>,
     perto_adiado: bool,
+    perto_diag: bool,
     /// v140: carros que criamos, para olhar a tabela de pendentes 3 s depois de aparecer.
     frescos: Vec<(Entidade, u64)>,
     /// v140: carros para tirar a chave/rastreador: (carro, nasceu, próximo passo em `DESTRAVAR_MS`).
@@ -1590,6 +1591,14 @@ impl Carros {
                         || self.jogadores.values().any(|r| r.ent == Some(e));
                     if !ja && existe(j, e) && modelo_de(j, e) == t.model {
                         achado = Some((e, "GET_CLOSEST_VEHICLE"));
+                    } else if !self.perto_diag {
+                        // v173: diagnostico (uma vez por personagem): o que a busca devolveu quando nao achou
+                        self.perto_diag = true;
+                        let ex = existe(j, e);
+                        self.l(format!(
+                            "carro: busca em {:.1} {:.1} {:.1} (8 m, modelo {:#x}) devolveu {:#x}:{:#x} existe {ex} modelo {:#x} ja_usado {ja}",
+                            pos[0], pos[1], pos[2], t.model, e.0, e.1, if ex { modelo_de(j, e) } else { 0 }
+                        ));
                     }
                 }
                 match achado {
