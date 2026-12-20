@@ -59,6 +59,9 @@ struct Remote {
     dress_fold: u64,
     /// Received positions with their arrival time, for `boneco_suave` (smoothed following).
     buf: sixm_proto::interp::Buffer,
+    /// v190: facing the remote sent (degrees, `lv` heading), and the last aim task (when, goal, facing).
+    facing: f32,
+    aim_task: Option<(Instant, [f32; 3], f32)>,
 }
 
 /// Dressing a created puppet in the remote player's outfit (`aparencia_vestir = 1`).
@@ -112,8 +115,21 @@ impl Remote {
             dress: Dress::Idle,
             dress_fold: 0,
             buf: sixm_proto::interp::Buffer::new(SMOOTH_SAMPLES),
+            facing: 0.0,
+            aim_task: None,
         }
     }
+}
+
+/// v190 (`boneco_mira` = 1): while the remote aims (`CORPO_MIRA`), its puppet walks with its gun
+/// raised, aimed ahead of where the remote faces (TASK_GO_TO_COORD_WHILE_AIMING_AT_COORD).
+/// 0 = handler not checked yet, 1 = hash ok, 2 = wrong (never called).
+static AIM_HANDLER: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Where a puppet aims: 30 m ahead of the remote's facing (GTA heading: forward = (-sin h, cos h)), chest high.
+pub fn aim_point(from: [f32; 3], facing_deg: f32) -> [f32; 3] {
+    let h = facing_deg.to_radians();
+    [from[0] - h.sin() * 30.0, from[1] + h.cos() * 30.0, from[2] + 0.6]
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -473,6 +489,7 @@ pub fn update_remotes(remotes: &[crate::link::Remote]) {
                 r.pos = remote.pos;
                 r.vel = remote.vel;
                 r.at = now;
+                r.facing = remote.heading_deg;
                 if name_ok && !remote.name.is_empty() && r.name != remote.name {
                     r.name = remote.name.clone();
                 }
@@ -485,6 +502,7 @@ pub fn update_remotes(remotes: &[crate::link::Remote]) {
                 let model = shared.appearance.get(&remote.id).copied();
                 let name = if name_ok { remote.name.clone() } else { String::new() };
                 let mut r = Remote::new(remote.pos, remote.vel, name, now, None);
+                r.facing = remote.heading_deg;
                 if let Some(st) = to_state(remote.pos, remote.vel) {
                     r.buf.push(t, st);
                 }
@@ -574,6 +592,19 @@ pub fn status() -> Option<String> {
 pub fn spawn_tick(base: u64, thread: u64) {
     if ENABLED.load(Ordering::Acquire) && SPAWN_PENDING.load(Ordering::Acquire) {
         try_spawn(base, thread);
+    }
+}
+
+/// The aim task's handler carries its native hash (checked once in the image before the first call).
+fn aim_handler_ok(base: u64) -> bool {
+    match AIM_HANDLER.load(Ordering::Relaxed) {
+        1 => true,
+        2 => false,
+        _ => {
+            let ok = crate::cru::conferir_hash(&crate::win::SelfMem, base, native::TASK_GO_TO_COORD_WHILE_AIMING_AT_COORD, 0xC7A4_753F_EECE_A54C);
+            AIM_HANDLER.store(if ok { 1 } else { 2 }, Ordering::Relaxed);
+            ok
+        }
     }
 }
 
@@ -918,6 +949,37 @@ pub fn script_tick(base: u64, thread: u64) {
             let actual = walk.then(|| unpack_vec(&unsafe { hook::call_native(base, native::GET_ENTITY_COORDS, &[e.0, e.1, 1]) }));
             // Without walking every tick is a jump to the (slightly predicted) target, as before.
             let step = if walk { motion::decide(actual, r.pos, r.vel) } else { motion::Move::Teleport };
+            let mira = crate::estado::BONECO_MIRA.load(Ordering::Relaxed) && crate::estado::mirando(*id) && aim_handler_ok(base);
+            if mira && !matches!(step, motion::Move::Teleport) {
+                let (to, ratio) = match step {
+                    motion::Move::Walk { to, ratio } => (to, ratio),
+                    _ => (r.pos, 1.0),
+                };
+                let again = r.aim_task.is_none_or(|(at, goal, f)| {
+                    let d = ((goal[0] - to[0]).powi(2) + (goal[1] - to[1]).powi(2)).sqrt();
+                    let df = ((f - r.facing + 540.0).rem_euclid(360.0) - 180.0).abs();
+                    now.duration_since(at) > Duration::from_millis(400) || d > 0.75 || df > 8.0
+                });
+                if again {
+                    let args = motion::aim_while_going_args(e, to, aim_point(to, r.facing), ratio.max(1.0));
+                    unsafe { hook::call_native(base, native::TASK_GO_TO_COORD_WHILE_AIMING_AT_COORD, &args) };
+                    if r.aim_task.is_none() {
+                        shared.events.push(format!("player {id}: aiming (puppet raises its gun)"));
+                    }
+                    r.aim_task = Some((now, to, r.facing));
+                    r.last_task = None;
+                    r.tasks += 1;
+                }
+                r.moves += 1;
+                continue;
+            }
+            if r.aim_task.take().is_some() {
+                // stopped aiming: put the gun down (a plain walk task replaces the aim task)
+                let args = motion::go_straight_args(e, r.pos, 1.0, -1, 0.25, motion::NO_HEADING);
+                unsafe { hook::call_native(base, native::TASK_GO_STRAIGHT_TO_COORD, &args) };
+                r.last_task = Some((now, r.pos, 1.0));
+                r.tasks += 1;
+            }
             match step {
                 motion::Move::Teleport => {
                     let (c0, c1) = pack_vec(target);

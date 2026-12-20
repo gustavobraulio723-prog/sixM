@@ -77,6 +77,11 @@ pub mod native {
     /// from the callee at RVA 0x044E7260. [runtime] 2026-12-14: 24 tasks in 20 s on a created ped,
     /// no crash; the ped stayed within about 2 m of a moving target with no teleports.
     pub const TASK_GO_STRAIGHT_TO_COORD: u32 = 0x044C_5BE0;
+    /// (Ped, Vector3 to, Vector3 aim, f32 move ratio, f32 near, i32 raise, i32 flags, u32 firing, Entity) — cells as
+    /// `motion::aim_while_going_args`. Hash 0xC7A4753FEECEA54C; RVA and cell offsets from VISE (MIT)
+    /// `streaming-physics-ai-1.0.2.1.md`; raise 1 + flags 16 = gun raised, no firing (FasterMP's notes, fact only).
+    /// The handler's hash is checked in the image before the first call (`puppet::aim_handler_ok`).
+    pub const TASK_GO_TO_COORD_WHILE_AIMING_AT_COORD: u32 = 0x044C_5F80;
     pub const CREATE_PED_WITH_FLAGS: u32 = 0x04BC_9040;
     /// (Entity) -> BOOL. Not called by us yet.
     pub const DOES_ENTITY_EXIST: u32 = 0x03C0_7510;

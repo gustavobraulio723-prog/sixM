@@ -52,6 +52,7 @@ pub const CHAVES: &[&str] = &[
     // v189: GetEntityHealth/SetEntityHealth no padrão GTA V para scripts FiveM (fivem_cliente.lua)
     "vida_escala_gta5",
     "boneco_arma",
+    "boneco_mira",
 ];
 
 pub fn do_servidor(k: &str) -> bool {

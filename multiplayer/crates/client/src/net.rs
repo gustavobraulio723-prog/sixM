@@ -218,6 +218,7 @@ pub fn parse_ini(text: &str) -> Config {
             // v189: vida no padrão do GTA V para os scripts FiveM (100 = morto, 200 = cheio); global, lida pelo Lua
             "vida_escala_gta5" => crate::scripts::VIDA_GTA5.store(v == "1", std::sync::atomic::Ordering::Relaxed),
             "boneco_arma" => crate::armas::BONECO_ARMA.store(v == "1", std::sync::atomic::Ordering::Relaxed),
+            "boneco_mira" => crate::estado::BONECO_MIRA.store(v == "1", std::sync::atomic::Ordering::Relaxed),
             "menu_limpo" => cfg.menu_limpo = v == "1",
             k if k.starts_with("menu_esc_") => esc.set(k, v),
             "perf" => cfg.perf = v != "0",

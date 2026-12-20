@@ -156,9 +156,28 @@ pub fn go_straight_args(ped: (u64, u64), to: [f32; 3], ratio: f32, timeout_ms: i
     ]
 }
 
+/// Argument cells of `TASK::TASK_GO_TO_COORD_WHILE_AIMING_AT_COORD` on build 1.0.2.1: the handler unpacks
+/// +0 ped (16 B), +0x10 to (v3), +0x20 aim (v3), +0x30 f32 ratio, +0x38 f32 near, +0x40 i32 raise,
+/// +0x48 i32 flags, +0x50 u32 firing pattern, +0x58 entity to aim at (16 B, none here).
+pub fn aim_while_going_args(ped: (u64, u64), to: [f32; 3], aim: [f32; 3], ratio: f32) -> [u64; 13] {
+    let b = |v: f32| v.to_bits() as u64;
+    [ped.0, ped.1, b(to[0]) | (b(to[1]) << 32), b(to[2]), b(aim[0]) | (b(aim[1]) << 32), b(aim[2]), b(ratio), b(0.25), 1, 16, 0, 0, 0]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn v190_mira_celulas() {
+        let a = aim_while_going_args((7, 8), [1.0, 2.0, 3.0], [4.0, 5.0, 6.0], 2.0);
+        assert_eq!(&a[..2], &[7, 8]);
+        assert_eq!(f32::from_bits(a[2] as u32), 1.0);
+        assert_eq!(f32::from_bits((a[2] >> 32) as u32), 2.0);
+        assert_eq!(f32::from_bits(a[5] as u32), 6.0);
+        assert_eq!(f32::from_bits(a[6] as u32), 2.0);
+        assert_eq!((a[8], a[9], a[11], a[12]), (1, 16, 0, 0));
+    }
 
     #[test]
     fn remote_plausibility() {

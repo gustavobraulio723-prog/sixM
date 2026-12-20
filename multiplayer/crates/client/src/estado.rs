@@ -96,6 +96,22 @@ pub const CORPO_QUEDA: u16 = 2;
 pub const CORPO_RAGDOLL: u16 = 4;
 pub const CORPO_MIRA: u16 = 8;
 
+/// v190 (`boneco_mira` = 1): o boneco de quem está mirando levanta a arma (puppet.rs). carro.rs marca quem mira.
+pub static BONECO_MIRA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static MIRANDO: std::sync::Mutex<Vec<u16>> = std::sync::Mutex::new(Vec::new());
+
+pub fn set_mirando(id: u16, sim: bool) {
+    let mut a = MIRANDO.lock().unwrap_or_else(|e| e.into_inner());
+    a.retain(|x| *x != id);
+    if sim {
+        a.push(id);
+    }
+}
+
+pub fn mirando(id: u16) -> bool {
+    MIRANDO.lock().map(|a| a.contains(&id)).unwrap_or(false)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Carro {
     pub modelo: u64,

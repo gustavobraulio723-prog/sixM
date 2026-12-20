@@ -987,12 +987,15 @@ impl Carros {
     /// Jogadores do último snapshot com a extensão deles (`agora` = ms do mesmo relógio do tick).
     /// Quem está num carro entra em `jogadores`; quem saiu do carro (ou do jogo) sai, e o boneco desce.
     pub fn jogadores(&mut self, lista: &[(u16, Option<Ext>)], agora: u64) {
-        if !self.cfg.jogadores && !self.cfg.pulo {
+        if !self.cfg.jogadores && !self.cfg.pulo && !crate::estado::BONECO_MIRA.load(std::sync::atomic::Ordering::Relaxed) {
             return;
         }
         for (id, ext) in lista {
             let corpo = ext.map_or(0, |e| e.corpo);
             let antes = self.corpo_remoto.insert(*id, corpo).unwrap_or(0);
+            if (antes ^ corpo) & estado::CORPO_MIRA != 0 || (corpo & estado::CORPO_MIRA != 0 && antes == 0) {
+                crate::estado::set_mirando(*id, corpo & estado::CORPO_MIRA != 0);
+            }
             if antes != corpo {
                 self.l(format!("carro: jogador {id} corpo {}", estado::descrever_corpo(corpo)));
             }
@@ -1055,6 +1058,9 @@ impl Carros {
             );
         }
         let vivos: Vec<u16> = lista.iter().map(|(id, _)| *id).collect();
+        for id in self.corpo_remoto.keys().filter(|id| !vivos.contains(id)) {
+            crate::estado::set_mirando(*id, false);
+        }
         self.corpo_remoto.retain(|id, _| vivos.contains(id));
         let foram: Vec<u16> = self.jogadores.keys().copied().filter(|id| !vivos.contains(id)).collect();
         for id in foram {
