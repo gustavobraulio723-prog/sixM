@@ -197,6 +197,8 @@ unsafe extern "system" fn detour(a: usize, b: usize, c: usize, d: usize) -> u64 
         timed(13, || crate::modelo::vivo::script_tick(base, a as u64));
         // v157: corpo OTHER (npc.rs): criar o ped precisa do token do programa deste script, como o modelo.rs
         timed(13, || crate::npc::vivo::script_tick(base, a as u64));
+        // v177: bonecos dos outros jogadores: a criação precisa do token do programa deste script (como o npc.rs)
+        timed(1, || crate::puppet::spawn_tick(base, a as u64));
         // camera.rs: CREATE_CAMERA_WITH_PARAMS precisa do handler do script atual (o nosso thread não tem):
         // roda também no tick dos scripts reais (cria só quando 0x00A54D90 != 0 neste tick).
         timed(18, || crate::camera::vivo::script_tick(base));

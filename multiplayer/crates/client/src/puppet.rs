@@ -545,6 +545,15 @@ pub fn status() -> Option<String> {
 
 /// Script thread, called from the interpreter hook on every script tick.
 /// Returns quickly unless enabled, due, and the state is free.
+/// v177: só a criação pendente do boneco, para o tick dos scripts REAIS do jogo. Com `thread_proprio` ligado o
+/// `script_tick` roda só no nosso thread, que não tem programa: criar o ped dava NoToken sempre ("no running script
+/// could create a ped within 15 s", medido no jogo na base PvP com 3 bots). Mesmo motivo do npc.rs/modelo.rs.
+pub fn spawn_tick(base: u64, thread: u64) {
+    if ENABLED.load(Ordering::Acquire) && SPAWN_PENDING.load(Ordering::Acquire) {
+        try_spawn(base, thread);
+    }
+}
+
 pub fn script_tick(base: u64, thread: u64) {
     if !ENABLED.load(Ordering::Acquire) {
         return;
