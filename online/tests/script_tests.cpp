@@ -707,6 +707,80 @@ SetTimeout(0, function() pr:resolve(GetInvokingResource() == nil) end)
         CHECK(achou);
     });
 
+    test("oxmysql embutido (SQLite): esquema do MySQL, ON DUPLICATE KEY, @nome, callbacks por export, mysql-async", [&] {
+        fs::path root = tmpRoot() / "res-db";
+        fs::remove_all(root);
+        fs::path d = root / "resources";
+        fs::path repo = fs::path(__FILE__).parent_path().parent_path().parent_path();
+        fs::create_directories(d / "[compat]");
+        fs::copy(repo / "server-data" / "base-rp" / "resources" / "[compat]" / "oxmysql", d / "[compat]" / "oxmysql", fs::copy_options::recursive);
+        writeFile(d / "core" / "fxmanifest.lua", "fx_version 'cerulean'\ndependency 'oxmysql'\nserver_scripts { '@oxmysql/lib/MySQL.lua', 's.lua' }\n");
+        writeFile(d / "core" / "s.lua", R"(
+MySQL.query.await([[
+CREATE TABLE IF NOT EXISTS `players` (
+  `id` int(11) NOT NULL AUTO_INCREMENT,
+  `citizenid` varchar(50) NOT NULL,
+  `license` varchar(255) NOT NULL,
+  `name` varchar(255) NOT NULL,
+  `money` text NOT NULL,
+  `job` text NOT NULL,
+  `last_updated` timestamp NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
+  PRIMARY KEY (`citizenid`),
+  KEY `id` (`id`),
+  KEY `last_updated` (`last_updated`),
+  KEY `license` (`license`)
+) ENGINE=InnoDB AUTO_INCREMENT=1 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+CREATE TABLE IF NOT EXISTS `bans` (
+  `id` int(11) NOT NULL AUTO_INCREMENT,
+  `name` varchar(50) DEFAULT NULL,
+  `reason` text DEFAULT NULL,
+  `expire` int(11) DEFAULT NULL,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+]])
+local up = 'INSERT INTO players (citizenid, license, name, money, job) VALUES (:citizenid, :license, :name, :money, :job) ON DUPLICATE KEY UPDATE name = :name, money = :money, job = VALUES(job)'
+MySQL.insert.await(up, { citizenid = 'ABC123', license = 'license:1', name = 'Ana', money = json.encode({ cash = 500 }), job = json.encode({ name = 'police' }) })
+MySQL.insert.await(up, { citizenid = 'ABC123', license = 'license:1', name = 'Ana Lima', money = json.encode({ cash = 750 }), job = json.encode({ name = 'ems' }) })
+local row = MySQL.prepare.await('SELECT * FROM players where citizenid = ?', { 'ABC123' })
+print('upsert', row.name, json.decode(row.money).cash, MySQL.scalar.await('SELECT COUNT(*) FROM players'))
+print('json', MySQL.scalar.await("SELECT JSON_VALUE(job, '$.name') FROM players WHERE citizenid = ?", { 'ABC123' }),
+      MySQL.scalar.await("SELECT JSON_UNQUOTE(JSON_EXTRACT(job, '$.name')) AS j FROM players"))
+local id = MySQL.insert.await('INSERT INTO bans (name, reason, expire) VALUES (?, ?, ?)', { 'Zé', 'teste \'aspas\'', 2000000000 })
+print('ban', id, MySQL.single.await('SELECT reason FROM bans WHERE id = ?', { id }).reason)
+print('schema', MySQL.scalar.await('SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?', { 'players' }),
+      MySQL.scalar.await('SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COLUMN_NAME = ?', { 'qbcore', 'players', 'job' }))
+print('update', MySQL.update.await('UPDATE players SET name = ? WHERE citizenid = ?', { 'Ana L.', 'ABC123' }))
+print('tx', MySQL.transaction.await({ { query = 'INSERT INTO bans (name) VALUES (?)', values = { 'a' } }, 'INSERT INTO naoexiste VALUES (1)' }),
+      MySQL.scalar.await('SELECT COUNT(*) FROM bans'))
+MySQL.Async.fetchAll('SELECT name FROM players WHERE license = @license', { ['@license'] = 'license:1' }, function(r) print('async', r[1].name) end)
+print('erro', pcall(MySQL.query.await, 'SELEC nada'))
+MySQL.query.await("ALTER TABLE `players` ADD COLUMN IF NOT EXISTS `phone` varchar(20) DEFAULT NULL AFTER `name`")
+MySQL.query.await("ALTER TABLE `players` ADD COLUMN IF NOT EXISTS `phone` varchar(20) DEFAULT NULL AFTER `name`")
+print('coluna', MySQL.scalar.await('SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_NAME = ? AND COLUMN_NAME = ?', { 'players', 'phone' }))
+)");
+        writeFile(d / "outro" / "fxmanifest.lua", "fx_version 'cerulean'\ndependency 'core'\nserver_script 's.lua'\n");
+        writeFile(d / "outro" / "s.lua", R"(
+exports.oxmysql:query('SELECT name FROM players WHERE citizenid = ?', { 'ABC123' }, function(rows) print('export cb', rows[1].name) end)
+print('export sync', exports.oxmysql:scalar_async('SELECT COUNT(*) FROM bans'))
+)");
+        lvserver::Config cfg;
+        cfg.resourcesDir = d.string();
+        cfg.resources = {"outro"};
+        Harness h(cfg);
+        CHECK(h.logs.has("upsert\tAna Lima\t750\t1"));
+        CHECK(h.logs.has("json\tems\tems"));
+        CHECK(h.logs.has("ban\t1\tteste 'aspas'"));
+        CHECK(h.logs.has("schema\t1\t1"));
+        CHECK(h.logs.has("update\t1"));
+        CHECK(h.logs.has("tx\tfalse\t1"));
+        CHECK(h.logs.has("async\tAna L."));
+        CHECK(h.logs.has("erro\tfalse"));
+        CHECK(h.logs.has("coluna\t1"));
+        CHECK(h.logs.has("export cb\tAna L."));
+        CHECK(h.logs.has("export sync\t1"));
+        CHECK(fs::exists(root / "database.sqlite"));
+    });
+
     test("exemplos banco + loja: dependency, exports, eventos, stop/restart sem derrubar", [&] {
         fs::path ex = fs::path(__FILE__).parent_path().parent_path() / "server" / "resources" / "[exemplos]";
         fs::path d2 = tmpRoot() / "res-banco";

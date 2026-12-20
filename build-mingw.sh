@@ -7,13 +7,13 @@ CXX=x86_64-w64-mingw32-g++-posix
 WINDRES=x86_64-w64-mingw32-windres
 OUT=build-mingw
 mkdir -p "$OUT/obj"
-CXXFLAGS="${EXTRA:-} -std=c++20 -O2 -DNDEBUG -DUNICODE -D_UNICODE -D_WIN32_WINNT=0x0A00 -Ithird_party -Ithird_party/lua -Ithird_party/webview2 -Ithird_party/miniaudio -Ithird_party/opus/include -Ithird_party/imgui -Ithird_party/imgui/backends -Isrc -ffunction-sections -fdata-sections -Wno-deprecated-declarations"
+CXXFLAGS="${EXTRA:-} -std=c++20 -O2 -DNDEBUG -DUNICODE -D_UNICODE -D_WIN32_WINNT=0x0A00 -Ithird_party -Ithird_party/lua -Ithird_party/sqlite -Ithird_party/webview2 -Ithird_party/miniaudio -Ithird_party/opus/include -Ithird_party/imgui -Ithird_party/imgui/backends -Isrc -ffunction-sections -fdata-sections -Wno-deprecated-declarations"
 LDFLAGS="-static -static-libgcc -static-libstdc++ -s -Wl,--gc-sections"
 LIBS="-lwinhttp -lbcrypt -lws2_32 -lole32 -lshell32 -luuid -ladvapi32"
 
 obj() { # compila se o .o estiver desatualizado
   local src=$1 o="$OUT/obj/$(echo "$1" | tr '/' '_').o"
-  if [[ ! -f $o || $src -nt $o || src/core/launcher.h -nt $o || src/core/i18n_table.inc -nt $o || online/net/client.h -nt $o || online/net/protocol.h -nt $o || online/voice/voice_codec.h -nt $o || online/script/runtime.h -nt $o || online/server/server.h -nt $o || online/master/master.h -nt $o || online/net/socket.h -nt $o ]]; then $CXX $CXXFLAGS -c "$src" -o "$o"; fi
+  if [[ ! -f $o || $src -nt $o || src/core/launcher.h -nt $o || src/core/i18n_table.inc -nt $o || online/net/client.h -nt $o || online/net/protocol.h -nt $o || online/voice/voice_codec.h -nt $o || online/script/runtime.h -nt $o || online/script/citizen_prelude.inc -nt $o || online/server/database.h -nt $o || online/server/server.h -nt $o || online/master/master.h -nt $o || online/net/socket.h -nt $o ]]; then $CXX $CXXFLAGS -c "$src" -o "$o"; fi
   echo "$o"
 }
 
@@ -65,7 +65,9 @@ MA="$OUT/obj/miniaudio.o"
 if [[ ! -f $MA || online/voice/miniaudio_impl.c -nt $MA ]]; then $CC -O2 -DNDEBUG -Ithird_party/miniaudio -c online/voice/miniaudio_impl.c -o "$MA"; fi
 VOICEBASE="$(obj online/voice/voice_settings.cpp) $(obj online/voice/voice_audio.cpp) $MA"
 VOICE="$VOICEBASE $(obj online/voice/voice_codec.cpp) $OPUS"
-SRV="$(obj online/server/server.cpp) $(obj online/server/resources.cpp) $(obj online/server/platform.cpp) $(obj online/server/accounts.cpp) $(obj online/server/admin.cpp) $(obj online/server/combat.cpp) $SCRIPT"
+SQLITE_O="$OUT/obj/sqlite3.o"
+if [[ ! -f $SQLITE_O || third_party/sqlite/sqlite3.c -nt $SQLITE_O ]]; then $CC -O2 -DNDEBUG -DSQLITE_ENABLE_MATH_FUNCTIONS -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_THREADSAFE=1 -c third_party/sqlite/sqlite3.c -o "$SQLITE_O"; fi
+SRV="$(obj online/server/server.cpp) $(obj online/server/resources.cpp) $(obj online/server/platform.cpp) $(obj online/server/accounts.cpp) $(obj online/server/admin.cpp) $(obj online/server/combat.cpp) $(obj online/server/database.cpp) $SQLITE_O $SCRIPT"
 CRES="$(obj online/script/client_resources.cpp)"
 $CXX $(obj online/server/main.cpp) $SRV $NET -o "$OUT/leonida-server.exe" $LDFLAGS -mconsole -lws2_32 -lwinhttp
 $CXX $(obj online/sim/bots.cpp) $NET -o "$OUT/leonida-bots.exe" $LDFLAGS -mconsole -lws2_32

@@ -21,11 +21,14 @@ for f in third_party/opus/celt/*.c third_party/opus/silk/*.c third_party/opus/si
   if [ ! -f "$o" ] || [ "$f" -nt "$o" ]; then ${CC:-gcc} -O2 -DNDEBUG -DOPUS_BUILD -DUSE_ALLOCA -Ithird_party/opus/include -Ithird_party/opus/celt -Ithird_party/opus/silk -Ithird_party/opus/silk/float -c "$f" -o "$o"; fi
   OPUS_OBJS+=("$o")
 done
+# SQLite (C) para o banco embutido do servidor
+SQLITE_O="$OUT/obj/sqlite3.o"
+if [ ! -f "$SQLITE_O" ] || [ third_party/sqlite/sqlite3.c -nt "$SQLITE_O" ]; then ${CC:-gcc} -O2 -DNDEBUG -DSQLITE_ENABLE_MATH_FUNCTIONS -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_THREADSAFE=1 -c third_party/sqlite/sqlite3.c -o "$SQLITE_O"; fi
 NET="online/net/protocol.cpp online/net/socket.cpp online/net/client.cpp online/net/discord.cpp"
 SCRIPT="online/script/runtime.cpp"
-SERVER="online/server/server.cpp online/server/resources.cpp online/server/platform.cpp online/server/accounts.cpp online/server/admin.cpp online/server/combat.cpp"
+SERVER="online/server/server.cpp online/server/resources.cpp online/server/platform.cpp online/server/accounts.cpp online/server/admin.cpp online/server/combat.cpp online/server/database.cpp"
 MASTER="online/master/master.cpp"
-$CXX $FLAGS $NET $SCRIPT $SERVER online/server/main.cpp "${LUA_OBJS[@]}" -o "$OUT/leonida-server"
+$CXX $FLAGS -Ithird_party/sqlite $NET $SCRIPT $SERVER online/server/main.cpp "${LUA_OBJS[@]}" "$SQLITE_O" -ldl -o "$OUT/leonida-server"
 $CXX $FLAGS $NET $MASTER online/master/main.cpp -o "$OUT/leonida-master"
 $CXX $FLAGS $NET online/sim/bots.cpp -o "$OUT/leonida-bots"
 $CXX $FLAGS $NET $SCRIPT $SERVER $MASTER online/tests/net_tests.cpp "${LUA_OBJS[@]}" -o "$OUT/net_tests"

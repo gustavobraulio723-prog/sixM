@@ -748,7 +748,42 @@ static std::string modelArg(lua_State* L, int i) {
     return m;
 }
 
+Database* ResourceManager::database(std::string* err) {
+    if (db_ && db_->isOpen()) return db_.get();
+    db_ = std::make_unique<Database>();
+    fs::path dir = fs::u8path(dir_).parent_path();
+    std::string path = u8(dir.empty() ? fs::path("database.sqlite") : dir / "database.sqlite");
+    if (!db_->open(path, err)) {
+        db_.reset();
+        return nullptr;
+    }
+    log_("banco de dados embutido aberto: " + path);
+    return db_.get();
+}
+
 void ResourceManager::registerNatives(Runtime& rt) {
+    // __sixm_db(sql, parâmetros) -> true, resultado, colunas | false, erro   (usado pelo oxmysql do multiSIX)
+    rt.reg("__sixm_db", [](lua_State* L) -> int {
+        std::string sql = luaL_checkstring(L, 1), err;
+        Runtime* r = Runtime::from(L);
+        json params = lua_isnoneornil(L, 2) ? json::array() : r->toJson(L, 2);
+        Database* db = RM(L).database(&err);
+        json out;
+        std::vector<std::string> cols;
+        if (!db || !db->exec(sql, params, out, err, &cols)) {
+            lua_pushboolean(L, 0);
+            lua_pushstring(L, err.c_str());
+            return 2;
+        }
+        lua_pushboolean(L, 1);
+        r->pushJson(L, out);
+        lua_createtable(L, (int)cols.size(), 0);
+        for (size_t i = 0; i < cols.size(); i++) {
+            lua_pushstring(L, cols[i].c_str());
+            lua_rawseti(L, -2, (lua_Integer)i + 1);
+        }
+        return 3;
+    });
     // ---- jogadores
     rt.reg("GetPlayers", [](lua_State* L) -> int {
         lua_newtable(L);

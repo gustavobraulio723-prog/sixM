@@ -35,7 +35,10 @@ vmt.__eq = function(a, b) return a.x == b.x and a.y == b.y and a.z == b.z end
 vmt.__tostring = function(a) return string.format('vector3(%.2f, %.2f, %.2f)', a.x, a.y, a.z) end
 
 local rawload = load
-load = function(chunk, name, mode, env) return rawload(chunk, name, 't', env) end -- sem bytecode
+load = function(chunk, name, mode, env) -- sem bytecode; sem env = o ambiente global (passar nil explícito deixaria _ENV nil)
+  if env == nil then return rawload(chunk, name, 't') end
+  return rawload(chunk, name, 't', env)
+end
 
 -- exports estilo FiveM:
 --   exports('Nome', fn)  ou  exports.Nome = fn        (publica neste recurso)

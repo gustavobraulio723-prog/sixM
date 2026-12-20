@@ -1,4 +1,5 @@
 #pragma once
+#include "database.h"
 // Recursos no estilo do FiveM: cada pasta com um fxmanifest.lua dentro de resources/ é um recurso.
 // Pastas entre colchetes ([exemplos], [mapas]…) são só categorias para organizar.
 //
@@ -89,6 +90,8 @@ public:
 private:
     friend class Platform;
     std::unique_ptr<Platform> platform_;
+    std::unique_ptr<Database> db_; // banco embutido (oxmysql do multiSIX), aberto na primeira consulta
+    Database* database(std::string* err);
     struct Command {
         std::string resource;
         lvscript::Runtime* rt = nullptr;
