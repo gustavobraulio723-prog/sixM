@@ -524,6 +524,17 @@ void Server::recarregarVersao(int64_t now) {
     if (cfgPath_.empty() || now < cfgCheckAt_) return;
     cfgCheckAt_ = now + 5000;
     std::error_code ec;
+    // v169: arquivo "reiniciar.txt" ao lado do server.json = fecha sozinho (o LIGAR-SERVIDOR.bat liga de novo,
+    // já com o leonida-server novo). Assim uma atualização entra sem ninguém mexer no console.
+    {
+        auto flag = std::filesystem::path(cfgPath_).parent_path() / "reiniciar.txt";
+        if (std::filesystem::exists(flag, ec)) {
+            std::filesystem::remove(flag, ec);
+            log("reiniciar.txt encontrado: servidor fechando para reiniciar");
+            stopping_ = true;
+            return;
+        }
+    }
     auto t = std::filesystem::last_write_time(cfgPath_, ec);
     if (ec) return;
     long long stamp = (long long)t.time_since_epoch().count();
