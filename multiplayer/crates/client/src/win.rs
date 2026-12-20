@@ -615,6 +615,15 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
         log.line("combate: combat = 0 no sixm.ini: acertos e dano do servidor nao vao/voltam (so leitura e log)");
     }
     let mut pvp_leitura: Option<crate::pvp::Leitura> = None;
+    // v181: objetos (objeto.rs): conferidos aqui, rodam do gancho de scripts.
+    let mut objeto_pronto = false;
+    if cfg.objetos {
+        let (ok, linhas) = crate::objeto::vivo::iniciar(mem, base, dll_dir());
+        objeto_pronto = ok;
+        for l in linhas {
+            log.line(&l);
+        }
+    }
     // Blips e GPS pedidos pelo servidor (blip.rs): conferidos na imagem aqui, rodam do gancho de scripts.
     let mut blip_pronto = false;
     if cfg.blip.ligado {
@@ -1819,6 +1828,19 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 }
             }
             crate::pvp::vivo::ligar(pos.is_some() && hook::installed());
+        }
+
+        if objeto_pronto {
+            if pos.is_some() && !hook::installed() {
+                if let Err(e) = hook::install(base) {
+                    objeto_pronto = false;
+                    log.line(&format!("objeto: PARADO (script hook failed: {e})"));
+                }
+            }
+            crate::objeto::vivo::ligar(objeto_pronto && pos.is_some() && hook::installed());
+            for l in crate::objeto::vivo::drenar() {
+                log.line(&l);
+            }
         }
 
         if blip_pronto {

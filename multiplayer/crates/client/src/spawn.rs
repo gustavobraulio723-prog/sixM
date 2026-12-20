@@ -317,6 +317,33 @@ mod live {
         Outcome::Queued { token, task, holder0 }
     }
 
+    /// Asks the game to create an object (prop) of `model` at `pos` (`objeto.rs`). Same token/pin path as
+    /// `create`, with the object task type and VI_CREATE_OBJECT_ASYNC (11 cells, `game::objeto`).
+    ///
+    /// # Safety
+    /// Same as `create`.
+    pub unsafe fn create_object(base: u64, thread: u64, model: u64, pos: [f32; 3]) -> Outcome {
+        use crate::game::objeto as g;
+        if model == 0 || !position_ok(pos) || !pos[2].is_finite() || pos[2].abs() >= 2700.0 {
+            return Outcome::Refused("bad model or position");
+        }
+        if holders_left() == 0 {
+            return Outcome::Refused("no free task holder left in this session");
+        }
+        let token = match token_for(base, thread, g::OBJECT_TASK_TYPE_HASH) {
+            Ok(t) => t,
+            Err(o) => return o,
+        };
+        unsafe { hook::call_native(base, native::REQUEST_MODEL, &[model]) };
+        let args = crate::objeto::celulas_criar(model, pos, token);
+        let task = unsafe { hook::call_native(base, g::CREATE_OBJECT_ASYNC.rva, &args) }[0];
+        if task < 0x10000 {
+            return Outcome::Refused("the game returned no task");
+        }
+        let holder0 = unsafe { pin_task(base, task) }.unwrap_or(0);
+        Outcome::Queued { token, task, holder0 }
+    }
+
     /// One outfit task (`_FETCH_OUTFIT_COLLECTION_KITS_ASYNC` or `_ADD_INVENTORY_ITEM_TO_PED`) with
     /// the outfit type token of the running program. `ped` = None runs the fetch for `collection`.
     /// Gated by the caller (`aparencia_vestir`); the type hash and the task layout come from VISE.

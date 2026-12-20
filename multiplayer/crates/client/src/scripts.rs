@@ -762,6 +762,13 @@ function SixmGetProtagonist() return __protagonista_real() end
 -- GUARDA; nunca derruba arma no chao. Retornam true se o pedido entrou na fila (o resultado vai para o log, "armas:").
 -- municao nil = 1 pente.
 function SixmGiveWeapon(nome, municao) return __arma_dar(tostring(nome or ''), tonumber(municao)) end
+function SixmCreateObject(m, x, y, z, giro, chao) return __obj_criar(tostring(m or ''), tonumber(x) or 0, tonumber(y) or 0, tonumber(z) or 0, tonumber(giro), chao ~= false, false) end
+function SixmCreateWeaponObject(a, x, y, z, giro, chao) return __obj_criar(tostring(a or ''), tonumber(x) or 0, tonumber(y) or 0, tonumber(z) or 0, tonumber(giro), chao ~= false, true) end
+function SixmDeleteObject(id) if tonumber(id) then __obj_apagar(math.floor(tonumber(id))) end end
+function SixmObjectState(id) if not tonumber(id) then return nil end return __obj_estado(math.floor(tonumber(id))) end
+function SixmTestModels(t) if type(t) ~= 'table' then return false end return __obj_testar(t) end
+function SixmModelValid(n) return __obj_valido(tostring(n or '')) end
+function SixmWeaponModelKnown(a) return __obj_arma_conhecida(tostring(a or '')) end
 function SixmRemoveAllWeapons() return __arma_tirar() end
 function SixmSetWeaponAmmo(nome, n) return __arma_municao(tostring(nome or ''), tonumber(n) or 0) end
 -- a ultima foto (atualiza a cada chamada, chega no proximo quadro): { {id, nome, hash, tipo, noCorpo, naMao, balas}, ... }
@@ -886,13 +893,54 @@ function IsNuiFocused() return __focused() end
 local _warned = {}
 local function _missing(n) return function() if not _warned[n] then _warned[n] = true _log(n .. ' não existe no 6M (veja docs/scripts-nui.md)') end end end
 DrawText2D = _missing('DrawText2D (use SetUi)')
+-- vetores como no FiveM: vector2/3/4, vec(), troca de campos (v.xy, v.xyz), + - * / , # (tamanho), ==
 local vmt = {}
-vmt.__index = vmt
-vmt.__add = function(a, b) return vector3(a.x + b.x, a.y + b.y, a.z + b.z) end
-vmt.__sub = function(a, b) return vector3(a.x - b.x, a.y - b.y, a.z - b.z) end
-vmt.__len = function(a) return math.sqrt(a.x * a.x + a.y * a.y + a.z * a.z) end
-vmt.__tostring = function(a) return ('vector3(%.2f, %.2f, %.2f)'):format(a.x, a.y, a.z) end
-function vector3(x, y, z) return setmetatable({ x = x or 0, y = y or 0, z = z or 0 }, vmt) end
+local function _vn(a) return (a.w ~= nil and 4) or (a.z ~= nil and 3) or 2 end
+local function _vmk(t) local n = #t if n == 2 then return vector2(t[1], t[2]) elseif n == 3 then return vector3(t[1], t[2], t[3]) elseif n == 4 then return vector4(t[1], t[2], t[3], t[4]) end return nil end
+vmt.__index = function(v, k)
+    if type(k) == 'string' and #k >= 2 and #k <= 4 and k:match('^[xyzw]+$') then
+        local t = {}
+        for c in k:gmatch('.') do local x = rawget(v, c) if x == nil then return nil end t[#t + 1] = x end
+        return _vmk(t)
+    end
+    if k == 1 then return rawget(v, 'x') elseif k == 2 then return rawget(v, 'y') elseif k == 3 then return rawget(v, 'z') elseif k == 4 then return rawget(v, 'w') end
+    return nil
+end
+local function _vop(a, b, f)
+    if type(a) == 'number' then a, b = b, a end
+    local n = _vn(a)
+    local r = {}
+    for i, c in ipairs({ 'x', 'y', 'z', 'w' }) do
+        if i > n then break end
+        local bv = type(b) == 'number' and b or (b[c] or 0)
+        r[i] = f(a[c], bv)
+    end
+    return _vmk(r)
+end
+vmt.__add = function(a, b) return _vop(a, b, function(x, y) return x + y end) end
+vmt.__sub = function(a, b)
+    if type(a) == 'number' then return _vop(b, a, function(x, y) return y - x end) end
+    return _vop(a, b, function(x, y) return x - y end)
+end
+vmt.__mul = function(a, b) return _vop(a, b, function(x, y) return x * y end) end
+vmt.__div = function(a, b) return _vop(a, b, function(x, y) return x / y end) end
+vmt.__unm = function(a) return _vop(a, -1, function(x, y) return x * y end) end
+vmt.__eq = function(a, b) return a.x == b.x and a.y == b.y and a.z == b.z and a.w == b.w end
+vmt.__len = function(a) return math.sqrt(a.x * a.x + a.y * a.y + (a.z or 0) * (a.z or 0) + (a.w or 0) * (a.w or 0)) end
+vmt.__tostring = function(a)
+    local n = _vn(a)
+    if n == 2 then return ('vector2(%.2f, %.2f)'):format(a.x, a.y) end
+    if n == 4 then return ('vector4(%.2f, %.2f, %.2f, %.2f)'):format(a.x, a.y, a.z, a.w) end
+    return ('vector3(%.2f, %.2f, %.2f)'):format(a.x, a.y, a.z)
+end
+function vector2(x, y) return setmetatable({ x = x or 0, y = y or 0 }, vmt) end
+function vector3(x, y, z)
+    if type(x) == 'table' then return setmetatable({ x = x.x or x[1] or 0, y = x.y or x[2] or 0, z = x.z or x[3] or 0 }, vmt) end
+    return setmetatable({ x = x or 0, y = y or 0, z = z or 0 }, vmt)
+end
+function vector4(x, y, z, w) return setmetatable({ x = x or 0, y = y or 0, z = z or 0, w = w or 0 }, vmt) end
+function vec(...) local t = { ... } return _vmk(t) or vector3(t[1], t[2], t[3]) end
+quat = quat or function(w, x, y, z) return vector4(x, y, z, w) end
 function PlayerId() return __world().id end
 function PlayerPedId() return __world().id end
 function GetPlayerPed(id) if id == -1 or id == nil then return __world().id end return id end
@@ -1469,6 +1517,49 @@ impl Runtime {
             })?,
         )?;
         g.set("__rosto_ok", lua.create_function(|_, ()| Ok(crate::rostos::disponivel()))?)?;
+        // v181: objetos (objeto.rs). Criar devolve um id (ou nil quando `objetos` está desligado / modelo inválido).
+        g.set(
+            "__obj_criar",
+            lua.create_function(|_, (m, x, y, z, giro, chao, arma): (String, f64, f64, f64, Option<f64>, Option<bool>, Option<bool>)| {
+                let modelo = if arma == Some(true) {
+                    match crate::armas::arma(&m) {
+                        Some(h) => crate::objeto::Modelo::Arma(h),
+                        None => return Ok(None),
+                    }
+                } else {
+                    match crate::objeto::modelo(&m) {
+                        Some(k) => crate::objeto::Modelo::Chave(k),
+                        None => return Ok(None),
+                    }
+                };
+                let pos = [x as f32, y as f32, z as f32];
+                if !pos.iter().all(|v| v.is_finite() && v.abs() < 32768.0) {
+                    return Ok(None);
+                }
+                let giro = giro.map(|g| (g as f32).to_radians()).unwrap_or(0.0);
+                Ok(crate::objeto::api::criar(modelo, pos, giro, chao.unwrap_or(true)))
+            })?,
+        )?;
+        g.set("__obj_apagar", lua.create_function(|_, id: u32| { crate::objeto::api::apagar(id); Ok(()) })?)?;
+        g.set(
+            "__obj_estado",
+            lua.create_function(|_, id: u32| Ok(match crate::objeto::api::estado(id) { Some((a, b)) => (Some(a.to_string()), b), None => (None, None) }))?,
+        )?;
+        g.set(
+            "__obj_testar",
+            lua.create_function(|_, t: mlua::Table| {
+                let mut v = Vec::new();
+                for n in t.sequence_values::<String>().take(512) {
+                    v.push(n?);
+                }
+                Ok(crate::objeto::api::testar(v))
+            })?,
+        )?;
+        g.set("__obj_valido", lua.create_function(|_, n: String| Ok(crate::objeto::api::valido(&n)))?)?;
+        g.set(
+            "__obj_arma_conhecida",
+            lua.create_function(|_, n: String| Ok(crate::armas::arma(&n).is_some_and(crate::objeto::api::arma_conhecida)))?,
+        )?;
         // v140: armas (armas.rs). true = o pedido entrou na fila do cliente (armas = 1 e conferido no jogo).
         g.set(
             "__arma_dar",
@@ -1845,6 +1936,8 @@ impl Scripts {
         if let Some(v) = self.voz.clone() {
             self.pending.push(("6m:voz".into(), v));
         }
+        // v181: como o spawnmanager do FiveM: as bases (vRP/ZTK/Creative) esperam 'playerSpawned' para carregar o jogador
+        self.pending.push(("playerSpawned".into(), Value::Array(vec![serde_json::json!({"x": 0.0, "y": 0.0, "z": 0.0, "heading": 0.0})])));
         self.settle();
     }
 
@@ -3517,6 +3610,31 @@ mod tests {
         assert_eq!(app.eval("return hora").unwrap(), json!("number"));
         assert_eq!(app.eval("return aguardado").unwrap(), json!("ok"));
         assert_eq!(app.eval("return os.execute").unwrap(), Value::Null);
+    }
+
+    /// Roda os client_scripts de um servidor de verdade sem o jogo (erros de carga e do primeiro minuto).
+    /// SIXM_SERVIDOR=127.0.0.1:30120 cargo test -p sixm-client base_real_no_cliente -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn base_real_no_cliente() {
+        let Ok(alvo) = std::env::var("SIXM_SERVIDOR") else { return };
+        let addr: SocketAddr = alvo.parse().unwrap();
+        let cache = std::env::temp_dir().join("sixm-teste-cache");
+        let _ = std::fs::remove_dir_all(&cache);
+        let mut s = Scripts::default();
+        s.start_download(addr, cache);
+        let voltas: usize = std::env::var("SIXM_VOLTAS").ok().and_then(|v| v.parse().ok()).unwrap_or(300);
+        for _ in 0..voltas {
+            let out = s.poll();
+            for l in out.logs {
+                println!("LOG {l}");
+            }
+            for c in out.chat {
+                println!("CHAT {c}");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        println!("RUNTIMES {}", s.runtimes.len());
     }
 
     #[test]

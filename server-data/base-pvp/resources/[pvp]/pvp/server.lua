@@ -46,7 +46,7 @@ end
 local function lista(p)
     local t = {}
     for src, j in pairs(p.jogadores) do
-        t[#t + 1] = { id = src, nome = j.nome, kills = j.kills, deaths = j.deaths, vivo = j.vivo }
+        t[#t + 1] = { id = src, nome = j.nome, kills = j.kills, deaths = j.deaths, vivo = j.vivo, ping = GetPlayerPing(src) or 0 }
     end
     table.sort(t, function(a, b) return a.kills > b.kills or (a.kills == b.kills and a.deaths < b.deaths) end)
     return t
@@ -67,13 +67,54 @@ local function estado(p)
 end
 local function atualizar(p) enviar(p, 'pvp:estado', estado(p)) end
 
+-- ---------- vida e inventario ----------
+local function mandarVida(src)
+    local ped = GetPlayerPed(src)
+    TriggerClientEvent('pvp:vida', src, GetEntityHealth(ped) or 0, GetPedArmour(ped) or 0, Config.vidaMax, Config.coleteMax)
+end
+local function mandarInv(src, j)
+    if j and j.inv then TriggerClientEvent('pvp:inv', src, j.inv) end
+end
+local function invNovo(kitNome)
+    local inv = { armas = {}, itens = {} }
+    for _, a in ipairs(Config.kits[kitNome] or {}) do inv.armas[#inv.armas + 1] = { nome = a[1], municao = a[2] } end
+    for k, n in pairs(Config.itensInicio[kitNome] or {}) do inv.itens[k] = n end
+    return inv
+end
+local function darArma(src, j, nomeArma, municao)
+    for _, a in ipairs(j.inv.armas) do
+        if a.nome == nomeArma then
+            a.municao = a.municao + municao
+            TriggerClientEvent('pvp:arma', src, nomeArma, a.municao)
+            mandarInv(src, j)
+            return
+        end
+    end
+    j.inv.armas[#j.inv.armas + 1] = { nome = nomeArma, municao = municao }
+    TriggerClientEvent('pvp:arma', src, nomeArma, municao)
+    mandarInv(src, j)
+end
+local function darItem(src, j, item, n)
+    if not Config.itens[item] then return end
+    j.inv.itens[item] = (j.inv.itens[item] or 0) + n
+    mandarInv(src, j)
+end
+
 local function colocar(p, src, i)
     local x, y, z, h = pontoNascer(p.arena, i or math.random(0, 50))
-    SetEntityCoords(GetPlayerPed(src), x, y, z, false, false, false, false)
-    SetEntityHeading(GetPlayerPed(src), h)
-    SetEntityHealth(GetPlayerPed(src), 200)
-    SetPedArmour(GetPlayerPed(src), p.modo == 'matamata' and 50 or 0)
-    TriggerClientEvent('pvp:kit', src, Config.kits[Config.modos[p.modo].kit] or {})
+    local ped = GetPlayerPed(src)
+    SetEntityCoords(ped, x, y, z, false, false, false, false)
+    SetEntityHeading(ped, h)
+    SetEntityHealth(ped, Config.vidaMax)
+    SetPedArmour(ped, p.modo == 'matamata' and 50 or 0)
+    local kitNome = Config.modos[p.modo].kit
+    TriggerClientEvent('pvp:kit', src, Config.kits[kitNome] or {})
+    local j = p.jogadores[src]
+    if j then
+        j.inv = invNovo(kitNome)
+        mandarInv(src, j)
+    end
+    mandarVida(src)
 end
 
 -- ---------- entrar / sair ----------
@@ -120,6 +161,7 @@ local function entrar(src, modo)
     if p.fase == 'jogando' then
         TriggerClientEvent('pvp:comecou', src)
         if p.loot then TriggerClientEvent('pvp:lootLista', src, p.loot) end
+        if p.caixas then TriggerClientEvent('pvp:caixas', src, p.caixasPublico and p.caixasPublico() or {}) end
     end
     atualizar(p)
     log(nome(src), 'entrou em', Config.modos[modo].nome, '(partida ' .. p.id .. ', ' .. n .. ' jogadores)')
@@ -171,6 +213,32 @@ local function comecar(p)
                 arma = Config.lootRoyale[math.random(#Config.lootRoyale)] }
         end
         enviar(p, 'pvp:lootLista', p.loot)
+        -- caixas: posicoes e conteudo sorteado (o conteudo so vai para quem abrir)
+        p.caixas = {}
+        local pesoTotal = 0
+        for _, c in ipairs(Config.conteudoCaixa) do pesoTotal = pesoTotal + c[4] end
+        local function sortear()
+            local r = math.random() * pesoTotal
+            for _, c in ipairs(Config.conteudoCaixa) do
+                r = r - c[4]
+                if r <= 0 then return { tipo = c[1], nome = c[2], n = c[3] } end
+            end
+            local c = Config.conteudoCaixa[1]
+            return { tipo = c[1], nome = c[2], n = c[3] }
+        end
+        for i = 1, Config.caixas do
+            local ang = (i / Config.caixas) * math.pi * 2 + math.random() * 0.6
+            local r = (0.25 + math.random() * 0.55) * p.arena.raio
+            local itens = {}
+            for k = 1, math.random(2, 4) do itens[k] = sortear() end
+            p.caixas[i] = { id = i, x = c.x + math.cos(ang) * r, y = c.y + math.sin(ang) * r, z = c.z, itens = itens }
+        end
+        p.caixasPublico = function()
+            local t = {}
+            for _, cx in pairs(p.caixas) do t[#t + 1] = { id = cx.id, x = cx.x, y = cx.y, z = cx.z, vazia = #cx.itens == 0 } end
+            return t
+        end
+        enviar(p, 'pvp:caixas', p.caixasPublico())
     end
     local i = 0
     for src, j in pairs(p.jogadores) do
@@ -196,14 +264,18 @@ AddEventHandler('lv:playerDied', function(vitima, matador, arma)
         if stats[matador] then stats[matador].kills = stats[matador].kills + 1 end
         if p.modo == 'matamata' then
             local ped = GetPlayerPed(matador)
-            SetEntityHealth(ped, math.min(200, GetEntityHealth(ped) + Config.vidaKill))
+            SetEntityHealth(ped, math.min(Config.vidaMax, GetEntityHealth(ped) + Config.vidaKill))
+            mandarVida(matador)
         end
         if Config.modos[p.modo].zona then
             local arma = Config.lootRoyale[math.random(#Config.lootRoyale)]
+            darArma(matador, jm, arma, 120)
             TriggerClientEvent('pvp:loot', matador, arma)
         end
     end
-    enviar(p, 'pvp:feed', { tipo = 'kill', matador = jm and jm.nome or nil, vitima = jv and jv.nome or nome(vitima) })
+    enviar(p, 'pvp:feed', { tipo = 'kill', matador = jm and jm.nome or nil, vitima = jv and jv.nome or nome(vitima),
+        euMatei = matador, euMorri = vitima })
+    if jm and matador ~= vitima then TriggerClientEvent('pvp:abate', matador, jv and jv.nome or nome(vitima), jm.kills) end
     if not p.renasceAgora and jv then
         jv.vivo = false
         TriggerClientEvent('pvp:eliminado', vitima)
@@ -274,6 +346,7 @@ CreateThread(function()
                             for i, l in pairs(p.loot or {}) do
                                 if math.abs(c.x - l.x) < Config.lootPegar and math.abs(c.y - l.y) < Config.lootPegar then
                                     p.loot[i] = nil
+                                    darArma(src, j, l.arma, 120)
                                     TriggerClientEvent('pvp:loot', src, l.arma)
                                     log(j.nome, 'pegou loot', l.arma)
                                     enviar(p, 'pvp:lootPego', l.id)
@@ -392,4 +465,95 @@ RegisterNetEvent('pvp:adminAcao', function(acao, id, modo)
     elseif acao == 'criar' and Config.modos[modo] then entrar(src, modo)
     end
     TriggerClientEvent('pvp:admin', src, resumoPartidas())
+end)
+
+
+-- ---------- dano: vida para a vitima, marcador de acerto para quem atirou ----------
+AddEventHandler('lv:playerDamaged', function(vitima, atacante, arma, dano, vida, colete, zona)
+    if not naPartida[vitima] then return end
+    TriggerClientEvent('pvp:vida', vitima, vida or 0, colete or 0, Config.vidaMax, Config.coleteMax)
+    if atacante and atacante ~= vitima and naPartida[atacante] then
+        TriggerClientEvent('pvp:acerto', atacante, zona == 1, (vida or 1) <= 0)
+    end
+end)
+
+-- ---------- usar item ----------
+local usando = {}
+RegisterNetEvent('pvp:usar', function(item)
+    local src = source
+    local id = naPartida[src]
+    local p = id and partidas[id]
+    local j = p and p.jogadores[src]
+    local def = Config.itens[item]
+    if not (j and j.vivo and j.inv and def) or (j.inv.itens[item] or 0) <= 0 or usando[src] then return end
+    local ped = GetPlayerPed(src)
+    if def.vida > 0 and def.colete == 0 and GetEntityHealth(ped) >= Config.vidaMax then return avisar(src, 'Vida ja esta cheia') end
+    if def.colete > 0 and def.vida == 0 and GetPedArmour(ped) >= Config.coleteMax then return avisar(src, 'Colete ja esta cheio') end
+    usando[src] = true
+    TriggerClientEvent('pvp:usando', src, def.nome, def.tempo)
+    SetTimeout(def.tempo * 1000, function()
+        usando[src] = nil
+        local p2 = naPartida[src] and partidas[naPartida[src]]
+        local j2 = p2 and p2.jogadores[src]
+        if not (j2 and j2.vivo and j2.inv) or (j2.inv.itens[item] or 0) <= 0 then return end
+        local ped2 = GetPlayerPed(src)
+        if IsEntityDead(ped2) then return end
+        j2.inv.itens[item] = j2.inv.itens[item] - 1
+        if def.vida > 0 then SetEntityHealth(ped2, math.min(Config.vidaMax, GetEntityHealth(ped2) + def.vida)) end
+        if def.colete > 0 then SetPedArmour(ped2, math.min(Config.coleteMax, GetPedArmour(ped2) + def.colete)) end
+        mandarInv(src, j2)
+        mandarVida(src)
+    end)
+end)
+
+-- ---------- caixas ----------
+local function caixaPerto(src, id)
+    local pid = naPartida[src]
+    local p = pid and partidas[pid]
+    local j = p and p.jogadores[src]
+    local cx = p and p.caixas and p.caixas[tonumber(id)]
+    if not (j and j.vivo and cx and p.fase == 'jogando') then return nil end
+    local c = GetEntityCoords(GetPlayerPed(src))
+    if math.sqrt((c.x - cx.x) ^ 2 + (c.y - cx.y) ^ 2) > Config.caixaAbrir + 1.5 then return nil end
+    return p, j, cx
+end
+local function conteudo(cx)
+    local t = {}
+    for i, it in ipairs(cx.itens) do
+        local nomeItem = it.tipo == 'item' and (Config.itens[it.nome] and Config.itens[it.nome].nome or it.nome) or it.nome
+        t[i] = { i = i, tipo = it.tipo, chave = it.nome, nome = nomeItem, n = it.n }
+    end
+    return t
+end
+RegisterNetEvent('pvp:abrirCaixa', function(id)
+    local src = source
+    local p, j, cx = caixaPerto(src, id)
+    if not cx then return end
+    TriggerClientEvent('pvp:caixa', src, cx.id, conteudo(cx))
+end)
+RegisterNetEvent('pvp:pegarCaixa', function(id, qual)
+    local src = source
+    local p, j, cx = caixaPerto(src, id)
+    if not cx then return end
+    local pegar = {}
+    if qual == 'tudo' then
+        for i = #cx.itens, 1, -1 do pegar[#pegar + 1] = table.remove(cx.itens, i) end
+    else
+        local i = tonumber(qual)
+        if i and cx.itens[i] then pegar[1] = table.remove(cx.itens, i) end
+    end
+    for _, it in ipairs(pegar) do
+        if it.tipo == 'arma' then darArma(src, j, it.nome, it.n) else darItem(src, j, it.nome, it.n) end
+    end
+    if #pegar > 0 then log(j.nome, 'pegou', #pegar, 'item(ns) da caixa', cx.id) end
+    TriggerClientEvent('pvp:caixa', src, cx.id, conteudo(cx))
+    if #cx.itens == 0 then enviar(p, 'pvp:caixaVazia', cx.id) end
+end)
+
+-- placar do TAB (pedido do cliente: com ping atualizado)
+RegisterNetEvent('pvp:placar', function()
+    local src = source
+    local id = naPartida[src]
+    local p = id and partidas[id]
+    if p then TriggerClientEvent('pvp:placar', src, lista(p), Config.modos[p.modo].nome, p.arena.nome) end
 end)

@@ -111,8 +111,8 @@ static PENDING: AtomicBool = AtomicBool::new(false);
 
 /// Names of the timed slots in `detour` (perf line every 10 s in the log).
 pub const PERF_NAMES: [&str; PERF_SLOTS] =
-    ["job", "puppet", "cru", "pvp", "combat", "blip", "icones", "dev", "zerado", "clima", "hud", "pausa", "carro", "modelo", "armas", "autosave", "primeira", "proprio", "camera", "cena"];
-pub const PERF_SLOTS: usize = 20;
+    ["job", "puppet", "cru", "pvp", "combat", "blip", "icones", "dev", "zerado", "clima", "hud", "pausa", "carro", "modelo", "armas", "autosave", "primeira", "proprio", "camera", "cena", "objeto"];
+pub const PERF_SLOTS: usize = 21;
 static PERF_NS: [AtomicU64; PERF_SLOTS] = [const { AtomicU64::new(0) }; PERF_SLOTS];
 static PERF_MAX_NS: [AtomicU64; PERF_SLOTS] = [const { AtomicU64::new(0) }; PERF_SLOTS];
 static PERF_TICKS: AtomicU64 = AtomicU64::new(0);
@@ -199,6 +199,8 @@ unsafe extern "system" fn detour(a: usize, b: usize, c: usize, d: usize) -> u64 
         timed(13, || crate::npc::vivo::script_tick(base, a as u64));
         // v177: bonecos dos outros jogadores: a criação precisa do token do programa deste script (como o npc.rs)
         timed(1, || crate::puppet::spawn_tick(base, a as u64));
+        // v181: objetos (objeto.rs): criar precisa do token do programa deste script, como os bonecos
+        timed(20, || crate::objeto::vivo::script_tick(base, a as u64));
         // camera.rs: CREATE_CAMERA_WITH_PARAMS precisa do handler do script atual (o nosso thread não tem):
         // roda também no tick dos scripts reais (cria só quando 0x00A54D90 != 0 neste tick).
         timed(18, || crate::camera::vivo::script_tick(base));
@@ -250,6 +252,7 @@ pub fn modulos(base: u64, a: u64) {
         timed(13, || crate::modelo::vivo::script_tick(base, a as u64));
         timed(13, || crate::npc::vivo::script_tick(base, a as u64));
         timed(13, || crate::roupa::vivo::script_tick(base, a as u64));
+        timed(20, || crate::objeto::vivo::script_tick(base, a as u64));
     }
     timed(14, || crate::armas::vivo::script_tick(base));
     timed(15, || crate::autosave::vivo::script_tick(base));

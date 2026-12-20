@@ -475,6 +475,39 @@ pub mod session {
 /// Values needed to create a ped. Source: VISE `core/src/core_dll.cpp` and `profiles/1.0.2.1.json`
 /// (same executable hash). What was checked on the user's executable is marked [file]; the rest
 /// is taken from the VISE source and has not been measured by us. Nothing here has run in the game yet.
+/// Objetos (props) criados pelo cliente (`objeto.rs`).
+/// [ViceHook docs/SPAWNING.md, MIT; VISE core/src/object_spawn.cpp, MIT] VI_CREATE_OBJECT_ASYNC 0x04C129C0, 11 células:
+/// modelo (u64 MM3-64), pos xy, pos z, 0 (não-rede), 1 (script host), 0 (célula 5 não lida), dinâmico, 0, 0, 0, token
+/// do tipo de tarefa "objeto" do programa atual. Tarefa pronta: status 5, entidade em +0x28 (igual carro/boneco).
+/// [runtime] NÃO medido por nós (só por eles, 2026-12-01). Hashes conferidos na imagem viva antes de ligar.
+pub mod objeto {
+    pub use crate::blip::Nat;
+    pub const OBJECT_TASK_TYPE_HASH: u64 = 0x5A67_CA80_1EB4_3EC7;
+    pub const CREATE_OBJECT_ASYNC: Nat = Nat { nome: "VI_CREATE_OBJECT_ASYNC", hash: 0xB5D9_3148_0F97_5EE7, rva: 0x04C1_29C0 };
+    pub const IS_MODEL_VALID: Nat = Nat { nome: "IS_MODEL_VALID", hash: 0xF848_F103_C6D3_7271, rva: 0x0445_F9B0 };
+    pub const GET_WEAPON_OBJECT_FROM_PED: Nat = Nat { nome: "GET_WEAPON_OBJECT_FROM_PED", hash: 0x4BFA_2EE3_3959_8764, rva: 0x04A8_7B70 };
+    pub const SET_ENTITY_HEADING: Nat = Nat { nome: "SET_ENTITY_HEADING", hash: 0xBA3B_9AE4_30D4_63F9, rva: 0x03C1_3B80 };
+    pub const GET_ENTITY_MODEL: Nat = Nat { nome: "GET_ENTITY_MODEL", hash: 0x6DEF_2C9A_2589_560C, rva: 0x03C0_A460 };
+    pub const FREEZE_ENTITY_POSITION: Nat = Nat { nome: "FREEZE_ENTITY_POSITION", hash: 0x294E_68AB_8261_0485, rva: 0x03C0_8A00 };
+    pub const SET_ENTITY_VISIBLE: Nat = Nat { nome: "SET_ENTITY_VISIBLE", hash: 0x37B2_7ED0_E86B_4B03, rva: 0x03C1_4F80 };
+    pub const DOES_ENTITY_EXIST: Nat = Nat { nome: "DOES_ENTITY_EXIST", hash: 0xD1F0_E988_2BD4_2914, rva: 0x03C0_7510 };
+    pub const PLAYER_PED_ID: Nat = Nat { nome: "PLAYER_PED_ID", hash: 0x6471_F11F_F69D_8A77, rva: 0x0450_4480 };
+    pub const GET_CURRENT_PED_WEAPON: Nat = Nat { nome: "GET_CURRENT_PED_WEAPON", hash: 0x465F_E2AB_C578_1BB4, rva: 0x04A8_2950 };
+    pub const TODAS: [Nat; 11] = [
+        CREATE_OBJECT_ASYNC,
+        IS_MODEL_VALID,
+        GET_WEAPON_OBJECT_FROM_PED,
+        SET_ENTITY_HEADING,
+        GET_ENTITY_MODEL,
+        FREEZE_ENTITY_POSITION,
+        SET_ENTITY_VISIBLE,
+        DOES_ENTITY_EXIST,
+        PLAYER_PED_ID,
+        GET_CURRENT_PED_WEAPON,
+        crate::dev::SET_COORDS_DEFERRED,
+    ];
+}
+
 pub mod spawn {
     /// Game helper `pin(holder: *mut [u32; 4], task)`. [file] the VISE scan pattern matches exactly
     /// once, at this RVA; the function reads the script thread from TLS slot 0 at +0x1478 and the

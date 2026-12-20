@@ -358,6 +358,33 @@ end })
             rf.abs = u8(fs::u8path(o->dir) / fs::u8path(op));
         }
         std::error_code ec;
+        if (!fs::exists(fs::u8path(rf.abs), ec)) { // no Windows do FiveM 'Utils.lua' acha 'utils.lua': aqui também
+            fs::path cur = fs::u8path(f[0] == '@' ? rf.abs.substr(0, 0) : r.dir);
+            std::string rel = f;
+            if (f[0] == '@') {
+                std::string on, op;
+                Resource* o = splitAt(f, on, op) ? findProv(on) : nullptr;
+                cur = fs::u8path(o ? o->dir : r.dir);
+                rel = op;
+            }
+            bool ok = true;
+            for (auto& part : fs::u8path(rel)) {
+                fs::path next = cur / part;
+                if (!fs::exists(next, ec)) {
+                    ok = false;
+                    for (auto it = fs::directory_iterator(cur, ec); !ec && it != fs::directory_iterator(); it.increment(ec))
+                        if (lower(u8(it->path().filename())) == lower(u8(part))) {
+                            next = it->path();
+                            ok = true;
+                            break;
+                        }
+                    if (!ok) break;
+                }
+                cur = next;
+            }
+            if (ok) rf.abs = u8(cur);
+            ec.clear();
+        }
         rf.size = fs::file_size(fs::u8path(rf.abs), ec);
         if (ec || rf.size > kMaxFileSize) {
             log_("[" + r.name + "] " + f + " é grande demais para enviar (limite 64 MB)");
@@ -786,7 +813,11 @@ void ResourceManager::importSql(Resource& r) {
         std::string text;
         if (!readFile(r.dir + "/" + f, text, 32u << 20)) continue;
         if (db->exec(text, json::array(), out, err)) log_("[" + r.name + "] " + f + " importado no banco embutido");
-        else log_("[" + r.name + "] " + f + ": erro ao importar (" + err + "); corrija e rode de novo com  sixm_sql " + r.name + "/" + f);
+        else {
+            log_("[" + r.name + "] " + f + ": erro ao importar (" + err + "); corrija e rode de novo com  sixm_sql " + r.name + "/" + f);
+            std::string e2;
+            db->exec("ROLLBACK", json::array(), out, e2); // um START TRANSACTION do arquivo que falhou no meio não fica aberto
+        }
         db->exec("INSERT OR REPLACE INTO sixm_sql_imported (resource, file, sha) VALUES (?, ?, ?)", json::array({r.name, f, hashFile(r.dir + "/" + f)}), out, err);
     }
 }

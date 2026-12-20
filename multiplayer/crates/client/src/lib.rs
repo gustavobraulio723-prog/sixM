@@ -55,6 +55,7 @@ pub mod menu;
 pub mod modelo;
 pub mod npc;
 pub mod npc_catalogo;
+pub mod objeto;
 pub mod rostos;
 pub mod freemode;
 pub mod pausa;

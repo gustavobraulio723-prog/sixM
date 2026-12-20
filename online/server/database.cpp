@@ -504,6 +504,38 @@ std::vector<Tok> general(const std::vector<Tok>& ts) {
                 o.push_back({T::Word, "IIF"});
                 continue;
             }
+            // DATE_ADD(x, INTERVAL n UNIDADE) / DATE_SUB -> datetime(x, (n) || ' unidades') (o n pode ser um '?')
+            if ((u == "DATE_ADD" || u == "DATE_SUB" || u == "ADDDATE" || u == "SUBDATE") && call) {
+                size_t e = matchParen(ts, j);
+                auto parts = splitTop(ts, j + 1, e);
+                if (parts.size() == 2) {
+                    auto iv = trim(parts[1]);
+                    size_t k = nx(iv, 0);
+                    if (k < iv.size() && isW(iv[k], "INTERVAL") && iv.size() >= 3) {
+                        size_t last = iv.size() - 1;
+                        while (last > k && iv[last].t == T::Space) last--;
+                        std::string unit = upper(iv[last].s);
+                        if (!unit.empty() && unit.back() == 'S') unit.pop_back();
+                        std::vector<Tok> n(iv.begin() + (long)k + 1, iv.begin() + (long)last);
+                        std::string mod, mul = "1";
+                        if (unit == "SECOND") mod = "seconds";
+                        else if (unit == "MINUTE") mod = "minutes";
+                        else if (unit == "HOUR") mod = "hours";
+                        else if (unit == "DAY") mod = "days";
+                        else if (unit == "WEEK") mod = "days", mul = "7";
+                        else if (unit == "MONTH") mod = "months";
+                        else if (unit == "YEAR") mod = "years";
+                        if (!mod.empty()) {
+                            bool sub = u == "DATE_SUB" || u == "SUBDATE";
+                            std::string txt = "datetime(" + emit(general(trim(parts[0]))) + ", (" + (sub ? "-" : "") + "(" + emit(general(trim(n))) +
+                                              ") * " + mul + ") || ' " + mod + "')";
+                            o.push_back({T::Word, txt});
+                            i = e;
+                            continue;
+                        }
+                    }
+                }
+            }
             if (u == "CURRENT_TIMESTAMP" && call) {
                 o.push_back({T::Word, "CURRENT_TIMESTAMP"});
                 i = matchParen(ts, j);

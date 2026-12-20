@@ -1,0 +1,583 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>multiSIX PvP</title>
+<style>
+:root {
+  --paper: #f2f0ea;
+  --mute: #9a9da3;
+  --dim: #5d6066;
+  --line: rgba(242, 240, 234, .14);
+  --ink: rgba(9, 10, 12, .84);
+  --accent: #ff5b21;
+  --armor: #a9bccd;
+  --cond: "wdth" 75;
+  --semi: "wdth" 87;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body {
+  width: 100%; height: 100%; overflow: hidden; background: transparent; color: var(--paper);
+  font-family: "Bahnschrift", "DIN Alternate", "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased;
+  user-select: none; font-variant-numeric: tabular-nums;
+}
+.hide { display: none !important; }
+.lbl { font-size: 12px; letter-spacing: .22em; text-transform: uppercase; color: var(--mute); font-variation-settings: var(--semi); font-weight: 500; }
+.num { font-variation-settings: var(--cond); font-weight: 600; line-height: .9; }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+
+/* ---------- HUD ---------- */
+#scrimTopo { position: absolute; left: 50%; top: 0; width: 900px; height: 180px; transform: translateX(-50%);
+  background: radial-gradient(ellipse 50% 100% at 50% 0%, rgba(6,7,9,.62), rgba(6,7,9,0)); pointer-events: none; }
+#topo { position: absolute; top: 22px; left: 50%; transform: translateX(-50%); display: grid;
+  grid-template-columns: 150px auto 150px; align-items: end; column-gap: 34px; text-align: center; }
+#topo .lado .num { font-size: 34px; }
+#relogio { font-size: 64px; letter-spacing: .01em; }
+#modoNome { margin-top: 6px; }
+#topo .lado .lbl { margin-top: 6px; }
+
+#feed { position: absolute; top: 26px; right: 34px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.kf { display: flex; gap: 10px; align-items: baseline; font-size: 17px; font-variation-settings: var(--semi); font-weight: 500;
+  padding: 5px 12px; background: linear-gradient(270deg, rgba(8,9,11,.7), rgba(8,9,11,0)); animation: entra .25s ease-out; }
+.kf .seta { color: var(--dim); font-size: 13px; }
+.kf.meu { box-shadow: inset -3px 0 0 var(--accent); }
+.kf .eu { color: var(--accent); }
+.kf.sai { opacity: 0; transition: opacity .6s; }
+.kf .aviso { color: var(--mute); }
+
+#vidaBox { position: absolute; left: 40px; bottom: 40px; width: 300px; padding: 18px 0 0 0; }
+#vidaBox::before { content: ""; position: absolute; left: -40px; bottom: -40px; width: 520px; height: 220px; z-index: -1;
+  background: radial-gradient(ellipse 60% 80% at 0% 100%, rgba(6,7,9,.6), rgba(6,7,9,0)); }
+#vidaNum { font-size: 56px; }
+.barra { height: 5px; background: rgba(242,240,234,.12); margin-top: 10px; overflow: hidden; }
+.barra i { display: block; height: 100%; background: var(--paper); transition: width .25s ease-out; }
+.barra.colete { height: 3px; margin-top: 6px; }
+.barra.colete i { background: var(--armor); }
+#vidaLinha { display: flex; align-items: flex-end; gap: 14px; }
+#coleteNum { font-size: 24px; color: var(--armor); margin-bottom: 4px; }
+#vidaBox.baixa #vidaNum { color: var(--accent); }
+#vidaBox.baixa .barra i { background: var(--accent); }
+
+#eu { position: absolute; right: 40px; bottom: 40px; text-align: right; }
+#eu::before { content: ""; position: absolute; right: -40px; bottom: -40px; width: 460px; height: 220px; z-index: -1;
+  background: radial-gradient(ellipse 60% 80% at 100% 100%, rgba(6,7,9,.6), rgba(6,7,9,0)); }
+#euKills { font-size: 72px; }
+#euPos { font-size: 22px; color: var(--mute); margin-top: 8px; }
+
+#chamada { position: absolute; left: 50%; top: 34%; transform: translate(-50%, -50%); text-align: center; }
+#chamadaNum { font-size: 190px; font-variation-settings: var(--cond); font-weight: 700; line-height: .85; }
+#chamadaTxt { font-size: 26px; letter-spacing: .3em; text-transform: uppercase; font-variation-settings: var(--semi); color: var(--paper); margin-top: 10px; }
+#chamada.pulso #chamadaNum { animation: pulso .9s ease-out; }
+
+#abate { position: absolute; left: 50%; top: 58%; transform: translateX(-50%); text-align: center; opacity: 0; transition: opacity .25s; }
+#abate.on { opacity: 1; }
+#abate .lbl { color: var(--accent); letter-spacing: .32em; }
+#abateNome { font-size: 34px; font-variation-settings: var(--semi); font-weight: 600; margin-top: 4px; }
+#abateSerie { font-size: 14px; color: var(--mute); margin-top: 4px; letter-spacing: .12em; text-transform: uppercase; }
+
+#hit { position: absolute; left: 50%; top: 50%; width: 26px; height: 26px; margin: -13px 0 0 -13px; opacity: 0; }
+#hit i { position: absolute; width: 8px; height: 2px; background: var(--paper); }
+#hit i:nth-child(1) { left: 0; top: 3px; transform: rotate(45deg); }
+#hit i:nth-child(2) { right: 0; top: 3px; transform: rotate(-45deg); }
+#hit i:nth-child(3) { left: 0; bottom: 3px; transform: rotate(-45deg); }
+#hit i:nth-child(4) { right: 0; bottom: 3px; transform: rotate(45deg); }
+#hit.cabeca i { background: #ffd23f; }
+#hit.morte i { background: var(--accent); height: 3px; }
+#hit.on { animation: hit .22s ease-out; }
+
+#usando { position: absolute; left: 50%; bottom: 150px; transform: translateX(-50%); width: 300px; text-align: center; }
+#usando .barra { height: 3px; }
+#usando .barra i { transition: none; }
+
+#prompt { position: absolute; left: 50%; bottom: 210px; transform: translateX(-50%); display: flex; align-items: center; gap: 12px;
+  font-size: 18px; letter-spacing: .18em; text-transform: uppercase; font-variation-settings: var(--semi); font-weight: 500; }
+.tecla { display: inline-grid; place-items: center; min-width: 30px; height: 30px; padding: 0 8px; border: 1.5px solid var(--paper);
+  font-size: 15px; letter-spacing: 0; font-weight: 700; }
+
+#lobby { position: absolute; left: 40px; bottom: 40px; }
+#lobby .marca { font-size: 15px; letter-spacing: .3em; text-transform: uppercase; color: var(--mute); font-variation-settings: var(--semi); }
+#lobby .titulo { font-size: 82px; font-variation-settings: var(--cond); font-weight: 700; line-height: .9; margin-top: 4px; }
+#lobby .dica { margin-top: 14px; display: flex; align-items: center; gap: 12px; font-size: 17px; letter-spacing: .16em; text-transform: uppercase; }
+#lobby .meus { margin-top: 18px; display: flex; gap: 28px; }
+#lobby .meus .num { font-size: 30px; }
+
+/* ---------- telas com mouse ---------- */
+.tela { position: absolute; inset: 0; animation: aparece .18s ease-out; }
+
+#menu { background: linear-gradient(90deg, rgba(7,8,10,.95) 0%, rgba(7,8,10,.86) 48%, rgba(7,8,10,.35) 100%); }
+#menu .col { position: absolute; left: 96px; top: 0; bottom: 0; width: 760px; display: flex; flex-direction: column; justify-content: center; }
+#menu h1 { font-size: 92px; font-variation-settings: var(--cond); font-weight: 700; line-height: .88; letter-spacing: -.005em; margin: 14px 0 40px; }
+.modo { display: grid; grid-template-columns: 1fr auto; align-items: center; padding: 18px 0; border-top: 1px solid var(--line); text-align: left; width: 100%;
+  transition: padding .18s ease-out; }
+.modo:last-of-type { border-bottom: 1px solid var(--line); }
+.modo .n { font-size: 44px; font-variation-settings: var(--cond); font-weight: 600; line-height: 1; transition: color .15s; }
+.modo .d { font-size: 16px; color: var(--mute); margin-top: 6px; }
+.modo .ir { font-size: 13px; letter-spacing: .26em; text-transform: uppercase; color: var(--accent); opacity: 0; transition: opacity .15s; }
+.modo:hover { padding-left: 10px; }
+.modo:hover .n { color: var(--accent); }
+.modo:hover .ir { opacity: 1; }
+.modo.atual .n::after { content: "  EM JOGO"; font-size: 14px; letter-spacing: .2em; color: var(--mute); font-variation-settings: var(--semi); vertical-align: middle; }
+#menuRodape { display: flex; gap: 34px; margin-top: 34px; }
+.link { font-size: 14px; letter-spacing: .22em; text-transform: uppercase; color: var(--mute); font-variation-settings: var(--semi); padding: 4px 0;
+  border-bottom: 1px solid transparent; transition: color .15s, border-color .15s; }
+.link:hover { color: var(--paper); border-color: var(--paper); }
+.link.perigo:hover { color: var(--accent); border-color: var(--accent); }
+#menuStats { position: absolute; right: 96px; bottom: 90px; display: grid; grid-template-columns: repeat(4, auto); column-gap: 46px; text-align: right; }
+#menuStats .num { font-size: 52px; }
+#menuStats .lbl { margin-top: 8px; }
+
+.painel { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); background: var(--ink); padding: 38px 44px 30px; }
+.painel h2 { font-size: 44px; font-variation-settings: var(--cond); font-weight: 700; line-height: 1; }
+.painel .sub { margin-top: 8px; }
+
+#placar .painel { width: 880px; }
+.tab { width: 100%; border-collapse: collapse; margin-top: 26px; }
+.tab th { text-align: right; padding: 0 0 10px; }
+.tab th:nth-child(1), .tab th:nth-child(2) { text-align: left; }
+.tab td { padding: 11px 0; border-top: 1px solid var(--line); text-align: right; font-size: 20px; font-variation-settings: var(--semi); }
+.tab td:nth-child(1) { text-align: left; width: 48px; color: var(--mute); }
+.tab td:nth-child(2) { text-align: left; font-weight: 600; }
+.tab td.k { font-weight: 700; }
+.tab tr.eu td:nth-child(2) { color: var(--accent); }
+.tab tr.eu td:first-child { box-shadow: inset 3px 0 0 var(--accent); padding-left: 12px; }
+.tab tr.morto td { opacity: .38; }
+.tab .tag { font-size: 11px; letter-spacing: .2em; color: var(--mute); margin-left: 10px; font-weight: 500; }
+
+#inv { background: linear-gradient(270deg, rgba(7,8,10,.94) 0%, rgba(7,8,10,.86) 34%, rgba(7,8,10,0) 62%); }
+#inv .col { position: absolute; right: 80px; top: 0; bottom: 0; width: 520px; display: flex; flex-direction: column; justify-content: center; }
+#inv h2 { font-size: 64px; font-variation-settings: var(--cond); font-weight: 700; line-height: .9; }
+.secao { margin-top: 34px; }
+.secao > .lbl { margin-bottom: 10px; }
+.item { display: grid; grid-template-columns: 1fr auto auto; align-items: center; column-gap: 22px; padding: 13px 0; border-top: 1px solid var(--line); }
+.item:last-child { border-bottom: 1px solid var(--line); }
+.item .n { font-size: 24px; font-variation-settings: var(--semi); font-weight: 600; }
+.item .d { font-size: 14px; color: var(--mute); margin-top: 3px; }
+.item .q { font-size: 26px; font-variation-settings: var(--cond); font-weight: 600; }
+.item .q small { font-size: 12px; color: var(--mute); letter-spacing: .16em; margin-left: 4px; }
+.btn { font-size: 13px; letter-spacing: .22em; text-transform: uppercase; font-weight: 600; padding: 9px 16px; border: 1.5px solid var(--paper);
+  transition: background .12s, color .12s; }
+.btn:hover { background: var(--paper); color: #0a0b0d; }
+.btn.forte { background: var(--accent); border-color: var(--accent); color: #0a0b0d; }
+.btn.forte:hover { background: var(--paper); border-color: var(--paper); }
+.btn[disabled] { opacity: .3; pointer-events: none; }
+.vazio { color: var(--dim); font-size: 16px; padding: 12px 0; border-top: 1px solid var(--line); }
+#invVida { display: grid; grid-template-columns: 1fr 1fr; column-gap: 30px; margin-top: 28px; }
+#invVida .num { font-size: 40px; }
+.fechar { margin-top: 30px; display: flex; gap: 22px; align-items: center; }
+
+#caixa .painel { width: 520px; }
+#caixa .acoes { display: flex; justify-content: space-between; align-items: center; margin-top: 24px; }
+
+#fim { background: rgba(7,8,10,.82); display: grid; place-items: center; text-align: center; }
+#fimVenc { font-size: 150px; font-variation-settings: var(--cond); font-weight: 700; line-height: .85; margin-top: 12px; }
+#fimTxt { font-size: 22px; letter-spacing: .34em; color: var(--accent); margin-top: 12px; text-transform: uppercase; font-variation-settings: var(--semi); }
+#fimLista { margin: 46px auto 0; display: grid; grid-template-columns: repeat(2, 300px); column-gap: 60px; text-align: left; }
+#fimLista div { display: flex; justify-content: space-between; padding: 9px 0; border-top: 1px solid var(--line); font-size: 19px; font-variation-settings: var(--semi); }
+#fimLista span:last-child { color: var(--mute); }
+
+#ranking .painel, #admin .painel { width: 820px; }
+.adminLinha { display: grid; grid-template-columns: 1fr auto auto; gap: 12px; align-items: center; padding: 12px 0; border-top: 1px solid var(--line); font-size: 18px; }
+#adminCriar { display: flex; gap: 10px; margin-top: 20px; }
+
+@keyframes entra { from { opacity: 0; transform: translateX(14px); } to { opacity: 1; transform: none; } }
+@keyframes aparece { from { opacity: 0; } to { opacity: 1; } }
+@keyframes pulso { from { transform: scale(1.18); opacity: .4; } to { transform: scale(1); opacity: 1; } }
+@keyframes hit { 0% { opacity: 1; transform: scale(1.3); } 100% { opacity: 0; transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+
+<!-- HUD da partida -->
+<div id="hud" class="hide">
+  <div id="scrimTopo"></div>
+  <div id="topo">
+    <div class="lado"><div class="num" id="vivos">0</div><div class="lbl">Vivos</div></div>
+    <div><div class="num" id="relogio">0:00</div><div class="lbl" id="modoNome"></div></div>
+    <div class="lado"><div class="num" id="direitaNum">-</div><div class="lbl" id="direitaLbl">Zona</div></div>
+  </div>
+  <div id="vidaBox">
+    <div id="vidaLinha"><div class="num" id="vidaNum">200</div><div class="num" id="coleteNum">0</div></div>
+    <div class="barra"><i id="vidaBar" style="width:100%"></i></div>
+    <div class="barra colete"><i id="coleteBar" style="width:0%"></i></div>
+  </div>
+  <div id="eu"><div class="num" id="euKills">0</div><div class="lbl">Abates</div><div class="num" id="euPos"></div></div>
+</div>
+
+<div id="feed"></div>
+
+<div id="chamada" class="hide"><div id="chamadaNum"></div><div id="chamadaTxt"></div></div>
+<div id="abate"><div class="lbl">Abate</div><div id="abateNome"></div><div id="abateSerie"></div></div>
+<div id="hit"><i></i><i></i><i></i><i></i></div>
+<div id="usando" class="hide"><div class="lbl" id="usandoTxt"></div><div class="barra"><i id="usandoBar"></i></div></div>
+<div id="prompt" class="hide"><span class="tecla">E</span><span id="promptTxt">Abrir caixa</span></div>
+
+<div id="lobby" class="hide">
+  <div class="marca">multiSIX</div>
+  <div class="titulo">PVP</div>
+  <div class="dica"><span class="tecla">F5</span>Escolher modo</div>
+  <div class="meus" id="lobbyStats"></div>
+</div>
+
+<!-- menu (F5) -->
+<div id="menu" class="tela hide">
+  <div class="col">
+    <div class="lbl">multiSIX PvP</div>
+    <h1>Escolha<br>o modo</h1>
+    <div id="modos"></div>
+    <div id="menuRodape">
+      <button class="link" data-acao="ranking">Ranking</button>
+      <button class="link perigo hide" id="btnSair" data-acao="sair">Sair da partida</button>
+      <button class="link" data-acao="fechar">Fechar &nbsp;Esc</button>
+    </div>
+  </div>
+  <div id="menuStats"></div>
+</div>
+
+<!-- placar (F1 segurado) -->
+<div id="placar" class="hide">
+  <div class="painel">
+    <h2 id="placarTitulo"></h2>
+    <div class="lbl sub" id="placarSub"></div>
+    <table class="tab">
+      <thead><tr><th class="lbl">#</th><th class="lbl">Jogador</th><th class="lbl">Abates</th><th class="lbl">Mortes</th><th class="lbl">K/D</th><th class="lbl">Ping</th></tr></thead>
+      <tbody id="placarCorpo"></tbody>
+    </table>
+  </div>
+</div>
+
+<!-- inventario (F2) -->
+<div id="inv" class="tela hide">
+  <div class="col">
+    <div class="lbl">Inventario</div>
+    <h2>Mochila</h2>
+    <div id="invVida">
+      <div><div class="num" id="invVidaNum">0</div><div class="lbl">Vida</div><div class="barra"><i id="invVidaBar"></i></div></div>
+      <div><div class="num" id="invColNum">0</div><div class="lbl">Colete</div><div class="barra colete"><i id="invColBar"></i></div></div>
+    </div>
+    <div class="secao"><div class="lbl">Armas</div><div id="invArmas"></div></div>
+    <div class="secao"><div class="lbl">Itens</div><div id="invItens"></div></div>
+    <div class="fechar"><span class="tecla">F2</span><span class="lbl">ou Esc para fechar</span></div>
+  </div>
+</div>
+
+<!-- caixa -->
+<div id="caixa" class="tela hide">
+  <div class="painel">
+    <div class="lbl">Caixa de suprimentos</div>
+    <h2 style="margin-top:8px">Loot</h2>
+    <div id="caixaItens" style="margin-top:22px"></div>
+    <div class="acoes">
+      <button class="link" data-acao="caixaFechar">Fechar &nbsp;Esc</button>
+      <button class="btn forte" id="btnTudo" data-acao="caixaTudo">Pegar tudo</button>
+    </div>
+  </div>
+</div>
+
+<!-- fim de partida -->
+<div id="fim" class="hide">
+  <div>
+    <div class="lbl" id="fimModo"></div>
+    <div id="fimVenc"></div>
+    <div id="fimTxt">Venceu</div>
+    <div id="fimLista"></div>
+  </div>
+</div>
+
+<!-- ranking -->
+<div id="ranking" class="tela hide">
+  <div class="painel">
+    <div class="lbl">Todas as partidas</div>
+    <h2 style="margin-top:8px">Ranking</h2>
+    <table class="tab">
+      <thead><tr><th class="lbl">#</th><th class="lbl">Jogador</th><th class="lbl">Vitorias</th><th class="lbl">Abates</th><th class="lbl">Mortes</th><th class="lbl">K/D</th></tr></thead>
+      <tbody id="rankingCorpo"></tbody>
+    </table>
+    <div class="fechar"><button class="link" data-acao="fechar">Fechar &nbsp;Esc</button></div>
+  </div>
+</div>
+
+<!-- admin -->
+<div id="admin" class="tela hide">
+  <div class="painel">
+    <div class="lbl">Administracao</div>
+    <h2 style="margin-top:8px">Partidas</h2>
+    <div id="adminLista" style="margin-top:20px"></div>
+    <div id="adminCriar">
+      <button class="btn" data-acao="admin" data-a="criar" data-m="matamata">+ Mata-mata</button>
+      <button class="btn" data-acao="admin" data-a="criar" data-m="royale">+ Battle Royale</button>
+      <button class="btn" data-acao="admin" data-a="criar" data-m="ressurgencia">+ Ressurgencia</button>
+    </div>
+    <div class="fechar"><button class="link" data-acao="fechar">Fechar &nbsp;Esc</button></div>
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const RES = (typeof GetParentResourceName === 'function') ? GetParentResourceName() : 'pvp';
+const post = (nome, dados) => fetch(`https://${RES}/${nome}`, { method: 'POST', body: JSON.stringify(dados || {}) }).catch(() => {});
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const tempo = (s) => { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+const kd = (k, d) => (d > 0 ? k / d : k).toFixed(2);
+const mostrar = (id, sim) => $(id).classList.toggle('hide', !sim);
+
+let eu = null, estado = null, meus = null, caixaId = null, telaAberta = null;
+const MODOS = [
+  ['treino', 'Treino', 'Atire a vontade. Renasce sempre, sem placar.'],
+  ['matamata', 'Mata-mata', 'Todos contra todos. Quem chegar a 20 abates vence.'],
+  ['royale', 'Battle Royale', 'Uma vida. A zona fecha. Ultimo vivo vence.'],
+  ['ressurgencia', 'Ressurgencia', 'Battle Royale que renasce nos primeiros 5 minutos.'],
+];
+
+function abrir(id) {
+  ['menu', 'inv', 'caixa', 'ranking', 'admin'].forEach((t) => mostrar(t, t === id));
+  telaAberta = id;
+}
+function fecharTudo() { abrir(null); }
+
+// ---------- HUD ----------
+function hud() {
+  const s = estado;
+  mostrar('hud', !!s);
+  mostrar('lobby', !s && !telaAberta);
+  if (!s) {
+    const m = meus;
+    $('lobbyStats').innerHTML = m ? `
+      <div><div class="num">${m.kills}</div><div class="lbl">Abates</div></div>
+      <div><div class="num">${kd(m.kills, m.deaths)}</div><div class="lbl">K/D</div></div>
+      <div><div class="num">${m.wins}</div><div class="lbl">Vitorias</div></div>` : '';
+    mostrar('chamada', false);
+    return;
+  }
+  $('modoNome').textContent = s.nome + (s.arena ? ' · ' + s.arena.nome : '');
+  $('vivos').textContent = s.vivos ?? 0;
+  if (s.zona) { $('direitaNum').textContent = Math.floor(s.zona.raio) + ' m'; $('direitaLbl').textContent = 'Zona'; }
+  else if (s.alvo > 0) { $('direitaNum').textContent = s.alvo; $('direitaLbl').textContent = 'Meta'; }
+  else { $('direitaNum').textContent = '-'; $('direitaLbl').textContent = ''; }
+
+  const placar = s.placar || [];
+  const pos = placar.findIndex((j) => j.id === eu);
+  const meu = placar[pos];
+  $('euKills').textContent = meu ? meu.kills : 0;
+  $('euPos').textContent = pos >= 0 ? `#${pos + 1} de ${placar.length}` : '';
+
+  if (s.fase === 'jogando') {
+    $('relogio').textContent = s.tempo > 0 ? tempo(s.tempo) : '--:--';
+    mostrar('chamada', false);
+  } else if (s.fase === 'contagem') {
+    $('relogio').textContent = '0:' + String(s.tempo).padStart(2, '0');
+    mostrar('chamada', true);
+    if ($('chamadaNum').textContent !== String(s.tempo)) {
+      $('chamadaNum').textContent = s.tempo;
+      $('chamada').classList.remove('pulso'); void $('chamada').offsetWidth; $('chamada').classList.add('pulso');
+    }
+    $('chamadaTxt').textContent = 'Comeca em';
+  } else if (s.fase === 'esperando') {
+    $('relogio').textContent = '--:--';
+    mostrar('chamada', true);
+    $('chamadaNum').textContent = '';
+    $('chamadaTxt').textContent = 'Esperando jogadores';
+  } else {
+    mostrar('chamada', false);
+  }
+}
+
+function vida(v, c, vmax, cmax) {
+  const pv = Math.max(0, Math.min(1, v / (vmax || 200))), pc = Math.max(0, Math.min(1, c / (cmax || 100)));
+  $('vidaNum').textContent = Math.max(0, Math.round(v));
+  $('coleteNum').textContent = c > 0 ? Math.round(c) : '';
+  $('vidaBar').style.width = (pv * 100) + '%';
+  $('coleteBar').style.width = (pc * 100) + '%';
+  $('vidaBox').classList.toggle('baixa', pv <= 0.3);
+  $('invVidaNum').textContent = Math.max(0, Math.round(v));
+  $('invColNum').textContent = Math.round(c);
+  $('invVidaBar').style.width = (pv * 100) + '%';
+  $('invColBar').style.width = (pc * 100) + '%';
+}
+
+function feed(f) {
+  const d = document.createElement('div');
+  d.className = 'kf';
+  if (f.tipo === 'kill') {
+    const mataEu = f.euMatei === eu, morreEu = f.euMorri === eu;
+    if (mataEu || morreEu) d.classList.add('meu');
+    d.innerHTML = (f.matador ? `<span class="${mataEu ? 'eu' : ''}">${esc(f.matador)}</span><span class="seta">&#9656;</span>` : `<span class="aviso">Zona</span><span class="seta">&#9656;</span>`)
+      + `<span class="${morreEu ? 'eu' : ''}">${esc(f.vitima)}</span>`;
+  } else {
+    d.innerHTML = `<span class="aviso">${esc(f.texto)}</span>`;
+  }
+  $('feed').prepend(d);
+  while ($('feed').children.length > 6) $('feed').lastChild.remove();
+  setTimeout(() => d.classList.add('sai'), 6000);
+  setTimeout(() => d.remove(), 6700);
+}
+
+let abateT = 0, serie = 0, serieT = 0;
+function abate(nome, kills) {
+  const agora = Date.now();
+  serie = agora - serieT < 4000 ? serie + 1 : 1;
+  serieT = agora;
+  $('abateNome').textContent = nome;
+  $('abateSerie').textContent = serie >= 2 ? `${serie} em seguida` : `${kills} no total`;
+  $('abate').classList.add('on');
+  clearTimeout(abateT);
+  abateT = setTimeout(() => $('abate').classList.remove('on'), 2200);
+}
+
+function acerto(cabeca, morte) {
+  const h = $('hit');
+  h.className = (cabeca ? 'cabeca ' : '') + (morte ? 'morte' : '');
+  void h.offsetWidth;
+  h.classList.add('on');
+}
+
+let usandoT = 0;
+function usando(nome, seg) {
+  $('usandoTxt').textContent = 'Usando ' + nome;
+  mostrar('usando', true);
+  const bar = $('usandoBar'), ini = Date.now(), dur = seg * 1000;
+  cancelAnimationFrame(usandoT);
+  const passo = () => {
+    const p = Math.min(1, (Date.now() - ini) / dur);
+    bar.style.width = (p * 100) + '%';
+    if (p < 1) usandoT = requestAnimationFrame(passo); else setTimeout(() => mostrar('usando', false), 200);
+  };
+  passo();
+}
+
+// ---------- menu ----------
+function menu(atual, stats) {
+  $('modos').innerHTML = MODOS.map(([k, n, d]) => `
+    <button class="modo ${atual === k ? 'atual' : ''}" data-acao="modo" data-m="${k}">
+      <div><div class="n">${n}</div><div class="d">${d}</div></div><div class="ir">Entrar</div>
+    </button>`).join('');
+  mostrar('btnSair', !!atual);
+  const m = stats || meus;
+  $('menuStats').innerHTML = m ? `
+    <div><div class="num">${m.kills}</div><div class="lbl">Abates</div></div>
+    <div><div class="num">${m.deaths}</div><div class="lbl">Mortes</div></div>
+    <div><div class="num">${kd(m.kills, m.deaths)}</div><div class="lbl">K/D</div></div>
+    <div><div class="num">${m.wins}</div><div class="lbl">Vitorias</div></div>` : '';
+  abrir('menu');
+}
+
+// ---------- placar ----------
+function placar(lista, modo, arena) {
+  $('placarTitulo').textContent = modo || 'Placar';
+  $('placarSub').textContent = [arena, estado && estado.fase === 'jogando' && estado.tempo > 0 ? tempo(estado.tempo) : null, (lista || []).length + ' jogadores'].filter(Boolean).join('  ·  ');
+  $('placarCorpo').innerHTML = (lista || []).map((j, i) => `
+    <tr class="${j.id === eu ? 'eu' : ''} ${j.vivo === false ? 'morto' : ''}">
+      <td>${i + 1}</td><td>${esc(j.nome)}${j.vivo === false ? '<span class="tag">ELIMINADO</span>' : ''}</td>
+      <td class="k">${j.kills}</td><td>${j.deaths}</td><td>${kd(j.kills, j.deaths)}</td><td>${j.ping ?? '-'}</td>
+    </tr>`).join('');
+}
+
+// ---------- inventario ----------
+let invDados = { armas: [], itens: {} }, itensDef = {};
+function inventario() {
+  const armas = invDados.armas || [];
+  $('invArmas').innerHTML = armas.length ? armas.map((a) => `
+    <div class="item"><div><div class="n">${esc(a.nome)}</div></div><div class="q">${a.municao}<small>BALAS</small></div><div></div></div>`).join('')
+    : '<div class="vazio">Nenhuma arma</div>';
+  const chaves = Object.keys(itensDef);
+  const linhas = chaves.filter((k) => (invDados.itens || {})[k] > 0);
+  $('invItens').innerHTML = linhas.length ? linhas.map((k) => `
+    <div class="item"><div><div class="n">${esc(itensDef[k].nome)}</div><div class="d">${esc(itensDef[k].desc || '')}</div></div>
+      <div class="q">${invDados.itens[k]}<small>UN</small></div>
+      <button class="btn" data-acao="usar" data-i="${k}">Usar</button></div>`).join('')
+    : '<div class="vazio">Nenhum item. Abra caixas para achar.</div>';
+}
+
+// ---------- caixa ----------
+function caixa(id, itens) {
+  caixaId = id;
+  $('caixaItens').innerHTML = (itens && itens.length) ? itens.map((it) => `
+    <div class="item"><div><div class="n">${esc(it.nome)}</div><div class="d">${it.tipo === 'arma' ? 'Arma' : 'Item'}</div></div>
+      <div class="q">${it.n}<small>${it.tipo === 'arma' ? 'BALAS' : 'UN'}</small></div>
+      <button class="btn" data-acao="caixaPegar" data-i="${it.i}">Pegar</button></div>`).join('')
+    : '<div class="vazio">Caixa vazia</div>';
+  $('btnTudo').disabled = !(itens && itens.length);
+  abrir('caixa');
+}
+
+// ---------- fim ----------
+let fimT = 0;
+function fim(f) {
+  fecharTudo();
+  $('fimModo').textContent = 'Fim de partida  ·  ' + (f.modo || '');
+  $('fimVenc').textContent = f.vencedor || 'Ninguem';
+  $('fimTxt').textContent = f.vencedor ? 'Venceu' : 'Sem vencedor';
+  $('fimLista').innerHTML = (f.placar || []).slice(0, 10).map((j, i) => `<div><span>${i + 1}. ${esc(j.nome)}</span><span>${j.kills} / ${j.deaths}</span></div>`).join('');
+  mostrar('fim', true);
+  clearTimeout(fimT);
+  fimT = setTimeout(() => mostrar('fim', false), 8000);
+}
+
+// ---------- ranking / admin ----------
+function ranking(rows) {
+  $('rankingCorpo').innerHTML = (rows || []).length ? rows.map((r, i) => `
+    <tr><td>${i + 1}</td><td>${esc(r.name)}</td><td class="k">${r.wins}</td><td>${r.kills}</td><td>${r.deaths}</td><td>${kd(r.kills, r.deaths)}</td></tr>`).join('')
+    : '<tr><td></td><td class="vazio">Ninguem jogou ainda</td><td></td><td></td><td></td><td></td></tr>';
+  abrir('ranking');
+}
+function admin(lista) {
+  $('adminLista').innerHTML = (lista || []).length ? lista.map((p) => `
+    <div class="adminLinha"><div><b>#${p.id} ${esc(p.nome)}</b> <span class="lbl" style="margin-left:10px">${esc(p.arena || '')} · ${p.fase} · ${p.jogadores} jog · ${p.vivos} vivos</span></div>
+      <button class="btn" data-acao="admin" data-a="comecar" data-id="${p.id}">Comecar</button>
+      <button class="btn" data-acao="admin" data-a="parar" data-id="${p.id}">Parar</button></div>`).join('')
+    : '<div class="vazio">Nenhuma partida aberta</div>';
+  abrir('admin');
+}
+
+// ---------- cliques e teclas ----------
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-acao]');
+  if (!b) return;
+  const a = b.dataset.acao;
+  if (a === 'modo') { fecharTudo(); post('modo', { m: b.dataset.m }); }
+  else if (a === 'sair') { fecharTudo(); post('sair'); }
+  else if (a === 'ranking') { post('ranking'); }
+  else if (a === 'fechar' || a === 'caixaFechar') { fecharTudo(); post('fechar'); }
+  else if (a === 'usar') { post('usar', { item: b.dataset.i }); }
+  else if (a === 'caixaPegar') { post('caixaPegar', { id: caixaId, i: Number(b.dataset.i) }); }
+  else if (a === 'caixaTudo') { post('caixaPegar', { id: caixaId, i: 'tudo' }); }
+  else if (a === 'admin') { post('admin', { a: b.dataset.a, id: b.dataset.id ? Number(b.dataset.id) : null, m: b.dataset.m || null }); }
+});
+document.addEventListener('keydown', (e) => {
+  if (!telaAberta) return;
+  if (e.key === 'Escape' || (e.key === 'F2' && telaAberta === 'inv') || ((e.key === 'e' || e.key === 'E') && telaAberta === 'caixa')
+      || (e.key === 'F5' && telaAberta === 'menu')) {
+    e.preventDefault();
+    fecharTudo();
+    post('fechar');
+  }
+});
+
+window.addEventListener('message', (e) => {
+  const m = e.data || {};
+  switch (m.t) {
+    case 'eu': eu = m.id; itensDef = m.itens || itensDef; break;
+    case 'estado': estado = m.s; hud(); break;
+    case 'stats': meus = m.s; hud(); break;
+    case 'vida': vida(m.v, m.c, m.vmax, m.cmax); break;
+    case 'feed': feed(m.f); break;
+    case 'abate': abate(m.nome, m.kills); break;
+    case 'acerto': acerto(m.cabeca, m.morte); break;
+    case 'usando': usando(m.nome, m.seg); break;
+    case 'prompt': mostrar('prompt', !!m.txt); if (m.txt) $('promptTxt').textContent = m.txt; break;
+    case 'menu': menu(m.atual, m.stats); break;
+    case 'placar': placar(m.lista, m.modo, m.arena); mostrar('placar', true); break;
+    case 'placarFechar': mostrar('placar', false); break;
+    case 'inv': invDados = m.inv || invDados; inventario(); break;
+    case 'invAbrir': inventario(); abrir('inv'); break;
+    case 'caixa': caixa(m.id, m.itens); break;
+    case 'fim': fim(m.f); break;
+    case 'ranking': ranking(m.rows); break;
+    case 'admin': admin(m.lista); break;
+    case 'fecharTudo': fecharTudo(); break;
+  }
+});
+hud();
+</script>
+</body>
+</html>

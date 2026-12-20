@@ -368,6 +368,27 @@ do
   local tres = { GetVehicleCustomPrimaryColour = true, GetVehicleCustomSecondaryColour = true, GetVehicleTyreSmokeColor = true,
     GetVehicleNeonLightsColour = true, GetPedBoneCoords = true, GetWorldPositionOfEntityBone = true }
   local dois = { GetVehicleExtraColours = true }
+  -- devolvem (achou?, valor) no FiveM
+  local par = { GetAmmoInClip = true, GetMaxAmmo = true, GetPedLastWeaponImpactCoord = true, GetCurrentPedWeapon = true,
+    GetCurrentPedVehicleWeapon = true, GetPedLastDamageBone = true, GetGroundZAndNormalFor_3dCoord = true, GetClosestVehicleNode = true,
+    GetNthClosestVehicleNode = true, GetSafeCoordForPed = true, GetClosestVehicleNodeWithHeading = true }
+  -- v181: qualquer outro nome com cara de nativa do GTA V (Verbo + Palavra: SetPedX, GetAmmoInClip, NetworkOverride...)
+  -- que o GTA VI nao tem: avisa uma vez e devolve um valor neutro. Nomes que os scripts usam como tabela/flag
+  -- (Config, Utils, vRP...) nao tem esses verbos, entao continuam nil.
+  local verbos = { 'Get', 'Set', 'Is', 'Has', 'Does', 'Can', 'Was', 'Network', 'Request', 'Remove', 'Add', 'Create', 'Delete',
+    'Clear', 'Draw', 'Start', 'Stop', 'Begin', 'End', 'Task', 'Play', 'Enable', 'Disable', 'Display', 'Hide', 'Show', 'Invalidate',
+    'Override', 'Release', 'Reset', 'Apply', 'Attach', 'Detach', 'Freeze', 'Load', 'Restore', 'Force', 'Activate', 'Cancel',
+    'Destroy', 'Render', 'Shake', 'Stat', 'Prepare', 'Trigger', 'Modify', 'Distant', 'Suppress', 'Block', 'Allow', 'Toggle',
+    'Register', 'Unregister', 'Animpostfx', 'Pin', 'Unpin', 'Ped', 'Hud', 'On', 'Thefeed', 'Explode', 'Shoot', 'Give', 'Make',
+    'Set', 'Simulate', 'Refill', 'Replace', 'Spawn', 'Unlock', 'Lock', 'Switch', 'Use', 'Update', 'Open', 'Close', 'Instantly',
+    'Place', 'Pause', 'Unpause', 'Fade', 'Do', 'Find', 'Advance', 'Cap', 'Bypass', 'Change', 'Request' }
+  local function nativa(k)
+    if #k < 8 or not k:match('^%u%l+%u%w*$') then return false end
+    for _, v in ipairs(verbos) do
+      if k:sub(1, #v) == v and k:sub(#v + 1, #v + 1):match('%u') then return true end
+    end
+    return false
+  end
   local function padrao(k)
     if sim[k] then return function() warn(k) return true end end
     if tres[k] then
@@ -375,11 +396,12 @@ do
       return function() warn(k) return 0, 0, 0 end
     end
     if dois[k] then return function() warn(k) return 0, 0 end end
+    if par[k] then return function() warn(k) return false, 0 end end
     if k:match('^Is') or k:match('^Has') or k:match('^Does') or k:match('^Was') or k:match('^Can') then
       return function() warn(k) return false end
     end
     if k:match('^Get') then
-      if k:find('Identifiers') then return function() warn(k) return {} end end
+      if k:find('Identifiers') or k:find('Pool') then return function() warn(k) return {} end end
       if k:find('Health') then return function() warn(k) return 1000.0 end end
       return function() warn(k) return 0 end
     end
@@ -393,7 +415,7 @@ do
       if type(oldIndex) == 'function' then v = oldIndex(t, k) else v = oldIndex[k] end
       if v ~= nil then return v end
     end
-    if type(k) == 'string' and (names[k] or extra[k]) then
+    if type(k) == 'string' and (names[k] or extra[k] or nativa(k)) then
       local f = padrao(k)
       rawset(t, k, f)
       return f

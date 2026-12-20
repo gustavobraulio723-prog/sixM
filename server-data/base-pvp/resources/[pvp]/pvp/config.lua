@@ -44,3 +44,44 @@ Config.adminAce = 'command'   -- quem pode /pvpadmin e /anuncio
 
 -- teste: bots (Bot1, Bot2... do LIGAR-BOTS.bat) entram no mesmo modo que o jogador. false em servidor publico.
 Config.botsSeguem = true
+
+-- vida e colete (escala do servidor)
+Config.vidaMax = 200
+Config.coleteMax = 100
+
+-- Itens de uso (inventario). efeito: vida / colete somados ao usar; tempo = segundos usando (parado nao precisa)
+Config.itens = {
+    bandagem = { nome = 'Bandagem', vida = 40, colete = 0, tempo = 2, desc = '+40 de vida' },
+    kit = { nome = 'Kit medico', vida = 200, colete = 0, tempo = 5, desc = 'Vida cheia' },
+    colete = { nome = 'Colete', vida = 0, colete = 50, tempo = 3, desc = '+50 de colete' },
+}
+-- itens que cada modo comeca
+Config.itensInicio = {
+    padrao = { bandagem = 2 },
+    pistola = {},
+    royale = { bandagem = 1 },
+}
+
+-- Caixas de loot (Battle Royale e Ressurgencia): aparecem pela arena, abre com E perto (3 m)
+Config.caixas = 6
+Config.caixaAbrir = 3.0
+-- o que pode sair numa caixa: { tipo, nome, quantidade/municao, peso }
+Config.conteudoCaixa = {
+    { 'arma', 'Vom Feuer VF5', 180, 3 },
+    { 'arma', 'Duke 556', 180, 3 },
+    { 'arma', 'Kozlov KZ-59', 180, 2 },
+    { 'arma', 'Girardi Super400', 40, 2 },
+    { 'arma', 'Fairview FF-SR', 30, 1 },
+    { 'item', 'bandagem', 2, 5 },
+    { 'item', 'kit', 1, 2 },
+    { 'item', 'colete', 1, 4 },
+}
+-- modelos de caixa para mostrar no chao: o cliente testa cada nome no jogo e usa o primeiro que existir.
+-- (os nomes do GTA VI ainda nao sao conhecidos; a lista testa nomes no estilo do GTA V)
+Config.modelosCaixa = {
+    'prop_box_ammo03a', 'prop_box_ammo04a', 'prop_box_ammo07a', 'prop_box_ammo01a', 'prop_box_guncase_01a',
+    'prop_box_guncase_02a', 'prop_gun_case_01', 'prop_mil_crate_01', 'prop_mil_crate_02', 'prop_drop_crate_01',
+    'prop_drop_armscrate_01', 'prop_crate_11e', 'prop_crate_01a', 'prop_box_wood01a', 'prop_box_wood02a',
+    'prop_box_wood05a', 'prop_cs_cardbox_01', 'prop_cardbordbox_02a', 'hei_prop_heist_ammo_box', 'prop_ld_ammo_pack_01',
+    'prop_toolchest_01', 'prop_crate_wood_01a', 'prop_ammo_box_01a', 'prop_weapon_crate_01a', 'prop_cooler_01a',
+}
