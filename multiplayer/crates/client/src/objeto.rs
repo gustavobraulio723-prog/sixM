@@ -159,11 +159,17 @@ fn lugar(j: &mut dyn Jogo, pos: [f32; 3], chao: bool) -> [f32; 3] {
     pos
 }
 
+/// v188: false = nunca chama GET_WEAPON_OBJECT_FROM_PED sozinho (ela derruba a arma).
+pub const APRENDER_ARMA_NA_MAO: bool = false;
+
 pub fn tick(s: &mut Objetos, j: &mut dyn Jogo, aprender: bool) {
     s.receber();
     let agora = j.agora();
 
-    if aprender {
+    // v188: DESLIGADO. GET_WEAPON_OBJECT_FROM_PED DERRUBA a arma da mao (doc do GTA V: "Drops the current weapon
+    // and returns the object"; medido no jogo v187c: a arma posta na mao pelos slots 1-4 do ZTK caia no chao
+    // ~0.5 s depois, sempre). Os modelos ja aprendidos (sixm-modelos-armas.txt) continuam valendo.
+    if aprender && APRENDER_ARMA_NA_MAO {
         if let Some((hash, chave)) = j.arma_na_mao() {
             if hash != 0 && chave != 0 && s.armas.get(&hash) != Some(&chave) {
                 s.armas.insert(hash, chave);
@@ -598,10 +604,14 @@ mod tests {
         s.pedir(Pedido::Criar { id: 2, modelo: Modelo::Arma(0x5875_B5DC), pos: [0.0; 3], giro: 0.0, chao: false });
         tick(&mut s, &mut j, false);
         assert_eq!(s.estado(2).unwrap().0, "failed", "arma sem modelo aprendido");
+        // v188: segurar a arma NAO aprende mais (GET_WEAPON_OBJECT_FROM_PED derruba a arma da mao)
         j.na_mao = Some((0x5875_B5DC, 0xABC));
+        tick(&mut s, &mut j, true);
+        assert_eq!(s.armas.get(&0x5875_B5DC), None, "nao pode chamar a nativa que derruba a arma");
+        // modelo ja aprendido antes (arquivo) continua funcionando
+        s.armas.insert(0x5875_B5DC, 0xABC);
         s.pedir(Pedido::Criar { id: 3, modelo: Modelo::Arma(0x5875_B5DC), pos: [0.0; 3], giro: 0.0, chao: false });
         tick(&mut s, &mut j, true);
-        assert_eq!(s.armas.get(&0x5875_B5DC), Some(&0xABC));
         assert_eq!(*j.criados.last().unwrap(), 0xABC);
     }
 
