@@ -284,7 +284,12 @@ fn run(generation: u32) -> bool {
     let mut cfg = net::parse_ini(&crate::servidor_cfg::juntar(&ini_jogador, ini_servidor.as_deref()));
     // v90c plano B (primeira.rs): a abertura anterior ficou preta sem nunca liberar o jogador.
     let plano_b = dir.join(crate::primeira::PLANO_B_ARQUIVO);
-    if plano_b.exists() {
+    if plano_b.exists() && cfg.server.is_some() {
+        // v189: com servidor o plano B nunca liga (ligava por engano: qualquer tela preta de morte/teleporte depois
+        // de 45 s armava o plano B, e a abertura seguinte nunca achava o jogador e nunca conectava)
+        let _ = std::fs::remove_file(&plano_b);
+        log.line("plano B: arquivo achado e IGNORADO (ha servidor configurado); apagado");
+    } else if plano_b.exists() {
         let _ = std::fs::remove_file(&plano_b);
         cfg.proprio.sem_save = false;
         crate::cru::vivo::PORTA_FECHADA.store(true, std::sync::atomic::Ordering::Release);
@@ -396,6 +401,7 @@ fn run(generation: u32) -> bool {
     crate::mapa_inteiro::vivo::parar();
     dev::vivo::ligar(false);
     crate::zerado::vivo::ligar(false);
+    crate::morte::vivo::ligar(false);
     crate::armas::vivo::ligar(false);
     for l in crate::nomelongo::vivo::restaurar() {
         log.line(&l);
@@ -669,6 +675,10 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     }
     // Animações dos scripts por cenário (cena.rs, v134): conferidas na imagem aqui, rodam do gancho de scripts.
     for l in crate::vida::vivo::iniciar(mem, base) {
+        log.line(&l);
+    }
+    // morte.rs: sempre conferida (SixmRespawn/NetworkResurrectLocalPlayer); morte automática só com morte_instantanea = 1
+    for l in crate::morte::vivo::iniciar(&cfg.morte, mem, base) {
         log.line(&l);
     }
     for l in crate::roupa::vivo::iniciar(mem, base) {
@@ -1304,6 +1314,10 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                         let _ = write_output(dir, "sixm-chat.txt", chat.render().as_bytes());
                     }
                 }
+            }
+            // v189: o jogo saiu da frente: o soltar das teclas não chega; solta os `+comando` segurados (`-comando`)
+            if !crate::tela::win::focused() {
+                scripts.soltar_teclas();
             }
             crate::tela::win::set_open(tela_chat.open);
             etapas.marca("entrada");
@@ -2103,7 +2117,11 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             for l in crate::primeira::vivo::drenar() {
                 log.line(&l);
             }
-            if crate::primeira::PLANO_B.load(std::sync::atomic::Ordering::Acquire) && !PLANO_B_GRAVADO.swap(true, std::sync::atomic::Ordering::AcqRel) {
+            let plano_b_novo = crate::primeira::PLANO_B.load(std::sync::atomic::Ordering::Acquire) && !PLANO_B_GRAVADO.swap(true, std::sync::atomic::Ordering::AcqRel);
+            if plano_b_novo && cfg.server.is_some() {
+                // v189: com servidor nunca grava o plano B (ver o comentario no inicio de run())
+                log.line("plano B: armado, mas NAO gravado (ha servidor configurado)");
+            } else if plano_b_novo {
                 let _ = std::fs::write(dir.join(crate::primeira::PLANO_B_ARQUIVO), b"1");
                 chat.push("[6M] Tela preta: reabra o jogo (a proxima abertura usa outro caminho).".into());
                 log.line("plano B: gravado; chat: reabra o jogo");
@@ -2289,6 +2307,8 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             session_tick(mem, base, &mut session_plan, pos.is_some(), &mut session_seen, log);
         }
 
+        // v189: a volta lenta dizia só "resto" (tudo depois da camada); agora módulos/conexão/voz/rede/scripts separados
+        etapas.marca("modulos");
         let Some(server) = cfg.server else { continue };
         if let Some(why) = session.as_ref().and_then(|s| s.closed().map(str::to_owned)) {
             log.line(&format!("server closed the connection: {why}"));
@@ -2328,6 +2348,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 }
             }
         }
+        etapas.marca("conexao");
         if let Some(v) = voz.as_ref() {
             if let Some(h) = heading {
                 voz_compass = voz::compass_from_game(h);
@@ -2356,6 +2377,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 let _ = write_output(dir, "sixm-chat.txt", chat.render().as_bytes());
             }
         }
+        etapas.marca("voz");
         if session.is_none() && scripts.active() {
             scripts.stop_all();
         }
@@ -2365,8 +2387,30 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 log.line(l);
             }
             pedir_camera(&out.camera, log);
+            etapas.marca("scripts");
             continue;
         };
+        // Morte instantânea (morte.rs): roda no gancho; aqui só log, eventos aos scripts e o aviso ao servidor.
+        if crate::morte::vivo::pronto() {
+            if pos.is_some() && !hook::installed() && !hook_failed {
+                if let Err(e) = hook::install(base) {
+                    hook_failed = true;
+                    log.line(&format!("morte: script hook failed: {e}"));
+                }
+            }
+            crate::morte::vivo::ligar(pos.is_some() && hook::installed());
+            for l in crate::morte::vivo::drenar() {
+                log.line(&l);
+            }
+            for (nome, args) in crate::morte::vivo::eventos() {
+                scripts.local_event(&nome, &args);
+            }
+            if crate::morte::vivo::tirar_aviso() {
+                // morte que o servidor não decidiu (queda, script): vida 0 no Loadout = o servidor mata e manda o ponto
+                s.send_loadout(&combat::Loadout { weapon: combat::WEAPON_UNKNOWN, health: 0, armor: -1 });
+                log.line("morte: servidor avisado (Loadout vida 0)");
+            }
+        }
         if let Some(v) = voz.as_ref() {
             for _ in 0..20 {
                 let Some((seq, range, opus)) = v.take() else { break };
@@ -2427,6 +2471,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             }
         }
         let mut events = s.poll();
+        etapas.marca("rede");
         // Server vehicles (lv EntityKind::Vehicle) go to carro.rs; only players stay in `remotes`.
         if let Some(all) = events.remotes.take() {
             let (players, vehicles) = crate::link::split_world(all);
@@ -2495,6 +2540,18 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             }
             if name == "__lv:respawn" {
                 nascer.servidor_mandou();
+            }
+            // morte.rs: a nossa morte vira morte falsa; o respawn do servidor leva ao ponto com vida cheia (mesmo com combat = 0)
+            if crate::morte::vivo::pronto() {
+                match (combat::parse_event(name, args), s.my_id()) {
+                    (Some(combat::ServerEvent::Death { victim, killer, weapon, .. }), Some(me)) if victim == me && crate::morte::ligada() => {
+                        crate::morte::vivo::morte_do_servidor((killer != combat::NO_TARGET).then_some(killer), weapon);
+                    }
+                    (Some(combat::ServerEvent::Respawn { pos, heading, .. }), _) if crate::morte::ligada() => {
+                        crate::morte::vivo::ponto(Some(pos), Some(heading));
+                    }
+                    _ => {}
+                }
             }
             if let Some(j) = crate::modelo::parse_evento(name, args) {
                 log.line(&format!("modelo: servidor pediu personagem {j:?}"));
@@ -2598,6 +2655,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             }
         }
         let out = scripts.poll();
+        etapas.marca("scripts");
         for l in &out.logs {
             log.line(l);
         }
@@ -2779,6 +2837,10 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                             log.line(&format!("combate: acerto no boneco de teste ({}); nao vai ao servidor", a.como));
                             continue;
                         }
+                        // v190: o servidor recusa tiro com arma diferente da do ultimo loadout: manda o loadout antes
+                        if let Some(l) = local_combat.arma_do_tiro(a.shot().weapon, now) {
+                            s.send_loadout(&l);
+                        }
                         let seq = s.send_shot(&a.shot());
                         log.line(&format!("combate: tiro ao servidor: alvo {} ({}), seq {:?}", a.alvo, a.como, seq));
                     }
@@ -2791,7 +2853,14 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                     if let Some(line) = local_combat.on_event(me, &ev) {
                         log.line(&line);
                     }
-                    if pvp_pronto {
+                    // v190 `combate_evento_fivem`: hitmarker/kill feed dos scripts do FiveM (gameEventTriggered)
+                    if cfg.pvp.evento_fivem {
+                        if let Some(args) = crate::pvp::evento_fivem(&ev, me) {
+                            scripts.local_event("gameEventTriggered", &args);
+                        }
+                    }
+                    // morte instantânea (morte.rs): a nossa morte e o dano que zera a vida não vão ao jogo (morte falsa)
+                    if pvp_pronto && !crate::morte::engolir(&ev, me) {
                         // old path (combate_aplicar) and new path (combate_dano): decided in pvp.rs
                         crate::pvp::vivo::evento(&ev, me, server_max_health);
                     }
@@ -2824,8 +2893,9 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                             if let Some(l) = local_combat.loadout(&reading, now) {
                                 s.send_loadout(&l);
                             }
-                            if let Some((to, _heading)) = local_combat.take_spawn(&reading) {
+                            if let Some((to, _heading)) = local_combat.take_spawn(&reading).filter(|_| !crate::morte::ligada()) {
                                 // Same call that was measured moving the player, now done on the next script tick.
+                                // (morte instantânea: morte.rs leva ao ponto, com o rumo, no lugar deste)
                                 combat::vivo::mover(to);
                                 log.line(&format!("combat: respawn point {:.1} {:.1} {:.1} queued for the script tick", to[0], to[1], to[2]));
                             }

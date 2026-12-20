@@ -156,7 +156,142 @@ pub fn modelo(arg: &str) -> Option<u64> {
 
 /// Nome conhecido de um hash (só para o log).
 pub fn nome_do_modelo(h: u64) -> String {
-    MODELOS.iter().find(|(n, _, _)| model_hash(n) == h).map_or_else(|| format!("{h:#018x}"), |(n, _, _)| n.to_string())
+    if let Some((n, _, _)) = MODELOS.iter().find(|(n, _, _)| model_hash(n) == h) {
+        return n.to_string();
+    }
+    if let Some(n) = GTA6_MODELOS.iter().find(|n| model_hash(n) == h) {
+        return n.to_string();
+    }
+    format!("{h:#018x}")
+}
+
+/// v189: carro do GTA VI usado quando o nome do FiveM (GTA V ou carro "addon" de servidor) não tem parecido: o kamacho,
+/// o carro do servidor que apareceu no jogo (v175c, docs/BASES-FIVEM.md "Medido no jogo").
+pub const PADRAO_GTA5: &str = "kamacho";
+
+// v189: os 327 modelos do GTA VI (`GTA6_MODELOS`) e a tabela GTA V -> GTA VI (`GTA5_PARA_GTA6`), gerados da pesquisa
+// (Kerosene MIT; escolhas nossas por classe). Ver o cabeçalho do arquivo.
+include!("carros_gta6.rs");
+
+/// v189: o nome existe no GTA VI (lista dos 327 tirada dos arquivos do jogo).
+pub fn existe_no_gta6(nome: &str) -> bool {
+    GTA6_MODELOS.binary_search(&nome).is_ok()
+}
+
+/// v189: nome do GTA V -> modelo do GTA VI (None = não é um nome do GTA V da tabela).
+pub fn do_gta5(nome: &str) -> Option<&'static str> {
+    GTA5_PARA_GTA6.binary_search_by(|(g5, _)| (*g5).cmp(nome)).ok().map(|i| GTA5_PARA_GTA6[i].1)
+}
+
+/// v189: carros "addon" de servidor (nomes inventados: x5custom, cybrtrk, nectarpuro32t...): classe por pedaço do nome.
+/// Ordem importa: os mais específicos primeiro. None = sem pista (fica o kamacho).
+fn classe_por_palavra(n: &str) -> Option<&'static str> {
+    let tem = |k: &[&str]| k.iter().any(|x| n.contains(x));
+    Some(if tem(&["heli", "maverick", "buzzard"]) {
+        "maverick"
+    } else if tem(&["jet", "plane", "aviao"]) && !tem(&["jetski"]) {
+        "shamal"
+    } else if tem(&["boat", "barco", "lancha", "jetski", "yacht"]) {
+        "squalo"
+    } else if tem(&["bike", "moto", "hayabusa", "ducati", "kawasaki", "yamaha", "harley", "ninja", "cb500", "xj6", "biz", "titan160", "r1250"]) {
+        "sfb1000"
+    } else if tem(&["truck", "trk", "pickup", "picape", "hilux", "raptor", "f150", "ranger", "amarok", "ram", "x5", "x6", "x7", "xls", "suv",
+        "g63", "gwagon", "urus", "cayenne", "range", "rover", "jeep", "tahoe", "escalade", "4x4", "offroad"])
+    {
+        "kamacho"
+    } else if tem(&["gtr", "lambo", "ferrari", "porsche", "911", "mclaren", "senna", "bugatti", "huracan", "aventador", "supra", "skyline",
+        "evo", "rs6", "rs7", "r8", "m3", "m4", "m5", "amg", "corvette", "mustang", "camaro", "sport", "super", "drift", "race"])
+    {
+        "sultan"
+    } else if tem(&["sedan", "civic", "corolla", "jetta", "golf", "classe", "police", "pol", "taxi"]) {
+        "stanierg2"
+    } else {
+        return None;
+    })
+}
+
+/// v189: hash do GTA V (joaat) -> nome, de tudo que os scripts deste cliente passaram por GetHashKey (`lembrar_nome`).
+/// Servidor do FiveM costuma criar o carro com `CreateVehicle(joaat(nome), ...)`: chega aqui só o número.
+static NOMES_JOAAT: std::sync::Mutex<Option<std::collections::HashMap<u32, String>>> = std::sync::Mutex::new(None);
+const MAX_NOMES_JOAAT: usize = 4096;
+
+/// v189: guarda o nome de um GetHashKey (só nomes com cara de modelo: letras, números, `_`, `+`, `-`; até 64).
+pub fn lembrar_nome(nome: &str) {
+    let n = nome.trim();
+    if n.is_empty() || n.len() > 64 || !n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'+' || b == b'-') {
+        return;
+    }
+    if let Ok(mut g) = NOMES_JOAAT.lock() {
+        let m = g.get_or_insert_with(Default::default);
+        if m.len() < MAX_NOMES_JOAAT {
+            m.entry(crate::cru::joaat(n)).or_insert_with(|| n.to_ascii_lowercase());
+        }
+    }
+}
+
+/// v189: o nome de um hash joaat: os que os scripts passaram por GetHashKey, a tabela do GTA V e os nomes do GTA VI.
+pub fn nome_por_joaat(h: u32) -> Option<String> {
+    if let Some(n) = NOMES_JOAAT.lock().ok().and_then(|g| g.as_ref().and_then(|m| m.get(&h).cloned())) {
+        return Some(n);
+    }
+    GTA5_PARA_GTA6
+        .iter()
+        .map(|(n, _)| *n)
+        .chain(GTA6_MODELOS.iter().copied())
+        .chain(MODELOS.iter().map(|(n, _, _)| *n))
+        .find(|n| crate::cru::joaat(n) == h)
+        .map(str::to_string)
+}
+
+/// v189: modelo que veio de um script do FiveM (nome do GTA V, carro addon, ou o hash joaat em decimal, com ou sem
+/// sinal) -> nomes do GTA VI para tentar, em ordem (o primeiro que o jogo aceitar com IS_MODEL_A_VEHICLE fica).
+/// Sempre termina no kamacho. Nome do GTA VI (os 327 de `GTA6_MODELOS`) fica sozinho; nome do GTA V vai para o da tabela
+/// `GTA5_PARA_GTA6`; nome desconhecido é tentado como está (pode ser carro novo), depois a classe pelo nome, depois o kamacho.
+pub fn candidatos(modelo: &str) -> Vec<String> {
+    let bruto = modelo.trim();
+    let nome = match bruto.parse::<i64>() {
+        Ok(h) => match nome_por_joaat((h as u64 & 0xFFFF_FFFF) as u32) {
+            Some(n) => n,
+            None => return vec![PADRAO_GTA5.to_string()],
+        },
+        Err(_) => bruto.to_ascii_lowercase(),
+    };
+    if existe_no_gta6(&nome) {
+        return vec![nome];
+    }
+    let mut v: Vec<String> = Vec::new();
+    let mut por = |s: &str| {
+        if !v.iter().any(|x| x == s) {
+            v.push(s.to_string());
+        }
+    };
+    if let Some(vi) = do_gta5(&nome) {
+        por(vi);
+    } else {
+        if modelo_valido(&nome) {
+            por(&nome);
+        }
+        let so_letras: String = nome.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+        if let Some(vi) = classe_por_palavra(&so_letras) {
+            por(vi);
+        }
+    }
+    por(PADRAO_GTA5);
+    v
+}
+
+/// v189: o nome como veio (hash joaat em decimal -> nome, se conhecido), sem trocar por carro do GTA VI.
+pub fn nome_cru(modelo: &str) -> String {
+    let m = modelo.trim();
+    match m.parse::<i64>() {
+        Ok(h) => nome_por_joaat((h as u64 & 0xFFFF_FFFF) as u32).unwrap_or_else(|| m.to_string()),
+        Err(_) => m.to_string(),
+    }
+}
+
+/// Nome que `modelo` aceita (letras/números/`_`/`/`, até 64).
+fn modelo_valido(n: &str) -> bool {
+    !n.is_empty() && n.len() <= 64 && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'/')
 }
 
 /// As 14 células de `_CREATE_VEHICLE_FROM_SETUP_ASYNC`. Bloco de 0x60 bytes (células 0..11) com os valores
@@ -225,6 +360,9 @@ pub struct Config {
     /// v157 `carro_sentar_servidor = 1|0` (padrão 1): depois de mandar `/car` no chat, o primeiro veículo do servidor que
     /// aparecer a até 12 m do jogador (em 20 s) recebe o jogador no banco do motorista.
     pub sentar_servidor: bool,
+    /// v189 `carros_gta5 = 1|0` (padrão 0, chave do dono do servidor): nome de carro do GTA V/addon -> carro parecido do
+    /// GTA VI (`candidatos`, último recurso o kamacho). 0 = o nome vai ao jogo como veio (como antes da v189).
+    pub gta5: bool,
 }
 
 impl Default for Config {
@@ -246,6 +384,7 @@ impl Default for Config {
             estado: true,
             fila: true,
             sentar_servidor: true,
+            gta5: false,
         }
     }
 }
@@ -275,13 +414,14 @@ impl Config {
             "carro_estado" => self.estado = v.trim() != "0",
             "carro_fila" => self.fila = v.trim() != "0",
             "carro_sentar_servidor" => self.sentar_servidor = v.trim() != "0",
+            "carros_gta5" => self.gta5 = v.trim() == "1",
             _ => return false,
         }
         true
     }
     pub fn descrever(&self) -> String {
         format!(
-            "carros={} carros_remotos={} carro_trancar={} carros_jogadores={} corpo={} boneco_pulo={} carro_rot={} carro_vel={} carro_atraso={} carro_pendentes={} carro_sem_chave={} carro_sem_rastreador={} carro_procurar_perto={} carro_estado={} carro_fila={} carro_sentar_servidor={}",
+            "carros={} carros_remotos={} carro_trancar={} carros_jogadores={} corpo={} boneco_pulo={} carro_rot={} carro_vel={} carro_atraso={} carro_pendentes={} carro_sem_chave={} carro_sem_rastreador={} carro_procurar_perto={} carro_estado={} carro_fila={} carro_sentar_servidor={} carros_gta5={}",
             self.ligado as u8,
             self.remotos as u8,
             self.trancar.map_or("-".into(), |n| n.to_string()),
@@ -297,7 +437,8 @@ impl Config {
             self.perto as u8,
             self.estado as u8,
             self.fila as u8,
-            self.sentar_servidor as u8
+            self.sentar_servidor as u8,
+            self.gta5 as u8
         )
     }
 }
@@ -307,6 +448,9 @@ pub enum Pedido {
     Criar { model: u64 },
     Apagar,
     Trancar(i32),
+    /// v189: `CreateVehicle` do FiveM no cliente: modelos em ordem (o primeiro que o jogo aceitar), no ponto pedido,
+    /// SEM pôr o jogador dentro (isso é o `TaskWarpPedIntoVehicle`/`SetPedIntoVehicle`, `pedir_sentar`).
+    CriarEm { modelos: Vec<u64>, pos: [f32; 3], heading_rad: f32 },
 }
 
 /// Um veículo do servidor (snapshot lv, `EntityKind::Vehicle`; o nome do modelo vem no campo nome).
@@ -590,6 +734,8 @@ struct Remoto {
     /// Posição/rumo que mandamos por último ao jogo.
     posto: Option<([f32; 3], f32)>,
     falhou: bool,
+    /// v189: próximos modelos a tentar se o jogo recusar este (nome do GTA V/addon -> `candidatos`).
+    reserva: Vec<u64>,
 }
 
 #[derive(Default)]
@@ -651,6 +797,13 @@ pub struct Carros {
     sentar_servidor_ate: Option<u64>,
     /// v157: carros que o DELETE_VEHICLE não tirou (fila sem dono de script): escondidos, nunca mais tocados.
     escondidos: u32,
+    /// v189: o carro NOSSO que está sendo criado recebe o jogador quando aparecer (`N carro` sim; `CreateVehicle` do
+    /// script só depois de `TaskWarpPedIntoVehicle`).
+    sentar_meu: bool,
+    /// v189: `TaskWarpPedIntoVehicle` num carro do servidor (id do snapshot, até quando vale).
+    sentar_alvo: Option<(u16, u64)>,
+    /// v189: último pedido de sentar (alvo, quando): o evento do servidor chega em todos os recursos; 1 s de folga.
+    ultimo_sentar: Option<(Option<u16>, u64)>,
 }
 
 impl Carros {
@@ -705,6 +858,62 @@ impl Carros {
         self.l(format!("carro: /car mandado; o proximo carro do servidor a ate {SENTAR_SERVIDOR_DIST} m em {} s recebe o jogador", SENTAR_SERVIDOR_MS / 1000));
     }
 
+    /// v189: `TaskWarpPedIntoVehicle`/`SetPedIntoVehicle` do FiveM no jogador: `servidor` = id do carro do servidor
+    /// (snapshot); None = o carro criado pelo `CreateVehicle` do script. Só o banco do motorista (o assento do
+    /// FiveM vai só para o log: o SET_PED_INTO_VEHICLE medido é usado com `_GET_DRIVER_SEAT_INDEX`).
+    pub fn pedir_sentar(&mut self, servidor: Option<u16>, assento: i32, agora: u64) -> String {
+        if self.ultimo_sentar.is_some_and(|(a, t)| a == servidor && agora < t + 1000) {
+            return "pedido repetido (ignorado)".into();
+        }
+        self.ultimo_sentar = Some((servidor, agora));
+        let extra = if assento != -1 { format!(" (assento {assento} pedido; vai no do motorista)") } else { String::new() };
+        match servidor {
+            Some(id) => {
+                if !self.cfg.remotos {
+                    return "carros_remotos = 0 no sixm.ini: carro do servidor nao aparece, nada feito".into();
+                }
+                self.sentar_alvo = Some((id, agora + SENTAR_SERVIDOR_MS));
+                self.l(format!("carro: TaskWarpPedIntoVehicle no carro do servidor #{id}{extra}: senta quando ele existir (ate {} s)", SENTAR_SERVIDOR_MS / 1000));
+                self.sentar_alvo_tick(agora);
+                format!("sentar no carro do servidor #{id}")
+            }
+            None => {
+                if !self.cfg.ligado {
+                    return "carros = 0 no sixm.ini: nada feito".into();
+                }
+                match self.meu {
+                    Some((v, _)) => {
+                        self.sentar = Some((v, agora + 100, 0));
+                        self.l(format!("carro: TaskWarpPedIntoVehicle no carro do script{extra}"));
+                    }
+                    None if matches!(self.trabalho, Some(Trabalho { dono: Dono::Meu, .. })) || self.fila.iter().any(|p| matches!(p, Pedido::CriarEm { .. })) => {
+                        self.sentar_meu = true;
+                        self.l(format!("carro: TaskWarpPedIntoVehicle: o carro do script ainda esta nascendo; senta quando aparecer{extra}"));
+                    }
+                    None => return "nenhum carro criado pelo script".into(),
+                }
+                "sentar no carro do script".into()
+            }
+        }
+    }
+
+    /// v189: o carro do servidor pedido no `TaskWarpPedIntoVehicle` já existe no jogo: senta.
+    fn sentar_alvo_tick(&mut self, agora: u64) {
+        let Some((id, ate)) = self.sentar_alvo else { return };
+        if agora > ate {
+            self.sentar_alvo = None;
+            self.l(format!("carro: o carro do servidor #{id} nao apareceu em {} s: nao sentei", SENTAR_SERVIDOR_MS / 1000));
+            return;
+        }
+        let Some(e) = self.remotos.get(&id).and_then(|r| r.ent) else { return };
+        if self.sentar.is_none() {
+            self.sentar_alvo = None;
+            self.sentar_servidor_ate = None;
+            self.sentar = Some((e, agora + 100, 0));
+            self.l(format!("carro: carro do servidor #{id} no jogo: pondo o jogador no banco do motorista"));
+        }
+    }
+
     pub fn pedir(&mut self, p: Pedido) -> String {
         if !self.cfg.ligado {
             return "carros = 0 no sixm.ini: nada feito".into();
@@ -716,6 +925,13 @@ impl Carros {
             Pedido::Criar { model } => format!("pedido: carro {}", nome_do_modelo(*model)),
             Pedido::Apagar => "pedido: apagar o carro".into(),
             Pedido::Trancar(n) => format!("pedido: trancar com {n}"),
+            Pedido::CriarEm { modelos, pos, .. } => format!(
+                "pedido: CreateVehicle {} em {:.1} {:.1} {:.1}",
+                modelos.iter().map(|m| nome_do_modelo(*m)).collect::<Vec<_>>().join("/"),
+                pos[0],
+                pos[1],
+                pos[2]
+            ),
         };
         self.fila.push(p);
         txt + " (ver linhas carro:)"
@@ -736,10 +952,20 @@ impl Carros {
             if self.remotos.len() >= MAX_REMOTOS {
                 continue;
             }
-            let Some(model) = modelo(&v.modelo) else { continue };
+            // v189: nome do GTA V / addon / hash joaat do FiveM -> modelos do GTA VI em ordem (sempre termina no kamacho);
+            // com `carros_gta5 = 0` só o nome como veio (o hash vira nome se algum GetHashKey o viu)
+            let cands = if self.cfg.gta5 { candidatos(&v.modelo) } else { vec![nome_cru(&v.modelo)] };
+            let mut hs: Vec<u64> = cands.iter().filter_map(|n| modelo(n)).collect();
+            if hs.is_empty() {
+                continue;
+            }
+            let model = hs.remove(0);
+            if cands.first().map(String::as_str) != Some(v.modelo.trim()) {
+                self.l(format!("carro: veiculo do servidor #{} modelo '{}' -> tentar {} (GTA V/addon -> GTA VI)", v.id, v.modelo, cands.join(", ")));
+            }
             self.remotos.insert(
                 v.id,
-                Remoto { modelo: v.modelo.clone(), model, pos: v.pos, heading_deg: v.heading_deg, ent: None, posto: None, falhou: false },
+                Remoto { modelo: v.modelo.clone(), model, pos: v.pos, heading_deg: v.heading_deg, ent: None, posto: None, falhou: false, reserva: hs },
             );
             novos += 1;
         }
@@ -913,6 +1139,7 @@ impl Carros {
             self.ler_local(j, me, agora);
         }
         if self.cfg.ligado || self.cfg.remotos {
+            self.sentar_alvo_tick(agora);
             self.sentar_tick(j, me, agora);
         }
         if self.cfg.ligado {
@@ -922,7 +1149,7 @@ impl Carros {
             self.proximo_pedido(j, me, agora);
         }
         if self.trabalho.is_none() && self.apagando.is_none() {
-            self.proximo_remoto();
+            self.proximo_remoto(j);
         }
         if self.trabalho.is_none() && self.apagando.is_none() {
             self.proximo_jogador();
@@ -1278,7 +1505,33 @@ impl Carros {
                     self.l(format!("carro: {} NAO e um veiculo para o jogo (IS_MODEL_A_VEHICLE = 0)", nome_do_modelo(model)));
                     return;
                 }
+                self.sentar_meu = true;
                 self.trabalho = Some(Trabalho { dono: Dono::Meu, model, pos: None, heading_rad: 0.0, fase: Fase::Carregar { desde: agora, ultimo_pedido: 0 } });
+            }
+            Pedido::CriarEm { modelos, pos, heading_rad } => {
+                if let Some((v, _)) = self.meu {
+                    // v189: igual ao `N carro`: um carro de script por jogador; o anterior sai antes
+                    self.fila.insert(0, Pedido::CriarEm { modelos, pos, heading_rad });
+                    if existe(j, v) {
+                        self.l("carro: CreateVehicle: apagando o carro anterior criado por script antes de criar outro".into());
+                        self.apagando = Some((v, 0, agora));
+                    } else {
+                        self.meu = None;
+                    }
+                    return;
+                }
+                // o primeiro modelo que o jogo reconhece (nome do GTA V -> GTA VI, depois o kamacho)
+                let Some(i) = modelos.iter().position(|m| j.chamar(g::IS_MODEL_A_VEHICLE, &[*m])[0] & 1 != 0) else {
+                    let nomes: Vec<String> = modelos.iter().map(|m| nome_do_modelo(*m)).collect();
+                    self.l(format!("carro: CreateVehicle: nenhum destes e veiculo para o jogo: {}", nomes.join(", ")));
+                    return;
+                };
+                if i > 0 {
+                    self.l(format!("carro: CreateVehicle: {} recusado pelo jogo; usando {}", nome_do_modelo(modelos[0]), nome_do_modelo(modelos[i])));
+                }
+                self.sentar_meu = false;
+                let fase = Fase::Carregar { desde: agora, ultimo_pedido: 0 };
+                self.trabalho = Some(Trabalho { dono: Dono::Meu, model: modelos[i], pos: Some(pos), heading_rad, fase });
             }
             Pedido::Apagar => match self.meu {
                 Some((v, _)) if existe(j, v) => self.apagando = Some((v, 0, agora)),
@@ -1413,8 +1666,21 @@ impl Carros {
         }
     }
 
-    fn proximo_remoto(&mut self) {
-        let Some((id, r)) = self.remotos.iter().find(|(_, r)| r.ent.is_none() && !r.falhou) else { return };
+    fn proximo_remoto(&mut self, j: &mut dyn Jogo) {
+        let Some(id) = self.remotos.iter().find(|(_, r)| r.ent.is_none() && !r.falhou).map(|(id, _)| *id) else { return };
+        // v189: nome do GTA V/addon: se o jogo não reconhece este modelo, o próximo da lista (`candidatos`, termina no kamacho)
+        let mut troca = Vec::new();
+        if let Some(r) = self.remotos.get_mut(&id) {
+            while !r.reserva.is_empty() && j.chamar(g::IS_MODEL_A_VEHICLE, &[r.model])[0] & 1 == 0 {
+                let m = r.reserva.remove(0);
+                troca.push(format!("carro: veiculo do servidor #{id}: {} nao e veiculo para o jogo; tentando {}", nome_do_modelo(r.model), nome_do_modelo(m)));
+                r.model = m;
+            }
+        }
+        for l in troca {
+            self.l(l);
+        }
+        let Some((id, r)) = self.remotos.get_key_value(&id) else { return };
         self.trabalho = Some(Trabalho {
             dono: Dono::Remoto(*id),
             model: r.model,
@@ -1630,7 +1896,9 @@ impl Carros {
                         match t.dono {
                             Dono::Meu => {
                                 self.meu = Some((e, t.model));
-                                self.sentar = Some((e, agora + 100, 0));
+                                if self.sentar_meu {
+                                    self.sentar = Some((e, agora + 100, 0));
+                                }
                                 if let Some(n) = self.cfg.trancar {
                                     self.fila.push(Pedido::Trancar(n));
                                 }
@@ -1639,6 +1907,7 @@ impl Carros {
                                 if let Some(r) = self.remotos.get_mut(&id) {
                                     r.ent = Some(e);
                                 }
+                                self.sentar_alvo_tick(agora);
                                 if let Some(ate) = self.sentar_servidor_ate {
                                     let p = vec_de(&j.chamar(g::GET_ENTITY_COORDS, &[me.0, me.1, 1]));
                                     let d = distancia(p, pos);
@@ -1711,6 +1980,42 @@ impl Carros {
             self.jogadores.values().filter(|r| r.sentado.is_some()).count(),
             self.pend_tirados
         )
+    }
+}
+
+/// v189: os veículos do servidor do último snapshot (id, posição, rumo em graus, modelo), para o
+/// `DoesEntityExist`/`GetEntityCoords` dos scripts (o handle do FiveM é o id da entidade do servidor).
+static VISTOS_SERVIDOR: std::sync::Mutex<Vec<VeiculoServidor>> = std::sync::Mutex::new(Vec::new());
+
+pub fn guardar_servidor(lista: &[VeiculoServidor]) {
+    if let Ok(mut g) = VISTOS_SERVIDOR.lock() {
+        g.clear();
+        g.extend(lista.iter().take(256).cloned());
+    }
+}
+
+pub fn veiculo_do_servidor(id: u16) -> Option<VeiculoServidor> {
+    VISTOS_SERVIDOR.lock().ok().and_then(|g| g.iter().find(|v| v.id == id).cloned())
+}
+
+/// v189: fora do Windows (testes) não há jogo: os pedidos dos scripts respondem "carros parado".
+#[cfg(not(windows))]
+pub mod vivo {
+    use super::Pedido;
+    pub fn pronto() -> bool {
+        false
+    }
+    pub fn pedir(_p: Pedido) -> String {
+        "carros parado".into()
+    }
+    pub fn pedir_sentar(_servidor: Option<u16>, _assento: i32) -> String {
+        "carros parado".into()
+    }
+    pub fn gta5() -> bool {
+        false
+    }
+    pub fn servidor(lista: &[super::VeiculoServidor]) {
+        super::guardar_servidor(lista);
     }
 }
 
@@ -1969,10 +2274,30 @@ pub mod vivo {
     }
 
     pub fn servidor(lista: &[VeiculoServidor]) {
+        super::guardar_servidor(lista);
         if let Ok(mut e) = ESTADO.lock() {
             if let Some((c, _)) = e.as_mut() {
                 c.servidor(lista);
             }
+        }
+    }
+
+    /// v189: `carros_gta5` ligado (troca nome do GTA V por carro do GTA VI).
+    pub fn gta5() -> bool {
+        ESTADO.lock().ok().is_some_and(|e| e.as_ref().is_some_and(|(c, _)| c.cfg.gta5))
+    }
+
+    /// v189: `TaskWarpPedIntoVehicle`/`SetPedIntoVehicle` dos scripts (ver `Carros::pedir_sentar`).
+    pub fn pedir_sentar(servidor: Option<u16>, assento: i32) -> String {
+        match ESTADO.lock() {
+            Ok(mut e) => match e.as_mut() {
+                Some((c, inicio)) => {
+                    let agora = inicio.elapsed().as_millis() as u64 + INTERVALO_MS;
+                    c.pedir_sentar(servidor, assento, agora)
+                }
+                None => "carros parado".into(),
+            },
+            Err(_) => "trava".into(),
         }
     }
 
@@ -2128,13 +2453,15 @@ mod tests {
         fila_ocupada: u32,
         nao_apaga: bool,
         invisivel: bool,
+        /// v189: modelos que o jogo não reconhece (IS_MODEL_A_VEHICLE = 0)
+        nao_veiculo: Vec<u64>,
     }
     impl Jogo for Falso {
         fn chamar(&mut self, n: Nat, cel: &[u64]) -> [u64; 4] {
             self.chamadas.push(n.0);
             match n {
                 g::PLAYER_PED_ID => [ME.0, ME.1, 0, 0],
-                g::IS_MODEL_A_VEHICLE => [1, 0, 0, 0],
+                g::IS_MODEL_A_VEHICLE => [(!self.nao_veiculo.contains(&cel[0])) as u64, 0, 0, 0],
                 g::HAS_MODEL_LOADED => [self.carregado as u64, 0, 0, 0],
                 g::GET_ENTITY_COORDS => [10.0f32.to_bits() as u64 | (20.0f32.to_bits() as u64) << 32, 5.0f32.to_bits() as u64, 0, 0],
                 g::GET_ENTITY_HEADING => [0, 0, 0, 0],
@@ -2442,6 +2769,149 @@ mod tests {
         rodar(&mut c, &mut j, 0, 20_000);
         assert!(c.log.iter().any(|l| l.contains("nenhum script deixou")), "{:?}", c.log);
         assert!(c.trabalho.is_none());
+    }
+
+    #[test]
+    fn gta5_para_gta6_por_nome_classe_e_hash() {
+        let c = |n: &str| candidatos(n).join(",");
+        // nome do GTA VI conhecido: sozinho
+        assert_eq!(c("kamacho"), "kamacho");
+        assert_eq!(c("sanchez"), "sanchez");
+        assert_eq!(c("Akane"), "akane");
+        // nome que existe nos dois jogos (os 327 do GTA VI): fica
+        assert_eq!(c("sultan"), "sultan");
+        assert_eq!(c("maverick"), "maverick");
+        assert_eq!(c("seashark"), "seashark");
+        // GTA V que o GTA VI não tem: o parecido do GTA VI, depois o kamacho (nunca o nome do GTA V, que o jogo recusa)
+        assert_eq!(c("ADDER"), "italirsx,kamacho");
+        assert_eq!(c("bati"), "sfb1000,kamacho");
+        assert_eq!(c("baller"), "baller2,kamacho");
+        assert_eq!(c("police"), "buffalo6,kamacho");
+        assert_eq!(c("frogger"), "maverick,kamacho");
+        // addon de servidor (ZTK): o próprio nome (pode existir), a classe pelo nome, o kamacho
+        assert_eq!(c("x5custom"), "x5custom,kamacho");
+        assert_eq!(c("cybrtrk"), "cybrtrk,kamacho");
+        assert_eq!(c("lambo_huracan"), "lambo_huracan,sultan,kamacho");
+        assert_eq!(c("hayabusa2"), "hayabusa2,sfb1000,kamacho");
+        assert_eq!(c("barco_lancha"), "barco_lancha,squalo,kamacho");
+        assert_eq!(c("NECTARPURO32T"), "nectarpuro32t,kamacho");
+        // nome que o jogo não aceita (com '+'): só a reserva
+        assert_eq!(c("NECTARFLAMENGO+hi"), "kamacho");
+        assert_eq!(c(""), "kamacho");
+        // hash joaat do FiveM (com e sem sinal): nome da tabela do GTA V
+        let h = crate::cru::joaat("adder");
+        assert_eq!(c(&(h as i32).to_string()), "italirsx,kamacho");
+        assert_eq!(c(&h.to_string()), "italirsx,kamacho");
+        assert_eq!(c(&(crate::cru::joaat("banshee") as i32).to_string()), "banshee");
+        assert_eq!(c(&(crate::cru::joaat("kamacho") as i32).to_string()), "kamacho");
+        // hash sem nome conhecido: kamacho
+        assert_eq!(c("-12345"), "kamacho");
+        // nome que um script passou por GetHashKey (ZTK: GetHashKey(data.spawn) no cliente, joaat no servidor)
+        lembrar_nome("ZTKlegoTeste9");
+        assert_eq!(c(&(crate::cru::joaat("ztklegoteste9") as i32).to_string()), "ztklegoteste9,kamacho");
+        lembrar_nome("nome ruim;");
+        assert!(nome_por_joaat(crate::cru::joaat("nome ruim;")).is_none());
+        // tabelas geradas: ordenadas (busca binária), destino sempre um dos 327, chave nunca um dos 327
+        assert!(GTA6_MODELOS.windows(2).all(|w| w[0] < w[1]));
+        assert!(GTA5_PARA_GTA6.windows(2).all(|w| w[0].0 < w[1].0));
+        for (g5, vi) in GTA5_PARA_GTA6 {
+            assert!(existe_no_gta6(vi), "{g5} -> {vi}");
+            assert!(!existe_no_gta6(g5), "{g5} já é do GTA VI: não precisa da tabela");
+            assert!(modelo(vi).is_some());
+        }
+        // o que a pesquisa achou: annihilator/jetmax não estão nos arquivos do jogo; o kamacho (visto no jogo) está
+        assert!(!existe_no_gta6("annihilator") && !existe_no_gta6("jetmax") && existe_no_gta6(PADRAO_GTA5));
+        assert!(GTA5_PARA_GTA6.len() > 700 && GTA6_MODELOS.len() == 327);
+        assert_eq!(nome_do_modelo(model_hash("kamacho")), "kamacho");
+        assert_eq!(nome_do_modelo(model_hash("italirsx")), "italirsx");
+    }
+
+    #[test]
+    fn carro_do_servidor_com_hash_do_gta5_cai_no_parecido_e_depois_no_kamacho() {
+        // carros_gta5 = 0 (padrão): o nome vai como veio, sem troca
+        let mut c = Carros::novo(Config { remotos: true, ..Default::default() });
+        c.servidor(&[VeiculoServidor { id: 1031, modelo: "adder".into(), pos: [0.0; 3], heading_deg: 0.0 }]);
+        assert_eq!(c.remotos[&1031].model, model_hash("adder"));
+        assert!(c.remotos[&1031].reserva.is_empty());
+        assert!(Config::default().set("carros_gta5", "1"));
+        assert!(crate::servidor_cfg::do_servidor("carros_gta5"));
+        let mut c = Carros::novo(Config { remotos: true, gta5: true, ..Default::default() });
+        // o jogo não reconhece o italirsx (por exemplo): vai para o kamacho
+        let mut j = Falso { carregado: true, fila: true, nao_veiculo: vec![model_hash("italirsx")], ..Default::default() };
+        rodar(&mut c, &mut j, 0, 10_000);
+        let h = crate::cru::joaat("adder") as i32;
+        let v = VeiculoServidor { id: 1030, modelo: h.to_string(), pos: [14.0, 20.0, 5.0], heading_deg: 0.0 };
+        c.servidor(std::slice::from_ref(&v));
+        assert_eq!(c.remotos[&1030].model, model_hash("italirsx"));
+        assert!(c.log.iter().any(|l| l.contains("-> tentar italirsx, kamacho")), "{:?}", c.log);
+        rodar(&mut c, &mut j, 10_050, 14_000);
+        assert!(c.log.iter().any(|l| l.contains("tentando kamacho")), "{:?}", c.log);
+        assert_eq!(c.remotos[&1030].model, model_hash("kamacho"));
+        assert_eq!(j.model, model_hash("kamacho"), "{:?}", c.log);
+        assert!(c.remotos[&1030].ent == Some(CARRO), "{:?}", c.log);
+        assert!(!j.dentro, "sem TaskWarpPedIntoVehicle não senta");
+        // TaskWarpPedIntoVehicle(ped, 1030, -1) do servidor: senta no carro já existente
+        assert!(c.pedir_sentar(Some(1030), -1, 14_050).contains("#1030"));
+        assert_eq!(c.pedir_sentar(Some(1030), -1, 14_100), "pedido repetido (ignorado)");
+        rodar(&mut c, &mut j, 14_050, 16_000);
+        assert!(j.dentro, "{:?}", c.log);
+        assert!(c.log.iter().any(|l| l.contains("carro do servidor #1030 no jogo")), "{:?}", c.log);
+    }
+
+    #[test]
+    fn sentar_pedido_antes_do_carro_do_servidor_aparecer() {
+        let mut c = Carros::novo(Config { remotos: true, ..Default::default() });
+        let mut j = Falso { carregado: true, fila: true, ..Default::default() };
+        rodar(&mut c, &mut j, 0, 10_000);
+        // o evento do servidor chega antes do snapshot com o carro
+        c.pedir_sentar(Some(1040), 0, 10_000);
+        assert!(c.log.iter().any(|l| l.contains("assento 0 pedido")), "{:?}", c.log);
+        let v = VeiculoServidor { id: 1040, modelo: "x5custom".into(), pos: [14.0, 20.0, 5.0], heading_deg: 0.0 };
+        c.servidor(std::slice::from_ref(&v));
+        rodar(&mut c, &mut j, 10_050, 14_000);
+        assert!(j.dentro, "{:?}", c.log);
+        // pedido para um carro que nunca aparece expira
+        let mut c = Carros::novo(Config { remotos: true, ..Default::default() });
+        c.pedir_sentar(Some(1050), -1, 0);
+        rodar(&mut c, &mut j, 0, SENTAR_SERVIDOR_MS + 500);
+        assert!(c.sentar_alvo.is_none());
+        assert!(c.log.iter().any(|l| l.contains("#1050 nao apareceu")), "{:?}", c.log);
+        // carros_remotos = 0: nada
+        let mut c = Carros::novo(Config::default());
+        assert!(c.pedir_sentar(Some(1060), -1, 0).contains("carros_remotos = 0"));
+    }
+
+    #[test]
+    fn create_vehicle_do_script_nao_senta_ate_o_warp() {
+        let mut c = Carros::novo(Config { ligado: true, ..Default::default() });
+        let mut j = Falso { carregado: true, fila: true, nao_veiculo: vec![model_hash("cybrtrk")], ..Default::default() };
+        rodar(&mut c, &mut j, 0, 10_000);
+        let modelos: Vec<u64> = candidatos("cybrtrk").iter().filter_map(|n| modelo(n)).collect();
+        assert!(c.pedir(Pedido::CriarEm { modelos, pos: [30.0, 40.0, 5.0], heading_rad: 1.0 }).starts_with("pedido: CreateVehicle"));
+        rodar(&mut c, &mut j, 10_050, 14_000);
+        assert!(c.log.iter().any(|l| l.contains("recusado pelo jogo; usando kamacho")), "{:?}", c.log);
+        assert_eq!(j.pos_criada, Some([30.0, 40.0, 5.0]), "no ponto pedido, não na frente do jogador");
+        assert!(c.meu.is_some(), "{:?}", c.log);
+        assert!(!j.dentro, "CreateVehicle sozinho não põe o jogador dentro");
+        c.pedir_sentar(None, -1, 14_050);
+        rodar(&mut c, &mut j, 14_050, 16_000);
+        assert!(j.dentro, "{:?}", c.log);
+        // warp pedido enquanto o carro ainda nasce: senta quando aparecer
+        let mut c = Carros::novo(Config { ligado: true, ..Default::default() });
+        let mut j = Falso { carregado: true, fila: true, ..Default::default() };
+        rodar(&mut c, &mut j, 0, 10_000);
+        c.pedir(Pedido::CriarEm { modelos: vec![model_hash("kamacho")], pos: [1.0, 2.0, 3.0], heading_rad: 0.0 });
+        rodar(&mut c, &mut j, 10_050, 10_200);
+        assert_eq!(c.pedir_sentar(None, -1, 10_200), "sentar no carro do script");
+        rodar(&mut c, &mut j, 10_250, 15_000);
+        assert!(j.dentro, "{:?}", c.log);
+        // nenhum modelo aceito: nada criado
+        let mut c = Carros::novo(Config { ligado: true, ..Default::default() });
+        let mut j = Falso { carregado: true, fila: true, nao_veiculo: vec![7, 8], ..Default::default() };
+        c.pedir(Pedido::CriarEm { modelos: vec![7, 8], pos: [0.0; 3], heading_rad: 0.0 });
+        rodar(&mut c, &mut j, 0, 2000);
+        assert!(c.log.iter().any(|l| l.contains("nenhum destes e veiculo")), "{:?}", c.log);
+        assert!(c.trabalho.is_none() && !j.criado);
     }
 
     #[test]

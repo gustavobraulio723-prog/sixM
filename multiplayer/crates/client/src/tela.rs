@@ -812,6 +812,8 @@ pub enum Key {
     Tab,
     /// Tecla do jogo que um script mapeou (`RegisterKeyMapping`); o jogo também a recebe.
     Vk(u16),
+    /// v189: a mesma tecla solta (dispara o `-comando` de um mapeamento `+comando`, como no FiveM).
+    VkUp(u16),
     /// Botão esquerdo do mouse (só com o mouse no foco de uma tela de script).
     MouseLeft,
     /// v158b: botão esquerdo solto (fim do arrasto da barrinha de uma rolagem).
@@ -1186,6 +1188,8 @@ pub mod win {
     const PAGE_READWRITE: u32 = 0x04;
     const FILE_MAP_ALL_ACCESS: u32 = 0xF001F;
     const WM_KEYDOWN: u32 = 0x100;
+    const WM_KEYUP: u32 = 0x101;
+    const WM_SYSKEYUP: u32 = 0x105;
     const WM_CHAR: u32 = 0x102;
     const WM_SYSKEYDOWN: u32 = 0x104;
     const WM_LBUTTONDOWN: u32 = 0x201;
@@ -1696,6 +1700,9 @@ pub mod win {
                 }
                 // tecla mapeada por um script: avisa e deixa o jogo receber também
                 WM_KEYDOWN | WM_SYSKEYDOWN if !open && !nui && m.l & (1 << 30) == 0 && watched(m.w) => push(Key::Vk(m.w as u16)),
+                // v189: soltar tecla mapeada: sempre avisa (mesmo com chat/tela abertos) para o `-comando` nunca ficar preso;
+                // não engole a mensagem (o jogo também recebe)
+                WM_KEYUP | WM_SYSKEYUP if watched(m.w) => push(Key::VkUp(m.w as u16)),
                 WM_LBUTTONDOWN if nui_mouse => {
                     push(Key::MouseLeft);
                     m.message = 0;

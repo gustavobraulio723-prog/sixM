@@ -385,6 +385,20 @@ static INVINCIBLE_ENABLED: AtomicBool = AtomicBool::new(false);
 pub fn enable_invincible(on: bool) {
     INVINCIBLE_ENABLED.store(on, Ordering::Release);
 }
+
+/// v190: PED::SET_PED_CAN_RAGDOLL (RVA, hash). Source: ViceHook GTA VI NativeDB (tools/data, "corroborated",
+/// args 3 cells: entity, bool). Read in the user's exe (game_scarlett_master.exe) with capstone on 2026-12-20: the
+/// handler holds `movabs rcx, 0xA95AB1D54ED7C88F`, reads the entity from cells c0 c1 and the BOOL from the dword of c2,
+/// resolves the ped (0x0526E340) and calls 0x04BE1B40(ped, bool != 0); direct call tree 5 levels deep reaches neither
+/// 0x00A54D90 nor the current-thread functions 0x04F61E80/0x04F61F00.
+pub const SET_PED_CAN_RAGDOLL: (u32, u64) = (0x04BD_83B0, 0xA95A_B1D5_4ED7_C88F);
+/// v190: set by `pvp::vivo::iniciar` once the hash above is found in the live image. With `boneco_invencivel = 1`
+/// created puppets then get SET_PED_CAN_RAGDOLL(0) every tick: a local bullet no longer knocks the puppet down while
+/// the server keeps moving it (the user saw puppets fall and then jump/teleport back to the player's spot).
+static NO_RAGDOLL_ALLOWED: AtomicBool = AtomicBool::new(false);
+pub fn permitir_sem_ragdoll(on: bool) {
+    NO_RAGDOLL_ALLOWED.store(on, Ordering::Release);
+}
 pub fn enable_calm(on: bool) {
     CALM_ENABLED.store(on, Ordering::Release);
 }
@@ -632,6 +646,7 @@ pub fn script_tick(base: u64, thread: u64) {
     let tag_height = TAG_HEIGHT_MM.load(Ordering::Relaxed) as f32 / 1000.0;
     let calm_on = CALM_ENABLED.load(Ordering::Acquire);
     let invincible_on = INVINCIBLE_ENABLED.load(Ordering::Acquire);
+    let no_ragdoll = NO_RAGDOLL_ALLOWED.load(Ordering::Acquire);
     let dress_on = DRESS_ENABLED.load(Ordering::Acquire);
     let smooth_on = SMOOTH_ENABLED.load(Ordering::Acquire);
     let now_s = clock_s(now);
@@ -948,6 +963,10 @@ pub fn script_tick(base: u64, thread: u64) {
                 unsafe {
                     hook::call_native(base, crate::dev::SET_ENTITY_INVINCIBLE.rva, &[e.0, e.1, 1]);
                     hook::call_native(base, crate::dev::SET_ENTITY_CAN_BE_DAMAGED.rva, &[e.0, e.1, 0]);
+                    if no_ragdoll {
+                        // (Entity c0 c1, BOOL c2): see SET_PED_CAN_RAGDOLL above (hash checked in pvp::vivo::iniciar)
+                        hook::call_native(base, SET_PED_CAN_RAGDOLL.0, &[e.0, e.1, 0]);
+                    }
                 }
             }
             if calm_on && r.created && r.calmed != Some(e) {

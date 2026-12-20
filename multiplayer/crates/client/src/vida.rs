@@ -111,7 +111,13 @@ pub mod vivo {
             return;
         }
         let dano = DANO.swap(0, Ordering::AcqRel);
-        if dano != 0 && !morto {
+        if dano != 0 && !morto && aplicar(vida, max, dano) <= 0 && crate::morte::ligada() {
+            // morte instantânea: dano mortal de script não mata no jogo; vira morte falsa (morte.rs avisa o servidor)
+            crate::morte::vivo::morte_de_script();
+            if let Ok(mut l) = LOG.try_lock() {
+                l.push(format!("vida: dano {dano} (escala 200) mataria: morte falsa (morte_instantanea)"));
+            }
+        } else if dano != 0 && !morto {
             let nova = aplicar(vida, max, dano);
             c(SET_ENTITY_HEALTH.rva, &[p[0], p[1], nova as u32 as u64, 0, 0, 0, 0]);
             let antes = vida;

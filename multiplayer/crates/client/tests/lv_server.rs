@@ -311,8 +311,10 @@ fn shots_death_and_respawn_through_the_online_server() {
     let hits: Vec<_> = a_events.iter().filter(|e| matches!(e, ServerEvent::Damage { victim, attacker, damage: 25, .. } if *victim == b_id && *attacker == a_id)).collect();
     assert_eq!(hits.len(), 2, "the shooter is told about each hit: {a_events:?}");
     assert!(b_seen_by_a.is_some(), "the shooter receives the target's vitals");
-    let deaths: Vec<_> = b_events.iter().filter(|e| matches!(e, ServerEvent::Death { victim, killer: combat::NO_TARGET, .. } if *victim == b_id)).collect();
-    assert_eq!(deaths.len(), 1, "one death by the world: {b_events:?}");
+    // v190: B's game showed the death 1 s after A's hits: the kill goes to A (last hit within 10 s), not to the world
+    let deaths: Vec<_> = b_events.iter().filter(|e| matches!(e, ServerEvent::Death { victim, .. } if *victim == b_id)).collect();
+    assert_eq!(deaths.len(), 1, "one death: {b_events:?}");
+    assert!(matches!(deaths[0], ServerEvent::Death { killer, .. } if *killer == a_id), "credited to the last shooter: {b_events:?}");
     assert!(a_events.iter().any(|e| matches!(e, ServerEvent::Death { victim, .. } if *victim == b_id)), "everyone hears about a death");
     assert!(respawn.is_some(), "the server respawns the dead player: {b_events:?}");
     assert!(death_at.unwrap().elapsed() >= Duration::from_millis(4500), "not before the default 5 s");
@@ -321,6 +323,150 @@ fn shots_death_and_respawn_through_the_online_server() {
     assert_eq!(local_b.loadout(&b_reading, Instant::now() + combat::LOADOUT_EVERY).unwrap().health, -1);
     b_reading.dead = Some(false);
     assert_eq!(local_b.take_spawn(&b_reading).map(|(p, _)| p), respawn);
+    a.close();
+    b.close();
+}
+
+/// v190 (mata-mata): player A shoots player B until B dies, end to end through the real server: the shooter's
+/// `Plano` turns a fire into a ray hit on B's puppet -> `Msg::Shot` (a weapon switch right before a shot goes as a
+/// loadout first, so it is not refused) -> server damage -> B's `Plano` takes B's GAME health down with the server's ->
+/// at 0 B's game ped is dead, and everyone hears the death with killer A and A's weapon.
+#[test]
+fn pvp_kill_end_to_end_through_the_online_server() {
+    use sixm_client::combat::{self, Local, Reading, ServerEvent};
+    use sixm_client::pvp::{self, Config, Jogo, Plano};
+    let Some(bin) = server_binary() else {
+        eprintln!("SKIPPED: online server not built (run ./build-linux.sh at the repository root)");
+        return;
+    };
+    /// One player's game: health of the local ped (entity 1), coordinates, camera, shooting flag.
+    struct Jogo1 {
+        vida: i32,
+        max: i32,
+        atirando: bool,
+        arma: u32,
+        eu: [f32; 3],
+        boneco: [f32; 3],
+        aplicados: u32,
+    }
+    impl Jogo for Jogo1 {
+        fn chamar(&mut self, n: usize, c: &[u64]) -> [u64; 4] {
+            let v3 = |p: [f32; 3]| [(p[0].to_bits() as u64) | ((p[1].to_bits() as u64) << 32), p[2].to_bits() as u64, 0, 0];
+            match n {
+                pvp::PLAYER_PED_ID => [1, 2, 0, 0],
+                pvp::GET_ENTITY_HEALTH => [self.vida.max(0) as u64, 0, 0, 0],
+                pvp::GET_ENTITY_MAX_HEALTH => [self.max as u64, 0, 0, 0],
+                pvp::GET_SELECTED_PED_WEAPON => [self.arma as u64, 0, 0, 0],
+                pvp::IS_PED_SHOOTING => [self.atirando as u64, 0, 0, 0],
+                pvp::IS_ENTITY_DEAD => [(self.vida <= 0) as u64, 0, 0, 0],
+                pvp::SET_ENTITY_HEALTH => {
+                    self.vida = c[2] as u32 as i32;
+                    [0; 4]
+                }
+                pvp::APPLY_DAMAGE_TO_PED => {
+                    self.vida -= c[2] as u32 as i32;
+                    self.aplicados += 1;
+                    [0; 4]
+                }
+                pvp::GET_ENTITY_COORDS => v3(if c[0] == 1 { self.eu } else { self.boneco }),
+                pvp::GET_GAMEPLAY_CAM_COORD => v3([self.eu[0], self.eu[1] - 3.0, self.eu[2] + 0.5]),
+                pvp::GET_GAMEPLAY_CAM_ROT => v3([0.0; 3]), // looking along +Y
+                _ => [0; 4],
+            }
+        }
+        fn mirando(&mut self) -> Option<(u64, u64)> {
+            None
+        }
+    }
+    const AK: u32 = 0x5875_B5DC;
+    const M4: u32 = 0x5DD5_E66D;
+    let port = UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let dir = std::env::temp_dir().join(format!("sixm-lv-pvp-{port}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let _server =
+        Server(Command::new(bin).current_dir(&dir).args(["--port", &port.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    let addr: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
+    let mut a = link::connect(Protocol::Lv, addr, "atirador", &Default::default(), Duration::from_secs(5)).expect("client A connects");
+    let mut b = link::connect(Protocol::Lv, addr, "alvo", &Default::default(), Duration::from_secs(5)).expect("client B connects");
+    let (a_id, b_id) = (a.my_id().unwrap(), b.my_id().unwrap());
+    // A at (100,50,5) looking +Y; B 12 m ahead
+    let (a_pos, b_pos) = ([100.0f32, 50.0, 5.0], [100.0f32, 62.0, 5.0]);
+    let cfg = Config { ler: true, tiro: true, dano: true, vida_servidor: true, taxa_ms: 150, ..Config::default() };
+    let mut pa = Plano::novo(cfg.clone());
+    let mut pb = Plano::novo(cfg);
+    let mut ga = Jogo1 { vida: 130, max: 130, atirando: false, arma: AK, eu: a_pos, boneco: b_pos, aplicados: 0 };
+    let mut gb = Jogo1 { vida: 130, max: 130, atirando: false, arma: AK, eu: b_pos, boneco: a_pos, aplicados: 0 };
+    let (mut la, mut lb) = (Local::default(), Local::default());
+    let (mut a_events, mut b_events) = (Vec::new(), Vec::new());
+    let (mut max_b, mut sent, mut trocou) = (0i32, 0u32, false);
+    let start = Instant::now();
+    let mut ms = 0u64;
+    while start.elapsed() < Duration::from_secs(20) && !b_events.iter().any(|e| matches!(e, ServerEvent::Death { .. })) {
+        std::thread::sleep(Duration::from_millis(50));
+        ms += 50;
+        let now = Instant::now();
+        a.send_position(a_pos.map(|c| c as f64), [0.0; 3], Some(0.0));
+        b.send_position(b_pos.map(|c| c as f64), [0.0; 3], Some(0.0));
+        for (pl, g, l, link) in [(&mut pa, &mut ga, &mut la, &mut a), (&mut pb, &mut gb, &mut lb, &mut b)] {
+            pl.agora_ms = ms;
+            pl.tick(g, &[]);
+            let r = Reading { dead: Some(g.vida <= 0), health: None, armor: None, weapon: pl.ultima.map(|u| u.arma) };
+            if let Some(lo) = l.loadout(&r, now) {
+                link.send_loadout(&lo);
+            }
+        }
+        let ea = a.poll();
+        let eb = b.poll();
+        pa.mortos.clear();
+        if let Some((_, v)) = ea.vitals.iter().find(|(id, _)| *id == b_id) {
+            if v.dead() || v.flags & combat::VITALS_PROTECTED != 0 {
+                pa.mortos.insert(b_id);
+            }
+        }
+        for (id, v) in &eb.vitals {
+            if *id == b_id {
+                max_b = max_b.max(v.health as i32);
+                pb.vitals_meus(v);
+            }
+        }
+        a_events.extend(ea.server_events.iter().filter_map(|(n, j)| combat::parse_event(n, j)));
+        for ev in eb.server_events.iter().filter_map(|(n, j)| combat::parse_event(n, j)) {
+            pb.evento_meu(&ev, b_id);
+            let vida_max = pb.ultima.map_or(0, |u| u.vida_max);
+            if let Some(ef) = pvp::efeito_do_evento(&ev, b_id, max_b, vida_max, false) {
+                pb.pendentes.push(ef);
+            }
+            b_events.push(ev);
+        }
+        // A fires after B's spawn protection (3 s); halfway A switches AK -> M4 and fires at once
+        if start.elapsed() > Duration::from_millis(3300) {
+            if sent == 4 && !trocou {
+                ga.arma = M4;
+                trocou = true;
+                pa.tick(&mut ga, &[]); // the 100 ms read sees the M4
+            }
+            ga.atirando = !ga.atirando; // each rising edge = a new shot
+            pa.tick_rapido(&mut ga, &[(b_id, (7, 7))]);
+            for hit in std::mem::take(&mut pa.acertos) {
+                let shot = hit.shot();
+                if let Some(lo) = la.arma_do_tiro(shot.weapon, now) {
+                    a.send_loadout(&lo);
+                }
+                a.send_shot(&shot);
+                sent += 1;
+            }
+        }
+    }
+    let hits: Vec<_> = a_events.iter().filter(|e| matches!(e, ServerEvent::Damage { victim, attacker, .. } if *victim == b_id && *attacker == a_id)).collect();
+    assert!(hits.len() >= 8, "8 hits of the default 25 kill 200: sent {sent}, events {a_events:?}");
+    assert!(hits.len() <= sent as usize, "no hit without a shot");
+    let death = b_events.iter().find(|e| matches!(e, ServerEvent::Death { .. })).expect("B died on the server");
+    assert!(matches!(death, ServerEvent::Death { victim, killer, weapon: M4, .. } if *victim == b_id && *killer == a_id), "kill credit: {death:?}");
+    assert!(a_events.iter().any(|e| matches!(e, ServerEvent::Death { victim, killer, .. } if *victim == b_id && *killer == a_id)));
+    pb.agora_ms = ms + 100;
+    pb.tick(&mut gb, &[]);
+    assert!(gb.vida <= 0, "B's game ped is dead: {} ({:?})", gb.vida, pb.log);
+    assert!(gb.aplicados >= 8, "each hit reached B's game: {}", gb.aplicados);
     a.close();
     b.close();
 }

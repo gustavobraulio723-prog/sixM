@@ -91,6 +91,11 @@ pub struct Plano {
     pub acoes: u32,
     visivel_sem_controle: u32,
     visivel_desde: Option<u64>,
+    /// v189c: false = o controle NÃO é lido nesta build (PLAYER_ID 0x022D3120 derruba o jogo, v99c), então
+    /// `Leitura::controle` é sempre falso. Sem isto o plano via "preso sem controle" a cada `PRESO_MS` durante
+    /// 300 s mesmo com o jogador andando (log v187c: `preso (controle 0 preto 0 carregando 0) -> [DarControle]`
+    /// de 8 em 8 s) e a ação não fazia nada. Com false: sem DarControle; tela preta/carregando/abertura seguem.
+    pub controle_lido: bool,
 }
 
 /// v93c: mundo visível por este tempo (sem controle) -> encerrar a abertura 0xf024c932.
@@ -111,7 +116,12 @@ fn preso(desde: &mut Option<u64>, agora: u64, cond: bool) -> bool {
 
 impl Plano {
     pub fn new(ligado: bool) -> Plano {
-        Plano { ligado, ..Default::default() }
+        Plano { ligado, controle_lido: true, ..Default::default() }
+    }
+
+    /// v189c: plano para quando o controle não pode ser lido (ver `controle_lido`).
+    pub fn sem_leitura_de_controle(ligado: bool) -> Plano {
+        Plano { ligado, controle_lido: false, ..Default::default() }
     }
 
     /// `agora` = ms desde que o jogador apareceu.
@@ -153,7 +163,7 @@ impl Plano {
         } else {
             self.visivel_desde = None;
         }
-        if preso(&mut self.sem_controle_desde, agora, !l.controle) {
+        if self.controle_lido && preso(&mut self.sem_controle_desde, agora, !l.controle) {
             a.push(Acao::DarControle);
             // v92c: mundo visível (sem preto, sem carregando) e mesmo assim sem controle 2 vezes seguidas:
             // é a abertura 0xf024c932 segurando o jogador -> encerrar e recusar (cru::ABERTURA_ENCERRAR).
@@ -199,8 +209,10 @@ pub mod vivo {
             return (false, linhas);
         }
         if let Ok(mut e) = ESTADO.lock() {
-            *e = Some(Vivo { plano: Plano::new(true), base, inicio: None, proximo_ms: 0, log: Vec::new() });
+            // v189c: PLAYER_ID não é chamado (v99c), o controle nunca é lido: sem o falso "preso" de 8 em 8 s.
+            *e = Some(Vivo { plano: Plano::sem_leitura_de_controle(true), base, inicio: None, proximo_ms: 0, log: Vec::new() });
         }
+        linhas.push("primeira_vez: controle do jogador nao e lido nesta build (sem PLAYER_ID); vigio so tela preta, tela de carregamento e a abertura".into());
         (true, linhas)
     }
 
@@ -312,6 +324,28 @@ mod tests {
         assert!(p.passo(PRESO_MS + 1000, livre, &mut log).is_empty());
         p.passo(3000 + LIVRE_MS, livre, &mut log);
         assert_eq!(p.acabou, Some("jogador livre"));
+    }
+
+    #[test]
+    fn sem_leitura_de_controle_nao_acusa_preso() {
+        // v189c (log v187c): jogador andando, controle não lido -> nada de DarControle de 8 em 8 s.
+        let mut p = Plano::sem_leitura_de_controle(true);
+        let mut log = vec![];
+        let vis = Leitura { controle: false, preto: false, carregando: false };
+        let mut todas = vec![];
+        let mut t = 0;
+        while t <= 60_000 {
+            todas.extend(p.passo(t, vis, &mut log));
+            t += INTERVALO_MS;
+        }
+        assert_eq!(todas, vec![Acao::EncerrarAbertura], "so a abertura, uma vez");
+        assert!(!log.iter().any(|l| l.contains("DarControle")), "{log:?}");
+        assert!(p.acabou.is_none(), "sem controle lido o plano nao acaba por \"jogador livre\"");
+        // tela preta presa continua sendo tratada
+        let preto = Leitura { controle: false, preto: true, carregando: false };
+        assert!(p.passo(t, preto, &mut log).is_empty());
+        assert_eq!(p.passo(t + PRESO_MS, preto, &mut log), vec![Acao::DesfazerPreto]);
+        assert!(Plano::new(true).controle_lido);
     }
 
     #[test]

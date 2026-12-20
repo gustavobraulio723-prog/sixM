@@ -154,6 +154,12 @@ fn url_path(s: &str) -> String {
         .collect()
 }
 
+const SHA_NAO_CONFERE: &str = "SHA-256 não confere:";
+
+/// Progresso do download (a thread escreve, o laço do cliente mostra no log se demorar).
+static BAIXANDO_AGORA: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+static BAIXADOS: AtomicU64 = AtomicU64::new(0);
+
 /// Baixa (ou acha no cache) os scripts de todos os recursos. `get(caminho)` faz o GET.
 pub fn sync(get: &mut dyn FnMut(&str, u64) -> Result<Vec<u8>, String>, cache: &Path) -> Result<(Vec<Loaded>, Vec<String>), String> {
     let index = get("/resources.json", 4 << 20)?;
@@ -175,9 +181,14 @@ pub fn sync(get: &mut dyn FnMut(&str, u64) -> Result<Vec<u8>, String>, cache: &P
             let data = match cached {
                 Some(d) => d,
                 None => {
-                    let d = get(&format!("/files/{}", url_path(&format!("{}/{}", r.name, f.path))), f.size)?;
+                    let url = format!("/files/{}", url_path(&format!("{}/{}", r.name, f.path)));
+                    let mut d = get(&url, f.size)?;
                     if sha256_hex(&d) != f.sha256 {
-                        return Err(format!("{}/{}: SHA-256 não confere", r.name, f.path));
+                        // uma segunda tentativa: o arquivo pode ter acabado de ser gravado no servidor
+                        d = get(&url, f.size)?;
+                    }
+                    if sha256_hex(&d) != f.sha256 {
+                        return Err(format!("{SHA_NAO_CONFERE} {}/{}", r.name, f.path));
                     }
                     if let Some(dir) = local.parent() {
                         let _ = std::fs::create_dir_all(dir);
@@ -189,16 +200,28 @@ pub fn sync(get: &mut dyn FnMut(&str, u64) -> Result<Vec<u8>, String>, cache: &P
             };
             Ok(String::from_utf8_lossy(&data).into_owned())
         };
-        let mut scripts = Vec::new();
-        for f in wanted(r) {
-            scripts.push((f.path.clone(), fetch(f, &mut total, &mut notes)?));
-        }
-        let mut extra = Extra { provide: r.provide.clone(), files: Vec::new() };
-        for f in r.files.iter().filter(|f| (f.path.ends_with(".lua") || f.path.ends_with(".json")) && !scripts.iter().any(|(p, _)| p == &f.path)) {
-            extra.files.push((f.path.clone(), fetch(f, &mut total, &mut notes)?));
-        }
-        if !scripts.is_empty() || !extra.files.is_empty() {
-            out.push(Loaded { name: r.name.clone(), scripts, extra });
+        let mut um = || -> Result<(Vec<(String, String)>, Extra), String> {
+            let mut scripts = Vec::new();
+            for f in wanted(r) {
+                scripts.push((f.path.clone(), fetch(f, &mut total, &mut notes)?));
+            }
+            let mut extra = Extra { provide: r.provide.clone(), files: Vec::new() };
+            for f in r.files.iter().filter(|f| (f.path.ends_with(".lua") || f.path.ends_with(".json")) && !scripts.iter().any(|(p, _)| p == &f.path)) {
+                extra.files.push((f.path.clone(), fetch(f, &mut total, &mut notes)?));
+            }
+            Ok((scripts, extra))
+        };
+        match um() {
+            Ok((scripts, extra)) => {
+                if !scripts.is_empty() || !extra.files.is_empty() {
+                    out.push(Loaded { name: r.name.clone(), scripts, extra });
+                }
+            }
+            // Um arquivo que mudou no servidor depois de ele ligar derruba só o recurso dele, não todos.
+            Err(e) if e.starts_with(SHA_NAO_CONFERE) => {
+                notes.push(format!("RECURSO PULADO {}: {} (o arquivo mudou no servidor; reinicie o recurso ou o servidor)", r.name, e));
+            }
+            Err(e) => return Err(e),
         }
     }
     Ok((out, notes))
@@ -698,6 +721,27 @@ function SixmLoadingScreenActive() return __carregando_tela() end
 function SixmGetHealth() return __vida_ler() end
 -- v139: dano (positivo) ou cura (negativo) na escala 0..200, aplicado no jogo
 function SixmDamage(n) return __vida_dano(tonumber(n) or 0) end
+-- morte.rs: renasce com vida cheia em x, y, z (heading em graus), vivo ou morto, sem tela de morte; sem x, y, z = vida
+-- cheia onde está. true se foi para a fila (roda no próximo tick do jogo). Eventos locais: 'sixm:morreu'
+-- {killer (-1 = mundo), weapon, motivo ('servidor'|'jogo'|'script'), x, y, z} e 'sixm:renasceu' {x, y, z, heading}.
+-- Só vale com morte_instantanea = 1 ou morte_reviver_script = 1 (chaves do servidor); senão avisa uma vez e devolve false.
+local __morte_avisou = false
+function SixmRespawn(x, y, z, h)
+    if not __morte_script_ok() then
+        if not __morte_avisou then
+            __morte_avisou = true
+            print('^3[multiSIX] SixmRespawn/NetworkResurrectLocalPlayer: desligado (morte_instantanea = 0 e morte_reviver_script = 0)^0')
+        end
+        return false
+    end
+    if type(x) == 'table' or type(x) == 'vector3' or type(x) == 'vector4' then x, y, z, h = x.x, x.y, x.z, x.w or x.heading or y end
+    return __morte_renascer(tonumber(x), tonumber(y), tonumber(z), tonumber(h))
+end
+-- FiveM: NetworkResurrectLocalPlayer(x, y, z, heading, invincible, changeTime) = SixmRespawn
+function NetworkResurrectLocalPlayer(x, y, z, h) return SixmRespawn(x, y, z, h) end
+-- liga/desliga a morte instantânea (morri, revivi) pelo script; a chave do servidor é morte_instantanea = 1
+function SixmSetInstantDeath(on) return __morte_ligar(on and true or false) end
+function SixmInstantDeath() return __morte_ligada() end
 -- v140: combustivel do carro em que o jogador esta (combustivel.rs): fracao 0..1 e capacidade do tanque; nil fora de
 -- carro ou antes da primeira leitura (a primeira chamada liga a leitura, a cada 0,5 s, por 10 s depois da ultima chamada)
 function SixmGetVehicleFuel() return __comb_ler() end
@@ -1094,6 +1138,9 @@ fn utf8_chunks(s: &str, max: usize) -> Vec<String> {
     out
 }
 
+/// v189 `vida_escala_gta5 = 1` (chave do servidor): GetEntityHealth devolve 100 + vida/2 (vivo) e 0 (morto), como os
+/// scripts do FiveM esperam (eles tratam "<= 101" como morto; aqui a vida vai de 0 a 200 e só 0 é morto).
+pub static VIDA_GTA5: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static ARMA_ORIGINAL: std::sync::Mutex<Option<HashMap<u32, i64>>> = std::sync::Mutex::new(None);
 static BIG_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
@@ -1548,8 +1595,61 @@ impl Runtime {
                 })
             })?,
         )?;
+        // v189: carros dos scripts do FiveM (carro.rs): CreateVehicle, TaskWarpPedIntoVehicle, DeleteVehicle, carros do servidor
+        g.set("__carro_nome", lua.create_function(|_, n: String| Ok(crate::carro::lembrar_nome(&n)))?)?;
+        g.set(
+            "__carro_criar",
+            lua.create_function(|_, (nome, x, y, z, h): (String, f32, f32, f32, f32)| {
+                // v189: `carros_gta5 = 0`: o nome como veio (sem trocar por carro do GTA VI)
+                let cands = if crate::carro::vivo::gta5() { crate::carro::candidatos(&nome) } else { vec![crate::carro::nome_cru(&nome)] };
+                let modelos: Vec<u64> = cands.iter().filter_map(|n| crate::carro::modelo(n)).collect();
+                if modelos.is_empty() || ![x, y, z, h].iter().all(|v| v.is_finite()) {
+                    return Ok((false, format!("modelo/posicao invalidos ({nome})")));
+                }
+                if !crate::carro::vivo::pronto() {
+                    return Ok((false, format!("carros parado (carros = 1 no sixm.ini); seria {}", cands.join(", "))));
+                }
+                let r = crate::carro::vivo::pedir(crate::carro::Pedido::CriarEm { modelos, pos: [x, y, z], heading_rad: h.to_radians() });
+                Ok((r.starts_with("pedido"), format!("{r} (de '{nome}': {})", cands.join(", "))))
+            })?,
+        )?;
+        g.set(
+            "__carro_sentar",
+            lua.create_function(|_, (id, assento): (Option<i64>, i64)| {
+                let servidor = id.and_then(|i| u16::try_from(i).ok());
+                Ok(crate::carro::vivo::pedir_sentar(servidor, assento.clamp(-2, 16) as i32))
+            })?,
+        )?;
+        g.set("__carro_apagar", lua.create_function(|_, ()| Ok(crate::carro::vivo::pedir(crate::carro::Pedido::Apagar)))?)?;
+        g.set(
+            "__carro_servidor",
+            lua.create_function(|_, id: i64| {
+                Ok(match u16::try_from(id).ok().and_then(crate::carro::veiculo_do_servidor) {
+                    Some(v) => (Some(v.pos[0]), Some(v.pos[1]), Some(v.pos[2]), Some(v.heading_deg), Some(v.modelo)),
+                    None => (None, None, None, None, None),
+                })
+            })?,
+        )?;
+        g.set("__carro_candidatos", lua.create_function(|_, n: String| Ok(crate::carro::candidatos(&n).join(",")))?)?;
         g.set("__comb_min", lua.create_function(|_, f: f64| Ok(crate::combustivel::minimo(f)))?)?;
         g.set("__vida_dano", lua.create_function(|_, n: f64| Ok(n.is_finite() && crate::vida::danificar(n.round() as i32)))?)?;
+        // morte.rs: renascer (x, y, z, rumo em graus; sem x,y,z = vida cheia onde está) e ligar a morte instantânea
+        g.set(
+            "__morte_renascer",
+            lua.create_function(|_, (x, y, z, h): (Option<f64>, Option<f64>, Option<f64>, Option<f64>)| {
+                let pos = match (x, y, z) {
+                    (Some(x), Some(y), Some(z)) => Some([x as f32, y as f32, z as f32]),
+                    _ => None,
+                };
+                if pos.is_some_and(|p| !crate::morte::ponto_valido(p)) {
+                    return Ok(false);
+                }
+                Ok(crate::morte::vivo::ponto_do_script(pos, h.map(|h| h as f32)))
+            })?,
+        )?;
+        g.set("__morte_ligar", lua.create_function(|_, on: bool| Ok(crate::morte::vivo::ligar_morte(on)))?)?;
+        g.set("__morte_ligada", lua.create_function(|_, ()| Ok(crate::morte::ligada()))?)?;
+        g.set("__morte_script_ok", lua.create_function(|_, ()| Ok(crate::morte::reviver_script_ok()))?)?;
         g.set("__protagonista", lua.create_function(|_, v: String| Ok(crate::protagonista::alvo_de(&v).is_some_and(crate::protagonista::pedir)))?)?;
         g.set("__protagonista_real", lua.create_function(|_, ()| Ok(crate::protagonista::real()))?)?;
         // v157: corpo OTHER (npc.rs) e fotos dos rostos (rostos.rs)
@@ -1673,7 +1773,10 @@ impl Runtime {
                 Ok(crate::armas::pedir_do_script(crate::armas::Pedido::Dar { hash, municao }))
             })?,
         )?;
+        g.set("__vida_gta5", lua.create_function(|_, ()| Ok(VIDA_GTA5.load(std::sync::atomic::Ordering::Relaxed)))?)?;
         g.set("__arma_hash", lua.create_function(|_, n: String| Ok(crate::armas::arma(&n).map(|h| h as i64)))?)?;
+        // v189: arma "addon" de base FiveM (skin) -> arma base; vale para todos os recursos
+        g.set("SixmWeaponAlias", lua.create_function(|_, (n, b): (String, String)| Ok(crate::armas::apelidar(&n, &b)))?)?;
         g.set(
             "__arma_mao",
             lua.create_function(|_, n: String| {
@@ -1938,7 +2041,10 @@ pub struct Scripts {
     pub screens: nui::Screens,
     commands: HashMap<String, usize>,
     keymaps: Vec<(u16, String)>,
+    /// v189: teclas apertadas que dispararam um `+comando` (soltar dispara o `-comando`).
+    teclas_seguradas: Vec<u16>,
     download: Option<Receiver<Result<(Vec<Loaded>, Vec<String>, Vec<Page>), String>>>,
+    download_desde: Option<(Instant, Instant)>,
     /// Páginas HTML dos recursos (ui_page) e comandos para o multisix-nui.exe (nui_html.rs).
     pub pages: Vec<Page>,
     pub html_out: Vec<Value>,
@@ -1953,6 +2059,35 @@ pub struct Scripts {
     /// v116c: algum recurso está na tela de personagem (`SetCharacterSelect`): recurso -> ligado.
     pub selecao: Vec<String>,
     pub shared: Rc<RefCell<Shared>>,
+    /// v189: recurso com `__tick` lento vira linha no log (perf; sem isto a volta lenta dizia só "resto").
+    lua_lento: LuaLento,
+}
+
+/// v189: um `__tick` de recurso com LUA_LENTO_MS ou mais vira 1 linha (no máximo 1 a cada 10 s; as outras contadas).
+pub const LUA_LENTO_MS: f64 = 8.0;
+
+#[derive(Default, Debug)]
+pub struct LuaLento {
+    ultimo: Option<Instant>,
+    calados: u32,
+}
+
+impl LuaLento {
+    pub fn anotar(&mut self, recurso: &str, ms: f64, agora: Instant) -> Option<String> {
+        if ms < LUA_LENTO_MS {
+            return None;
+        }
+        if self.ultimo.is_some_and(|t| agora.saturating_duration_since(t) < std::time::Duration::from_secs(10)) {
+            self.calados += 1;
+            return None;
+        }
+        self.ultimo = Some(agora);
+        let c = std::mem::take(&mut self.calados);
+        Some(format!(
+            "scripts: [{recurso}] tick lento {ms:.1} ms (laco do cliente){}",
+            if c > 0 { format!(" [+{c} outro(s) lento(s) sem linha]") } else { String::new() }
+        ))
+    }
 }
 
 impl Scripts {
@@ -2000,8 +2135,17 @@ impl Scripts {
         self.shared.borrow_mut().kvp_dir = Some(cache.join("kvp"));
         let (tx, rx) = channel();
         self.download = Some(rx);
+        self.download_desde = Some((Instant::now(), Instant::now()));
         std::thread::spawn(move || {
-            let mut get = |p: &str, max: u64| http_get(server, p, max);
+            BAIXADOS.store(0, Ordering::Relaxed);
+            let mut get = |p: &str, max: u64| {
+                if let Ok(mut g) = BAIXANDO_AGORA.lock() {
+                    *g = p.to_string();
+                }
+                let r = http_get(server, p, max);
+                BAIXADOS.fetch_add(1, Ordering::Relaxed);
+                r
+            };
             let r = sync(&mut get, &cache).map(|(l, mut notes)| {
                 let pages = sync_pages(&mut get, &cache, &mut notes);
                 if let Some(pasta) = crate::rostos::pasta_rostos() {
@@ -2032,6 +2176,7 @@ impl Scripts {
         self.shared.borrow_mut().luas.clear();
         self.commands.clear();
         self.keymaps.clear();
+        self.teclas_seguradas.clear();
         self.screens.clear();
         self.selecao.clear();
         *self.focus_flag.borrow_mut() = false;
@@ -2311,8 +2456,29 @@ impl Scripts {
     /// Uma tecla do jogo (sem foco nas telas, chat fechado).
     pub fn key_down(&mut self, vk: u16) {
         let cmds: Vec<String> = self.keymaps.iter().filter(|(v, _)| *v == vk).map(|(_, c)| c.clone()).collect();
+        if cmds.iter().any(|c| c.starts_with('+')) && !self.teclas_seguradas.contains(&vk) {
+            self.teclas_seguradas.push(vk);
+        }
         for c in cmds {
             self.exec_or_server(&c);
+        }
+    }
+
+    /// v189: tecla solta. Como no FiveM, `RegisterKeyMapping('+x', ...)` roda `-x` ao soltar; só se o `+x` rodou
+    /// (tecla apertada fora do chat/tela). O `-x` só roda local (comando sem dono não vira chat "/-x" no servidor).
+    pub fn key_up(&mut self, vk: u16) {
+        let Some(i) = self.teclas_seguradas.iter().position(|v| *v == vk) else { return };
+        self.teclas_seguradas.remove(i);
+        let cmds: Vec<String> = self.keymaps.iter().filter(|(v, c)| *v == vk && c.starts_with('+')).map(|(_, c)| format!("-{}", &c[1..])).collect();
+        for c in cmds {
+            self.run_command(&c);
+        }
+    }
+
+    /// v189: o jogo perdeu o foco (ou o laço pediu): solta tudo que estava segurado (o soltar não chegaria).
+    pub fn soltar_teclas(&mut self) {
+        for vk in self.teclas_seguradas.clone() {
+            self.key_up(vk);
         }
     }
 
@@ -2353,6 +2519,11 @@ impl Scripts {
     pub fn input(&mut self, key: &crate::tela::Key, chat_open: bool, vw: f32, f: &mut crate::tela::Fonts) -> bool {
         use crate::tela::Key;
         use nui::UiKey;
+        if let Key::VkUp(vk) = key {
+            // soltar vale sempre (o `+` pode ter sido apertado antes do chat/tela abrir)
+            self.key_up(*vk);
+            return true;
+        }
         if chat_open {
             return false;
         }
@@ -2383,7 +2554,7 @@ impl Scripts {
                 self.pendentes();
             }
             Key::MouseUp => self.screens.mouse_up(),
-            Key::Open | Key::Vk(_) => {}
+            Key::Open | Key::Vk(_) | Key::VkUp(_) => {}
         }
         true
     }
@@ -2408,12 +2579,32 @@ impl Scripts {
                     self.download = None;
                     self.out.logs.push(format!("scripts: não baixei os scripts do servidor ({e})"));
                 }
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.download = None,
-                Err(_) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.download = None;
+                    self.out.logs.push("scripts: o download dos scripts parou sem resposta (thread caiu)".into());
+                }
+                Err(_) => {
+                    if let Some((desde, ultimo)) = &mut self.download_desde {
+                        if ultimo.elapsed() >= Duration::from_secs(15) {
+                            *ultimo = Instant::now();
+                            let agora = BAIXANDO_AGORA.lock().map(|g| g.clone()).unwrap_or_default();
+                            self.out.logs.push(format!(
+                                "scripts: ainda baixando ha {} s ({} pedidos prontos; agora: {agora})",
+                                desde.elapsed().as_secs(),
+                                BAIXADOS.load(Ordering::Relaxed)
+                            ));
+                        }
+                    }
+                }
             }
         }
         for i in 0..self.runtimes.len() {
+            let t = Instant::now();
             let r = self.runtimes[i].tick();
+            let agora = Instant::now();
+            if let Some(l) = self.lua_lento.anotar(&self.runtimes[i].name, agora.saturating_duration_since(t).as_secs_f64() * 1000.0, agora) {
+                self.out.logs.push(l);
+            }
             self.after(i, r);
         }
         self.settle();
@@ -2424,12 +2615,91 @@ impl Scripts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vida_escala_gta5_v189() {
+        let rt = Runtime::new("t", Default::default(), Default::default()).unwrap();
+        rt.attach(Rc::new(RefCell::new(Shared::default()))).unwrap();
+        rt.eval("SixmGetHealth = function() return __h, __morto end; __dano = 0; SixmDamage = function(d) __dano = d end").unwrap();
+        VIDA_GTA5.store(false, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(rt.eval("__h = 100; __morto = false; return GetEntityHealth(PlayerPedId())").unwrap(), json!(100));
+        VIDA_GTA5.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(rt.eval("__h = 100; return GetEntityHealth(PlayerPedId())").unwrap(), json!(151));
+        assert_eq!(rt.eval("__h = 200; return GetEntityHealth(PlayerPedId())").unwrap(), json!(200));
+        assert_eq!(rt.eval("__h = 1; return GetEntityHealth(PlayerPedId())").unwrap(), json!(102));
+        assert_eq!(rt.eval("return GetEntityHealth(9999)").unwrap(), json!(200), "boneco vivo no padrao GTA V");
+        assert_eq!(rt.eval("__h = 0; __morto = true; return GetEntityHealth(PlayerPedId())").unwrap(), json!(0));
+        // SetEntityHealth(150) no padrão GTA V = 100 de 200 aqui
+        assert_eq!(rt.eval("__h = 200; __morto = false; SetEntityHealth(PlayerPedId(), 151); return __dano").unwrap(), json!(99));
+        assert_eq!(rt.eval("__h = 200; SetEntityHealth(PlayerPedId(), 100); return __dano").unwrap(), json!(200));
+        VIDA_GTA5.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
     use serde_json::json;
 
     fn one(src: &str) -> Scripts {
         let mut s = Scripts::default();
         s.start(vec![Loaded { extra: Default::default(), name: "teste".into(), scripts: vec![("client.lua".into(), src.into())] }]);
         s
+    }
+
+    #[test]
+    fn mais_e_menos_comando_ao_apertar_e_soltar() {
+        // v189: RegisterKeyMapping('+x') dispara '+x' ao apertar e '-x' ao soltar (ZTK: segurar tecla)
+        let mut s = one(
+            "n = 0 m = 0 RegisterCommand('+agir', function() n = n + 1 end) RegisterCommand('-agir', function() m = m + 1 end) \
+             RegisterKeyMapping('+agir', 'x', 'keyboard', 'E') RegisterCommand('menu', function() end) RegisterKeyMapping('menu', 'x', 'keyboard', 'F2')",
+        );
+        s.poll();
+        s.key_up(0x45);
+        assert_eq!(s.runtimes[0].eval("return m").unwrap(), json!(0), "soltar sem apertar: nada");
+        s.key_down(0x45);
+        s.key_up(0x45);
+        s.key_up(0x45);
+        assert_eq!(s.runtimes[0].eval("return n .. ',' .. m").unwrap(), json!("1,1"), "um '-' por aperto");
+        // tecla sem '+': soltar não roda nada nem manda '/-menu' ao servidor
+        s.key_down(0x71);
+        s.key_up(0x71);
+        assert!(s.poll().server_commands.is_empty());
+        // chat aberto: o aperto não vai, o soltar de um aperto anterior vai
+        let mut f = crate::tela::Fonts::load();
+        s.key_down(0x45);
+        assert!(s.input(&crate::tela::Key::VkUp(0x45), true, 1920.0, &mut f));
+        assert_eq!(s.runtimes[0].eval("return n .. ',' .. m").unwrap(), json!("2,2"));
+        // perdeu o foco: solta o que estava segurado
+        s.key_down(0x45);
+        s.soltar_teclas();
+        s.soltar_teclas();
+        assert_eq!(s.runtimes[0].eval("return n .. ',' .. m").unwrap(), json!("3,3"));
+    }
+
+    #[test]
+    fn lua_lento_uma_linha_a_cada_10s() {
+        let mut l = LuaLento::default();
+        let t0 = Instant::now();
+        assert!(l.anotar("hud", LUA_LENTO_MS - 0.1, t0).is_none(), "rapido nao vira linha");
+        assert!(l.anotar("hud", 30.0, t0).unwrap().contains("[hud] tick lento 30.0 ms"));
+        for k in 1..=5u64 {
+            assert!(l.anotar("hud", 30.0, t0 + std::time::Duration::from_secs(k)).is_none());
+        }
+        let x = l.anotar("radio", 12.0, t0 + std::time::Duration::from_secs(11)).unwrap();
+        assert!(x.contains("[radio]") && x.contains("+5 outro(s)"), "{x}");
+    }
+
+    #[test]
+    fn morte_instantanea_no_lua() {
+        // morte.rs: com morte_instantanea = 0 e morte_reviver_script = 0 (padrão) fica como antes: só um aviso, uma vez,
+        // e false; sem erro de "nil value". (Com as chaves, fora do jogo o pedido também não entra na fila: false.)
+        let mut s = one("r1 = NetworkResurrectLocalPlayer(10.0, 20.0, 5.0, 90.0) r2 = SixmRespawn(vector3(10, 20, 5)) r3 = SixmRespawn(0, 0, 0) r4 = SixmInstantDeath()");
+        let out = s.poll();
+        assert!(!out.logs.iter().any(|l| l.contains("erro")), "{:?}", out.logs);
+        assert_eq!(out.logs.iter().filter(|l| l.contains("SixmRespawn/NetworkResurrectLocalPlayer: desligado")).count(), 1, "{:?}", out.logs);
+        let rt = &s.runtimes[0];
+        assert_eq!(rt.eval("return type(NetworkResurrectLocalPlayer) .. type(SixmRespawn) .. type(SixmSetInstantDeath)").unwrap(), json!("functionfunctionfunction"));
+        assert_eq!(rt.eval("return r1 == false and r2 == false and r3 == false and r4 == false").unwrap(), json!(true));
+        // eventos locais chegam aos handlers do recurso
+        s.runtimes[0].eval("AddEventHandler('sixm:renasceu', function(p) nasceu = p.x end)").unwrap();
+        s.local_event("sixm:renasceu", "[{\"x\": 10.5, \"y\": 20, \"z\": 5}]");
+        assert_eq!(s.runtimes[0].eval("return nasceu").unwrap(), json!(10.5));
     }
 
     #[test]
@@ -3423,10 +3693,25 @@ mod tests {
         let (_, notes) = sync(&mut get, &dir).unwrap();
         assert!(notes.is_empty(), "segunda vez vem do cache");
         assert_eq!(calls, ["/resources.json", "/files/r/c.lua", "/resources.json"]);
-        // conteúdo trocado no caminho: recusa
-        let mut bad = |p: &str, _: u64| -> Result<Vec<u8>, String> { Ok(if p == "/resources.json" { index.clone().into_bytes() } else { b"x".to_vec() }) };
+        // conteúdo trocado no caminho: pula SÓ esse recurso (tenta 2 vezes), os outros carregam
+        let index2 = json!({"resources":[
+            {"name":"r","clientScripts":["c.lua"],"files":[{"path":"c.lua","size":src.len(),"sha256":sha256_hex(src)}]},
+            {"name":"ok","clientScripts":["d.lua"],"files":[{"path":"d.lua","size":1,"sha256":sha256_hex(b"y")}]}]}).to_string();
+        let mut pedidos = Vec::new();
+        let mut bad = |p: &str, _: u64| -> Result<Vec<u8>, String> {
+            pedidos.push(p.to_string());
+            Ok(if p == "/resources.json" { index2.clone().into_bytes() } else if p == "/files/ok/d.lua" { b"y".to_vec() } else { b"x".to_vec() })
+        };
         let _ = std::fs::remove_dir_all(&dir);
-        assert!(sync(&mut bad, &dir).unwrap_err().contains("SHA-256"));
+        let (l, notes) = sync(&mut bad, &dir).unwrap();
+        assert_eq!(l.len(), 1);
+        assert_eq!(l[0].name, "ok");
+        assert!(notes.iter().any(|n| n.starts_with("RECURSO PULADO r:") && n.contains("SHA-256")), "{notes:?}");
+        assert_eq!(pedidos.iter().filter(|p| *p == "/files/r/c.lua").count(), 2);
+        // erro de rede continua derrubando tudo (o chamador tenta de novo)
+        let mut rede = |p: &str, _: u64| -> Result<Vec<u8>, String> { if p == "/resources.json" { Ok(index.clone().into_bytes()) } else { Err("timeout".into()) } };
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(sync(&mut rede, &dir).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

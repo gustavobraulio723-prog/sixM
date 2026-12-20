@@ -256,7 +256,13 @@ pub struct Fila {
     falhos: BTreeMap<u32, Blip>,
     gps: Option<Option<[f32; 3]>>,
     sem_estilo_avisado: bool,
+    /// v189: pedidos recusados por passar de MAX_BLIPS (o log de 20/12 tinha 760 linhas iguais em ~100 s).
+    recusados: u64,
 }
+
+/// v189: linhas de "recusado" escritas: as primeiras, depois 1 resumo a cada RECUSADO_RESUMO.
+pub const RECUSADO_LINHAS: u64 = 3;
+pub const RECUSADO_RESUMO: u64 = 200;
 
 impl Fila {
     pub fn nova(cfg: Config) -> Fila {
@@ -272,7 +278,15 @@ impl Fila {
         match p {
             Pedido::Por(id, b) => {
                 if !self.desejados.contains_key(&id) && self.desejados.len() >= MAX_BLIPS {
-                    return Some(format!("blip: {id} recusado (maximo {MAX_BLIPS})"));
+                    self.recusados += 1;
+                    let n = self.recusados;
+                    if n <= RECUSADO_LINHAS {
+                        return Some(format!("blip: {id} recusado (maximo {MAX_BLIPS}){}", if n == RECUSADO_LINHAS { format!("; os proximos so viram 1 linha a cada {RECUSADO_RESUMO}") } else { String::new() }));
+                    }
+                    if n.is_multiple_of(RECUSADO_RESUMO) {
+                        return Some(format!("blip: {n} pedidos recusados ate agora (maximo {MAX_BLIPS}; ultimo {id})"));
+                    }
+                    return None;
                 }
                 self.falhos.remove(&id);
                 self.desejados.insert(id, b);
@@ -779,5 +793,21 @@ mod tests {
         assert!(fila.pedir(Pedido::Por(999, Blip { pos: [0.0; 3], sprite: 0, cor: None, escala: None, estilo: None, nome: 0, cores: None })).is_some());
         let mut f2 = Fila::nova(Config::default());
         assert!(f2.pedir(Pedido::Gps(None)).unwrap().contains("blip_gps = 0"));
+    }
+
+    #[test]
+    fn recusado_nao_inunda_o_log() {
+        // v189: o log de 20/12 tinha 760 "recusado (maximo 64)" em ~100 s
+        let b = Blip { pos: [0.0; 3], sprite: 0, cor: None, escala: None, estilo: None, nome: 0, cores: None };
+        let mut fila = Fila::nova(Config { ligado: true, ..Default::default() });
+        for i in 0..MAX_BLIPS as u32 {
+            assert!(fila.pedir(Pedido::Por(i, b)).is_none());
+        }
+        let linhas: Vec<String> = (0..1000u32).filter_map(|i| fila.pedir(Pedido::Por(1000 + i, b))).collect();
+        assert_eq!(linhas.len() as u64, RECUSADO_LINHAS + 1000 / RECUSADO_RESUMO, "{linhas:?}");
+        assert!(linhas[0].contains("1000 recusado (maximo 64)"));
+        assert!(linhas.last().unwrap().contains("1000 pedidos recusados"));
+        // um id que já existe continua aceito (atualiza), sem linha
+        assert!(fila.pedir(Pedido::Por(3, b)).is_none());
     }
 }

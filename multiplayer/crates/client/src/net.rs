@@ -86,6 +86,8 @@ pub struct Config {
     pub dev: crate::dev::Config,
     /// `zerado = 0|1` and `zerado_*`: blank FiveM-like player each spawn (see `zerado.rs`). Off by default.
     pub zerado: crate::zerado::Config,
+    /// `morte_instantanea = 0|1` e `morte_*`: morri, revivi sem tela de morte (`morte.rs`). Desligado por padrão.
+    pub morte: crate::morte::Config,
     /// `carros`, `carros_remotos`, `carro_trancar`: vehicles in the game (see `carro.rs`). Off by default.
     pub carro: crate::carro::Config,
     /// `armas`, `arma_*`: armas pelo servidor (`armas.rs`). Off by default.
@@ -124,7 +126,7 @@ impl Default for LookConfig {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, walk: false, protocol: crate::link::Protocol::Lv, entrada: crate::entrada::Mode::Off, entrada_pos: None, entrada_sessao: crate::entrada::SessionMode::Off, cru: crate::cru::Config::default(), branco: crate::branco::Config::default(), branco_log: Vec::new(), combat: false, pvp: crate::pvp::Config::default(), personagem: None, auto_continuar: false, look: LookConfig::default(), blip: crate::blip::Config::default(), icones: crate::icones::Config::padrao(), historia_save: crate::historia_save::Config::default(), mundo_vazio: crate::mundo_vazio::Config::default(), mapa_inteiro: crate::mapa_inteiro::Config::default(), clima: crate::clima::Config::default(), camera: crate::camera::Config::default(), hud: crate::hud::Config::default(), pausa: crate::pausa::Config::default(), autosave: crate::autosave::Config::default(), primeira: crate::primeira::Config::default(), proprio: crate::proprio::Config::default(), atualizar: crate::atualizar::Config::default(), scripts_natives: 0, menu_limpo: false, perf: true, dev: crate::dev::Config::default(), carro: crate::carro::Config::default(), armas: crate::armas::Config::default(), objetos: false, modelo: crate::modelo::Config::default(), nascer: crate::freemode::Config::default(), zerado: crate::zerado::Config::default(), onesync: crate::onesync::Config::default(), discord: crate::discord::Config::default() }
+        Config { server: None, name: "player".into(), probe: false, puppets: false, spawn: false, walk: false, protocol: crate::link::Protocol::Lv, entrada: crate::entrada::Mode::Off, entrada_pos: None, entrada_sessao: crate::entrada::SessionMode::Off, cru: crate::cru::Config::default(), branco: crate::branco::Config::default(), branco_log: Vec::new(), combat: false, pvp: crate::pvp::Config::default(), personagem: None, auto_continuar: false, look: LookConfig::default(), blip: crate::blip::Config::default(), icones: crate::icones::Config::padrao(), historia_save: crate::historia_save::Config::default(), mundo_vazio: crate::mundo_vazio::Config::default(), mapa_inteiro: crate::mapa_inteiro::Config::default(), clima: crate::clima::Config::default(), camera: crate::camera::Config::default(), hud: crate::hud::Config::default(), pausa: crate::pausa::Config::default(), autosave: crate::autosave::Config::default(), primeira: crate::primeira::Config::default(), proprio: crate::proprio::Config::default(), atualizar: crate::atualizar::Config::default(), scripts_natives: 0, menu_limpo: false, perf: true, dev: crate::dev::Config::default(), carro: crate::carro::Config::default(), armas: crate::armas::Config::default(), objetos: false, modelo: crate::modelo::Config::default(), nascer: crate::freemode::Config::default(), zerado: crate::zerado::Config::default(), morte: crate::morte::Config::default(),onesync: crate::onesync::Config::default(), discord: crate::discord::Config::default() }
     }
 }
 
@@ -213,6 +215,8 @@ pub fn parse_ini(text: &str) -> Config {
                 cfg.blip.set(k, v);
             }
             "objetos" => cfg.objetos = v == "1",
+            // v189: vida no padrão do GTA V para os scripts FiveM (100 = morto, 200 = cheio); global, lida pelo Lua
+            "vida_escala_gta5" => crate::scripts::VIDA_GTA5.store(v == "1", std::sync::atomic::Ordering::Relaxed),
             "menu_limpo" => cfg.menu_limpo = v == "1",
             k if k.starts_with("menu_esc_") => esc.set(k, v),
             "perf" => cfg.perf = v != "0",
@@ -235,6 +239,9 @@ pub fn parse_ini(text: &str) -> Config {
             }
             k if k == "zerado" || k.starts_with("zerado_") => {
                 cfg.zerado.set(k, v);
+            }
+            k if k.starts_with("morte_") => {
+                cfg.morte.set(k, v);
             }
             k if k == "dev" || k.starts_with("dev_") || k.starts_with("noclip_") => {
                 cfg.dev.set(k, v);

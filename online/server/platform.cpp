@@ -738,7 +738,23 @@ void Platform::onJoin(uint16_t id) {
         if (auto it = srv.cfg_.convars.find(k); it != srv.cfg_.convars.end()) conv[k] = it->second;
     if (!conv.empty()) srv.sendEventTo(id, "__lv:convars", json::array({conv}).dump());
     json bags = replicatedBags();
-    if (!bags.empty()) srv.sendEventTo(id, "__lv:sbsync", json::array({bags}).dump());
+    if (bags.empty()) return;
+    std::string all = json::array({bags}).dump();
+    // O cliente lê pacotes num buffer de 2048 bytes: um __lv:sbsync maior chega cortado, nunca é
+    // confirmado e é reenviado para sempre. Acima de ~1400 bytes manda uma chave por evento
+    // (__lv:sb faz merge; vários __lv:sbsync substituiriam tudo a cada um).
+    if (all.size() <= 1400) {
+        srv.sendEventTo(id, "__lv:sbsync", all);
+        return;
+    }
+    size_t pulados = 0;
+    for (auto& [bag, keys] : bags.items())
+        for (auto& [k, v] : keys.items()) {
+            std::string one = json::array({bag, k, v}).dump();
+            if (one.size() > 1700) { ++pulados; continue; }
+            srv.sendEventTo(id, "__lv:sb", one);
+        }
+    if (pulados) srv.log("state bags: " + std::to_string(pulados) + " chave(s) grande(s) demais para mandar na entrada do jogador " + std::to_string(id));
 }
 
 void Platform::onDrop(uint16_t id) {

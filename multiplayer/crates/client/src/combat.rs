@@ -172,6 +172,18 @@ impl Local {
         due.then_some(l)
     }
 
+    /// v190: a shot is about to go with `weapon`. If the last loadout told the server another weapon (the player just
+    /// switched, the loadout goes only every 250 ms), the loadout to send FIRST, so the server does not refuse the shot
+    /// as "wrong weapon" (and count it towards the 30 refusals that drop the player). Health/armour go as -1 ("keep yours").
+    pub fn arma_do_tiro(&mut self, weapon: u32, now: Instant) -> Option<Loadout> {
+        if self.last.is_some_and(|(l, _)| l.weapon == weapon) {
+            return None;
+        }
+        let l = Loadout { weapon, health: -1, armor: -1 };
+        self.last = Some((l, now));
+        Some(l)
+    }
+
     /// `Msg::Vitals` from the server. `me` is our player id.
     pub fn on_vitals(&mut self, me: u16, list: &[(u16, Vitals)]) {
         if let Some((_, v)) = list.iter().rev().find(|(id, _)| *id == me) {
@@ -407,6 +419,21 @@ mod tests {
         // the death event alone also acknowledges it
         assert!(l.on_event(me, &ServerEvent::Death { victim: me, killer: NO_TARGET, weapon: 0, respawn_ms: 5000 }).unwrap().contains("the world"));
         assert_eq!(step(&mut l, &dead), -1);
+    }
+
+    #[test]
+    fn a_shot_with_a_new_weapon_sends_the_loadout_first() {
+        let mut l = Local::default();
+        let t = Instant::now();
+        let ak = Reading { dead: Some(false), weapon: Some(0x5875_B5DC), ..Reading::default() };
+        assert_eq!(l.loadout(&ak, t).unwrap().weapon, 0x5875_B5DC);
+        assert_eq!(l.arma_do_tiro(0x5875_B5DC, t), None, "same weapon: nothing extra");
+        // switched to the M4 and fired before the next loadout
+        assert_eq!(l.arma_do_tiro(0x5DD5_E66D, t), Some(Loadout { weapon: 0x5DD5_E66D, health: -1, armor: -1 }));
+        assert_eq!(l.arma_do_tiro(0x5DD5_E66D, t), None);
+        let m4 = Reading { weapon: Some(0x5DD5_E66D), health: Some(180), ..ak };
+        assert!(l.loadout(&m4, t + Duration::from_millis(10)).is_some(), "the health goes again with the next loadout");
+        assert!(Local::default().arma_do_tiro(1, t).is_some(), "nothing sent yet");
     }
 
     #[test]

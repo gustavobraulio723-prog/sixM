@@ -200,6 +200,9 @@ pub fn arma(v: &str) -> Option<u32> {
     if CATALOGO.iter().any(|c| c.hash == j) || j == DESARMADO {
         return Some(j);
     }
+    if let Some(h) = apelido(&nome) {
+        return Some(h);
+    }
     if let Some(h) = do_gta5(&nome) {
         return Some(h);
     }
@@ -208,6 +211,44 @@ pub fn arma(v: &str) -> Option<u32> {
 
 /// v182: nome de arma do GTA V (weapon_pistol, weapon_carbinerifle_mk2, skins de servidor como weapon_g36dragonwireflay)
 /// -> a arma mais parecida do GTA VI (catálogo). As bases do FiveM só conhecem os nomes do GTA V.
+/// v189: apelidos de arma vindos dos scripts (SixmWeaponAlias): "weapon_oni" -> arma base ("weapon_specialcarbine_mk2").
+/// Bases do FiveM têm armas "addon" (skins) que no GTA V são outro modelo; aqui viram a arma do GTA VI da base.
+/// Global (vale para todos os recursos). Limite de 4096 apelidos.
+static APELIDOS: Mutex<Option<HashMap<String, u32>>> = Mutex::new(None);
+
+fn chave_apelido(n: &str) -> String {
+    let n = n.trim().to_ascii_lowercase();
+    if n.starts_with("weapon_") { n } else { format!("weapon_{n}") }
+}
+
+fn apelido(nome: &str) -> Option<u32> {
+    let m = APELIDOS.lock().unwrap_or_else(|e| e.into_inner());
+    m.as_ref().and_then(|t| t.get(&chave_apelido(nome)).copied())
+}
+
+/// Grava "nome = base". false se a base não vira arma conhecida, ou se o nome é ruim.
+pub fn apelidar(nome: &str, base: &str) -> bool {
+    let n = nome.trim();
+    if n.is_empty() || n.len() > 64 || !n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+        return false;
+    }
+    let k = chave_apelido(n);
+    if chave_apelido(base) == k {
+        return false;
+    }
+    let Some(h) = arma(base) else { return false };
+    if !CATALOGO.iter().any(|c| c.hash == h) {
+        return false;
+    }
+    let mut m = APELIDOS.lock().unwrap_or_else(|e| e.into_inner());
+    let t = m.get_or_insert_with(HashMap::new);
+    if t.len() >= 4096 && !t.contains_key(&k) {
+        return false;
+    }
+    t.insert(k, h);
+    true
+}
+
 pub fn do_gta5(nome: &str) -> Option<u32> {
     let n = nome.strip_prefix("weapon_").unwrap_or(nome);
     // nomes que existem no exe do GTA VI (armas.rs testes): ficam como estão
@@ -217,30 +258,38 @@ pub fn do_gta5(nome: &str) -> Option<u32> {
     let tem = |k: &[&str]| k.iter().any(|x| n.contains(x));
     let pega = |vi: &str| CATALOGO.iter().find(|c| c.nome == vi).map(|c| c.hash);
     // ordem importa: os mais específicos primeiro
-    let vi = if tem(&["knife", "machete", "machette", "dagger", "switchblade"]) {
+    let vi = if tem(&["knife", "machete", "machette", "dagger", "switchblade", "karambit", "faca"]) {
         "Combat Knife"
+    } else if tem(&["taco"]) {
+        "Baseball Bat"
     } else if tem(&["bat"]) && !tem(&["combat"]) {
         "Baseball Bat"
     } else if tem(&["revolver", "doubleaction", "navyrevolver"]) {
         "Duke Mustang .357"
     } else if tem(&["machinepistol", "minismg", "microsmg", "micro"]) {
         "Wortham W-10"
-    } else if tem(&["appistol", "autopistol"]) {
+    } else if tem(&["appistol", "autopistol", "pi_ap"]) {
         "Klose K17 MCD"
     } else if tem(&["heavypistol", "pistol50", "deagle"]) {
         "Fairview Kalinga .50"
     } else if tem(&["combatpistol", "snspistol", "vintagepistol", "ceramicpistol"]) {
         "Girardi ES9"
-    } else if tem(&["pistol", "glock", "five7", "fiveseven"]) {
+    } else if tem(&["pistol", "glock", "five7", "fiveseven", "five"]) {
         "Klose K17"
+    } else if tem(&["fuzil", "m16"]) {
+        // v189: antes de "uzi"/"smg" ("fuzil" contém "uzi"); fuzil = rifle em português
+        "Duke 556"
+    } else if tem(&["shotgun", "sawnoff", "dbshotgun"]) {
+        // v189: antes de "ump" ("pumpshotgun" contém "ump" e virava submetralhadora)
+        "Fortune & Son Moreland 850"
     } else if tem(&["assaultsmg", "combatpdw", "pdw", "p90"]) {
         "AdB PD-90"
+    } else if tem(&["tec9", "gusenberg"]) {
+        "Wortham W-10"
     } else if tem(&["smg", "mp5", "ump", "vector", "uzi"]) {
         "Vom Feuer VF5"
     } else if tem(&["sniper", "marksman", "musket"]) {
         "Fairview FF-SR"
-    } else if tem(&["shotgun", "sawnoff", "dbshotgun"]) {
-        "Fortune & Son Moreland 850"
     } else if tem(&["mg", "minigun"]) && !tem(&["mtar"]) {
         "Goodwin LMG 6"
     } else if tem(&["bullpup"]) {
@@ -1005,6 +1054,33 @@ pub fn pedir_do_script(_: Pedido) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gta5_v189_corrige_espingarda_fuzil_e_faltantes() {
+        let h = |n: &str| CATALOGO.iter().find(|c| c.nome == n).unwrap().hash;
+        assert_eq!(do_gta5("pumpshotgun"), Some(h("Fortune & Son Moreland 850")), "pumpshotgun nao e submetralhadora");
+        assert_eq!(do_gta5("pumpshotgun_mk2"), Some(h("Fortune & Son Moreland 850")));
+        assert_eq!(do_gta5("fuzil_ztk"), Some(h("Duke 556")), "fuzil nao e uzi");
+        assert_eq!(do_gta5("pl_penhashop_m16_natal"), Some(h("Duke 556")));
+        assert_eq!(do_gta5("karambit"), Some(h("Combat Knife")));
+        assert_eq!(do_gta5("fivespiderflay"), Some(h("Klose K17")));
+        assert_eq!(do_gta5("pi_appikachuflay"), Some(h("Klose K17 MCD")));
+        assert_eq!(do_gta5("tec9"), Some(h("Wortham W-10")));
+        assert_eq!(do_gta5("microsmg"), Some(h("Wortham W-10")));
+        assert_eq!(do_gta5("assaultrifle"), Some(h("Kozlov KZ-59")));
+        assert_eq!(do_gta5("carbinerifle"), Some(h("Duke 556")));
+        assert_eq!(do_gta5("smg"), Some(h("Vom Feuer VF5")));
+    }
+
+    #[test]
+    fn apelido_de_arma_addon() {
+        let h = |n: &str| CATALOGO.iter().find(|c| c.nome == n).unwrap().hash;
+        assert!(apelidar("WEAPON_ONI_TESTE", "WEAPON_SPECIALCARBINE_MK2"));
+        assert_eq!(arma("WEAPON_ONI_TESTE"), Some(h("Vom Feuer VF-G1")));
+        assert_eq!(arma("weapon_oni_teste"), Some(h("Vom Feuer VF-G1")));
+        assert!(!apelidar("WEAPON_X_TESTE", "WEAPON_X_TESTE"), "nao aponta pra si mesma");
+        assert!(!apelidar("ruim nome", "WEAPON_PISTOL"));
+    }
     use crate::mem::FakeMem;
 
     const KLOSE: u32 = 0x5875_B5DC;

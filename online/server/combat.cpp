@@ -74,7 +74,9 @@ bool Combat::reportLocal(uint16_t id, uint32_t weapon, int health, int armor, in
         v->health = std::max(0, health);
         v->dirty = true;
         if (v->health == 0) {
-            kill(id, kNoTarget, now);
+            // v190: morreu no jogo logo depois de levar tiro: o abate é de quem acertou por último
+            bool recente = v->lastAttacker != kNoTarget && v->lastAttacker != id && now - v->lastHitAt <= kCreditMs;
+            kill(id, recente ? v->lastAttacker : kNoTarget, now);
             return true;
         }
     }
@@ -145,6 +147,7 @@ bool Combat::applyDamage(uint16_t victim, uint16_t attacker, float amount, int64
     v->armor -= a;
     v->health -= h;
     v->dirty = true;
+    if (attacker != victim && attacker != kNoTarget) v->lastAttacker = attacker, v->lastHitAt = now;
     if (out) out->damage = a + h, out->armorDamage = a, out->healthDamage = h;
     if (v->health <= 0) {
         kill(victim, attacker, now);
@@ -186,6 +189,7 @@ void Combat::respawn(uint16_t id, int64_t now) {
     v->health = s_.maxHealth;
     v->armor = 0;
     v->killer = kNoTarget;
+    v->lastAttacker = kNoTarget;
     v->protectedUntil = now + s_.spawnProtectionMs;
     v->shotTokens = 2;
     v->dirty = true;

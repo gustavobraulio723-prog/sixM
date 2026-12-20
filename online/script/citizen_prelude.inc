@@ -551,6 +551,38 @@ if IsDuplicityVersion() and CreateVehicle and not CreateVehicleServerSetter then
   end
 end
 
+-- v189: carros do servidor vindos do FiveM.
+-- 1) CreateVehicle(joaat('sultan'), ...): o cliente só recebe o nome do modelo; joaat/GetHashKey do servidor lembram o
+--    nome e o CreateVehicle manda o nome no lugar do número (o cliente troca nomes do GTA V pelo carro do GTA VI).
+-- 2) TaskWarpPedIntoVehicle/SetPedIntoVehicle(ped, carro, assento): o servidor não mexe no jogo; manda '__sixm:sentar'
+--    ao jogador e o cliente (carro.rs) senta quando o carro do servidor existir no jogo dele.
+if IsDuplicityVersion() and CreateVehicle then
+  local nomes, n = {}, 0
+  local function lembrar(s, h)
+    if type(s) == 'string' and n < 4096 and math.type(h) == 'integer' and not nomes[h] then nomes[h] = s n = n + 1 end
+    return h
+  end
+  local gh, jo = GetHashKey, joaat
+  if gh then GetHashKey = function(s) return lembrar(s, gh(s)) end end
+  if jo then joaat = function(s) return lembrar(s, jo(s)) end end
+  local cv = CreateVehicle
+  CreateVehicle = function(model, ...)
+    local h = math.tointeger(model)
+    if h and nomes[h] then model = nomes[h] end
+    return cv(model, ...)
+  end
+end
+if IsDuplicityVersion() and TriggerClientEvent then
+  local function sentar(ped, veh, seat)
+    ped, veh = math.tointeger(tonumber(ped)), math.tointeger(tonumber(veh))
+    if ped and ped > 0 and ped < 1024 and veh and veh >= 1024 then
+      TriggerClientEvent('__sixm:sentar', ped, veh, math.tointeger(tonumber(seat) or -1) or -1)
+    end
+  end
+  TaskWarpPedIntoVehicle = TaskWarpPedIntoVehicle or sentar
+  SetPedIntoVehicle = SetPedIntoVehicle or sentar
+end
+
 if IsDuplicityVersion() and GetPlayers then
   GetPlayerFromIndex = GetPlayerFromIndex or function(i) return GetPlayers()[(tonumber(i) or 0) + 1] end
   DoesPlayerExist = DoesPlayerExist or function(id)

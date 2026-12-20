@@ -482,6 +482,7 @@ bool ResourceManager::startInner(const std::string& name, std::string* err, std:
         return t->rt->callExport(fn, args, out, e);
     };
     registerNatives(rt);
+    registerBotNatives(rt); // SixmBot* (bots.cpp)
     if (platform_) platform_->registerNatives(rt);
     rt.finishSetup();
     if (platform_) rt.runChunk(Platform::prelude(), "multisix/platform.lua");
@@ -532,6 +533,7 @@ bool ResourceManager::stop(const std::string& name, std::string* err) {
     for (auto& [id, e] : srv_.world_)
         if (e.owner == name) owned.push_back(id);
     for (auto id : owned) srv_.deleteEntity(id);
+    srv_.botsOwnerStopped(name); // bots criados por este recurso somem junto
     r->rt.reset();
     if (platform_) platform_->onResourceStop(name);
     r->started = false;
@@ -850,13 +852,14 @@ void ResourceManager::registerNatives(Runtime& rt) {
         lua_newtable(L);
         int i = 1;
         for (auto& [id, c] : RM(L).srv_.clients_) {
+            if (c.bot) continue; // bots do servidor não são jogadores para os scripts (SixmBotList)
             lua_pushstring(L, std::to_string(id).c_str());
             lua_rawseti(L, -2, i++);
         }
         return 1;
     });
     rt.reg("GetNumPlayerIndices", [](lua_State* L) -> int {
-        lua_pushinteger(L, (lua_Integer)RM(L).srv_.clients_.size());
+        lua_pushinteger(L, (lua_Integer)RM(L).srv_.humanCount());
         return 1;
     });
     rt.reg("GetPlayerName", [](lua_State* L) -> int {
@@ -1228,6 +1231,35 @@ void ResourceManager::registerNatives(Runtime& rt) {
         return 1;
     });
     rt.reg("FreezeEntityPosition", [](lua_State* L) -> int { return 0; }); // entidades do servidor já são paradas
+    // ped de jogador: no multiSIX o ped do jogador é o próprio id dele
+    rt.reg("IsPedAPlayer", [](lua_State* L) -> int {
+        int id = (int)luaL_optinteger(L, 1, 0);
+        lua_pushboolean(L, id > 0 && id < kFirstWorldEntity && RM(L).srv_.clients_.count((uint16_t)id) > 0);
+        return 1;
+    });
+    rt.reg("GetVehicleType", [](lua_State* L) -> int { // FiveM: 'automobile', 'bike', 'boat'... (sem o modelo no servidor: automobile)
+        auto& s = RM(L).srv_;
+        auto it = s.world_.find((uint16_t)luaL_optinteger(L, 1, 0));
+        if (it == s.world_.end() || it->second.kind != EntityKind::Vehicle) lua_pushnil(L);
+        else lua_pushstring(L, "automobile");
+        return 1;
+    });
+    rt.reg("GetVehicleDoorLockStatus", [](lua_State* L) -> int { // trancado fica no state bag "doorLock" (SetVehicleDoorsLocked)
+        auto* e = RM(L).srv_.authorityState().getBag("entity:" + std::to_string(luaL_optinteger(L, 1, 0)), "doorLock");
+        json j = e ? json::parse(e->json, nullptr, false) : json();
+        lua_pushinteger(L, j.is_number_integer() ? j.get<int>() : 0);
+        return 1;
+    });
+    rt.reg("SetVehicleDoorsLocked", [](lua_State* L) -> int {
+        RM(L).srv_.setStateBag("entity:" + std::to_string(luaL_optinteger(L, 1, 0)), "doorLock", json(luaL_optinteger(L, 2, 0)).dump());
+        return 0;
+    });
+    // Funções do servidor do FiveM que lá rodam no cliente dono do ped (RPC). Aqui não fazem nada (nenhum cliente escuta;
+    // arma fica com o cliente/modo), mas existem: antes a chamada derrubava o script com "attempt to call a nil value"
+    // (core /rv, weapon /clearweapons). TaskWarpPedIntoVehicle/SetPedIntoVehicle ficam no citizen_prelude.inc ('__sixm:sentar').
+    for (const char* n : {"ClearPedTasksImmediately", "ClearPedTasks", "RemoveAllPedWeapons", "GiveWeaponToPed", "RemoveWeaponFromPed",
+                          "SetCurrentPedWeapon", "SetPedAmmo", "AddAmmoToPed", "SetEntityVelocity"})
+        rt.reg(n, [](lua_State*) -> int { return 0; });
 
     // ---- convars e recursos
     rt.reg("GetConvar", [](lua_State* L) -> int {

@@ -148,3 +148,24 @@ colisão medida); se o boneco morto (`pvpteste morte`) volta a viver; nomes das 
   `_DISABLE_PED_AMBIENT_INTERACTIONS` 0x044FE320, `_BLOCK_ENTITY_INTERACTIONS` 0x03C05DD0 (global).
 - **Armas:** `arma weapon_pistol` foi recusada (nome fora da tabela de 168 entradas; o exe não tem nomes de arma em texto). O jogador tinha
   4 armas (0x25eae03c, 0x5595784f, 0xa120af7b, 0xeba4bbde); qual é pistola não foi medido.
+
+## v190 (20/12/2026) — mata-mata: tiro -> dano -> morte -> crédito, ponta a ponta (testado em rede local, NÃO no jogo)
+- Atirador: `combate_tiro` (raio da câmera x cápsula do boneco) -> `Msg::Shot`. Se a arma mudou desde o último loadout, o cliente manda
+  o loadout ANTES do tiro (`combat::Local::arma_do_tiro`, `win.rs`): o servidor não recusa mais como "arma diferente" (30 recusas = expulso).
+- Vítima (`combate_dano`): `APPLY_DAMAGE_TO_PED(ped, dano, -1, BONECO DO ATACANTE, 0, ARMA)` (layout do FasterMP, fato GPL); o dano é o que
+  leva a vida do jogo até a do servidor (sem deriva de arredondamento); sobrou mais vida no jogo -> `SET_ENTITY_HEALTH(vida do servidor)`;
+  morte do servidor com o jogo vivo -> `SET_ENTITY_HEALTH(0)`; vida do servidor que SOBE (cura, prêmio de kill, respawn) sobe a do jogo.
+  Com `morte_instantanea` (morte.rs) o dano nunca mata no jogo (bloco do agente da morte, intacto).
+- Servidor (`combat.cpp`): morte informada pelo jogo da vítima até 10 s depois de um acerto = abate do último atirador (VI:MP/FasterMP fazem
+  igual). `announceDeath` (server.cpp) também dispara `baseevents:onPlayerKilled(killerId, {weaponhash, killerpos, ...})` ou
+  `baseevents:onPlayerDied(-1, {x,y,z})`, source = vítima, como o baseevents do FiveM (ZTK metas/missões/sobrevivência contam por eles).
+- Bonecos: `SET_PED_CAN_RAGDOLL(boneco, 0)` todo tick junto com o invencível (hash conferido na imagem viva): o tiro local não derruba mais o
+  boneco que o servidor continua andando (ele não "some e reaparece").
+- Testes: `cargo test -p sixm-client --lib pvp` (novos: 8 tiros matam e a vida segue o servidor; correção e morte forçada; cura/respawn);
+  `LEONIDA_SERVER=... cargo test --test lv_server pvp_kill_end_to_end_through_the_online_server` (A mata B: 8 acertos, troca AK->M4 no meio,
+  killer = A, arma M4, ped de B morto); `net_tests` "combate v190".
+- Chaves (todas 0 por padrão; sem elas o comportamento é o de antes): `combate_vida_servidor = 1` (vida do jogo segue a do servidor +
+  atacante/arma no APPLY_DAMAGE_TO_PED; precisa `combate_dano`), `combate_boneco_sem_ragdoll = 1` (precisa `boneco_invencivel = 1`),
+  `combate_evento_fivem = 1` (`__lv:damage` -> `gameEventTriggered('CEventNetworkEntityDamage', {vítima, atacante, fatal, dano, arma,
+  fatal, arma, 0...})` no Lua do cliente; entidade = id do jogador como `PlayerPedId()` do compat). Arma só vai ao jogo se estiver no
+  catálogo do GTA VI (`armas_catalogo.rs`), senão -1. O crédito "último tiro em 10 s" e o baseevents do servidor valem sempre.

@@ -53,6 +53,7 @@ pub mod lv;
 pub mod mem;
 pub mod menu;
 pub mod modelo;
+pub mod morte;
 pub mod npc;
 pub mod npc_catalogo;
 pub mod objeto;

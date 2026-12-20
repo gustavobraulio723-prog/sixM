@@ -972,6 +972,9 @@ pub fn tempo_plausivel(v: &[f32; 8]) -> bool {
 }
 
 /// Indices of the slots (and the combined value, index 7) below 1.0.
+/// v189c: quantas trocas lento/1.0 do `cru_tempo` vão inteiras para o log (depois, 1 a cada 100).
+pub const TEMPO_TROCAS_LOG: u32 = 6;
+
 pub fn tempo_lentos(v: &[f32; 8]) -> Vec<usize> {
     (0..8).filter(|i| v[*i] < 0.999).collect()
 }
@@ -1052,6 +1055,8 @@ pub struct Plano {
     sonda_cel: Option<(u64, u64)>,
     tempo_lentos: Vec<usize>,
     tempo_forcado: u32,
+    /// v189c: trocas lento/1.0 já escritas no log (a roda de armas do TAB gera 2 linhas por uso; log v187c: dezenas).
+    tempo_trocas: u32,
     foto_threads: Vec<(u64, u32, u8, u32)>,
     prox_foto: u64,
     aviso_matar: bool,
@@ -1092,6 +1097,7 @@ impl Plano {
             sonda_cel: None,
             tempo_lentos: Vec::new(),
             tempo_forcado: 0,
+            tempo_trocas: 0,
             foto_threads: Vec::new(),
             prox_foto: 0,
             aviso_matar: false,
@@ -1497,7 +1503,15 @@ impl Plano {
                     let lentos = tempo_lentos(&v);
                     if lentos != self.tempo_lentos {
                         let t: Vec<String> = lentos.iter().map(|i| format!("{}={:.3}", TEMPO_SLOTS[*i], v[*i])).collect();
-                        log.push(if t.is_empty() { "cru: tempo: tudo em 1.0".into() } else { format!("cru: tempo: lento: {}", t.join(" ")) });
+                        // v189c: só as 6 primeiras trocas e depois 1 a cada 100 (cada uso da roda de armas = 2 trocas)
+                        self.tempo_trocas += 1;
+                        if self.tempo_trocas <= TEMPO_TROCAS_LOG || self.tempo_trocas % 100 == 0 {
+                            log.push(if t.is_empty() {
+                                "cru: tempo: tudo em 1.0".into()
+                            } else {
+                                format!("cru: tempo: lento: {} (troca {})", t.join(" "), self.tempo_trocas)
+                            });
+                        }
                         self.tempo_lentos = lentos.clone();
                     }
                     // v42: a slot at 0.0 = the game is paused (pause menu/map); never force it back.
@@ -1738,6 +1752,13 @@ mod tests {
         j.tempo = Some(lento);
         p.tick(10, &mut j);
         assert_eq!(j.forcados, 0);
+        // v189c: a roda de armas liga/desliga o lento a cada uso; o log não repete isso sem fim
+        let mut linhas = 0;
+        for i in 0..60u64 {
+            j.tempo = Some(if i % 2 == 0 { [1.0; 8] } else { lento });
+            linhas += p.tick(20 + i * 10, &mut j).iter().filter(|l| l.starts_with("cru: tempo:")).count();
+        }
+        assert!(linhas < TEMPO_TROCAS_LOG as usize, "{linhas}");
     }
 
     #[test]

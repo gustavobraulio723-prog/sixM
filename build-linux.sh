@@ -22,11 +22,12 @@ for f in third_party/opus/celt/*.c third_party/opus/silk/*.c third_party/opus/si
   OPUS_OBJS+=("$o")
 done
 # SQLite (C) para o banco embutido do servidor
-SQLITE_O="$OUT/obj/sqlite3.o"
-if [ ! -f "$SQLITE_O" ] || [ third_party/sqlite/sqlite3.c -nt "$SQLITE_O" ]; then ${CC:-gcc} -O2 -DNDEBUG -DSQLITE_ENABLE_MATH_FUNCTIONS -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_THREADSAFE=1 -c third_party/sqlite/sqlite3.c -o "$SQLITE_O"; fi
+SQLITE_O="$OUT/obj/sqlite3-lim.o" # -lim: UPDATE/DELETE ... LIMIT (nome novo para recompilar com a flag)
+rm -f "$OUT/obj/sqlite3.o"
+if [ ! -f "$SQLITE_O" ] || [ third_party/sqlite/sqlite3.c -nt "$SQLITE_O" ]; then ${CC:-gcc} -O2 -DNDEBUG -DSQLITE_ENABLE_MATH_FUNCTIONS -DSQLITE_ENABLE_UPDATE_DELETE_LIMIT -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_THREADSAFE=1 -c third_party/sqlite/sqlite3.c -o "$SQLITE_O"; fi
 NET="online/net/protocol.cpp online/net/socket.cpp online/net/client.cpp online/net/discord.cpp"
 SCRIPT="online/script/runtime.cpp"
-SERVER="online/server/server.cpp online/server/resources.cpp online/server/platform.cpp online/server/accounts.cpp online/server/admin.cpp online/server/combat.cpp online/server/database.cpp"
+SERVER="online/server/server.cpp online/server/resources.cpp online/server/platform.cpp online/server/accounts.cpp online/server/admin.cpp online/server/combat.cpp online/server/database.cpp online/server/bots.cpp"
 MASTER="online/master/master.cpp"
 $CXX $FLAGS -Ithird_party/sqlite $NET $SCRIPT $SERVER online/server/main.cpp "${LUA_OBJS[@]}" "$SQLITE_O" -ldl -o "$OUT/leonida-server"
 $CXX $FLAGS $NET $MASTER online/master/main.cpp -o "$OUT/leonida-master"
@@ -40,6 +41,7 @@ $CXX $FLAGS $NET $SCRIPT $SERVER online/tests/platform_tests.cpp "${LUA_OBJS[@]}
 $CXX $FLAGS online/tests/chat_tests.cpp -o "$OUT/chat_tests"
 $CXX $FLAGS online/tests/onesync_tests.cpp online/net/protocol.cpp -o "$OUT/onesync_tests"
 $CXX $FLAGS $NET $SCRIPT $SERVER online/tests/authority_tests.cpp "${LUA_OBJS[@]}" -o "$OUT/authority_tests"
+$CXX $FLAGS $NET $SCRIPT $SERVER online/tests/bots_tests.cpp "${LUA_OBJS[@]}" -o "$OUT/bots_tests"
 # recursos de exemplo ao lado do servidor
 rm -rf "$OUT/resources" && cp -r online/server/resources "$OUT/resources"
 ls -la "$OUT"

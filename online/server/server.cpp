@@ -493,7 +493,8 @@ bool Server::start(const Config& cfg, std::string* err) {
         res_->tick(startedAt_);
         for (auto& name : cfg.resources) {
             std::string e;
-            if (!res_->ensure(name, &e)) log("erro: " + e);
+            // ao ligar: só inicia (um recurso que já subiu como dependência de outro não é parado e iniciado de novo)
+            if (!res_->start(name, &e)) log("erro: " + e);
         }
     }
     log("servidor \"" + cfg.name + "\" ouvindo na porta " + std::to_string(udp_.localPort()) + " (UDP jogo + TCP status) · " +
@@ -561,7 +562,8 @@ void Server::shutdown(const std::string& reason) {
     if (res_) res_->stopAll();
     std::string serr;
     if (!saveAll(&serr)) log("erro ao salvar contas: " + serr);
-    for (auto& [id, c] : clients_) sendBye(c.addr, c.token, reason);
+    for (auto& [id, c] : clients_)
+        if (!c.bot) sendBye(c.addr, c.token, reason);
     clients_.clear();
     stopping_ = true;
     log("servidor encerrado");
@@ -910,9 +912,10 @@ void Server::handleHello(const Address& from, Reader& r) {
             return;
         }
     }
-    if ((int)clients_.size() >= cfg_.maxPlayers) return reject("Servidor cheio (" + std::to_string(cfg_.maxPlayers) + " jogadores)");
+    if ((int)humanCount() >= cfg_.maxPlayers) return reject("Servidor cheio (" + std::to_string(cfg_.maxPlayers) + " jogadores)"); // bots não ocupam vaga
     uint16_t id = 1;
     while (clients_.count(id)) id++;
+    if (id >= bots::kFirstId) return reject("Servidor cheio"); // ids do topo são dos bots: jogador nunca herda id de bot
     Client c;
     c.addr = from;
     c.id = id;
@@ -976,6 +979,7 @@ void Server::sendWelcome(Client& c) {
 }
 
 void Server::queueReliable(Client& c, Msg type, const std::function<void(Writer&)>& body) {
+    if (c.bot) return; // bot do servidor: sem rede
     Writer w(256);
     size_t at = beginMsg(w, type);
     uint16_t rid = c.nextRid++;
@@ -1025,8 +1029,10 @@ void Server::removeClient(uint16_t id, const std::string& reason, bool notify) {
         std::string serr;
         if (!accounts_.flush(&serr)) log("erro ao salvar contas: " + serr);
     }
-    if (notify) sendBye(it->second.addr, it->second.token, reason);
-    if (res_) res_->trigger("playerDropped", json::array({reason}), id); // GetPlayerName ainda funciona aqui
+    const bool wasBot = it->second.bot;
+    if (notify && !wasBot) sendBye(it->second.addr, it->second.token, reason);
+    if (res_ && !wasBot) res_->trigger("playerDropped", json::array({reason}), id); // GetPlayerName ainda funciona aqui
+    if (res_ && wasBot) res_->trigger("sixm:botRemoved", json::array({id}), id);   // recursos limpam o que guardaram do bot
     it = clients_.find(id);
     if (it == clients_.end()) return;
     clients_.erase(it);
@@ -1035,7 +1041,7 @@ void Server::removeClient(uint16_t id, const std::string& reason, bool notify) {
     if (uint16_t veh = auth_.leave(id); veh != lvnet::sync2::kNoVehicle) v2Unseated(id, veh);
     sync_.playerLeft(id);
     log(name + " saiu (" + reason + ") · " + std::to_string(clients_.size()) + "/" + std::to_string(cfg_.maxPlayers));
-    broadcastChat(kServerId, name + " saiu do servidor");
+    if (!wasBot) broadcastChat(kServerId, name + " saiu do servidor");
 }
 
 void Server::tick() {
@@ -1050,6 +1056,7 @@ void Server::tick() {
         std::string serr;
         if (!saveAll(&serr)) log("erro ao salvar contas: " + serr);
     }
+    botsTick(now); // bots do servidor andam antes do combate e do snapshot
     combatTick(now);
     if (cfg_.sync.enabled()) v2Tick(now);
     voidTick(now);
@@ -1069,12 +1076,12 @@ void Server::tick() {
 void Server::onesyncTick(int64_t now, const std::map<uint16_t, uint64_t>& snapBytes) {
     std::map<uint16_t, onesync::Player> players;
     for (auto& [id, c] : clients_)
-        if (c.hasState) players[id] = {c.state.x, c.state.y, c.state.z};
+        if (c.hasState && !c.bot) players[id] = {c.state.x, c.state.y, c.state.z}; // bot não simula entidades
     sync_.setPlayers(std::move(players));
     sync_.update(now);
     const int64_t perTick = cfg_.onesync.bytesPerSecond / std::max(1, cfg_.tickRate);
     for (auto& [id, c] : clients_) {
-        if (!sync_.enabledFor(id)) continue;
+        if (c.bot || !sync_.enabledFor(id)) continue;
         auto sb = snapBytes.find(id);
         int64_t left = perTick - (sb == snapBytes.end() ? 0 : (int64_t)sb->second);
         Writer w(kMaxPacket + 16);
@@ -1087,6 +1094,7 @@ void Server::onesyncTick(int64_t now, const std::map<uint16_t, uint64_t>& snapBy
 }
 
 void Server::sendSnapshot(Client& c) {
+    if (c.bot) return; // bot do servidor: sem rede
     int64_t now = nowMs();
     // baseline = último snapshot que o cliente confirmou
     const Snap* base = nullptr;
@@ -1290,7 +1298,7 @@ void Server::relayVoice(Client& from, uint16_t seq, uint8_t range, const uint8_t
     if (r <= 0 || !from.hasState) return;
     float r2 = r * r;
     for (auto& [id, to] : clients_) {
-        if (id == from.id || !to.hasState || !auth_.sameBucket(from.id, id)) continue;
+        if (id == from.id || to.bot || !to.hasState || !auth_.sameBucket(from.id, id)) continue;
         float dx = to.state.x - from.state.x, dy = to.state.y - from.state.y, dz = to.state.z - from.state.z;
         if (dx * dx + dy * dy + dz * dz > r2) continue; // só quem está perto ouve (e só para quem está perto o servidor gasta banda)
         Writer w(n + 32);
@@ -1377,18 +1385,41 @@ void Server::handleShot(Client& c, Reader& b, int64_t now) {
     json args = json::array({s.target, c.id, s.weapon, r.damage, tv ? tv->health : 0, tv ? tv->armor : 0, zone});
     for (uint16_t to : {s.target, c.id}) sendEventTo(to, "__lv:damage", args.dump());
     if (res_) res_->trigger("lv:playerDamaged", args, c.id);
+    botAfterDamage(args);
     if (r.verdict == Verdict::Kill) announceDeath(s.target, s.weapon);
 }
 
 void Server::announceDeath(uint16_t victim, uint32_t weapon) {
     auto* v = combat_.get(victim);
     if (!v) return;
+    // v190: abate creditado a quem acertou por último (morte vinda do jogo da vítima): a arma é a do matador
+    if (v->killer != combat::kNoTarget && v->killer != victim)
+        if (auto* kv = combat_.get(v->killer); kv && kv->weapon != combat::kWeaponUnknown) weapon = kv->weapon;
     json args = json::array({victim, v->killer, weapon, combat_.settings().respawnMs});
     sendEventTo(0xFFFF, "__lv:death", args.dump());
     auto vn = clients_.count(victim) ? clients_[victim].name : std::string("?");
     if (v->killer != combat::kNoTarget && clients_.count(v->killer)) log(clients_[v->killer].name + " matou " + vn);
     else log(vn + " morreu");
     if (res_) res_->trigger("lv:playerDied", args, victim);
+    // v190: como o recurso baseevents do FiveM (que lá o cliente manda): as bases (ZTK metas/missões/sobrevivência,
+    // ESX, QBCore) contam abates por estes dois eventos. source = a vítima. Bot (vítima ou matador): não dispara
+    // (abate em bot do campo de treino não conta em metas/missões/ranking).
+    auto ehBot = [&](uint16_t id) { auto it = clients_.find(id); return it != clients_.end() && it->second.bot; };
+    if (res_ && !ehBot(victim) && !(v->killer != combat::kNoTarget && ehBot(v->killer))) {
+        auto pos = [&](uint16_t id) {
+            auto it = clients_.find(id);
+            if (it == clients_.end() || !it->second.hasState) return json::array({0, 0, 0});
+            return json::array({it->second.state.x, it->second.state.y, it->second.state.z});
+        };
+        if (v->killer != combat::kNoTarget && v->killer != victim && clients_.count(v->killer)) {
+            json data = {{"killertype", 1},      {"weaponhash", weapon},     {"killerinveh", false},
+                         {"killervehseat", 0},   {"killervehname", ""},      {"killerpos", pos(v->killer)}};
+            res_->trigger("baseevents:onPlayerKilled", json::array({v->killer, data}), victim);
+        } else {
+            res_->trigger("baseevents:onPlayerDied", json::array({-1, pos(victim)}), victim);
+        }
+    }
+    botAfterDeath(victim, weapon);
 }
 
 void Server::combatTick(int64_t now) {
@@ -1398,6 +1429,7 @@ void Server::combatTick(int64_t now) {
         auto it = clients_.find(id);
         if (it == clients_.end()) { combat_.leave(id); continue; }
         Client& c = it->second;
+        if (c.bot) { botRespawn(id); continue; } // bot renasce na casa dele e volta ao caminho
         SpawnPoint sp{c.state.x, c.state.y, c.state.z, c.state.heading}; // sem spawnpoint: renasce onde morreu
         if (res_) res_->randomSpawn(sp);
         combat_.respawn(id, now);
@@ -1409,6 +1441,7 @@ void Server::combatTick(int64_t now) {
 }
 
 void Server::sendVitals(Client& c, int64_t now) {
+    if (c.bot) return;
     bool full = now - c.vitalsSentAt >= 1000;
     float r2 = cfg_.cullRadius * cfg_.cullRadius;
     struct E { uint16_t id; const combat::Vitals* v; };
@@ -1459,6 +1492,7 @@ void Server::damagePlayer(uint16_t victim, uint16_t attacker, float amount) {
     sendEventTo(victim, "__lv:damage", args.dump());
     if (attacker != victim && clients_.count(attacker)) sendEventTo(attacker, "__lv:damage", args.dump());
     if (res_) res_->trigger("lv:playerDamaged", args, attacker);
+    botAfterDamage(args);
     if (killed) announceDeath(victim, weapon);
 }
 
@@ -1497,6 +1531,7 @@ std::string Server::console(const std::string& line) {
         return "comandos do console:\n  start/stop/restart/ensure <recurso>\n  refresh (procura recursos novos)\n  resources (lista)\n  entities\n  save, accounts, money, give (contas)\n  adminhelp (administração)\n"
                "  e qualquer comando registrado por recursos (RegisterCommand)";
     if (cmd == "sync") return authorityJson();
+    if (cmd == "bots") return botsStatus();
     if (cmd == "syncset") {
         auto sp = arg.find(' ');
         if (sp == std::string::npos) return "uso: syncset <chave> <valor>";
@@ -1573,17 +1608,14 @@ void Server::say(const std::string& text) {
     broadcastChat(kServerId, text);
 }
 
-size_t Server::playerCount() {
-    std::lock_guard lk(m_);
-    return clients_.size();
-}
+size_t Server::playerCount() { return humanCount(); } // bots do servidor não contam
 
 std::string Server::infoJson() {
     std::lock_guard lk(m_);
     std::string tags;
     for (auto& t : cfg_.tags) tags += (tags.empty() ? "\"" : ",\"") + jsonEscape(t) + "\"";
     return "{\"name\":\"" + jsonEscape(cfg_.name) + "\",\"description\":\"" + jsonEscape(cfg_.description) +
-           "\",\"players\":" + std::to_string(clients_.size()) + ",\"maxPlayers\":" + std::to_string(cfg_.maxPlayers) +
+           "\",\"players\":" + std::to_string(humanCount()) + ",\"maxPlayers\":" + std::to_string(cfg_.maxPlayers) +
            ",\"tags\":[" + tags + "],\"version\":\"" + jsonEscape(cfg_.version) + "\",\"website\":\"" + jsonEscape(cfg_.website) + "\",\"discord\":\"" + jsonEscape(cfg_.discord) +
            "\",\"protocol\":" + std::to_string(kProtocol) + ",\"clientVersion\":\"" + jsonEscape(cfg_.requiredClient) + "\"" +
            ",\"tickRate\":" + std::to_string(cfg_.tickRate) + ",\"resources\":" + std::to_string(res_ ? res_->revision() : 0) +
@@ -1596,6 +1628,7 @@ std::string Server::playersJson() {
     std::lock_guard lk(m_);
     std::string out = "[";
     for (auto& [id, c] : clients_) {
+        if (c.bot) continue;
         if (out.size() > 1) out += ",";
         out += "{\"id\":" + std::to_string(id) + ",\"name\":\"" + jsonEscape(c.name) + "\",\"ping\":" + std::to_string(c.rtt) + "}";
     }
@@ -1636,9 +1669,10 @@ std::string Server::heartbeatPath() {
     std::string tags;
     for (auto& t : cfg_.tags) tags += (tags.empty() ? "" : ",") + t;
     int ping = 0, n = 0;
-    for (auto& [id, c] : clients_) { ping += c.rtt; n++; }
+    for (auto& [id, c] : clients_)
+        if (!c.bot) { ping += c.rtt; n++; }
     return "/heartbeat?port=" + std::to_string(udp_.localPort()) + "&name=" + urlEnc(cfg_.name) +
-           "&players=" + std::to_string(clients_.size()) + "&max=" + std::to_string(cfg_.maxPlayers) + "&tags=" + urlEnc(tags) +
+           "&players=" + std::to_string(n) + "&max=" + std::to_string(cfg_.maxPlayers) + "&tags=" + urlEnc(tags) +
            "&version=" + urlEnc(cfg_.version) + "&description=" + urlEnc(cfg_.description.substr(0, 200)) +
            "&ping=" + std::to_string(n ? ping / n : 0);
 }
@@ -1787,7 +1821,7 @@ bool Server::rescuePlayer(uint16_t id, const char* why) {
 void Server::voidTick(int64_t now) {
     std::vector<std::pair<uint16_t, const char*>> todo;
     for (auto& [id, c] : clients_) {
-        if (!c.hasState) continue;
+        if (!c.hasState || c.bot) continue;
         if (auth_.voidTick(id, c.state.z, now)) todo.push_back({id, "caiu do mapa (limbo)"});
         else if (auth_.takeStuck(id)) todo.push_back({id, "preso nas correcoes"});
     }
@@ -1883,6 +1917,7 @@ std::vector<std::string> Server::identifiersOf(uint16_t id) {
         if (Platform* pf = res_ ? res_->platform() : nullptr) pf->pendingInfo(id, nullptr, &ids);
         return ids;
     }
+    if (it->second.bot) return {"bot:" + it->second.name}; // bot: nunca casa com conta/ban/whitelist de jogador
     std::string a = it->second.addr.str();
     std::vector<std::string> ids;
     if (!it->second.license.empty()) {

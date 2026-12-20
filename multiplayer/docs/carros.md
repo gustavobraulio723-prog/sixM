@@ -157,3 +157,21 @@ que aparecer a até 12 m dele em 20 s recebe o jogador no banco do motorista (me
 - `carro: novo veiculo 0x..:0x.. no mundo (GET_CLOSEST_VEHICLE, X s, ...)`, `carro: carro do servidor #N a D m depois do /car: pondo o jogador ...`,
   `SET_PED_INTO_VEHICLE assento -1`, `jogador DENTRO do carro`.
 - `o carro nao apareceu em 12 s` = a fila tomou mas a busca não achou (mandar o log).
+
+## v189 (2026-12-20): carros dos scripts do FiveM (menu de carros do ZTK) — NADA rodou no jogo
+
+- **Nome do GTA V / addon -> GTA VI** (`carro::candidatos`): os 327 modelos do GTA VI (`carros_gta6.rs`, gerado da pesquisa;
+  Kerosene `data/vehicles.txt`, MIT) ficam como estão; 733 nomes do GTA V vão para o parecido (`GTA5_PARA_GTA6`, escolha nossa
+  por classe); nome desconhecido (addon do servidor, ex. `x5custom`) é tentado como está, depois a classe pelo pedaço do nome,
+  depois o **kamacho** (visto no jogo, v175c). Hash joaat em decimal (servidor `CreateVehicle(joaat(nome))`) volta a nome pelos
+  GetHashKey/joaat que os scripts do cliente fizeram, pela tabela do GTA V e pelos 327. O jogo recusou (IS_MODEL_A_VEHICLE = 0):
+  próximo da lista. Log: `carro: veiculo do servidor #N modelo '...' -> tentar a, b`.
+- **Servidor** (`online/script/citizen_prelude.inc`): `CreateVehicle(joaat('x'))` manda o nome `x` (se joaat/GetHashKey viu o nome);
+  `TaskWarpPedIntoVehicle`/`SetPedIntoVehicle(ped, carro, assento)` mandam `__sixm:sentar [carro, assento]` ao jogador.
+- **Cliente** (`fivem_cliente.lua`): `CreateVehicle` (handle 0x7E10xxxx; um carro por vez; no ponto pedido; NÃO senta),
+  `TaskWarpPedIntoVehicle`/`SetPedIntoVehicle` (carro do script ou id do carro do servidor >= 1024; sempre banco do motorista,
+  pelo SET_PED_INTO_VEHICLE já usado), `DeleteVehicle`/`DeleteEntity` (só o carro do script), `DoesEntityExist`/`GetEntityCoords`/
+  `GetEntityHeading`/`GetEntityModel`/`IsEntityAVehicle` para carros do servidor (snapshot). Precisa de `carros = 1` (CreateVehicle
+  do cliente) e `carros_remotos = 1` (carros do servidor) no `sixm.ini`.
+- Não feito: placa/cor (sem nativa), preset de polícia, assento de passageiro, TASK_WARP_PED_INTO_VEHICLE (não medido),
+  apagar carro com outra pessoa dentro.

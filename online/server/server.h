@@ -9,6 +9,7 @@
 #include "../net/socket.h"
 #include "accounts.h"
 #include "authority.h"
+#include "bots.h"
 #include "combat.h"
 #include "onesync.h"
 
@@ -241,6 +242,8 @@ private:
         int64_t vitalsSentAt = 0;
         int64_t voidAskAt = -1000000; // v109: último resgate do limbo (pedido do cliente tem intervalo)
         bool v2 = false; // mandou V2Hello (sync v2): recebe correções, bags, assentos
+        bool bot = false;   // bot do servidor (bots.cpp): sem rede, nada é enviado a ele
+        bots::Brain brain;  // só para bots
     };
 
     void receive();
@@ -325,6 +328,29 @@ public:
     std::string v2Set(const std::string& key, const std::string& value); // console "syncset": muda regra e avisa os clientes
 
     const onesync::World& onesyncWorld() const { return sync_; } // testes e status
+
+    // bots do servidor (bots.cpp; API Lua SixmBot*). Aparecem aos clientes como jogadores normais.
+    uint16_t botCreate(const std::string& name, float x, float y, float z, float heading, const std::string& owner,
+                       const bots::Options& opt = {}); // 0 = servidor cheio / nome inválido
+    bool botRemove(uint16_t id, bool onlyMarked = false); // na hora (não chamar dentro de um laço em clients_)
+    bool botMove(uint16_t id, std::vector<bots::Point> path, float speed, bool loop);
+    bool botStop(uint16_t id);
+    bool botSetHome(uint16_t id, float x, float y, float z, float heading);
+    bool botRespawn(uint16_t id, const float* at = nullptr); // at = {x,y,z,heading} ou nullptr = casa
+    bool isBot(uint16_t id);
+    bool botMarkRemoving(uint16_t id); // SixmBotRemove: some de isBot/SixmBotList já; sai de verdade no próximo passo
+    std::vector<uint16_t> botIds(const std::string& owner = ""); // "" = de todos os recursos
+    const bots::Brain* botBrain(uint16_t id); // testes
+    void botsOwnerStopped(const std::string& resource);
+    std::string botsStatus();
+    size_t humanCount(); // conectados de verdade (sem bots)
+private:
+    void botsTick(int64_t now);
+    void botAfterDamage(const nlohmann::json& args);
+    void botAfterDeath(uint16_t victim, uint32_t weapon);
+    int64_t botsLastTick_ = 0;
+    uint16_t botNextId_ = 0;
+public:
 };
 
 std::string sanitizeName(const std::string& in); // vazio se inválido (3 a 20 caracteres)

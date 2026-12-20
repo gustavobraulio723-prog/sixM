@@ -56,6 +56,11 @@ pub const ACHAR_AREA_BYTES: [u8; 67] = [
 pub const CAP_MAX: u32 = 1 << 22;
 
 pub const POR_TICK: u32 = 512;
+/// v189 (desempenho): no máximo isto de `_SET_MINIMAP_FOW_REVEAL_SCRIPT_AREA` por tick do story000. MEDIDO no log de
+/// 20/12 (sixm-client.log): rodada de 9164 áreas em 32 ticks = ~280 ms no quadro, pior tick 19,3 ms (~22-66 us por
+/// chamada) = travada visível a cada rodada (2 s depois de entrar, 30 s depois e depois de cada tela preta/morte).
+/// Com 32 por tick o pior tick fica em ~1-2 ms e a rodada leva ~290 ticks (~5 s a 60 quadros); o resultado é o mesmo.
+pub const REVELAR_POR_TICK: u32 = 32;
 pub const ESPERA_MS: u64 = 2_000;
 pub const SEGUNDA_MS: u64 = 30_000;
 pub const DE_NOVO_MS: u64 = 120_000;
@@ -202,11 +207,20 @@ impl Plano {
             log.push(format!("mapa_inteiro: leitura das entradas {}..{} falhou; de novo em 10 s", r.i, r.i + n));
             return log;
         };
-        for id in ids.into_iter().filter(|id| *id != 0) {
-            m.chamar(REVELAR_AREA, &[id as u64, MAPA]);
-            r.ids += 1;
+        // v189: no máximo REVELAR_POR_TICK chamadas; as entradas que sobraram ficam para o próximo tick
+        let (mut usadas, mut feitas) = (0u32, 0u32);
+        for id in ids {
+            if feitas >= REVELAR_POR_TICK {
+                break;
+            }
+            usadas += 1;
+            if id != 0 {
+                m.chamar(REVELAR_AREA, &[id as u64, MAPA]);
+                r.ids += 1;
+                feitas += 1;
+            }
         }
-        r.i += n;
+        r.i += usadas;
         if r.i < r.cap {
             self.rodada = Some(r);
             return log;
@@ -225,6 +239,67 @@ impl Plano {
             ));
         }
         log
+    }
+}
+
+/// v189 (desempenho): "este tick é do story000?" sem 2 leituras de memória (ReadProcessMemory) por módulo por tick.
+/// MEDIDO no log de 20/12: o gancho do interpretador roda ~3500 vezes/s; mundo_vazio e mapa_inteiro liam cada um
+/// `[arg+8]` e o nome em +0x2B8 em TODA chamada (4 chamadas ao sistema por tick, ~12-15 ms/s no slot "proprio").
+/// Agora: 1 leitura (`[arg+8]`, o objeto do thread) e o nome só de objeto ainda não visto. Os objetos do pool ficam no
+/// mesmo lugar; a resposta guardada é esquecida a cada `RENOVAR` consultas (~0,6 s) porque o slot pode ganhar outro script.
+/// Um "sim" velho só chama os módulos, que conferem o nome de novo; um "não" velho atrasa no máximo ~0,6 s.
+pub struct CacheStory {
+    story: std::sync::atomic::AtomicU64,
+    nao: [std::sync::atomic::AtomicU64; CACHE_NAO],
+}
+
+pub const STORY000: u32 = 0x5B5E_EFFE;
+pub const CACHE_NAO: usize = 32;
+pub const RENOVAR: u64 = 2048;
+
+impl Default for CacheStory {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl CacheStory {
+    pub const fn new() -> Self {
+        CacheStory { story: std::sync::atomic::AtomicU64::new(0), nao: [const { std::sync::atomic::AtomicU64::new(0) }; CACHE_NAO] }
+    }
+
+    fn esquecer(&self) {
+        use std::sync::atomic::Ordering::Relaxed;
+        self.story.store(0, Relaxed);
+        for n in &self.nao {
+            n.store(0, Relaxed);
+        }
+    }
+
+    /// `a` = argumento do interpretador; `tick` = um contador que anda (o do gancho).
+    pub fn e_story(&self, m: &dyn crate::mem::Mem, a: u64, tick: u64) -> bool {
+        use std::sync::atomic::Ordering::Relaxed;
+        if a == 0 {
+            return false;
+        }
+        if tick.is_multiple_of(RENOVAR) {
+            self.esquecer();
+        }
+        let Some(p) = m.u64(a + crate::game::scripts::ARG_THREAD).filter(|p| *p > 0x10000 && *p % 8 == 0) else { return false };
+        if p == self.story.load(Relaxed) {
+            return true;
+        }
+        let i = (crate::proprio::fmix32((p >> 3) as u32) as usize) % CACHE_NAO;
+        if self.nao[i].load(Relaxed) == p {
+            return false;
+        }
+        let s = m.u32(p + crate::game::scripts::T_NAME) == Some(STORY000);
+        if s {
+            self.story.store(p, Relaxed);
+        } else {
+            self.nao[i].store(p, Relaxed);
+        }
+        s
     }
 }
 
@@ -416,18 +491,53 @@ mod tests {
     }
 
     #[test]
+    fn por_tick_no_maximo_revelar_por_tick_e_nada_pulado() {
+        // v189: o pior tick do log (19 ms) vinha de ~300 chamadas num tick só; agora no máximo REVELAR_POR_TICK
+        let mut p = Plano::new(false);
+        let mut j = Falso::new(16384);
+        p.tick(0, true, &mut j);
+        let mut t = ESPERA_MS;
+        let mut ticks = 0;
+        while p.rodadas == 0 {
+            let antes = j.reveladas();
+            p.tick(t, true, &mut j);
+            assert!(j.reveladas() - antes <= REVELAR_POR_TICK as usize);
+            t += 16;
+            ticks += 1;
+            assert!(ticks < 100_000);
+        }
+        assert_eq!(j.reveladas(), esperados(16384), "todas, nenhuma repetida");
+        let mut ids: Vec<u64> = j.feitas.iter().filter(|f| f.0 == REVELAR_AREA.nome).map(|f| f.1[0]).collect();
+        let n = ids.len();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), n, "nenhuma area duas vezes na mesma rodada");
+    }
+
+    /// Roda ticks de 16 ms a partir de `t` até a rodada `n` acabar; devolve o tempo do último tick.
+    fn ate_rodada(p: &mut Plano, j: &mut Falso, mut t: u64, n: u32) -> u64 {
+        while p.rodadas < n {
+            p.tick(t, true, j);
+            if p.rodadas >= n {
+                break;
+            }
+            t += 16;
+        }
+        t
+    }
+
+    #[test]
     fn rodadas_de_novo_e_ao_voltar() {
         let mut p = Plano::new(true);
         let mut j = Falso::new(512);
         p.tick(0, true, &mut j);
-        p.tick(ESPERA_MS, true, &mut j);
+        let fim1 = ate_rodada(&mut p, &mut j, ESPERA_MS, 1);
         assert_eq!(p.rodadas, 1);
         let n1 = j.feitas.len();
-        p.tick(ESPERA_MS + SEGUNDA_MS - 1, true, &mut j);
+        p.tick(fim1 + SEGUNDA_MS - 1, true, &mut j);
         assert_eq!(j.feitas.len(), n1, "segunda so 30 s depois");
-        p.tick(ESPERA_MS + SEGUNDA_MS, true, &mut j);
+        let t = ate_rodada(&mut p, &mut j, fim1 + SEGUNDA_MS, 2);
         assert_eq!(p.rodadas, 2);
-        let t = ESPERA_MS + SEGUNDA_MS;
         p.tick(t + DE_NOVO_MS - 1, true, &mut j);
         assert_eq!(p.rodadas, 2);
         // tela preta (morte/teleporte): ao voltar, nova rodada 2 s depois, sem esperar os 2 min
@@ -436,8 +546,47 @@ mod tests {
         j.preto = false;
         p.tick(t + 2000, true, &mut j);
         assert_eq!(p.rodadas, 2);
-        p.tick(t + 2000 + ESPERA_MS, true, &mut j);
+        ate_rodada(&mut p, &mut j, t + 2000 + ESPERA_MS, 3);
         assert_eq!(p.rodadas, 3);
+    }
+
+    #[test]
+    fn cache_story_le_menos_e_acerta() {
+        use std::cell::Cell;
+        struct Contada {
+            m: crate::mem::FakeMem,
+            leituras: Cell<u32>,
+        }
+        impl crate::mem::Mem for Contada {
+            fn read(&self, addr: u64, out: &mut [u8]) -> bool {
+                self.leituras.set(self.leituras.get() + 1);
+                self.m.read(addr, out)
+            }
+        }
+        let (story_arg, outro_arg, story_obj, outro_obj) = (0x2_0000_0000u64, 0x2_0000_1000u64, 0x1_3013_6a10u64, 0x1_3013_6fa0u64);
+        let mut m = crate::mem::FakeMem::default();
+        m.put_u64(story_arg + crate::game::scripts::ARG_THREAD, story_obj);
+        m.put_u64(outro_arg + crate::game::scripts::ARG_THREAD, outro_obj);
+        m.put(story_obj + crate::game::scripts::T_NAME, STORY000.to_le_bytes().to_vec());
+        m.put(outro_obj + crate::game::scripts::T_NAME, 0x1234_5678u32.to_le_bytes().to_vec());
+        let m = Contada { m, leituras: Cell::new(0) };
+        let c = CacheStory::new();
+        assert!(!c.e_story(&m, 0, 1), "arg 0");
+        assert!(c.e_story(&m, story_arg, 1) && !c.e_story(&m, outro_arg, 2));
+        let antes = m.leituras.get();
+        for t in 3..1000 {
+            assert!(c.e_story(&m, story_arg, t));
+            assert!(!c.e_story(&m, outro_arg, t));
+        }
+        assert_eq!(m.leituras.get() - antes, 2 * 997, "1 leitura por consulta (antes: 2 por modulo)");
+        // o slot ganhou outro script: depois de RENOVAR consultas a resposta muda
+        let mut m2 = crate::mem::FakeMem::default();
+        m2.put_u64(story_arg + crate::game::scripts::ARG_THREAD, story_obj);
+        m2.put(story_obj + crate::game::scripts::T_NAME, 0x9999u32.to_le_bytes().to_vec());
+        assert!(c.e_story(&m2, story_arg, 1001), "sim velho (os modulos conferem o nome de novo)");
+        assert!(!c.e_story(&m2, story_arg, RENOVAR * 3), "esquecido a cada RENOVAR");
+        // ilegível = não
+        assert!(!c.e_story(&crate::mem::FakeMem::default(), story_arg, 5));
     }
 
     #[test]
@@ -465,6 +614,8 @@ mod tests {
         p.tick(0, true, &mut j);
         p.tick(ESPERA_MS, true, &mut j);
         j.tabela = Some((2048, 0x2_0000_0000));
+        let primeira = j.reveladas();
+        assert_eq!(primeira, REVELAR_POR_TICK as usize);
         let l = p.tick(ESPERA_MS + 16, true, &mut j);
         assert!(l.iter().any(|x| x.contains("mudou")));
         let mut t = ESPERA_MS + 16;
@@ -473,7 +624,7 @@ mod tests {
             p.tick(t, true, &mut j);
         }
         // a 1a fatia (antes da mudança) + a rodada inteira de novo
-        assert_eq!(j.reveladas(), (0..512).filter(|i| i % 3 != 0).count() + esperados(2048));
+        assert_eq!(j.reveladas(), primeira + esperados(2048));
     }
 
     #[test]

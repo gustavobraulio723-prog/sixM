@@ -13,7 +13,7 @@ LIBS="-lwinhttp -lbcrypt -lws2_32 -lole32 -lshell32 -luuid -ladvapi32"
 
 obj() { # compila se o .o estiver desatualizado
   local src=$1 o="$OUT/obj/$(echo "$1" | tr '/' '_').o"
-  if [[ ! -f $o || $src -nt $o || src/core/launcher.h -nt $o || src/core/i18n_table.inc -nt $o || online/net/client.h -nt $o || online/net/protocol.h -nt $o || online/voice/voice_codec.h -nt $o || online/script/runtime.h -nt $o || online/script/citizen_prelude.inc -nt $o || online/server/database.h -nt $o || online/server/server.h -nt $o || online/master/master.h -nt $o || online/net/socket.h -nt $o ]]; then $CXX $CXXFLAGS -c "$src" -o "$o"; fi
+  if [[ ! -f $o || $src -nt $o || src/core/launcher.h -nt $o || src/core/i18n_table.inc -nt $o || online/net/client.h -nt $o || online/net/protocol.h -nt $o || online/voice/voice_codec.h -nt $o || online/script/runtime.h -nt $o || online/script/citizen_prelude.inc -nt $o || online/server/database.h -nt $o || online/server/server.h -nt $o || online/server/bots.h -nt $o || online/master/master.h -nt $o || online/net/socket.h -nt $o ]]; then $CXX $CXXFLAGS -c "$src" -o "$o"; fi
   echo "$o"
 }
 
@@ -65,9 +65,10 @@ MA="$OUT/obj/miniaudio.o"
 if [[ ! -f $MA || online/voice/miniaudio_impl.c -nt $MA ]]; then $CC -O2 -DNDEBUG -Ithird_party/miniaudio -c online/voice/miniaudio_impl.c -o "$MA"; fi
 VOICEBASE="$(obj online/voice/voice_settings.cpp) $(obj online/voice/voice_audio.cpp) $MA"
 VOICE="$VOICEBASE $(obj online/voice/voice_codec.cpp) $OPUS"
-SQLITE_O="$OUT/obj/sqlite3.o"
-if [[ ! -f $SQLITE_O || third_party/sqlite/sqlite3.c -nt $SQLITE_O ]]; then $CC -O2 -DNDEBUG -DSQLITE_ENABLE_MATH_FUNCTIONS -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_THREADSAFE=1 -c third_party/sqlite/sqlite3.c -o "$SQLITE_O"; fi
-SRV="$(obj online/server/server.cpp) $(obj online/server/resources.cpp) $(obj online/server/platform.cpp) $(obj online/server/accounts.cpp) $(obj online/server/admin.cpp) $(obj online/server/combat.cpp) $(obj online/server/database.cpp) $SQLITE_O $SCRIPT"
+SQLITE_O="$OUT/obj/sqlite3-lim.o" # -lim: UPDATE/DELETE ... LIMIT do MySQL (nome novo para recompilar com a flag)
+rm -f "$OUT/obj/sqlite3.o"
+if [[ ! -f $SQLITE_O || third_party/sqlite/sqlite3.c -nt $SQLITE_O ]]; then $CC -O2 -DNDEBUG -DSQLITE_ENABLE_MATH_FUNCTIONS -DSQLITE_ENABLE_UPDATE_DELETE_LIMIT -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_THREADSAFE=1 -c third_party/sqlite/sqlite3.c -o "$SQLITE_O"; fi
+SRV="$(obj online/server/server.cpp) $(obj online/server/resources.cpp) $(obj online/server/platform.cpp) $(obj online/server/accounts.cpp) $(obj online/server/admin.cpp) $(obj online/server/combat.cpp) $(obj online/server/database.cpp) $(obj online/server/bots.cpp) $SQLITE_O $SCRIPT"
 CRES="$(obj online/script/client_resources.cpp)"
 $CXX $(obj online/server/main.cpp) $SRV $NET -o "$OUT/leonida-server.exe" $LDFLAGS -mconsole -lws2_32 -lwinhttp
 $CXX $(obj online/sim/bots.cpp) $NET -o "$OUT/leonida-bots.exe" $LDFLAGS -mconsole -lws2_32
@@ -81,6 +82,7 @@ $CXX $CXXFLAGS online/tests/onesync_tests.cpp $(obj online/net/protocol.cpp) -o 
 $CXX $(obj online/tests/net_tests.cpp) $SRV $MASTER $NET -o "$OUT/net_tests.exe" $LDFLAGS -mconsole -lws2_32 -lwinhttp
 $CXX $(obj online/tests/authority_tests.cpp) $SRV $NET -o "$OUT/authority_tests.exe" $LDFLAGS -mconsole -lws2_32 -lwinhttp
 $CXX $(obj online/tests/script_tests.cpp) $SRV $CRES $NET -o "$OUT/script_tests.exe" $LDFLAGS -mconsole -lws2_32 -lwinhttp
+$CXX $(obj online/tests/database_tests.cpp) $(obj online/server/database.cpp) $SQLITE_O -o "$OUT/database_tests.exe" $LDFLAGS -mconsole
 $CXX $(obj online/tests/voice_tests.cpp) $SRV $NET $VOICE -o "$OUT/voice_tests.exe" $LDFLAGS -mconsole -lws2_32 -lwinhttp -lole32
 rm -rf "$OUT/resources" && cp -r online/server/resources "$OUT/resources"
 # voz do cliente do jogo (o cliente Rust carrega da pasta mods)

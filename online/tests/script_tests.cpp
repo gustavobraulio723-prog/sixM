@@ -781,6 +781,49 @@ print('export sync', exports.oxmysql:scalar_async('SELECT COUNT(*) FROM bans'))
         CHECK(fs::exists(root / "database.sqlite"));
     });
 
+    test("v189: CreateVehicle(joaat(nome)) manda o nome; TaskWarpPedIntoVehicle avisa o jogador", [&] {
+        fs::path d = tmpRoot() / "res-carro189";
+        fs::remove_all(d);
+        writeFile(d / "car" / "fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n");
+        writeFile(d / "car" / "s.lua", R"(
+local v = CreateVehicle(joaat('NECTARPURO32T'), 1.0, 2.0, 3.0, 90.0, true, true)
+print('modelo', GetEntityModel(v), GetEntityModel(CreateVehicle(GetHashKey('sultan'), 1.0, 2.0, 3.0, 0.0, true, true)))
+print('cru', GetEntityModel(CreateVehicle(12345, 1.0, 2.0, 3.0, 0.0, true, true)))
+RegisterNetEvent('car:pede', function()
+  local src = source
+  TaskWarpPedIntoVehicle(GetPlayerPed(src), v, -1)
+  SetPedIntoVehicle(GetPlayerPed(src), v, 0)
+  TaskWarpPedIntoVehicle(0, v, -1) -- sem jogador: nada
+  print('warp ok')
+end)
+)");
+        lvserver::Config cfg;
+        cfg.resourcesDir = d.string();
+        cfg.resources = {"car"};
+        Harness h(cfg);
+        CHECK(h.logs.has("modelo\tNECTARPURO32T\tsultan"));
+        CHECK(h.logs.has("cru\t12345"));
+        Client c;
+        TestGame g;
+        std::string err;
+        CHECK(c.connect("127.0.0.1", h.port, "Carro", &err));
+        CHECK(pumpUntil(c, g, [&] { return c.status() == Client::Status::Connected; }));
+        CHECK(c.sendEvent("car:pede", "[]"));
+        CHECK(pumpUntil(c, g, [&] {
+            int n = 0;
+            for (auto& [nm, a] : g.events) n += nm == "__sixm:sentar";
+            return n == 2;
+        }));
+        bool menos1 = false, zero = false;
+        for (auto& [nm, a] : g.events)
+            if (nm == "__sixm:sentar") {
+                menos1 |= a.find(",-1]") != std::string::npos;
+                zero |= a.find(",0]") != std::string::npos;
+            }
+        CHECK(menos1 && zero);
+        CHECK(h.logs.has("warp ok"));
+    });
+
     test("evento grande em pedaços, placa, ids de rede, license2", [&] {
         fs::path d = tmpRoot() / "res-big";
         fs::remove_all(d);

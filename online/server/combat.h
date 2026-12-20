@@ -20,6 +20,8 @@ constexpr uint32_t kWeaponUnarmed = 0;
 constexpr uint16_t kNoTarget = 0xFFFF;
 
 enum class Zone : uint8_t { Body = 0, Head = 1, Limb = 2 };
+// v190: crédito do abate para o último que acertou (VI:MP e FasterMP fazem igual: 10 s).
+constexpr int64_t kCreditMs = 10000;
 
 struct WeaponSpec {
     float damage = 25;      // por tiro, no corpo
@@ -55,6 +57,10 @@ struct Vitals {
     bool dead = false;
     int64_t diedAt = 0, respawnAt = 0, protectedUntil = 0;
     uint16_t killer = kNoTarget;
+    // v190: quem acertou por último e quando. Morte informada pelo próprio cliente (o jogo dele zerou a vida: queda,
+    // ou a vida do jogo ficou abaixo da do servidor) até kCreditMs depois de um acerto vai para esse atirador.
+    uint16_t lastAttacker = kNoTarget;
+    int64_t lastHitAt = 0;
     // cadência: "balde" de tiros (permite 2 tiros encostados por causa do jitter)
     double shotTokens = 2;
     int64_t lastShotAt = 0;

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstring>
 #include <ctime>
 #include <map>
 #include <vector>
@@ -195,10 +196,12 @@ std::vector<Tok> parenList(const std::vector<std::string>& cols) {
     return v;
 }
 
-// uma definição de coluna do MySQL -> SQLite. auto = tinha AUTO_INCREMENT
-std::vector<Tok> column(std::vector<Tok> c, bool& autoInc) {
+// uma definição de coluna do MySQL -> SQLite. auto = tinha AUTO_INCREMENT; onUpdate = tinha ON UPDATE CURRENT_TIMESTAMP
+std::vector<Tok> column(std::vector<Tok> c, bool& autoInc, bool* onUpdate = nullptr) {
     std::vector<Tok> o;
     autoInc = false;
+    if (onUpdate) *onUpdate = false;
+    bool binCollate = false, enumText = false;
     for (size_t i = 0; i < c.size(); i++) {
         const Tok& t = c[i];
         if (t.t == T::Word) {
@@ -215,6 +218,11 @@ std::vector<Tok> column(std::vector<Tok> c, bool& autoInc) {
             if (u == "COLLATE" || u == "CHARSET") { // COLLATE x / COLLATE=x
                 i = nx(c, i + 1);
                 if (i < c.size() && c[i].t == T::Punct && c[i].s == "=") i = nx(c, i + 1);
+                if (u == "COLLATE" && i < c.size() && upper(c[i].s).find("BIN") != std::string::npos) binCollate = true;
+                continue;
+            }
+            if (u == "BINARY" && std::count_if(o.begin(), o.end(), [](const Tok& x) { return x.t == T::Word || x.t == T::Ident; }) >= 2) { // VARCHAR(20) BINARY
+                binCollate = true;
                 continue;
             }
             if (u == "CHARACTER") { // CHARACTER SET x
@@ -224,6 +232,7 @@ std::vector<Tok> column(std::vector<Tok> c, bool& autoInc) {
             if (u == "ON") { // ON UPDATE CURRENT_TIMESTAMP[(n)]
                 size_t j = nx(c, i + 1);
                 if (j < c.size() && isW(c[j], "UPDATE")) {
+                    if (onUpdate) *onUpdate = true; // vira gatilho (o SQLite não tem ON UPDATE na coluna)
                     i = nx(c, j + 1);
                     size_t k = nx(c, i + 1);
                     if (k < c.size() && c[k].t == T::Punct && c[k].s == "(") i = matchParen(c, k);
@@ -234,6 +243,7 @@ std::vector<Tok> column(std::vector<Tok> c, bool& autoInc) {
                 size_t j = nx(c, i + 1);
                 if (j < c.size() && c[j].t == T::Punct && c[j].s == "(") {
                     o.push_back({T::Word, "TEXT"});
+                    enumText = true;
                     i = matchParen(c, j);
                     continue;
                 }
@@ -246,6 +256,19 @@ std::vector<Tok> column(std::vector<Tok> c, bool& autoInc) {
             }
         }
         o.push_back(t);
+    }
+    // texto do MySQL compara sem diferenciar maiúsculas (collation *_ci, padrão das bases): COLLATE NOCASE
+    // (vale também para UNIQUE/PRIMARY KEY, como no MySQL). *_bin / BINARY continua diferenciando.
+    if (!autoInc) {
+        size_t a = nx(o, 0), b = a < o.size() ? nx(o, a + 1) : o.size();
+        std::string ty = b < o.size() && o[b].t == T::Word ? upper(o[b].s) : "";
+        static const char* textTypes[] = {"CHAR", "VARCHAR", "TEXT", "TINYTEXT", "MEDIUMTEXT", "LONGTEXT", "NCHAR", "NVARCHAR"};
+        bool text = std::find_if(std::begin(textTypes), std::end(textTypes), [&](const char* x) { return ty == x; }) != std::end(textTypes);
+        if (enumText) text = true;
+        if (text && !binCollate) {
+            o.push_back({T::Space, " "});
+            o.push_back({T::Word, "COLLATE NOCASE"});
+        }
     }
     if (autoInc) {
         // nome, depois o tipo (com "(11)") vira INTEGER PRIMARY KEY AUTOINCREMENT; tira "PRIMARY KEY" repetido
@@ -289,7 +312,36 @@ std::string tableName(const std::vector<Tok>& ts, size_t after) { // nome depois
     return n;
 }
 
-std::vector<Tok> createTable(const std::vector<Tok>& ts, Hints* h = nullptr) {
+// hora local, como o NOW() do MySQL (o CURRENT_TIMESTAMP do SQLite é UTC e não batia com o NOW() / UNIX_TIMESTAMP())
+const char* kLocalNow = "datetime('now','localtime')";
+// instrução auxiliar: se falhar (tabela antiga sem a coluna...), o exec() pula sem erro
+const char* kOpt = "/*sixm:opt*/ ";
+
+std::string hex(const std::string& v) {
+    static const char* d = "0123456789abcdef";
+    std::string o;
+    for (unsigned char ch : v) o += d[ch >> 4], o += d[ch & 15];
+    return o;
+}
+
+// gatilho só entra se a coluna existe (o SQLite não confere ao criar e todo UPDATE/INSERT da tabela falharia depois)
+std::string needCol(const std::string& t, const std::string& c) { return "/*sixm:col=" + hex(t) + "." + hex(c) + "*/ "; }
+
+// ON UPDATE CURRENT_TIMESTAMP do MySQL -> gatilho (só quando o UPDATE não mexeu na coluna)
+std::string updTrigger(const std::string& t, const std::string& c) {
+    return std::string(kOpt) + needCol(t, c) + "CREATE TRIGGER IF NOT EXISTS " + quoteIdent("sixm_upd_" + t + "_" + c) + " AFTER UPDATE ON " + quoteIdent(t) +
+           " FOR EACH ROW WHEN NEW." + quoteIdent(c) + " IS OLD." + quoteIdent(c) + " BEGIN UPDATE " + quoteIdent(t) + " SET " + quoteIdent(c) +
+           " = " + kLocalNow + " WHERE rowid = NEW.rowid; END";
+}
+
+std::string indexStmt(const std::string& t, const std::vector<std::string>& cols) {
+    std::string n = "sixm_i_" + t, l;
+    for (auto& c : cols) n += "_" + c, l += (l.empty() ? "" : ", ") + quoteIdent(c);
+    return std::string(kOpt) + "CREATE INDEX IF NOT EXISTS " + quoteIdent(n) + " ON " + quoteIdent(t) + " (" + l + ")";
+}
+
+std::vector<Tok> createTable(const std::vector<Tok>& ts, Hints* h = nullptr, std::vector<std::string>* onUpd = nullptr,
+                             std::vector<std::vector<std::string>>* idx = nullptr) {
     size_t open = 0;
     while (open < ts.size() && !(ts[open].t == T::Punct && ts[open].s == "(")) open++;
     if (open >= ts.size()) return ts; // CREATE TABLE x LIKE y / AS SELECT
@@ -311,7 +363,12 @@ std::vector<Tok> createTable(const std::vector<Tok>& ts, Hints* h = nullptr) {
             uniques.push_back(colsIn(it));
             continue;
         }
-        if (u == "KEY" || u == "INDEX" || u == "FULLTEXT" || u == "SPATIAL") continue; // índices: só desempenho
+        if (u == "KEY" || u == "INDEX") { // índice comum: vira CREATE INDEX depois da tabela (sem ele, tabela grande fica lenta)
+            auto cols = colsIn(it);
+            if (idx && !cols.empty()) idx->push_back(cols);
+            continue;
+        }
+        if (u == "FULLTEXT" || u == "SPATIAL") continue;
         if (u == "CONSTRAINT" || u == "FOREIGN" || u == "CHECK") {
             // CONSTRAINT nome UNIQUE KEY (x) / PRIMARY KEY
             size_t b = nx(it, nx(it, a + 1) + 1);
@@ -326,17 +383,18 @@ std::vector<Tok> createTable(const std::vector<Tok>& ts, Hints* h = nullptr) {
             keep.push_back(it);
             continue;
         }
-        bool ai = false;
+        bool ai = false, ou = false;
         if (h && !h->autoCol.empty() && nameOf(it[a]) == h->autoCol) { // MODIFY ... AUTO_INCREMENT depois
             auto withAi = it;
             withAi.push_back({T::Space, " "});
             withAi.push_back({T::Word, "AUTO_INCREMENT"});
-            auto col = column(withAi, ai);
+            auto col = column(withAi, ai, &ou);
             autoCol = h->autoCol;
             keep.push_back(col);
             continue;
         }
-        auto col = column(it, ai);
+        auto col = column(it, ai, &ou);
+        if (ou && onUpd) onUpd->push_back(nameOf(it[a]));
         if (ai) autoCol = nameOf(it[a]);
         keep.push_back(col);
     }
@@ -421,8 +479,12 @@ std::vector<std::vector<Tok>> alterTable(const std::vector<Tok>& ts, const Hints
             out.push_back(st);
             continue;
         }
-        if (b < part.size() && (isW(part[b], "INDEX") || isW(part[b], "KEY") || isW(part[b], "CONSTRAINT") || isW(part[b], "FOREIGN") ||
-                                isW(part[b], "FULLTEXT") || isW(part[b], "SPATIAL")))
+        if (b < part.size() && (isW(part[b], "INDEX") || isW(part[b], "KEY"))) {
+            auto cols = colsIn(part);
+            if (!cols.empty()) out.push_back({{T::Word, indexStmt(tname, cols)}});
+            continue;
+        }
+        if (b < part.size() && (isW(part[b], "CONSTRAINT") || isW(part[b], "FOREIGN") || isW(part[b], "FULLTEXT") || isW(part[b], "SPATIAL")))
             continue;
         if (b < part.size() && isW(part[b], "COLUMN")) b = nx(part, b + 1);
         if (b < part.size() && isW(part[b], "IF")) b = nx(part, nx(part, nx(part, b + 1) + 1) + 1); // IF NOT EXISTS
@@ -433,12 +495,41 @@ std::vector<std::vector<Tok>> alterTable(const std::vector<Tok>& ts, const Hints
                 def.resize(k);
                 break;
             }
-        bool ai = false;
-        def = column(trim(def), ai);
+        bool ai = false, ou = false;
+        def = column(trim(def), ai, &ou);
+        std::string cname = def.empty() ? "" : nameOf(def[nx(def, 0)]);
+        // ADD COLUMN ... DEFAULT CURRENT_TIMESTAMP: o SQLite recusa ("non-constant default"). A coluna entra sem esse
+        // DEFAULT (e sem NOT NULL); as linhas que já existem recebem a hora de agora e um gatilho preenche os INSERTs novos.
+        bool nowDefault = false;
+        std::vector<Tok> d2;
+        for (size_t k = 0; k < def.size(); k++) {
+            size_t q = nx(def, k + 1);
+            if (isW(def[k], "DEFAULT") && q < def.size() && isW(def[q], "CURRENT_TIMESTAMP")) {
+                nowDefault = true;
+                k = q;
+                continue;
+            }
+            if (isW(def[k], "NOT") && q < def.size() && isW(def[q], "NULL")) {
+                d2.push_back({T::Space, " "});
+                d2.push_back({T::Word, "/*NOT NULL*/"});
+                k = q;
+                continue;
+            }
+            d2.push_back(def[k]);
+        }
+        if (nowDefault) def = d2;
         std::vector<Tok> st = head;
         st.push_back({T::Word, " ADD COLUMN "});
         st.insert(st.end(), def.begin(), def.end());
         out.push_back(st);
+        if (nowDefault && !cname.empty()) {
+            out.push_back({{T::Word, std::string(kOpt) + "UPDATE " + quoteIdent(tname) + " SET " + quoteIdent(cname) + " = " + kLocalNow + " WHERE " +
+                                         quoteIdent(cname) + " IS NULL"}});
+            out.push_back({{T::Word, std::string(kOpt) + needCol(tname, cname) + "CREATE TRIGGER IF NOT EXISTS " + quoteIdent("sixm_def_" + tname + "_" + cname) + " AFTER INSERT ON " +
+                                         quoteIdent(tname) + " FOR EACH ROW WHEN NEW." + quoteIdent(cname) + " IS NULL BEGIN UPDATE " + quoteIdent(tname) +
+                                         " SET " + quoteIdent(cname) + " = " + kLocalNow + " WHERE rowid = NEW.rowid; END"}});
+        }
+        if (ou && !cname.empty()) out.push_back({{T::Word, updTrigger(tname, cname)}});
     }
     return out;
 }
@@ -536,10 +627,112 @@ std::vector<Tok> general(const std::vector<Tok>& ts) {
                     }
                 }
             }
-            if (u == "CURRENT_TIMESTAMP" && call) {
-                o.push_back({T::Word, "CURRENT_TIMESTAMP"});
-                i = matchParen(ts, j);
+            // CURRENT_TIMESTAMP / CURRENT_DATE / CURRENT_TIME do SQLite são UTC; os do MySQL são a hora local (igual ao NOW())
+            if (u == "CURRENT_TIMESTAMP" || u == "LOCALTIMESTAMP" || u == "LOCALTIME" || u == "CURRENT_DATE" || u == "CURRENT_TIME") {
+                bool prevDot = !o.empty() && o.back().t == T::Punct && o.back().s == "."; // tabela.coluna com esse nome
+                if (!prevDot) {
+                    const char* fn = u == "CURRENT_DATE" ? "(date('now','localtime'))" : u == "CURRENT_TIME" ? "(time('now','localtime'))"
+                                                                                                  : "(datetime('now','localtime'))";
+                    o.push_back({T::Word, fn});
+                    if (call) i = matchParen(ts, j);
+                    continue;
+                }
+            }
+            // GROUP_CONCAT([DISTINCT] x [ORDER BY y] [SEPARATOR s]) -> group_concat([DISTINCT] x[, s] [ORDER BY y])
+            if (u == "GROUP_CONCAT" && call) {
+                size_t e = matchParen(ts, j);
+                std::vector<Tok> body(ts.begin() + (long)j + 1, ts.begin() + (long)e), expr, order, sep;
+                int depth = 0, where = 0; // 0 expressão, 1 ORDER BY, 2 SEPARATOR
+                for (size_t k = 0; k < body.size(); k++) {
+                    const Tok& b = body[k];
+                    if (b.t == T::Punct && b.s == "(") depth++;
+                    if (b.t == T::Punct && b.s == ")") depth--;
+                    if (depth == 0 && isW(b, "SEPARATOR")) { where = 2; continue; }
+                    if (depth == 0 && isW(b, "ORDER")) where = 1;
+                    (where == 0 ? expr : where == 1 ? order : sep).push_back(b);
+                }
+                expr = trim(expr);
+                size_t d0 = nx(expr, 0);
+                bool distinct = d0 < expr.size() && isW(expr[d0], "DISTINCT");
+                if (distinct) expr = trim(std::vector<Tok>(expr.begin() + (long)d0 + 1, expr.end()));
+                auto items = splitTop(expr, 0, expr.size());
+                std::vector<Tok> g{{T::Word, "group_concat("}};
+                if (distinct) g.push_back({T::Word, "DISTINCT "});
+                for (size_t k = 0; k < items.size(); k++) { // vários argumentos: o MySQL junta sem nada entre eles
+                    if (k) g.push_back({T::Word, " || "});
+                    g.push_back({T::Punct, "("});
+                    g.insert(g.end(), items[k].begin(), items[k].end());
+                    g.push_back({T::Punct, ")"});
+                }
+                sep = trim(sep);
+                bool comma = sep.empty() || (sep.size() == 1 && sep[0].t == T::Str && sep[0].s == ",");
+                if (!distinct && !sep.empty()) { // o SQLite não aceita separador com DISTINCT; com ',' é o mesmo
+                    g.push_back({T::Punct, ", "});
+                    g.insert(g.end(), sep.begin(), sep.end());
+                } else if (distinct && !comma) {
+                    g = {{T::Word, "replace(group_concat(DISTINCT "}};
+                    for (size_t k = 0; k < items.size(); k++) {
+                        if (k) g.push_back({T::Word, " || "});
+                        g.push_back({T::Punct, "("});
+                        g.insert(g.end(), items[k].begin(), items[k].end());
+                        g.push_back({T::Punct, ")"});
+                    }
+                    if (!trim(order).empty()) g.push_back({T::Space, " "}), g.insert(g.end(), order.begin(), order.end());
+                    g.push_back({T::Word, "), ',', "});
+                    g.insert(g.end(), sep.begin(), sep.end());
+                    order.clear();
+                }
+                if (!trim(order).empty()) g.push_back({T::Space, " "}), g.insert(g.end(), order.begin(), order.end());
+                g.push_back({T::Punct, ")"});
+                auto gg = general(g);
+                o.insert(o.end(), gg.begin(), gg.end());
+                i = e;
                 continue;
+            }
+            if ((u == "GREATEST" || u == "LEAST") && call) { // max()/min() do SQLite com 2+ argumentos: o mesmo (NULL se algum for NULL)
+                o.push_back({T::Word, u == "GREATEST" ? "MAX" : "MIN"});
+                continue;
+            }
+            // TIMESTAMPDIFF(DAY, a, b) -> timestampdiff('DAY', a, b) (função registrada no open)
+            if (u == "TIMESTAMPDIFF" && call) {
+                size_t k = nx(ts, j + 1);
+                if (k < ts.size() && ts[k].t == T::Word) {
+                    o.push_back({T::Word, "timestampdiff("});
+                    o.push_back({T::Str, upper(ts[k].s)});
+                    i = k;
+                    continue;
+                }
+            }
+            // TIMESTAMPADD(UNIDADE, n, data) -> DATE_ADD(data, INTERVAL n UNIDADE)
+            if (u == "TIMESTAMPADD" && call) {
+                size_t e = matchParen(ts, j);
+                auto parts = splitTop(ts, j + 1, e);
+                if (parts.size() == 3 && !parts[0].empty()) {
+                    std::vector<Tok> d{{T::Word, "DATE_ADD"}, {T::Punct, "("}};
+                    d.insert(d.end(), parts[2].begin(), parts[2].end());
+                    d.push_back({T::Punct, ","});
+                    d.push_back({T::Space, " "});
+                    d.push_back({T::Word, "INTERVAL"});
+                    d.push_back({T::Space, " "});
+                    d.insert(d.end(), parts[1].begin(), parts[1].end());
+                    d.push_back({T::Space, " "});
+                    d.push_back(parts[0][0]);
+                    d.push_back({T::Punct, ")"});
+                    auto g = general(d);
+                    o.insert(o.end(), g.begin(), g.end());
+                    i = e;
+                    continue;
+                }
+            }
+            // CAST(x AS SIGNED [INTEGER]) / UNSIGNED -> INTEGER (no SQLite "SIGNED" viraria NUMERIC e 5.7 ficaria 5.7)
+            if (u == "AS" && j < ts.size() && (isW(ts[j], "SIGNED") || isW(ts[j], "UNSIGNED"))) {
+                size_t k = nx(ts, j + 1);
+                if (k < ts.size() && (isW(ts[k], "INTEGER") || isW(ts[k], "INT"))) k = nx(ts, k + 1);
+                if (k < ts.size() && ts[k].t == T::Punct && ts[k].s == ")") {
+                    o.push_back({T::Word, "AS INTEGER"});
+                    i = k - 1;
+                    continue;
+                }
             }
         }
         o.push_back(t);
@@ -588,7 +781,11 @@ std::string Database::translate(const std::string& sql) {
             if (b == "TEMPORARY") tk = nx(st, tk + 1);
             std::string t = tableName(st, tk + 1);
             auto it = hints.find(t);
-            res.push_back(general(createTable(st, it == hints.end() ? nullptr : &it->second)));
+            std::vector<std::string> onUpd;
+            std::vector<std::vector<std::string>> idx;
+            res.push_back(general(createTable(st, it == hints.end() ? nullptr : &it->second, &onUpd, &idx)));
+            for (auto& c : onUpd) res.push_back({{T::Word, updTrigger(t, c)}});
+            for (auto& c : idx) res.push_back({{T::Word, indexStmt(t, c)}});
         } else if (a == "ALTER" && b == "TABLE") {
             std::string t = tableName(st, nx(st, 1) + 1);
             auto it = hints.find(t);
@@ -719,6 +916,180 @@ static void fnCurdate(sqlite3_context* c, int, sqlite3_value**) {
     sqlite3_result_text(c, b, -1, SQLITE_TRANSIENT);
 }
 
+// FIELD(x, a, b, ...) -> posição (1, 2...) de x na lista, 0 se não está (ORDER BY FIELD(tier, 'plus', 'normal'))
+static void fnField(sqlite3_context* c, int n, sqlite3_value** v) {
+    if (n < 1 || sqlite3_value_type(v[0]) == SQLITE_NULL) return sqlite3_result_int(c, 0);
+    auto isNum = [](sqlite3_value* x) { int t = sqlite3_value_type(x); return t == SQLITE_INTEGER || t == SQLITE_FLOAT; };
+    auto low = [](sqlite3_value* x) {
+        const unsigned char* t = sqlite3_value_text(x);
+        std::string s = t ? (const char*)t : "";
+        for (auto& ch : s) ch = (char)std::tolower((unsigned char)ch); // MySQL compara sem diferenciar maiúsculas (collation _ci)
+        return s;
+    };
+    for (int i = 1; i < n; i++) {
+        if (sqlite3_value_type(v[i]) == SQLITE_NULL) continue;
+        bool eq = isNum(v[0]) && isNum(v[i]) ? sqlite3_value_double(v[0]) == sqlite3_value_double(v[i]) : low(v[0]) == low(v[i]);
+        if (eq) return sqlite3_result_int(c, i);
+    }
+    sqlite3_result_int(c, 0);
+}
+
+// TIMESTAMPDIFF(unidade, a, b) do MySQL: b - a na unidade, cortando a fração (como no MySQL)
+static void fnTimestampDiff(sqlite3_context* c, int, sqlite3_value** v) {
+    if (sqlite3_value_type(v[1]) == SQLITE_NULL || sqlite3_value_type(v[2]) == SQLITE_NULL) return sqlite3_result_null(c);
+    std::string unit = sqlite3_value_text(v[0]) ? upper((const char*)sqlite3_value_text(v[0])) : "";
+    if (!unit.empty() && unit.back() == 'S') unit.pop_back();
+    sqlite3* db = sqlite3_context_db_handle(c);
+    sqlite3_stmt* st = nullptr;
+    const char* q = "SELECT unixepoch(?1), unixepoch(?2), CAST(strftime('%Y', ?1) AS INTEGER) * 12 + CAST(strftime('%m', ?1) AS INTEGER), "
+                    "CAST(strftime('%Y', ?2) AS INTEGER) * 12 + CAST(strftime('%m', ?2) AS INTEGER), strftime('%d%H%M%S', ?1), strftime('%d%H%M%S', ?2)";
+    if (sqlite3_prepare_v2(db, q, -1, &st, nullptr) != SQLITE_OK) return sqlite3_result_null(c);
+    sqlite3_bind_value(st, 1, v[1]);
+    sqlite3_bind_value(st, 2, v[2]);
+    if (sqlite3_step(st) != SQLITE_ROW || sqlite3_column_type(st, 0) == SQLITE_NULL || sqlite3_column_type(st, 1) == SQLITE_NULL) {
+        sqlite3_finalize(st);
+        return sqlite3_result_null(c);
+    }
+    sqlite3_int64 a = sqlite3_column_int64(st, 0), b = sqlite3_column_int64(st, 1), d = b - a;
+    sqlite3_int64 m = sqlite3_column_int64(st, 3) - sqlite3_column_int64(st, 2);
+    std::string ra = sqlite3_column_text(st, 4) ? (const char*)sqlite3_column_text(st, 4) : "";
+    std::string rb = sqlite3_column_text(st, 5) ? (const char*)sqlite3_column_text(st, 5) : "";
+    sqlite3_finalize(st);
+    if (m > 0 && rb < ra) m--; // o mês ainda não fechou
+    if (m < 0 && rb > ra) m++;
+    sqlite3_int64 r;
+    if (unit == "MICROSECOND") r = d * 1000000;
+    else if (unit == "SECOND") r = d;
+    else if (unit == "MINUTE") r = d / 60;
+    else if (unit == "HOUR") r = d / 3600;
+    else if (unit == "DAY") r = d / 86400;
+    else if (unit == "WEEK") r = d / 604800;
+    else if (unit == "MONTH") r = m;
+    else if (unit == "QUARTER") r = m / 3;
+    else if (unit == "YEAR") r = m / 12;
+    else return sqlite3_result_null(c);
+    sqlite3_result_int64(c, r);
+}
+
+// DATEDIFF(a, b) do MySQL: dias entre as datas (só a parte da data)
+static void fnDateDiff(sqlite3_context* c, int, sqlite3_value** v) {
+    sqlite3* db = sqlite3_context_db_handle(c);
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(db, "SELECT CAST(julianday(date(?1)) - julianday(date(?2)) AS INTEGER)", -1, &st, nullptr) == SQLITE_OK) {
+        sqlite3_bind_value(st, 1, v[0]);
+        sqlite3_bind_value(st, 2, v[1]);
+        if (sqlite3_step(st) == SQLITE_ROW) sqlite3_result_value(c, sqlite3_column_value(st, 0));
+        else sqlite3_result_null(c);
+        sqlite3_finalize(st);
+    } else sqlite3_result_null(c);
+}
+
+static void fnUtcNow(sqlite3_context* c, int, sqlite3_value**) {
+    std::time_t t = std::time(nullptr);
+    std::tm tm{};
+#ifdef _WIN32
+    gmtime_s(&tm, &t);
+#else
+    gmtime_r(&t, &tm);
+#endif
+    char b[32];
+    std::strftime(b, sizeof b, "%Y-%m-%d %H:%M:%S", &tm);
+    sqlite3_result_text(c, b, -1, SQLITE_TRANSIENT);
+}
+
+// Tabelas criadas por versões antigas têm DEFAULT CURRENT_TIMESTAMP (UTC no SQLite): passa para a hora local, igual ao
+// NOW() e ao UNIX_TIMESTAMP(). Trocar o DEFAULT não muda o formato do arquivo (procedimento da documentação do SQLite).
+static void migrateLocalDefaults(sqlite3* db) {
+    auto fix = [](const std::string& s, bool& changed) {
+        std::string u = upper(s), o;
+        size_t i = 0;
+        while (i < s.size()) {
+            size_t k = u.find("DEFAULT", i);
+            if (k == std::string::npos) break;
+            size_t a = k + 7, b = a;
+            while (b < s.size() && std::isspace((unsigned char)s[b])) b++;
+            bool hit = b > a && u.compare(b, 17, "CURRENT_TIMESTAMP") == 0 &&
+                       (b + 17 >= s.size() || !(std::isalnum((unsigned char)s[b + 17]) || s[b + 17] == '_' || s[b + 17] == '('));
+            o += s.substr(i, a - i);
+            if (hit) {
+                o += " (datetime('now','localtime'))";
+                changed = true;
+                i = b + 17;
+            } else i = a;
+        }
+        return o + s.substr(i);
+    };
+    std::vector<std::pair<std::string, std::string>> todo;
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(db, "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND sql LIKE '%CURRENT_TIMESTAMP%'", -1, &st, nullptr) != SQLITE_OK) return;
+    while (sqlite3_step(st) == SQLITE_ROW) {
+        bool changed = false;
+        std::string nm = (const char*)sqlite3_column_text(st, 0), sql = (const char*)sqlite3_column_text(st, 1), nw = fix(sql, changed);
+        if (changed) todo.push_back({nm, nw});
+    }
+    sqlite3_finalize(st);
+    if (todo.empty()) return;
+    int ver = 0;
+    if (sqlite3_prepare_v2(db, "PRAGMA schema_version", -1, &st, nullptr) == SQLITE_OK) {
+        if (sqlite3_step(st) == SQLITE_ROW) ver = sqlite3_column_int(st, 0);
+        sqlite3_finalize(st);
+    }
+    sqlite3_exec(db, "BEGIN; PRAGMA writable_schema = ON;", nullptr, nullptr, nullptr);
+    bool ok = true;
+    for (auto& [nm, sql] : todo) {
+        if (sqlite3_prepare_v2(db, "UPDATE sqlite_master SET sql = ?1 WHERE type = 'table' AND name = ?2", -1, &st, nullptr) != SQLITE_OK) {
+            ok = false;
+            break;
+        }
+        sqlite3_bind_text(st, 1, sql.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 2, nm.c_str(), -1, SQLITE_TRANSIENT);
+        ok = sqlite3_step(st) == SQLITE_DONE && ok;
+        sqlite3_finalize(st);
+    }
+    std::string bump = "PRAGMA schema_version = " + std::to_string(ver + 1) + ";";
+    if (ok) sqlite3_exec(db, bump.c_str(), nullptr, nullptr, nullptr);
+    sqlite3_exec(db, "PRAGMA writable_schema = OFF;", nullptr, nullptr, nullptr);
+    sqlite3_exec(db, ok ? "COMMIT;" : "ROLLBACK;", nullptr, nullptr, nullptr);
+    sqlite3_exec(db, "PRAGMA writable_schema = RESET;", nullptr, nullptr, nullptr);
+}
+
+// fim da instrução que começa em p (sqlite3_complete entende CREATE TRIGGER ... END;)
+static const char* stmtEnd(const char* p, const char* end) {
+    for (const char* q = p; q < end; q++)
+        if (*q == ';' && sqlite3_complete(std::string(p, q + 1).c_str())) return q + 1;
+    return end;
+}
+
+// /*sixm:opt*/ /*sixm:col=<tabela hex>.<coluna hex>*/: a coluna existe?
+static bool colOk(sqlite3* db, const char* p, const char* end) {
+    std::string s(p, (size_t)std::min<std::ptrdiff_t>(end - p, 1200));
+    size_t a = s.find("/*sixm:col=");
+    if (a == std::string::npos || a > 40) return true;
+    size_t dot = s.find('.', a), e = s.find("*/", a);
+    if (dot == std::string::npos || e == std::string::npos || dot > e) return true;
+    auto unhex = [](const std::string& h) {
+        std::string o;
+        for (size_t i = 0; i + 1 < h.size(); i += 2) o += (char)std::stoi(h.substr(i, 2), nullptr, 16);
+        return o;
+    };
+    std::string t = unhex(s.substr(a + 11, dot - a - 11)), c = unhex(s.substr(dot + 1, e - dot - 1));
+    sqlite3_stmt* st = nullptr;
+    bool ok = false;
+    if (sqlite3_prepare_v2(db, "SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2 COLLATE NOCASE", -1, &st, nullptr) == SQLITE_OK) {
+        sqlite3_bind_text(st, 1, t.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 2, c.c_str(), -1, SQLITE_TRANSIENT);
+        ok = sqlite3_step(st) == SQLITE_ROW;
+        sqlite3_finalize(st);
+    }
+    return ok;
+}
+
+static bool isOpt(const char* p, const char* end) {
+    while (p < end && std::isspace((unsigned char)*p)) p++;
+    size_t n = std::strlen(kOpt) - 1; // sem o espaço
+    return (size_t)(end - p) >= n && std::memcmp(p, kOpt, n) == 0;
+}
+
 // ------------------------------------------------------------------ Database
 
 Database::~Database() {
@@ -744,8 +1115,10 @@ bool Database::open(const std::string& path, std::string* err) {
     for (F f : {F{"now", 0, fnNow}, F{"sysdate", 0, fnNow}, F{"unix_timestamp", 0, fnUnix}, F{"unix_timestamp", 1, fnUnix},
                 F{"from_unixtime", 1, fnFromUnix}, F{"json_unquote", 1, fnUnquote}, F{"json_value", 2, fnJsonValue}, F{"rand", 0, fnRand},
                 F{"last_insert_id", 0, fnLastId}, F{"date_format", 2, fnDateFormat}, F{"curdate", 0, fnCurdate}, F{"current_date", 0, fnCurdate},
-                F{"database", 0, [](sqlite3_context* c, int, sqlite3_value**) { sqlite3_result_text(c, "main", -1, SQLITE_STATIC); }}})
+                F{"database", 0, [](sqlite3_context* c, int, sqlite3_value**) { sqlite3_result_text(c, "main", -1, SQLITE_STATIC); }},
+                F{"field", -1, fnField}, F{"timestampdiff", 3, fnTimestampDiff}, F{"datediff", 2, fnDateDiff}, F{"utc_timestamp", 0, fnUtcNow}})
         sqlite3_create_function(db_, f.n, f.a, SQLITE_UTF8, nullptr, f.f, nullptr, nullptr);
+    migrateLocalDefaults(db_);
     return true;
 }
 
@@ -771,7 +1144,26 @@ static bool bindValue(sqlite3_stmt* st, int idx, const json& v) {
     }
 }
 
-bool Database::exec(const std::string& sqlIn, const json& params, json& out, std::string& err, std::vector<std::string>* colsOut) {
+bool Database::exec(const std::string& sqlIn, const json& paramsIn, json& out, std::string& err, std::vector<std::string>* colsOut) {
+    // lista do Lua com nil no meio ({ id, nil, 'x' }) chega como objeto {"1":..,"3":..}: volta a ser lista (o buraco vira NULL),
+    // como no oxmysql. Sem isso nenhum '?' recebia valor e o INSERT falhava (ex.: admin_audit_logs NOT NULL).
+    json seq;
+    if (paramsIn.is_object() && !paramsIn.empty()) {
+        size_t maxK = 0;
+        bool digits = true;
+        for (auto& [k, v] : paramsIn.items()) {
+            if (k.empty() || k.size() > 4 || k.find_first_not_of("0123456789") != std::string::npos || k[0] == '0') {
+                digits = false;
+                break;
+            }
+            maxK = std::max<size_t>(maxK, (size_t)std::stoul(k));
+        }
+        if (digits) {
+            seq = json::array();
+            for (size_t i = 1; i <= maxK; i++) seq.push_back(paramsIn.contains(std::to_string(i)) ? paramsIn[std::to_string(i)] : json(nullptr));
+        }
+    }
+    const json& params = seq.is_array() ? seq : paramsIn;
     if (!db_) {
         err = "banco não aberto";
         return false;
@@ -788,13 +1180,23 @@ bool Database::exec(const std::string& sqlIn, const json& params, json& out, std
     while (p < end) {
         sqlite3_stmt* st = nullptr;
         const char* tail = nullptr;
+        bool opt = isOpt(p, end); // auxiliar do tradutor (gatilho de ON UPDATE...): se falhar, segue sem erro
+        if (opt && !colOk(db_, p, end)) {
+            p = stmtEnd(p, end);
+            continue;
+        }
         if (sqlite3_prepare_v2(db_, p, (int)(end - p), &st, &tail) != SQLITE_OK) {
             std::string m = sqlite3_errmsg(db_);
+            if (opt) {
+                p = stmtEnd(p, end);
+                continue;
+            }
             // ALTER TABLE ADD COLUMN de algo que já existe (migrações rodando de novo): não é erro
             if (m.find("duplicate column name") != std::string::npos) {
                 p = tail && tail > p ? tail : end;
                 const char* semi = std::find(p, end, ';');
                 p = semi < end ? semi + 1 : end;
+                while (p < end && isOpt(p, end)) p = stmtEnd(p, end); // os auxiliares dessa coluna também
                 continue;
             }
             err = m + " (SQL: " + std::string(p, std::min<size_t>(200, (size_t)(end - p))) + ")";
@@ -841,9 +1243,17 @@ bool Database::exec(const std::string& sqlIn, const json& params, json& out, std
             if (rows.size() > 200000) break;
         }
         if (rc != SQLITE_DONE && rc != SQLITE_ROW) {
+            if (opt) {
+                sqlite3_finalize(st);
+                continue;
+            }
             err = sqlite3_errmsg(db_);
             sqlite3_finalize(st);
             return false;
+        }
+        if (opt) { // o resultado é o da instrução do usuário, não o do auxiliar
+            sqlite3_finalize(st);
+            continue;
         }
         if (cols > 0) {
             out = std::move(rows);

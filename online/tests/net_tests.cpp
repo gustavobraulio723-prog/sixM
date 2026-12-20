@@ -495,6 +495,28 @@ int main() {
         CHECK(cb.get(1)->dead && cb.get(1)->killer == kNoTarget);
     });
 
+    test("combate v190: morte vinda do jogo até 10 s depois de um tiro é do último atirador", [] {
+        using namespace lvserver::combat;
+        Settings st;
+        st.spawnProtectionMs = 0;
+        Combat cb(st);
+        cb.join(1, 0);
+        cb.join(2, 0);
+        cb.join(3, 0);
+        CHECK(!cb.applyDamage(2, 1, 30, 1000));
+        CHECK(!cb.applyDamage(2, 3, 30, 2000)); // o último é o 3
+        CHECK(cb.reportLocal(2, 0, 0, -1, 2000 + kCreditMs));
+        CHECK(cb.get(2)->dead && cb.get(2)->killer == 3);
+        cb.respawn(2, 20000);
+        CHECK(cb.get(2)->lastAttacker == kNoTarget);
+        CHECK(!cb.applyDamage(2, 1, 30, 21000));
+        CHECK(cb.reportLocal(2, 0, 0, -1, 21001 + kCreditMs)); // passou de 10 s: o mundo
+        CHECK(cb.get(2)->killer == kNoTarget);
+        cb.respawn(2, 40000);
+        CHECK(!cb.applyDamage(2, 2, 30, 41000)); // dano em si mesmo não dá crédito
+        CHECK(cb.reportLocal(2, 0, 0, -1, 41500) && cb.get(2)->killer == kNoTarget);
+    });
+
     test("combate: validação de tiro (arma, cadência, origem, alcance, mira, proteção, duplicado)", [] {
         using namespace lvserver::combat;
         Settings st;
@@ -677,6 +699,7 @@ RegisterCommand('morrer', function(source) SetEntityHealth(GetPlayerPed(source),
 AddEventHandler('lv:playerDamaged', function(vitima, atacante, arma, dano, vida, colete) print('DANO', dano, vida, colete) end)
 AddEventHandler('lv:playerDied', function(vitima, assassino) print('MORREU', assassino, tostring(IsEntityDead(vitima))) end)
 AddEventHandler('lv:playerRespawned', function(id) print('RENASCEU', GetEntityHealth(id)) end)
+AddEventHandler('baseevents:onPlayerDied', function(tipo, pos) print('BASEEVENTS_MORREU', source, tipo, type(pos)) end)
 )";
         }
         lvserver::Config cfg;
@@ -708,6 +731,7 @@ AddEventHandler('lv:playerRespawned', function(id) print('RENASCEU', GetEntityHe
         a.net.sendChat("/morrer");
         pump({&a}, 150);
         CHECK(logged("MORREU\t65535\ttrue"));
+        CHECK(logged("BASEEVENTS_MORREU\t" + std::to_string(id) + "\t-1\ttable")); // v190: ponte do baseevents do FiveM
         CHECK(a.net.vitals().at(id).flags & kVitalsDead);
         pump({&a}, 600);
         CHECK(logged("RENASCEU\t100"));

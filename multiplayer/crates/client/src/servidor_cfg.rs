@@ -42,9 +42,15 @@ pub fn decidir(antes: &str, depois: &str) -> Vec<String> {
 pub const CHAVES: &[&str] = &[
     "mundo_branco", "mundo_branco_", "cru", "cru_", "zerado", "sem_autosave", "primeira_vez_auto", "thread_proprio",
     "thread_proprio_story", "sem_save", "entrada", "entrada_pos", "entrada_sessao", "combat", "combate_", "pvp", "pvp_",
-    "clima", "clima_", "hora", "camera", "camera_", "blips", "blip_", "icones", "icones_", "armas", "carros", "carro_", "modelo", "modelo_", "personagem",
+    "clima", "clima_", "hora", "hora_fixa", "camera", "camera_", "blips", "blip_", "icones", "icones_", "armas", "carros", "carro_", "modelo", "modelo_", "personagem",
     "zerado_", "spawn", "spawn_padrao", "spawn_espera", "spawn_pontos", "puppets", "walk", "aparencia", "aparencia_", "menu_esc_", "pausa", "pausa_", "hud", "hud_", "onesync", "onesync_",
     "historia_save", "mundo_vazio", "mapa_inteiro", "mapa_inteiro_", "boneco_", "objetos",
+    // morte.rs: morte_instantanea, morte_reviver, morte_espera_ms, morte_evento_spawn
+    "morte_",
+    // carro.rs v189: nome de carro do GTA V -> carro do GTA VI; carros criados pelo servidor (menu de carros do ZTK)
+    "carros_gta5", "carros_remotos",
+    // v189: GetEntityHealth/SetEntityHealth no padrão GTA V para scripts FiveM (fivem_cliente.lua)
+    "vida_escala_gta5",
 ];
 
 pub fn do_servidor(k: &str) -> bool {
@@ -123,6 +129,15 @@ mod tests {
         let l = parse_evento("__lv:config", r#"["mundo_branco=1", "cru_transito=0", "server=1.2.3.4:1", "voz_dispositivo=x"]"#).unwrap();
         assert_eq!(l, vec![("mundo_branco".into(), "1".into()), ("cru_transito".into(), "0".into())]);
         assert!(parse_evento("__lv:outro", "[]").is_none());
+    }
+
+    #[test]
+    fn hora_fixa_do_servidor() {
+        // v189c: net.rs lê `hora_fixa`, mas a lista só tinha "hora" (exata): a hora fixa do dono era jogada fora.
+        let l = parse_evento("__lv:config", r#"["clima=1", "hora_fixa=12:00", "clima_fixo=SUNNY"]"#).unwrap();
+        assert_eq!(l.len(), 3, "{l:?}");
+        let c = crate::net::parse_ini(&juntar("", Some("clima = 1\nhora_fixa = 12:00\nclima_fixo = SUNNY\n")));
+        assert!(c.clima.ligado && c.clima.hora_fixa.is_some() && c.clima.clima_fixo == Some(crate::cru::joaat("SUNNY")));
     }
 
     #[test]

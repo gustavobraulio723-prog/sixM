@@ -318,7 +318,9 @@ impl Zerado {
         }
         let morto = j.chamar(IS_ENTITY_DEAD, &[p[0], p[1]])[0] as u8 != 0;
         let novo_ped = self.ped != Some(p);
-        if novo_ped || (self.morto && !morto) {
+        // morte instantânea (morte.rs): voltar da morte NÃO é nascer de novo; as armas de cada vida vêm do script do modo
+        // (zerar aqui tiraria a AK/M4 que ele acabou de dar)
+        if novo_ped || (self.morto && !morto && !crate::morte::ligada()) {
             self.nascimentos += 1;
             self.nasceu = Some((agora, 0));
             self.log.push(format!(

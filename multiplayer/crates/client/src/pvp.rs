@@ -28,6 +28,11 @@
 //!                          `combate_colete = 1` também SET_PED_ARMOUR com o colete do servidor (escala ASSUMIDA 1:1).
 //! - `combate_teste = 1`   liga o módulo para o console: `N pvpteste [vida|morte|mira|raio]`.
 //!
+//! v190 (mata-mata): com `combate_dano = 1` a vida do JOGO segue a do SERVIDOR: depois do APPLY_DAMAGE_TO_PED, se o
+//! jogo ficou com mais vida que o servidor, SET_ENTITY_HEALTH(valor do servidor); morte do servidor com o jogo ainda
+//! vivo -> SET_ENTITY_HEALTH(0); vida do servidor que SOBE (cura de script, prêmio de kill, respawn) sobe a do jogo
+//! (nunca desce: queda/fogo ficam como o jogo fez). Bonecos sem ragdoll (`puppet.rs`, SET_PED_CAN_RAGDOLL 0).
+//!
 //! Every native below: hash + RVA from the VISE catalogue; argument and result cells READ FROM THE HANDLER
 //! in the user's executable (SHA-256 e95020b2...8993) on 2026-12-15 with capstone; call tree searched 4
 //! levels deep for 0x00A54D90 (calling-script handler, crash), 0x04F61E80/0x04F61F00 (current thread):
@@ -149,6 +154,14 @@ pub struct Config {
     pub teste: bool,
     /// `combate_todos_inimigos`: o teste "é amigo?" do jogo passa a dizer não para todo mundo (`inimigos.rs`).
     pub todos_inimigos: bool,
+    /// v190 `combate_vida_servidor` (precisa `combate_dano`): a vida do jogo segue a do servidor (correção depois do
+    /// dano, morte forçada, cura/respawn sobem a vida) e o APPLY_DAMAGE_TO_PED leva o boneco do atacante e a arma.
+    pub vida_servidor: bool,
+    /// v190 `combate_boneco_sem_ragdoll` (precisa `boneco_invencivel = 1`): SET_PED_CAN_RAGDOLL(boneco, 0) todo tick.
+    pub sem_ragdoll: bool,
+    /// v190 `combate_evento_fivem`: `__lv:damage` vira `gameEventTriggered('CEventNetworkEntityDamage', ...)` no Lua do
+    /// cliente (hitmarker/kill feed dos scripts do FiveM).
+    pub evento_fivem: bool,
 }
 
 impl Default for Config {
@@ -175,6 +188,9 @@ impl Default for Config {
             colete: false,
             teste: false,
             todos_inimigos: false,
+            vida_servidor: false,
+            sem_ragdoll: false,
+            evento_fivem: false,
         }
     }
 }
@@ -206,6 +222,9 @@ impl Config {
             "combate_colete" => self.colete = v.trim() == "1",
             "combate_teste" => self.teste = v.trim() == "1",
             "combate_todos_inimigos" => self.todos_inimigos = v.trim() == "1",
+            "combate_vida_servidor" => self.vida_servidor = v.trim() == "1",
+            "combate_boneco_sem_ragdoll" => self.sem_ragdoll = v.trim() == "1",
+            "combate_evento_fivem" => self.evento_fivem = v.trim() == "1",
             _ => return false,
         }
         true
@@ -235,6 +254,10 @@ impl Config {
         }
         if self.dano {
             v.extend([IS_ENTITY_DEAD, APPLY_DAMAGE_TO_PED]);
+            if self.vida_servidor {
+                // v190: SET_ENTITY_HEALTH keeps the game health on the server's (correction after a hit, heal, forced death)
+                v.push(SET_ENTITY_HEALTH);
+            }
             if self.colete {
                 v.push(SET_PED_ARMOUR);
             }
@@ -337,10 +360,23 @@ pub fn dano_bruto(dano: i32, server_max: i32, bruto_max: i32) -> Option<i32> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Efeito {
     /// `combate_dano`: APPLY_DAMAGE_TO_PED with this raw damage; `colete` = server armour to set (`combate_colete`).
-    Dano { bruto: i32, colete: Option<i32> },
-    /// `combate_dano`: the server says we died: damage that is surely lethal.
-    Morte,
+    /// v190: `alvo` = the server's health after the hit in the game's raw scale. If the game kept more than that (armour
+    /// of the game, a damage multiplier, rounding), the health is put down to `alvo` with SET_ENTITY_HEALTH: the server
+    /// decides, the game follows. `None` = no correction (health 0 waits for the death event).
+    /// v190: `de` = (attacker id, weapon) of the server event: the attacker's puppet goes as the source entity of
+    /// APPLY_DAMAGE_TO_PED and the weapon as its weapon (layout seen in FasterMP's in-game caller, a GPL fact:
+    /// `(ped, damage, bone -1, source entity, false, weapon)`; weapon < 0 = the game's default, 0 is NOT "none").
+    Dano { bruto: i32, colete: Option<i32>, alvo: Option<i32>, de: Option<(u16, u32)> },
+    /// `combate_dano`: the server says we died: damage that is surely lethal (then SET_ENTITY_HEALTH 0 if the game
+    /// still shows us alive). `de` as in `Dano` (killer, weapon).
+    Morte { de: Option<(u16, u32)> },
+    /// v190: the server's health for us went UP (a script healed, kill reward, respawn): raise the game health to `alvo`
+    /// (raw). Never lowers it (falls and fire stay as the game did them). Kept until the ped is alive (respawn).
+    Curar { alvo: i32 },
 }
+
+/// v190: raw points the game health may stay above the server's before it is corrected (rounding of the two scales).
+pub const TOLERANCIA_BRUTA: i32 = 1;
 
 /// `combate_aplicar` (old path): raw health to write with SET_ENTITY_HEALTH.
 pub fn bruto_do_evento(ev: &crate::combat::ServerEvent, me: u16, server_max: i32, morto_em: i32, vida_max: i32) -> Option<i32> {
@@ -352,15 +388,53 @@ pub fn bruto_do_evento(ev: &crate::combat::ServerEvent, me: u16, server_max: i32
     }
 }
 
+/// v190: the attacker of a server event, when it is another player (not us, not the world).
+fn origem(atacante: u16, arma: u32, me: u16) -> Option<(u16, u32)> {
+    (atacante != me && atacante != crate::combat::NO_TARGET).then_some((atacante, arma))
+}
+
+/// v190: weapon cell of APPLY_DAMAGE_TO_PED: the hash the game gave (GET_SELECTED_PED_WEAPON of the shooter), or -1 (the
+/// game's default weapon) when unknown or unarmed (0 is a real weapon id for the game, not "none").
+/// Only hashes of the GTA VI weapon catalogue (`armas_catalogo.rs`, Kerosene MIT) or unarmed go to the game.
+pub fn celula_arma(arma: Option<u32>) -> u64 {
+    match arma {
+        Some(w) if w != 0 && w != crate::combat::WEAPON_UNKNOWN && arma_conhecida(w) => w as u64,
+        _ => cel(-1),
+    }
+}
+
+fn arma_conhecida(w: u32) -> bool {
+    w == crate::armas::DESARMADO || crate::armas_catalogo::CATALOGO.iter().any(|c| c.hash == w)
+}
+
+/// v190 `combate_evento_fivem`: a `__lv:damage` about us as FiveM's `gameEventTriggered` arguments (JSON list for
+/// `Scripts::local_event`). Entities in the scripts' world are player server ids (`PlayerPedId()` = our id), so victim and
+/// attacker go as ids. The scripts of the bases read two layouts, both filled: [victim, attacker, fatal, damage, weapon]
+/// (ZTK hit) and fatal at 6 / weapon at 7 (FiveM's CEventNetworkEntityDamage); 11 = melee (0).
+pub fn evento_fivem(ev: &crate::combat::ServerEvent, me: u16) -> Option<String> {
+    use crate::combat::ServerEvent as E;
+    match *ev {
+        E::Damage { victim, attacker, weapon, damage, health, .. } if victim == me || attacker == me => {
+            let atacante = if attacker == crate::combat::NO_TARGET { 0 } else { attacker as i64 };
+            let fatal = (health <= 0) as i32;
+            Some(format!(
+                "[\"CEventNetworkEntityDamage\",[{victim},{atacante},{fatal},{damage},{weapon},{fatal},{weapon},0,0,0,0,0,0]]"
+            ))
+        }
+        _ => None,
+    }
+}
+
 /// `combate_dano` (new path).
 pub fn efeito_do_evento(ev: &crate::combat::ServerEvent, me: u16, server_max: i32, vida_max: i32, colete: bool) -> Option<Efeito> {
     use crate::combat::ServerEvent as E;
     match *ev {
-        E::Damage { victim, damage, armor, .. } if victim == me => {
+        E::Damage { victim, attacker, weapon, damage, armor, health, .. } if victim == me => {
             let bruto = dano_bruto(damage, server_max, vida_max)?;
-            Some(Efeito::Dano { bruto, colete: colete.then_some(armor.clamp(0, 100)) })
+            let alvo = if health > 0 { para_bruto(health, server_max, 0, vida_max) } else { None };
+            Some(Efeito::Dano { bruto, colete: colete.then_some(armor.clamp(0, 100)), alvo, de: origem(attacker, weapon, me) })
         }
-        E::Death { victim, .. } if victim == me => Some(Efeito::Morte),
+        E::Death { victim, killer, weapon, .. } if victim == me => Some(Efeito::Morte { de: origem(killer, weapon, me) }),
         _ => None,
     }
 }
@@ -569,6 +643,11 @@ pub struct Plano {
     pub pendentes: Vec<Efeito>,
     pub pedido_teste: Option<ModoTeste>,
     teste: Option<Teste>,
+    /// v190: last health the server sent for us (`Msg::Vitals`), its maximum seen, and whether it said dead.
+    pub vida_servidor: Option<(i32, bool)>,
+    pub max_servidor: i32,
+    /// v190: the server's health went up: (server health, give up at this `agora_ms`). Applied once the ped is alive.
+    pub curar: Option<(i32, u64)>,
 }
 
 fn int(r: [u64; 4]) -> i32 {
@@ -670,7 +749,7 @@ impl Plano {
                 self.log.push(format!("combate: servidor -> vida local {bruto}; lida depois {lido}"));
             }
         }
-        self.aplicar_efeitos(jogo, eu);
+        self.aplicar_efeitos(jogo, eu, bonecos);
         let arma = self.ultima.filter(|_| self.cfg.ler).map(|l| l.arma);
 
         // puppets that left
@@ -742,32 +821,136 @@ impl Plano {
     }
 
     /// `combate_dano`: events of the server -> the local ped. Never touches a ped the game already shows dead.
-    fn aplicar_efeitos(&mut self, jogo: &mut dyn Jogo, eu: [u64; 2]) {
-        let efeitos = std::mem::take(&mut self.pendentes);
-        if efeitos.is_empty() || !self.cfg.dano {
+    fn aplicar_efeitos(&mut self, jogo: &mut dyn Jogo, eu: [u64; 2], bonecos: &[(u16, Entity)]) {
+        if !self.cfg.dano {
+            self.pendentes.clear();
+            self.curar = None;
             return;
         }
+        let efeitos = std::mem::take(&mut self.pendentes);
+        let vida = |jogo: &mut dyn Jogo| int(jogo.chamar(GET_ENTITY_HEALTH, &eu));
+        let morto = |jogo: &mut dyn Jogo| jogo.chamar(IS_ENTITY_DEAD, &eu)[0] & 1 != 0;
         for ef in efeitos {
-            let morto = jogo.chamar(IS_ENTITY_DEAD, &eu)[0] & 1 != 0;
-            if morto {
+            if morto(jogo) {
                 self.log.push(format!("combate: {ef:?} ignorado: o jogo ja mostra o jogador morto"));
                 continue;
             }
-            let antes = int(jogo.chamar(GET_ENTITY_HEALTH, &eu));
+            let antes = vida(jogo);
             let max = self.ultima.map_or(0, |l| l.vida_max);
-            let bruto = match ef {
-                Efeito::Dano { bruto, .. } => bruto,
-                Efeito::Morte => max.max(antes).saturating_add(1),
+            if let Efeito::Curar { alvo } = ef {
+                self.subir_vida(jogo, eu, antes, alvo);
+                continue;
+            }
+            let (bruto, de) = match ef {
+                // v190: with the server's health known, take what brings the game to it (no rounding drift over many
+                // hits), at least 1 (the game still reacts) and never more than the scaled damage (a fall the server
+                // does not know about is not taken twice).
+                Efeito::Dano { bruto, de, alvo: Some(a), .. } if a > 0 && self.cfg.vida_servidor => ((antes - a).clamp(1, bruto.max(1)), de),
+                Efeito::Dano { bruto, de, .. } => (bruto, de),
+                Efeito::Morte { de } => (max.max(antes).saturating_add(1), de),
+                Efeito::Curar { .. } => continue,
             };
-            // MEDIDO (0x04BD88B0): c0c1 ped, c2 dano, c3 -1 = nenhum, c4c5 atacante (0 0 = ninguém), c6 BOOL, c7 arma (<0 = padrão)
-            jogo.chamar(APPLY_DAMAGE_TO_PED, &[eu[0], eu[1], cel(bruto), cel(-1), 0, 0, 0, cel(-1)]);
-            let depois = int(jogo.chamar(GET_ENTITY_HEALTH, &eu));
+            // morte instantânea (morte.rs, agente da morte): o dano do servidor nunca mata no jogo; a morte é falsa
+            // (vida cheia + ponto do servidor, sem tela de morte). Desligada: `limitar_dano` devolve o mesmo valor.
+            if crate::morte::ligada() && matches!(ef, Efeito::Morte { .. }) {
+                continue;
+            }
+            let bruto = crate::morte::limitar_dano(bruto, antes);
+            if bruto <= 0 {
+                continue;
+            }
+            // MEDIDO (0x04BD88B0): c0c1 ped, c2 dano, c3 -1 = nenhum (osso), c4c5 atacante (0 0 = ninguém), c6 BOOL, c7 arma
+            // (<0 = padrão). v190: atacante = o boneco de quem atirou (se está aqui), arma = a do servidor (FasterMP, fato GPL).
+            let de = de.filter(|_| self.cfg.vida_servidor); // sem a chave: as células de antes (-1, 0 0, 0, -1)
+            let fonte = de.and_then(|(id, _)| bonecos.iter().find(|(i, _)| *i == id)).map_or((0, 0), |(_, e)| *e);
+            let arma = celula_arma(de.map(|(_, w)| w));
+            jogo.chamar(APPLY_DAMAGE_TO_PED, &[eu[0], eu[1], cel(bruto), cel(-1), fonte.0, fonte.1, 0, arma]);
+            let depois = vida(jogo);
             self.log.push(format!("combate: servidor -> dano {bruto} ({ef:?}); vida local {antes} -> {depois} (lida na hora)"));
+            match ef {
+                _ if !self.cfg.vida_servidor => {}
+                // v190: the server decides. More health left in the game than the server's (armour of the game, a damage
+                // multiplier, rounding): put it down to the server's value. SET_ENTITY_HEALTH on a ped = (Entity, int) (exe).
+                Efeito::Dano { alvo: Some(a), .. } if a > 0 && depois > a + TOLERANCIA_BRUTA => {
+                    jogo.chamar(SET_ENTITY_HEALTH, &[eu[0], eu[1], cel(a), 0, 0, 0, 0]);
+                    let lido = vida(jogo);
+                    self.log.push(format!("combate: vida local {depois} acima da do servidor ({a}): corrigida, lida depois {lido}"));
+                }
+                // v190: the server says dead and the game still shows us alive: health 0 (IS_ENTITY_DEAD = health < 0.001, exe).
+                Efeito::Morte { .. } if !morto(jogo) => {
+                    jogo.chamar(SET_ENTITY_HEALTH, &[eu[0], eu[1], 0, 0, 0, 0, 0]);
+                    let ok = morto(jogo);
+                    self.log.push(format!("combate: o servidor diz morto e o jogo nao: vida 0 forcada; IS_ENTITY_DEAD depois {}", ok as u8));
+                }
+                _ => {}
+            }
             if let Efeito::Dano { colete: Some(c), .. } = ef {
                 jogo.chamar(SET_PED_ARMOUR, &[eu[0], eu[1], cel(c)]);
                 let lido = f32_de(jogo.chamar(GET_PED_TOTAL_ARMOUR, &eu));
                 self.log.push(format!("combate: servidor -> colete {c}; lido depois {lido:.1}"));
             }
+        }
+        // v190: heal / respawn from the server, once the ped is alive and its maximum is known.
+        if !self.cfg.vida_servidor {
+            self.curar = None;
+        }
+        if let Some((h, ate)) = self.curar {
+            let max = self.ultima.map_or(0, |l| l.vida_max);
+            if self.agora_ms > ate {
+                self.curar = None;
+            } else if max > 0 && self.max_servidor > 0 && !morto(jogo) {
+                self.curar = None;
+                if let Some(alvo) = para_bruto(h, self.max_servidor, 0, max) {
+                    let antes = vida(jogo);
+                    self.subir_vida(jogo, eu, antes, alvo);
+                }
+            }
+        }
+    }
+
+    /// v190: raises the local health to `alvo` (raw); never lowers it.
+    fn subir_vida(&mut self, jogo: &mut dyn Jogo, eu: [u64; 2], antes: i32, alvo: i32) {
+        if alvo <= antes + TOLERANCIA_BRUTA {
+            return;
+        }
+        jogo.chamar(SET_ENTITY_HEALTH, &[eu[0], eu[1], cel(alvo), 0, 0, 0, 0]);
+        let lido = int(jogo.chamar(GET_ENTITY_HEALTH, &eu));
+        self.log.push(format!("combate: servidor curou -> vida local {antes} -> {alvo}; lida depois {lido}"));
+    }
+
+    /// v190: `Msg::Vitals` about us. Health that went UP on the server (script heal, kill reward, respawn) becomes a
+    /// pending raise of the game health; health that went down already came with its `__lv:damage` event.
+    pub fn vitals_meus(&mut self, v: &crate::combat::Vitals) {
+        let (h, morto) = (v.health as i32, v.dead());
+        self.max_servidor = self.max_servidor.max(h);
+        let subiu = match self.vida_servidor {
+            Some((antes, antes_morto)) => !morto && (antes_morto || h > antes),
+            None => false,
+        };
+        self.vida_servidor = Some((h, morto));
+        if morto {
+            self.curar = None;
+        } else if subiu && self.cfg.dano && self.cfg.vida_servidor {
+            self.curar = Some((h, self.agora_ms + 8000));
+        }
+    }
+
+    /// v190: a server event about us also updates a pending raise (a hit after a heal wins).
+    pub fn evento_meu(&mut self, ev: &crate::combat::ServerEvent, me: u16) {
+        use crate::combat::ServerEvent as E;
+        match *ev {
+            E::Damage { victim, health, .. } if victim == me => {
+                self.max_servidor = self.max_servidor.max(health);
+                if let Some((h, _)) = self.curar.as_mut() {
+                    *h = health;
+                }
+                self.vida_servidor = Some((health, health <= 0));
+            }
+            E::Death { victim, .. } if victim == me => {
+                self.curar = None;
+                self.vida_servidor = Some((0, true));
+            }
+            _ => {}
         }
     }
 
@@ -1145,6 +1328,7 @@ pub mod vivo {
     /// Checks the hashes in the live image. Returns (ready, log lines).
     pub fn iniciar(cfg: &Config, mem: &dyn Mem, base: u64) -> (bool, Vec<String>) {
         LIGADO.store(false, Ordering::Release);
+        crate::puppet::permitir_sem_ragdoll(false);
         if !cfg.ligado() {
             return (false, vec![]);
         }
@@ -1158,6 +1342,14 @@ pub mod vivo {
         }
         let nomes: Vec<&str> = cfg.usadas().iter().map(|n| NATIVAS[*n].nome).collect();
         linhas.push(format!("combate: vai chamar: {}", nomes.join(", ")));
+        // v190: bonecos sem ragdoll (o tiro local nao derruba o boneco, que o servidor continua andando: ele nao
+        // "some e reaparece" mais). Conferido o hash na imagem viva antes; so com `boneco_invencivel = 1` (puppet.rs).
+        let (rva, hash) = crate::puppet::SET_PED_CAN_RAGDOLL;
+        let ok = cfg.sem_ragdoll && crate::cru::conferir_hash(mem, base, rva, hash);
+        crate::puppet::permitir_sem_ragdoll(ok);
+        if cfg.sem_ragdoll {
+            linhas.push(format!("combate: bonecos sem ragdoll (SET_PED_CAN_RAGDOLL {rva:#010x}): {}", if ok { "pronto" } else { "hash nao confere, desligado" }));
+        }
         if let Ok(mut e) = ESTADO.lock() {
             *e = Some((Plano::novo(cfg.clone()), Instant::now()));
         }
@@ -1193,6 +1385,9 @@ pub mod vivo {
         let Ok(mut g) = ESTADO.lock() else { return };
         let Some((p, _)) = g.as_mut() else { return };
         let vida_max = p.ultima.map_or(0, |l| l.vida_max);
+        p.max_servidor = p.max_servidor.max(server_max);
+        let server_max = p.max_servidor;
+        p.evento_meu(ev, me);
         if let (true, Some(morto), true) = (p.cfg.aplicar, p.cfg.morto_em, p.ultima.is_some()) {
             if let Some(b) = bruto_do_evento(ev, me, server_max, morto, vida_max) {
                 p.aplicar_bruto = Some(b);
@@ -1213,6 +1408,7 @@ pub mod vivo {
         let Some((p, _)) = g.as_mut() else { return };
         for (id, v) in lista {
             if *id == me {
+                p.vitals_meus(v);
                 continue;
             }
             if v.dead() || v.flags & crate::combat::VITALS_PROTECTED != 0 {
@@ -1663,12 +1859,12 @@ mod tests {
         assert_eq!(dano_bruto(1, 200, 100), Some(1), "pelo menos 1");
         assert_eq!(dano_bruto(0, 200, 200), None);
         assert_eq!(dano_bruto(5, 0, 200), None);
-        assert_eq!(efeito_do_evento(&dano, 4, 200, 1000, true), Some(Efeito::Dano { bruto: 125, colete: Some(40) }));
-        assert_eq!(efeito_do_evento(&dano, 4, 200, 1000, false), Some(Efeito::Dano { bruto: 125, colete: None }));
+        assert_eq!(efeito_do_evento(&dano, 4, 200, 1000, true), Some(Efeito::Dano { bruto: 125, colete: Some(40), alvo: Some(875), de: Some((9, 0)) }));
+        assert_eq!(efeito_do_evento(&dano, 4, 200, 1000, false), Some(Efeito::Dano { bruto: 125, colete: None, alvo: Some(875), de: Some((9, 0)) }));
         assert_eq!(efeito_do_evento(&dano, 5, 200, 1000, true), None, "dano de outro");
         assert_eq!(efeito_do_evento(&dano, 4, 200, 0, true), None, "sem leitura do maximo");
         let morte = E::Death { victim: 4, killer: 9, weapon: 0, respawn_ms: 5000 };
-        assert_eq!(efeito_do_evento(&morte, 4, 200, 1000, false), Some(Efeito::Morte));
+        assert_eq!(efeito_do_evento(&morte, 4, 200, 1000, false), Some(Efeito::Morte { de: Some((9, 0)) }));
         assert_eq!(efeito_do_evento(&morte, 5, 200, 1000, false), None);
         assert_eq!(bruto_do_evento(&dano, 4, 200, 0, 1000), Some(875));
         assert_eq!(bruto_do_evento(&morte, 4, 200, 7, 1000), Some(7));
@@ -1680,27 +1876,192 @@ mod tests {
         let mut p = Plano::novo(Config { dano: true, colete: true, ..Config::default() });
         p.tick(&mut m, &[]);
         assert_eq!(p.ultima.unwrap().vida_max, 200);
-        p.pendentes.push(Efeito::Dano { bruto: 30, colete: Some(60) });
+        p.pendentes.push(Efeito::Dano { bruto: 30, colete: Some(60), alvo: None, de: None });
         p.tick(&mut m, &[]);
         let c = m.chamadas.iter().find(|c| c.0 == APPLY_DAMAGE_TO_PED).expect("chamou");
         assert_eq!(c.1, vec![1, 2, 30, 0xFFFF_FFFF, 0, 0, 0, 0xFFFF_FFFF], "ped, dano, -1, atacante 0 0, BOOL 0, arma -1");
         assert_eq!(m.vida[&1], 170);
         assert_eq!(m.colete[&1], 60.0);
         // a morte do servidor mata de verdade
-        p.pendentes.push(Efeito::Morte);
+        p.pendentes.push(Efeito::Morte { de: None });
         p.tick(&mut m, &[]);
         assert_eq!(m.vida[&1], 0);
         // ja morto: nada mais e aplicado
         let n = m.chamadas.iter().filter(|c| c.0 == APPLY_DAMAGE_TO_PED).count();
-        p.pendentes.push(Efeito::Dano { bruto: 5, colete: None });
+        p.pendentes.push(Efeito::Dano { bruto: 5, colete: None, alvo: None, de: None });
         p.tick(&mut m, &[]);
         assert_eq!(m.chamadas.iter().filter(|c| c.0 == APPLY_DAMAGE_TO_PED).count(), n);
         // sem a chave nada acontece
         let mut m = Mundo { max: 200, ..Mundo::default() };
         let mut p = Plano::novo(Config::default());
-        p.pendentes.push(Efeito::Dano { bruto: 30, colete: None });
+        p.pendentes.push(Efeito::Dano { bruto: 30, colete: None, alvo: None, de: None });
         p.tick(&mut m, &[]);
         assert!(!m.chamadas.iter().any(|c| c.0 == APPLY_DAMAGE_TO_PED));
+    }
+
+    // ---------------------------------------------------------------- v190: mata-mata (vida do jogo = vida do servidor)
+
+    fn vitima(max: i32, escala: f32) -> (Plano, Mundo) {
+        let mut m = Mundo { max, escala_dano: escala, ..Mundo::default() };
+        let mut p = Plano::novo(Config { ler: true, tiro: true, dano: true, vida_servidor: true, ..Config::default() });
+        p.tick(&mut m, &[]);
+        assert_eq!(p.ultima.unwrap().vida_max, max);
+        p.vitals_meus(&crate::combat::Vitals { health: 200, ..Default::default() });
+        (p, m)
+    }
+
+    /// Server event -> effect -> game, as `vivo::evento` does.
+    fn evento(p: &mut Plano, ev: crate::combat::ServerEvent) {
+        p.evento_meu(&ev, 4);
+        let vida_max = p.ultima.map_or(0, |l| l.vida_max);
+        if let Some(ef) = efeito_do_evento(&ev, 4, p.max_servidor, vida_max, p.cfg.colete) {
+            p.pendentes.push(ef);
+        }
+    }
+
+    fn hit(vida: i32) -> crate::combat::ServerEvent {
+        crate::combat::ServerEvent::Damage { victim: 4, attacker: 9, weapon: 0x5875_B5DC, damage: 25, health: vida, armor: 0, zone: 0 }
+    }
+
+    #[test]
+    fn oito_tiros_de_25_matam_e_a_vida_do_jogo_segue_a_do_servidor() {
+        let (mut p, mut m) = vitima(130, 0.0);
+        let boneco = [(9u16, (77u64, 78u64))];
+        for k in 1..=7 {
+            evento(&mut p, hit(200 - 25 * k));
+            p.tick(&mut m, &boneco);
+            let esperado = para_bruto(200 - 25 * k, 200, 0, 130).unwrap();
+            assert!((m.vida[&1] - esperado).abs() <= TOLERANCIA_BRUTA, "tiro {k}: jogo {} servidor {esperado}", m.vida[&1]);
+        }
+        let c = m.chamadas.iter().find(|c| c.0 == APPLY_DAMAGE_TO_PED).unwrap();
+        assert_eq!(c.1, vec![1, 2, 16, 0xFFFF_FFFF, 77, 78, 0, 0x5875_B5DC], "fonte = boneco do atacante, arma do servidor");
+        evento(&mut p, hit(0));
+        evento(&mut p, crate::combat::ServerEvent::Death { victim: 4, killer: 9, weapon: 0x5875_B5DC, respawn_ms: 0 });
+        p.tick(&mut m, &boneco);
+        assert_eq!(m.vida[&1], 0, "o jogo mostra a morte");
+        assert!(p.log.iter().any(|l| l.contains("ignorado: o jogo ja mostra o jogador morto")), "a morte nao e aplicada duas vezes");
+    }
+
+    #[test]
+    fn jogo_que_tira_menos_e_corrigido_e_morte_forcada() {
+        // o jogo tira só metade (colete do jogo, multiplicador): a vida volta para a do servidor
+        let (mut p, mut m) = vitima(200, -0.5);
+        evento(&mut p, hit(150));
+        p.tick(&mut m, &[]);
+        assert_eq!(m.vida[&1], 150, "{:?}", p.log);
+        assert!(p.log.iter().any(|l| l.contains("acima da do servidor")));
+        assert_eq!(so_m(&m, APPLY_DAMAGE_TO_PED), 1);
+        // atacante sem boneco aqui: fonte 0 0; arma desconhecida: -1
+        let c = m.chamadas.iter().find(|c| c.0 == APPLY_DAMAGE_TO_PED).unwrap();
+        assert_eq!((c.1[4], c.1[5]), (0, 0));
+        // o jogo nao mata com o dano letal: vida 0 forcada
+        let (mut p, mut m) = vitima(200, -1.0);
+        evento(&mut p, crate::combat::ServerEvent::Death { victim: 4, killer: 65535, weapon: 0, respawn_ms: 0 });
+        p.tick(&mut m, &[]);
+        assert_eq!(m.vida[&1], 0);
+        let c = m.chamadas.iter().find(|c| c.0 == APPLY_DAMAGE_TO_PED).unwrap();
+        assert_eq!((c.1[4], c.1[5], c.1[7]), (0, 0, 0xFFFF_FFFF), "morte pelo mundo: sem fonte, arma padrao");
+        assert!(p.log.iter().any(|l| l.contains("vida 0 forcada")));
+    }
+
+    fn so_m(m: &Mundo, n: usize) -> usize {
+        m.chamadas.iter().filter(|c| c.0 == n).count()
+    }
+
+    #[test]
+    fn cura_e_respawn_do_servidor_sobem_a_vida_e_nunca_descem() {
+        use crate::combat::Vitals;
+        let (mut p, mut m) = vitima(130, 0.0);
+        evento(&mut p, hit(100));
+        p.tick(&mut m, &[]);
+        assert_eq!(m.vida[&1], 65);
+        // o mesmo valor de novo (Vitals repetido): nada
+        let n = so_m(&m, SET_ENTITY_HEALTH);
+        p.vitals_meus(&Vitals { health: 100, ..Default::default() });
+        p.tick(&mut m, &[]);
+        assert_eq!(so_m(&m, SET_ENTITY_HEALTH), n);
+        // premio de kill: o servidor sobe para 150
+        p.vitals_meus(&Vitals { health: 150, ..Default::default() });
+        p.tick(&mut m, &[]);
+        assert_eq!(m.vida[&1], 98, "150/200 de 130");
+        // queda no jogo (o servidor nao sabe): a vida do jogo NAO volta sozinha
+        m.vida.insert(1, 40);
+        p.vitals_meus(&Vitals { health: 150, ..Default::default() });
+        p.tick(&mut m, &[]);
+        assert_eq!(m.vida[&1], 40);
+        // cura e tiro logo depois: o tiro ganha
+        p.vitals_meus(&Vitals { health: 200, ..Default::default() });
+        evento(&mut p, hit(175));
+        p.tick(&mut m, &[]);
+        assert!(m.vida[&1] <= 114, "nao cura acima do servidor: {}", m.vida[&1]);
+        // morte e respawn: espera o ped viver de novo
+        evento(&mut p, crate::combat::ServerEvent::Death { victim: 4, killer: 9, weapon: 0, respawn_ms: 0 });
+        p.tick(&mut m, &[]);
+        assert_eq!(m.vida[&1], 0);
+        p.vitals_meus(&Vitals { health: 0, flags: crate::combat::VITALS_DEAD, ..Default::default() });
+        p.vitals_meus(&Vitals { health: 200, ..Default::default() });
+        p.agora_ms = 1000;
+        p.tick(&mut m, &[]);
+        assert_eq!(m.vida[&1], 0, "morto no jogo: a cura espera");
+        m.vida.insert(1, 30); // o respawn do jogo reviveu com pouca vida
+        p.agora_ms = 2000;
+        p.tick(&mut m, &[]);
+        assert_eq!(m.vida[&1], 130, "{:?}", p.log);
+        // sem combate_dano nada disso acontece
+        let mut p = Plano::novo(Config { ler: true, ..Config::default() });
+        let mut m = Mundo { max: 130, ..Mundo::default() };
+        p.vitals_meus(&Vitals { health: 100, ..Default::default() });
+        p.vitals_meus(&Vitals { health: 200, ..Default::default() });
+        p.tick(&mut m, &[]);
+        assert_eq!(so_m(&m, SET_ENTITY_HEALTH), 0);
+    }
+
+    #[test]
+    fn celula_da_arma() {
+        assert_eq!(celula_arma(Some(0x5DD5_E66D)), 0x5DD5_E66D);
+        assert_eq!(celula_arma(Some(0)), 0xFFFF_FFFF, "0 e uma arma de verdade para o jogo: usa o padrao");
+        assert_eq!(celula_arma(Some(crate::combat::WEAPON_UNKNOWN)), 0xFFFF_FFFF);
+        assert_eq!(celula_arma(None), 0xFFFF_FFFF);
+        assert_eq!(celula_arma(Some(0x1234_5678)), 0xFFFF_FFFF, "fora do catalogo do GTA VI: padrao");
+        assert_eq!(celula_arma(Some(crate::armas::DESARMADO)), crate::armas::DESARMADO as u64);
+        assert!(Config { dano: true, vida_servidor: true, ..Config::default() }.usadas().contains(&SET_ENTITY_HEALTH));
+        assert!(!Config { dano: true, ..Config::default() }.usadas().contains(&SET_ENTITY_HEALTH), "sem a chave nova: como antes");
+        let mut c = Config::default();
+        assert!(!c.vida_servidor && !c.sem_ragdoll && !c.evento_fivem, "chaves novas desligadas por padrao");
+        assert!(c.set("combate_vida_servidor", "1") && c.set("combate_boneco_sem_ragdoll", "1") && c.set("combate_evento_fivem", "1"));
+        assert!(c.vida_servidor && c.sem_ragdoll && c.evento_fivem);
+    }
+
+    #[test]
+    fn sem_combate_vida_servidor_o_dano_e_o_de_antes() {
+        let mut m = Mundo { max: 200, escala_dano: -0.5, ..Mundo::default() };
+        let mut p = Plano::novo(Config { ler: true, dano: true, ..Config::default() });
+        p.tick(&mut m, &[]);
+        p.vitals_meus(&crate::combat::Vitals { health: 200, ..Default::default() });
+        evento(&mut p, hit(150));
+        p.tick(&mut m, &[(9, (77, 78))]);
+        let c = m.chamadas.iter().find(|c| c.0 == APPLY_DAMAGE_TO_PED).unwrap();
+        assert_eq!(c.1, vec![1, 2, 25, 0xFFFF_FFFF, 0, 0, 0, 0xFFFF_FFFF], "celulas de antes: sem fonte, arma padrao");
+        assert_eq!(m.vida[&1], 187, "sem correcao para a vida do servidor");
+        assert_eq!(so_m(&m, SET_ENTITY_HEALTH), 0);
+        p.vitals_meus(&crate::combat::Vitals { health: 200, ..Default::default() });
+        p.tick(&mut m, &[]);
+        assert_eq!(so_m(&m, SET_ENTITY_HEALTH), 0, "sem cura");
+    }
+
+    #[test]
+    fn evento_do_fivem_para_hitmarker() {
+        use crate::combat::ServerEvent as E;
+        let a = evento_fivem(&E::Damage { victim: 7, attacker: 4, weapon: 0x5DD5_E66D, damage: 25, health: 0, armor: 0, zone: 1 }, 4).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&a).unwrap();
+        assert_eq!(v[0], "CEventNetworkEntityDamage");
+        let x = &v[1];
+        assert_eq!((x[0].as_i64(), x[1].as_i64(), x[2].as_i64(), x[3].as_i64(), x[4].as_u64()), (Some(7), Some(4), Some(1), Some(25), Some(0x5DD5_E66D)));
+        assert_eq!((x[5].as_i64(), x[6].as_u64()), (Some(1), Some(0x5DD5_E66D)), "layout do FiveM: fatal 6, arma 7");
+        let b = evento_fivem(&E::Damage { victim: 4, attacker: 65535, weapon: 0, damage: 5, health: 90, armor: 0, zone: 0 }, 4).unwrap();
+        assert!(b.contains("[4,0,0,5,0,"), "{b}");
+        assert!(evento_fivem(&E::Damage { victim: 8, attacker: 9, weapon: 0, damage: 5, health: 1, armor: 0, zone: 0 }, 4).is_none());
+        assert!(evento_fivem(&E::Death { victim: 4, killer: 9, weapon: 0, respawn_ms: 0 }, 4).is_none());
     }
 
     fn rodar_teste(p: &mut Plano, m: &mut Mundo, bonecos: &[(u16, Entity)], ate_ms: u64) {

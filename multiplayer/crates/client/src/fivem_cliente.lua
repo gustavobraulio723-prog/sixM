@@ -24,16 +24,31 @@ GetVehiclePedIsUsing = GetVehiclePedIsIn
 function IsPedInAnyVehicle(ped) return ped == me() and SixmGetVehicle() ~= nil end
 function IsPedSittingInAnyVehicle(ped) return IsPedInAnyVehicle(ped) end
 function IsPedInVehicle(ped, v) return ped == me() and v == CUR and SixmGetVehicle() ~= nil end
+-- v189: com vida_escala_gta5 = 1 a vida segue o padrão GTA V/FiveM: vivo = 100 + vida/2 (101..200), morto = 0.
+local function _vgta5() return __vida_gta5 and __vida_gta5() == true end
 function GetEntityHealth(e)
-  if e == me() then return (SixmGetHealth()) or 200 end
-  return 0
+  -- outro ped (boneco/jogador): a vida dele não é lida aqui; no padrão GTA V devolve "vivo e cheio" (200),
+  -- senão os scripts acham que todo boneco está morto
+  if e ~= me() then return _vgta5() and 200 or 0 end
+  local h, dead = SixmGetHealth()
+  h = h or 200
+  if _vgta5() then
+    if dead == true or h <= 0 then return 0 end
+    -- vivo sempre > 101 (os scripts FiveM tratam "<= 101" como morto): 1 -> 102, 100 -> 151, 200 -> 200
+    return math.min(200, 101 + math.ceil(h * 99 / 200))
+  end
+  return h
 end
 function GetEntityMaxHealth(e) return 200 end
 function GetPedMaxHealth(e) return 200 end
 function SetEntityHealth(e, h)
   if e ~= me() then return warn('SetEntityHealth', 'só no seu personagem') end
   local cur = SixmGetHealth()
-  if cur and tonumber(h) then SixmDamage(cur - tonumber(h)) end
+  local alvo = tonumber(h)
+  if cur and alvo then
+    if _vgta5() then alvo = alvo <= 101 and 0 or math.min(200, math.floor((alvo - 101) * 200 / 99 + 0.5)) end
+    SixmDamage(cur - alvo)
+  end
 end
 function IsEntityDead(e) if e == me() then local _, dead = SixmGetHealth() return dead == true end return false end
 IsPedDeadOrDying = function(e) return IsEntityDead(e) end
@@ -91,6 +106,78 @@ function SetEntityAsMissionEntity() end
 function SetVehicleHasBeenOwnedByPlayer() end
 function SetVehicleNeedsToBeHotwired() end
 function SetVehRadioStation() end
+
+-- ---------------------------------------------------------------- v189: carros criados por script e carros do servidor
+-- CreateVehicle no cliente pede o carro ao carro.rs (nome do GTA V/addon -> carro parecido do GTA VI, senão kamacho;
+-- um carro de script por vez, como o `N carro`; precisa de carros = 1 no sixm.ini). O handle volta na hora; o carro
+-- aparece alguns segundos depois. Carro do servidor: o handle é o id da entidade (>= 1024, igual no servidor).
+local SCRIPT0, scriptCar, nScript = 0x7E100000, nil, 0
+local function srvId(e) e = math.tointeger(e) if e and e >= 1024 and e <= 0xFFFF and e ~= CUR and e ~= NEAR then return e end end
+local function srvVeh(e)
+  local id = srvId(e)
+  if not id then return nil end
+  local x, y, z, h, m = __carro_servidor(id)
+  if x then return { x = x, y = y, z = z, h = h, model = m } end
+end
+local function ehScript(e) return scriptCar ~= nil and e == scriptCar.h end
+-- GetHashKey/joaat lembram o nome: o servidor do FiveM cria o carro com joaat(nome) e aqui chega só o número
+do
+  local vistos, n = {}, 0
+  local function lembrar(s)
+    if type(s) == 'string' and not vistos[s] and n < 4096 then vistos[s] = true n = n + 1 __carro_nome(s) end
+  end
+  local gh, jo = GetHashKey, joaat
+  if gh then GetHashKey = function(s) lembrar(s) return gh(s) end end
+  if jo then joaat = function(s) lembrar(s) return jo(s) end end
+end
+function CreateVehicle(model, x, y, z, h, isNetwork, ...)
+  if type(x) == 'table' then x, y, z, h = x.x, x.y, x.z, x.w or y end
+  local nome = type(model) == 'string' and model or tostring(math.tointeger(tonumber(model)) or model)
+  local ok, msg = __carro_criar(nome, tonumber(x) or 0.0, tonumber(y) or 0.0, tonumber(z) or 0.0, tonumber(h) or 0.0)
+  _log(('^3[multiSIX] CreateVehicle(%s): %s^0'):format(nome, tostring(msg)))
+  if not ok then return 0 end
+  nScript = nScript + 1
+  scriptCar = { h = SCRIPT0 + nScript, model = type(model) == 'string' and GetHashKey(model) or model }
+  return scriptCar.h
+end
+local function sentar(ped, v, seat, quem)
+  if ped ~= me() then return warn(quem, 'só no seu personagem') end
+  seat = math.tointeger(tonumber(seat) or -1) or -1
+  if ehScript(v) then return __carro_sentar(nil, seat) end
+  local id = srvId(v)
+  if id then return __carro_sentar(id, seat) end
+  warn(quem, 'só no carro criado por CreateVehicle ou num carro do servidor')
+end
+function TaskWarpPedIntoVehicle(ped, v, seat) return sentar(ped, v, seat, 'TaskWarpPedIntoVehicle') end
+function SetPedIntoVehicle(ped, v, seat) return sentar(ped, v, seat, 'SetPedIntoVehicle') end
+-- o servidor (TaskWarpPedIntoVehicle/SetPedIntoVehicle do lado do servidor) manda este evento ao jogador
+RegisterNetEvent('__sixm:sentar', function(v, seat) sentar(me(), v, seat, 'TaskWarpPedIntoVehicle') end)
+local function apagar(e, quem)
+  if ehScript(e) then scriptCar = nil return __carro_apagar() end
+  if srvVeh(e) then return warn(quem, 'carro do servidor: só o servidor apaga (DeleteEntity no servidor)') end
+  warn(quem, 'só o carro criado por CreateVehicle neste cliente')
+end
+function DeleteVehicle(v) return apagar(v, 'DeleteVehicle') end
+local oldDelete = rawget(_G, 'DeleteEntity')
+function DeleteEntity(e)
+  -- só carro do servidor que está no snapshot: props locais (ids 1024..65535) seguem para o DeleteEntity de antes
+  if ehScript(e) or srvVeh(e) then return apagar(e, 'DeleteEntity') end
+  if oldDelete then return oldDelete(e) end
+  warn('DeleteEntity', 'só o carro criado por CreateVehicle neste cliente')
+end
+local oldExists2, oldCoords, oldHeading = DoesEntityExist, GetEntityCoords, GetEntityHeading
+function DoesEntityExist(e) if ehScript(e) or srvVeh(e) then return true end return oldExists2(e) end
+function GetEntityCoords(e, ...) local v = srvVeh(e) if v then return vector3(v.x, v.y, v.z) end return oldCoords(e, ...) end
+function GetEntityHeading(e) local v = srvVeh(e) if v then return v.h end return oldHeading(e) end
+local oldIsVeh, oldIsPed, oldModel2 = IsEntityAVehicle, IsEntityAPed, GetEntityModel
+function IsEntityAVehicle(e) return ehScript(e) or srvVeh(e) ~= nil or oldIsVeh(e) end
+function IsEntityAPed(e) if ehScript(e) or srvVeh(e) then return false end return oldIsPed(e) end
+function GetEntityModel(e)
+  if ehScript(e) then return scriptCar.model end
+  local v = srvVeh(e)
+  if v then return math.tointeger(tonumber(v.model)) or GetHashKey(v.model) end
+  return oldModel2(e)
+end
 
 -- ---------------------------------------------------------------- teclas (teclado padrão do FiveM no PC)
 local VK = {
