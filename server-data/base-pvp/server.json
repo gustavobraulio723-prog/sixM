@@ -79,7 +79,13 @@
     "aparencia_ler": "1",
     "aparencia": "1",
     "aparencia_vestir": "1",
-    "armas": "1"
+    "armas": "1",
+    "combat": "1",
+    "combate_todos_inimigos": "1",
+    "combate_ler": "1",
+    "combate_tiro": "1",
+    "combate_dano": "1",
+    "combate_tiro_log": "1"
   },
   "requiredClient": "25e667edb6db"
 }
