@@ -107,9 +107,21 @@ end
 
 RegisterNetEvent('pvp:menu', menu)
 RegisterCommand('pvpmenu', menu)
-RegisterNuiCallback('pvp_modo', function(d) fecharMenu() TriggerServerEvent('pvp:entrar', d.m) end)
+RegisterNuiCallback('pvp_modo', function(d)
+    local m = d and d.dados and d.dados.m
+    fecharMenu()
+    if m then TriggerServerEvent('pvp:entrar', m) end
+end)
 RegisterNuiCallback('pvp_sair', function() fecharMenu() TriggerServerEvent('pvp:sair') end)
 RegisterNuiCallback('pvp_fechar', fecharMenu)
+
+-- F5 abre o menu: confere a tecla a cada quadro (uma checagem a cada 250 ms perde o toque)
+CreateThread(function()
+    while true do
+        Wait(0)
+        if IsControlJustPressed(0, 166) and not menuAberto then menu() end
+    end
+end)
 
 CreateThread(function()
     Wait(2000)
@@ -117,7 +129,6 @@ CreateThread(function()
     while true do
         Wait(250)
         hud()
-        if IsControlJustPressed(0, 166) and not menuAberto then menu() end -- F5
         if fimTela then
             if GetGameTimer() > fimTela.ate then fimTela = nil SetUi('pvp_fim', nil)
             else
