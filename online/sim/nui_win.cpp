@@ -88,6 +88,8 @@ static std::string bridgeScript(const std::string& resource) {
 (() => {
   const RES = %RES%;
   window.GetParentResourceName = () => RES;
+  // como no FiveM: páginas React/Vite olham window.invokeNative para saber que estão no jogo (sem ela mostram o modo de teste)
+  if (!window.invokeNative) window.invokeNative = () => {};
   const wv = window.chrome && window.chrome.webview;
   if (!wv) return;
   const pending = new Map();

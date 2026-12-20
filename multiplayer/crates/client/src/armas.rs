@@ -196,7 +196,67 @@ pub fn arma(v: &str) -> Option<u32> {
         return None;
     }
     let nome = v.to_ascii_lowercase();
-    Some(if nome.starts_with("weapon_") { crate::cru::joaat(&nome) } else { crate::cru::joaat(&format!("weapon_{nome}")) })
+    let j = if nome.starts_with("weapon_") { crate::cru::joaat(&nome) } else { crate::cru::joaat(&format!("weapon_{nome}")) };
+    if CATALOGO.iter().any(|c| c.hash == j) || j == DESARMADO {
+        return Some(j);
+    }
+    if let Some(h) = do_gta5(&nome) {
+        return Some(h);
+    }
+    Some(j)
+}
+
+/// v182: nome de arma do GTA V (weapon_pistol, weapon_carbinerifle_mk2, skins de servidor como weapon_g36dragonwireflay)
+/// -> a arma mais parecida do GTA VI (catálogo). As bases do FiveM só conhecem os nomes do GTA V.
+pub fn do_gta5(nome: &str) -> Option<u32> {
+    let n = nome.strip_prefix("weapon_").unwrap_or(nome);
+    // nomes que existem no exe do GTA VI (armas.rs testes): ficam como estão
+    if n.is_empty() || n == "unarmed" || n.starts_with("slot_") || n.starts_with("melee_") || n == "minigun" {
+        return None;
+    }
+    let tem = |k: &[&str]| k.iter().any(|x| n.contains(x));
+    let pega = |vi: &str| CATALOGO.iter().find(|c| c.nome == vi).map(|c| c.hash);
+    // ordem importa: os mais específicos primeiro
+    let vi = if tem(&["knife", "machete", "machette", "dagger", "switchblade"]) {
+        "Combat Knife"
+    } else if tem(&["bat"]) && !tem(&["combat"]) {
+        "Baseball Bat"
+    } else if tem(&["revolver", "doubleaction", "navyrevolver"]) {
+        "Duke Mustang .357"
+    } else if tem(&["machinepistol", "minismg", "microsmg", "micro"]) {
+        "Wortham W-10"
+    } else if tem(&["appistol", "autopistol"]) {
+        "Klose K17 MCD"
+    } else if tem(&["heavypistol", "pistol50", "deagle"]) {
+        "Fairview Kalinga .50"
+    } else if tem(&["combatpistol", "snspistol", "vintagepistol", "ceramicpistol"]) {
+        "Girardi ES9"
+    } else if tem(&["pistol", "glock", "five7", "fiveseven"]) {
+        "Klose K17"
+    } else if tem(&["assaultsmg", "combatpdw", "pdw", "p90"]) {
+        "AdB PD-90"
+    } else if tem(&["smg", "mp5", "ump", "vector", "uzi"]) {
+        "Vom Feuer VF5"
+    } else if tem(&["sniper", "marksman", "musket"]) {
+        "Fairview FF-SR"
+    } else if tem(&["shotgun", "sawnoff", "dbshotgun"]) {
+        "Fortune & Son Moreland 850"
+    } else if tem(&["mg", "minigun"]) && !tem(&["mtar"]) {
+        "Goodwin LMG 6"
+    } else if tem(&["bullpup"]) {
+        "Hillinger Heathen"
+    } else if tem(&["specialcarbine", "g36", "g3"]) {
+        "Vom Feuer VF-G1"
+    } else if tem(&["assaultrifle", "ak", "compactrifle"]) {
+        "Kozlov KZ-59"
+    } else if tem(&["tacticalrifle", "advancedrifle", "fnscar", "scar", "parafal", "fal", "battlerifle", "heavyrifle"]) {
+        "AdB FRA"
+    } else if tem(&["carbine", "rifle", "m4", "mtar", "ar15"]) {
+        "Duke 556"
+    } else {
+        return None;
+    };
+    pega(vi)
 }
 
 pub fn nome_da_arma(h: u32) -> String {
@@ -1246,7 +1306,7 @@ mod tests {
     fn invalida_nao_vai_para_o_jogo() {
         let mut a = Armas::novo(Config::default());
         let mut j = Falso::default();
-        a.pedir(Pedido::Dar { hash: arma("weapon_pistol").unwrap(), municao: None });
+        a.pedir(Pedido::Dar { hash: arma("weapon_naoexiste").unwrap(), municao: None });
         a.tick(&mut j);
         assert!(j.dados.is_empty());
         assert!(a.log.last().unwrap().contains("IS_WEAPON_VALID = 0"), "{:?}", a.log);
@@ -1319,5 +1379,24 @@ mod tests {
         // os nomes de IS_WEAPON_VALID/IS_PED_CARRYING_WEAPON são os da tabela de nativas conferidas
         assert_eq!(IS_WEAPON_VALID.hash, 0xA30C_CB4C_6C83_8EE9);
         assert!(TODAS.iter().all(|n| n.rva >= 0x0400_0000 && n.rva < 0x0500_0000));
+    }
+}
+
+#[cfg(test)]
+mod testes_gta5 {
+    use super::*;
+    #[test]
+    fn nomes_do_gta5_viram_armas_do_gta6() {
+        let h = |n: &str| CATALOGO.iter().find(|c| c.nome == n).unwrap().hash;
+        assert_eq!(arma("WEAPON_PISTOL"), Some(h("Klose K17")));
+        assert_eq!(arma("weapon_appistol"), Some(h("Klose K17 MCD")));
+        assert_eq!(arma("weapon_carbinerifle_mk2"), Some(h("Duke 556")));
+        assert_eq!(arma("weapon_specialcarbine_mk2_natal"), Some(h("Vom Feuer VF-G1")));
+        assert_eq!(arma("weapon_assaultrifle"), Some(h("Kozlov KZ-59")));
+        assert_eq!(arma("weapon_microsmg"), Some(h("Wortham W-10")));
+        assert_eq!(arma("weapon_g36dragonwireflay"), Some(h("Vom Feuer VF-G1")));
+        assert_eq!(arma("weapon_machette_starkiller"), Some(h("Combat Knife")));
+        assert_eq!(arma("Klose K17"), Some(h("Klose K17")));
+        assert_eq!(do_gta5("weapon_unarmed"), None);
     }
 }
