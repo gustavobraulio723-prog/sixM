@@ -1328,6 +1328,31 @@ impl Runtime {
         }
         // v169: camada FiveM no cliente (FIVEM_CLIENT): teclas, blips e GPS
         g.set("__key", lua.create_function(|_, vk: i32| Ok(teclas::apertada(vk)))?)?;
+        // v170: texto 3D / World3dToScreen2d: pontos do mundo -> tela (projecao.rs, um quadro de atraso)
+        g.set(
+            "__proj_set",
+            lua.create_function(|_, t: Table| {
+                let mut v = Vec::new();
+                for p in t.sequence_values::<Table>().flatten().take(crate::projecao::MAX) {
+                    v.push([p.get::<f32>(1).unwrap_or(f32::NAN), p.get::<f32>(2).unwrap_or(f32::NAN), p.get::<f32>(3).unwrap_or(f32::NAN)]);
+                }
+                crate::projecao::pedir(v);
+                Ok(())
+            })?,
+        )?;
+        g.set(
+            "__proj_get",
+            lua.create_function(|lua, ()| {
+                let t = lua.create_table()?;
+                for (i, r) in crate::projecao::resultado().into_iter().enumerate() {
+                    match r {
+                        Some((x, y)) => t.raw_set(i + 1, lua.create_sequence_from([x, y])?)?,
+                        None => t.raw_set(i + 1, false)?,
+                    }
+                }
+                Ok(t)
+            })?,
+        )?;
         g.set(
             "__blip_set",
             lua.create_function(|_, (id, x, y, z, sprite, cor, escala): (u32, f32, f32, f32, Option<u32>, Option<i32>, Option<f32>)| {
@@ -3540,6 +3565,8 @@ mod tests {
                 DrawMarker(1, 0, 0, 0)
                 faltando = type(NaoExisteNoFiveM)
                 dist = GetDistanceBetweenCoords(0, 0, 0, 3, 4, 0, true)
+                SetDrawOrigin(1.0, 2.0, 3.0) BeginTextCommandDisplayText('STRING') AddTextComponentSubstringPlayerName('3D') EndTextCommandDisplayText(0.0, 0.0) ClearDrawOrigin()
+                na_tela = GetScreenCoordFromWorldCoord(1.0, 2.0, 3.0)
                 "#
                 .into(),
             )],
@@ -3558,6 +3585,7 @@ mod tests {
         assert_eq!(app.eval("return existe and sumiu").unwrap(), json!(true));
         assert_eq!(app.eval("return faltando").unwrap(), json!("nil"));
         assert_eq!(app.eval("return dist").unwrap(), json!(5.0));
+        assert_eq!(app.eval("return na_tela").unwrap(), json!(false), "sem o jogo: fora da tela");
         assert!(out.chat.iter().any(|n| n == "6M: Pago: $150"), "{:?}", out.chat);
         let marcador: Vec<_> = out.logs.iter().filter(|l| l.contains("DrawMarker")).collect();
         assert_eq!(marcador.len(), 1, "avisa uma vez só: {:?}", out.logs);

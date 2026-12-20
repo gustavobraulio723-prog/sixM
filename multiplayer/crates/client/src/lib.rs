@@ -80,6 +80,7 @@ pub mod carro;
 pub mod vehicle;
 pub mod veiculo;
 pub mod fivem_nomes;
+pub mod projecao;
 pub mod voz;
 pub mod zerado;
 

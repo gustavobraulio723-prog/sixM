@@ -234,6 +234,7 @@ pub fn modulos(base: u64, a: u64) {
     timed(12, || crate::combustivel::vivo::script_tick(base));
     timed(12, || crate::veiculo::vivo::script_tick(base));
     timed(12, || crate::painel::vivo::script_tick(base));
+    timed(12, || crate::projecao::vivo::script_tick(base));
     timed(12, || crate::palco::vivo::script_tick(base));
     timed(9, || crate::clima::vivo::script_tick(base));
     timed(10, || crate::hud::vivo::script_tick(base));

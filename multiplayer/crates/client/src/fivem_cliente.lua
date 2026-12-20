@@ -124,6 +124,7 @@ function IsInputDisabled(i) return i ~= 2 end -- teclado e mouse
 
 -- ---------------------------------------------------------------- textos e avisos (desenhados pelas telas do multiSIX)
 local labels, buf, mode, frame = {}, {}, nil, {}
+local prevKeys
 function AddTextEntry(k, v) labels[k] = v end
 function GetLabelText(k) return labels[k] or k end
 local function start(m, entry) mode = m buf = {} if entry and entry ~= 'STRING' and entry ~= 'CELL_EMAIL_BCON' then buf[1] = labels[entry] or entry end end
@@ -162,14 +163,33 @@ SetTextJustification = function() end
 SetTextRightJustify = function() end
 BeginTextCommandDisplayText = function(e) start('draw', e) end
 SetTextEntry = BeginTextCommandDisplayText
+-- posição na tela de pontos do mundo: pedidos do quadro vão ao jogo, a resposta chega no quadro seguinte
+local projWant, projKeys, projLast = {}, {}, {}
+local function pkey(x, y, z) return string.format('%.1f|%.1f|%.1f', x, y, z) end
+local function project(x, y, z)
+  if type(x) == 'table' then x, y, z = x.x, x.y, x.z end
+  x, y, z = tonumber(x), tonumber(y), tonumber(z)
+  if not (x and y and z) then return nil end
+  local k = pkey(x, y, z)
+  if not projKeys[k] and #projWant < 64 then projWant[#projWant + 1] = { x, y, z } projKeys[k] = #projWant end
+  return projLast[k]
+end
+function GetScreenCoordFromWorldCoord(x, y, z) local r = project(x, y, z) if r then return true, r[1], r[2] end return false, -1.0, -1.0 end
+function World3dToScreen2d(x, y, z) return GetScreenCoordFromWorldCoord(x, y, z) end
 local origin
-SetDrawOrigin = function(x, y, z) origin = true end
+SetDrawOrigin = function(x, y, z) if type(x) == 'table' then x, y, z = x.x, x.y, x.z end origin = { x, y, z } end
 ClearDrawOrigin = function() origin = nil end
 EndTextCommandDisplayText = function(x, y)
   local t = text()
-  if origin then return warn('SetDrawOrigin', 'texto 3D ainda não existe no multiSIX (precisa da posição do mundo na tela)') end
+  local px, py = tonumber(x) or 0, tonumber(y) or 0
+  if origin then
+    local r = project(origin[1], origin[2], origin[3])
+    if not r then style = {} return end
+    px, py = r[1] + px, r[2] + py
+    style.centre = true
+  end
   frame.draw = frame.draw or {}
-  frame.draw[#frame.draw + 1] = { t = t, x = tonumber(x) or 0, y = tonumber(y) or 0, s = style }
+  frame.draw[#frame.draw + 1] = { t = t, x = px, y = py, s = style }
   style = {}
 end
 DrawText = EndTextCommandDisplayText
@@ -185,13 +205,22 @@ local function flush()
   if frame.draw then
     local kids = { tipo = 'camada', posicao = 'topo-esquerda', largura = 1920, altura = 1080 }
     for i, d in ipairs(frame.draw) do
-      kids[i] = { tipo = 'texto', texto = d.t, posicao = 'topo-esquerda', x = math.floor(d.x * 1920), y = math.floor(d.y * 1080),
-                  tamanho = math.floor(((d.s.scale or 0.35) * 48) + 0.5), cor = d.s.color }
+      local size = math.floor(((d.s.scale or 0.35) * 48) + 0.5)
+      local px = math.floor(d.x * 1920)
+      if d.s.centre then px = px - math.floor(#d.t * size * 0.26) end -- centro aproximado (largura média da letra)
+      kids[i] = { tipo = 'texto', texto = d.t, posicao = 'topo-esquerda', x = px, y = math.floor(d.y * 1080), tamanho = size, cor = d.s.color }
     end
     local key = json.encode(kids)
     if shown.draw ~= key then SetUi('__fivem_text', kids) shown.draw = key end
   elseif shown.draw then RemoveUi('__fivem_text') shown.draw = nil end
   frame = {}
+  -- pontos pedidos neste quadro -> jogo; respostas do pedido anterior -> cache por posição
+  local res, last = __proj_get(), projLast
+  projLast = {}
+  for k, i in pairs(prevKeys or {}) do local r = res[i] if r then projLast[k] = r end end
+  if #projWant > 0 or next(prevKeys or {}) then __proj_set(projWant) end
+  prevKeys = projKeys
+  projWant, projKeys = {}, {}
 end
 
 -- ---------------------------------------------------------------- blips e GPS
