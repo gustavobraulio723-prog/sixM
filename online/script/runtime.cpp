@@ -56,7 +56,8 @@ do
       if p then return p end
       p = setmetatable({}, { __index = function(t, fname)
         return function(self, ...)
-          if self == t then return call(res, fname, ...) end
+          -- exports.res:fn(a) e, como no FiveM, exports.res.fn(nil, a) (ox_lib/esx_lib chamam assim): o 1º valor é descartado
+          if self == t or self == nil then return call(res, fname, ...) end
           return call(res, fname, self, ...)
         end
       end })

@@ -477,7 +477,7 @@ bool ResourceManager::startInner(const std::string& name, std::string* err, std:
                 log_("[" + name + "] não consegui ler " + f);
                 continue;
             }
-            rt.runChunk(code, f[0] == '@' ? f : name + "/" + f);
+            rt.runChunk(code, f[0] == '@' ? f : "@" + name + "/" + f); // nome como no FiveM: "@recurso/arquivo.lua"
         }
     // exports declarados no fxmanifest (server_export 'Nome'): função global de mesmo nome
     for (auto& e : directive(r->manifest, {"server_export", "server_exports"}))
@@ -1215,6 +1215,27 @@ void ResourceManager::registerNatives(Runtime& rt) {
         if (r && r->manifest.contains(key) && r->manifest[key].is_array() && idx >= 0 && idx < (lua_Integer)r->manifest[key].size())
             lua_pushstring(L, r->manifest[key][(size_t)idx].get<std::string>().c_str());
         else lua_pushnil(L);
+        return 1;
+    });
+    // funções do servidor do FiveM que aqui não têm o que fazer (o multiSIX cuida do mapa/tipo de jogo e do dono das entidades)
+    for (const char* n : {"SetMapName", "SetGameType", "SetEntityOrphanMode", "SetRoutingBucketPopulationEnabled", "SetRoutingBucketEntityLockdownMode",
+                          "SetPlayerCullingRadius", "SetEntityDistanceCullingRadius", "SetEntityIgnoreRequestControlFilter", "FlagServerAsPrivate"})
+        rt.reg(n, [](lua_State*) -> int { return 0; });
+    // __sixm_listdir(caminho) -> nomes | nil : só dentro da pasta de recursos (o ox_lib lista pastas com io.popen("dir ..."))
+    rt.reg("__sixm_listdir", [](lua_State* L) -> int {
+        std::error_code ec;
+        fs::path root = fs::weakly_canonical(fs::u8path(RM(L).dir_), ec);
+        fs::path p = fs::weakly_canonical(fs::u8path(luaL_checkstring(L, 1)), ec);
+        std::string rs = u8g(root), ps = u8g(p);
+        if (ec || ps.compare(0, rs.size(), rs) != 0 || !fs::is_directory(p, ec)) return lua_pushnil(L), 1;
+        lua_newtable(L);
+        std::vector<std::string> names;
+        for (auto it = fs::directory_iterator(p, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) names.push_back(u8(it->path().filename()));
+        std::sort(names.begin(), names.end());
+        for (size_t i = 0; i < names.size(); i++) {
+            lua_pushstring(L, names[i].c_str());
+            lua_rawseti(L, -2, (lua_Integer)i + 1);
+        }
         return 1;
     });
     rt.reg("GetNumResourceMetadata", [](lua_State* L) -> int {

@@ -476,7 +476,7 @@ std::vector<Tok> general(const std::vector<Tok>& ts) {
             if (u == "INFORMATION_SCHEMA" && j + 2 < ts.size() && ts[j].t == T::Punct && ts[j].s == ".") { // checagens de migração
                 std::string what = upper(nameOf(ts[nx(ts, j + 1)]));
                 if (what == "TABLES") {
-                    o.push_back({T::Word, "(SELECT name AS TABLE_NAME, 'main' AS TABLE_SCHEMA, 'BASE TABLE' AS TABLE_TYPE FROM sqlite_master WHERE type = 'table')"});
+                    o.push_back({T::Word, "(SELECT name AS TABLE_NAME, 'main' AS TABLE_SCHEMA, 'BASE TABLE' AS TABLE_TYPE, 'InnoDB' AS ENGINE, 'utf8mb4_unicode_ci' AS TABLE_COLLATION FROM sqlite_master WHERE type = 'table')"});
                     i = nx(ts, j + 1);
                     continue;
                 }

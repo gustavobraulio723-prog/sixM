@@ -365,6 +365,53 @@ do
   end
 end
 
+-- extras de texto do CfxLua (ox_lib usa string.strsplit)
+string.strsplit = string.strsplit or function(delim, str, pieces)
+  local out, from = {}, 1
+  while true do
+    if pieces and #out + 1 >= pieces then out[#out + 1] = str:sub(from) break end
+    local a, b = str:find(delim, from, true)
+    if not a then out[#out + 1] = str:sub(from) break end
+    out[#out + 1] = str:sub(from, a - 1)
+    from = b + 1
+  end
+  return table.unpack(out)
+end
+string.strjoin = string.strjoin or function(delim, ...) return table.concat({ ... }, delim) end
+string.strtrim = string.strtrim or function(s, chars)
+  if chars then local c = '[' .. chars:gsub('%p', '%%%0') .. ']' return (s:gsub('^' .. c .. '+', ''):gsub(c .. '+$', '')) end
+  return (s:gsub('^%s+', ''):gsub('%s+$', ''))
+end
+strsplit, strjoin, strtrim = string.strsplit, string.strjoin, string.strtrim
+
+-- io.popen só para listar uma pasta de recurso (ls "pasta/" ou dir "pasta/" /b); o resto do io não existe
+if IsDuplicityVersion() and __sixm_listdir and not io then
+  local list = __sixm_listdir
+  os.getenv = os.getenv or function() return nil end
+  io = {
+    popen = function(cmd)
+      local path = type(cmd) == 'string' and (cmd:match('^ls "(.-)/?"') or cmd:match('^dir "(.-)/?"'))
+      local names = path and list(path)
+      if not names then return nil, 'io.popen: só "ls" ou "dir" de uma pasta de recurso' end
+      local i = 0
+      return { lines = function() return function() i = i + 1 return names[i] end end, close = function() return true end,
+               read = function() return table.concat(names, '\n') end }
+    end,
+  }
+end
+
+-- extras de tabela do CfxLua
+table.clone = table.clone or function(t) local o = {} for k, v in pairs(t) do o[k] = v end return setmetatable(o, getmetatable(t)) end
+table.type = table.type or function(t)
+  if type(t) ~= 'table' then return nil end
+  if next(t) == nil then return 'empty' end
+  local n, c = #t, 0
+  for _ in pairs(t) do c = c + 1 end
+  if c == n then return 'array' end
+  if n == 0 then return 'hash' end
+  return 'mixed'
+end
+
 table.create = table.create or function() return {} end
 table.wipe = table.wipe or function(t) for k in pairs(t) do t[k] = nil end return t end
 

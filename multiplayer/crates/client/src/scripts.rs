@@ -559,7 +559,7 @@ do
             if p then return p end
             p = setmetatable({}, { __index = function(t, fname)
                 return function(self, ...)
-                    if self == t then return __xcall(res, fname, table.pack(...)) end
+                    if self == t or self == nil then return __xcall(res, fname, table.pack(...)) end
                     return __xcall(res, fname, table.pack(self, ...))
                 end
             end })
@@ -1470,7 +1470,7 @@ impl Runtime {
                 Ok(f) if src.contains(['`', '=', '?', '*']) => f.call::<String>(src).unwrap_or_else(|_| src.to_string()),
                 _ => src.to_string(),
             };
-            lua.load(code).set_name(format!("@{}/{}", self.name, file)).exec()
+            lua.load(code).set_name(if file.starts_with('@') { format!("@{file}") } else { format!("@@{}/{}", self.name, file) }).exec() // nome como no FiveM: "@recurso/arquivo.lua"
         })
     }
 
