@@ -381,7 +381,7 @@ do
     'Destroy', 'Render', 'Shake', 'Stat', 'Prepare', 'Trigger', 'Modify', 'Distant', 'Suppress', 'Block', 'Allow', 'Toggle',
     'Register', 'Unregister', 'Animpostfx', 'Pin', 'Unpin', 'Ped', 'Hud', 'On', 'Thefeed', 'Explode', 'Shoot', 'Give', 'Make',
     'Set', 'Simulate', 'Refill', 'Replace', 'Spawn', 'Unlock', 'Lock', 'Switch', 'Use', 'Update', 'Open', 'Close', 'Instantly',
-    'Place', 'Pause', 'Unpause', 'Fade', 'Do', 'Find', 'Advance', 'Cap', 'Bypass', 'Change', 'Request' }
+    'Place', 'Pause', 'Unpause', 'Fade', 'Do', 'Find', 'Advance', 'Cap', 'Bypass', 'Change', 'Request', 'Send', 'Point', 'Stop' }
   local function nativa(k)
     if #k < 8 or not k:match('^%u%l+%u%w*$') then return false end
     for _, v in ipairs(verbos) do
@@ -397,6 +397,10 @@ do
     end
     if dois[k] then return function() warn(k) return 0, 0 end end
     if par[k] then return function() warn(k) return false, 0 end end
+    -- 'carregou?/pronto?': sim (senao o script fica preso num laco esperando o GTA V)
+    if (k:match('^Has') and k:match('Loaded$')) or (k:match('^Is') and (k:match('Ready$') or k:match('Loaded$'))) then
+      return function() warn(k) return true end
+    end
     if k:match('^Is') or k:match('^Has') or k:match('^Does') or k:match('^Was') or k:match('^Can') then
       return function() warn(k) return false end
     end
