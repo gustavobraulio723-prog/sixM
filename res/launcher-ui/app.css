@@ -269,3 +269,16 @@ a{cursor:pointer}
 .langpick li button b{width:28px;font-stretch:62%;font-style:italic;font-weight:900;font-size:16px;color:var(--steel,#969696)}
 .langpick li button:hover{background:rgba(255,255,255,.08)}
 .langpick li button[aria-checked=true],.langpick li button[aria-checked=true] b{color:var(--gold)}
+
+/* console F8 (igual ao do FiveM): desce do topo; o texto vem do 6M.exe (state.con) */
+.con{position:fixed;left:0;right:0;top:0;height:46vh;min-height:260px;z-index:9000;display:flex;flex-direction:column;background:rgba(8,4,18,.94);border-bottom:2px solid #ff3d9a;padding:10px 14px;font-family:Consolas,"Cascadia Mono",monospace;font-size:14px;color:#e8e6f2}
+.con[hidden]{display:none}
+.con-bar{display:flex;gap:14px;align-items:baseline;border-bottom:1px solid rgba(255,255,255,.12);padding-bottom:6px;margin-bottom:6px}
+.con-bar b{color:#ff3d9a;letter-spacing:.12em}
+.con-bar span{opacity:.55;font-size:12px}
+.con-log{flex:1;overflow:auto;white-space:pre-wrap;word-break:break-word;user-select:text}
+.con-log div.pink{color:#ff3d9a}.con-log div.cyan{color:#33ccff}.con-log div.bad{color:#ff6b6b}.con-log div.muted{opacity:.6}
+.con-in{margin-top:8px;background:#18102c;border:1px solid rgba(255,255,255,.18);border-radius:8px;color:#fff;padding:9px 12px;font:inherit;outline:none}
+.con-in:focus{border-color:#ff3d9a}
+.nav a#con-open{cursor:pointer}
+.con-x{margin-left:auto;background:none;border:0;color:#e8e6f2;font-size:18px;cursor:pointer;padding:0 6px}.con-x:hover{color:#ff3d9a}

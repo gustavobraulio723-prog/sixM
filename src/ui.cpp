@@ -3081,6 +3081,24 @@ void consoleCommand(const std::string& line) {
     }
 }
 
+// Prepara o console (usado pelo F8 do ImGui e pelo console da interface HTML) uma única vez.
+void consoleInit() {
+    if (g_con.onCommand) return;
+    g_con.onCommand = consoleCommand;
+    g_con.print(tr("6M — console (F8). Digite help."), col::pink);
+}
+
+// Linha digitada no console da interface HTML: mesmo caminho do F8 (eco, `clear`, comandos).
+void consoleLine(std::string line) {
+    consoleInit();
+    while (!line.empty() && (line.back() == ' ' || line.back() == '\r' || line.back() == '\n')) line.pop_back();
+    while (!line.empty() && line.front() == ' ') line.erase(0, 1);
+    if (line.empty() || line.size() > 400) return;
+    g_con.print("> " + line, col::cyan);
+    if (line == "clear" || line == "cls") g_con.clear();
+    else consoleCommand(line);
+}
+
 void setupStyle() {
     ImGuiStyle& st = ImGui::GetStyle();
     st = ImGuiStyle();
@@ -3209,10 +3227,7 @@ void frame() {
         passwordModal();
     }
     ImGui::End();
-    if (!g_con.onCommand) {
-        g_con.onCommand = consoleCommand;
-        g_con.print(tr("6M — console (F8). Digite help."), col::pink);
-    }
+    consoleInit();
     if (g_con.draw(W)) g_anim = true;
 }
 
@@ -3430,6 +3445,17 @@ std::string webState() {
     j["goto"] = g_webGoto;
     j["focusName"] = g_webFocusName;
     j["lang"] = lv::langCode();
+    {   // console da interface HTML: últimas 200 linhas; `n` muda a cada linha nova ou limpeza
+        consoleInit();
+        const auto& ls = g_con.lines();
+        njson linhas = njson::array();
+        for (size_t i = ls.size() > 200 ? ls.size() - 200 : 0; i < ls.size(); ++i) {
+            ImU32 c = ls[i].first;
+            const char* k = c == col::pink ? "pink" : c == col::cyan ? "cyan" : c == col::bad ? "bad" : c == col::muted ? "muted" : "";
+            linhas.push_back({k, ls[i].second});
+        }
+        j["con"] = {{"n", g_con.total()}, {"lines", linhas}};
+    }
     return j.dump();
 }
 
@@ -3445,6 +3471,7 @@ void webCommand(const std::string& text) {
     if (cmd == "close") { plat::close(); return; }
     std::unique_lock lk(A->m);
     if (cmd == "hello") { A->webSeq++; g_webGoto.clear(); }
+    else if (cmd == "console") { consoleLine(str("line")); A->webSeq++; }
     else if (cmd == "gotoDone") { g_webGoto.clear(); g_webFocusName = false; }
     else if (cmd == "select") { A->selKey = str("key"); }
     else if (cmd == "fav") { A->set.toggleFavorite(str("key")); A->set.save(); }

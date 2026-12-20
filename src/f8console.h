@@ -30,8 +30,12 @@ public:
         }
         while (lines_.size() > 600) lines_.pop_front();
         scrollDown_ = true;
+        ++total_;
     }
-    void clear() { lines_.clear(); }
+    void clear() { lines_.clear(); ++total_; }
+    // Para a interface HTML do launcher: contador que muda a cada linha/limpeza e as linhas guardadas (cor, texto).
+    unsigned long long total() const { return total_; }
+    const std::deque<std::pair<ImU32, std::string>>& lines() const { return lines_; }
 
     // Chame todo frame. Devolve true se o console está aberto (o resto da tela não deve usar o teclado).
     bool draw(ImVec2 W) {
@@ -133,6 +137,7 @@ private:
         return 0;
     }
     std::deque<std::pair<ImU32, std::string>> lines_;
+    unsigned long long total_ = 0;
     std::vector<std::string> hist_;
     int histPos_ = -1;
     char buf_[256] = "";

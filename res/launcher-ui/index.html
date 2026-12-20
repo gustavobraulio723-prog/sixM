@@ -23,6 +23,7 @@
       <a data-go="servers" data-tab="all" data-i18n="nav_servers">Servers</a>
       <a data-go="servers" data-tab="fav" data-i18n="nav_fav">Favorites</a>
       <a data-go="servers" data-tab="hist" data-i18n="nav_hist">History</a>
+      <a id="con-open" role="button" tabindex="0" title="F8">Console</a>
     </nav>
     <div class="top-right">
       <label class="search">
@@ -149,6 +150,11 @@
       <div class="j-bar" aria-hidden="true"><i id="j-bar"></i></div>
       <div class="j-acts" id="j-acts"></div>
     </div>
+  </div>
+  <div class="con" id="con" hidden>
+    <div class="con-bar"><b>CONSOLE</b><span>F8 / Esc · ↑↓</span><button type="button" class="con-x" id="con-x" aria-label="Close">✕</button></div>
+    <div class="con-log" id="con-log"></div>
+    <input class="con-in" id="con-in" type="text" autocomplete="off" spellcheck="false" placeholder="connect 26.12.34.56:30120" aria-label="Console">
   </div>
   <div class="veil" id="veil" hidden></div>
   <div class="toast" id="toast" hidden></div>

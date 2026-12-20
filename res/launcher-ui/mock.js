@@ -45,6 +45,7 @@ window.MOCK = {
   cmd(m) {
     if (m.cmd === 'fav') { const r = state.rows.find((x) => x.key === m.key); if (r) r.fav = !r.fav; }
     if (m.cmd === 'select') state.selKey = m.key;
+    if (m.cmd === 'console') { const c = state.con || (state.con = {n: 1, lines: [['pink', '6M — console (F8). Digite help.']]}); c.lines.push(['cyan', '> ' + m.line]); c.lines.push(['', 'status: Tudo pronto.']); c.n++; }
     if (m.cmd === 'dismissError') state.error = '';
     this.cb && this.cb(JSON.parse(JSON.stringify(state)));
   },
