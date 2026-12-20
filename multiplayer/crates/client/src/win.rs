@@ -1364,7 +1364,13 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                     let since = now.duration_since(t);
                     // loadscreen_manual_shutdown: espera ShutdownLoadingScreenNui() (no máximo 120 s, para nunca prender o jogador)
                     let manual = loadscreen.as_ref().is_some_and(|l| l.manual);
-                    let pronto = if manual { since > Duration::from_secs(120) } else { (since > Duration::from_secs(3) && server_tp.is_none()) || since > Duration::from_secs(90) };
+                    // v190: manual só segura os 120 s se algum script do servidor já está rodando para fechar a tela;
+                    // sem nenhum (ainda baixando pela internet), no máximo 30 s, para o jogador não ficar cego no servidor.
+                    let pronto = if manual && scripts.rodando() {
+                        since > Duration::from_secs(120)
+                    } else if manual {
+                        since > Duration::from_secs(30)
+                    } else { (since > Duration::from_secs(3) && server_tp.is_none()) || since > Duration::from_secs(90) };
                     // v125c: a cutscene da abertura da história ("... years ago in VC") roda por baixo até a primeira.rs
                     // encerrar (~5 s depois do resto ficar pronto): a tela de carregamento espera ela sair e mais 10 s (pedido do dono).
                     // Sem primeira_vez_auto, ou jogador já livre, não espera. Limite: 45 s depois de conectar.

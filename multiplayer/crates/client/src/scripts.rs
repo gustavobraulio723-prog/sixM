@@ -156,6 +156,13 @@ fn url_path(s: &str) -> String {
 
 const SHA_NAO_CONFERE: &str = "SHA-256 não confere:";
 
+/// O que a thread de download entrega: primeiro os scripts (já podem rodar), depois as páginas HTML.
+pub enum Baixado {
+    Scripts(Vec<Loaded>, Vec<String>),
+    Paginas(Vec<Page>, Vec<String>),
+    Erro(String),
+}
+
 /// Progresso do download (a thread escreve, o laço do cliente mostra no log se demorar).
 static BAIXANDO_AGORA: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 static BAIXADOS: AtomicU64 = AtomicU64::new(0);
@@ -2043,8 +2050,11 @@ pub struct Scripts {
     keymaps: Vec<(u16, String)>,
     /// v189: teclas apertadas que dispararam um `+comando` (soltar dispara o `-comando`).
     teclas_seguradas: Vec<u16>,
-    download: Option<Receiver<Result<(Vec<Loaded>, Vec<String>, Vec<Page>), String>>>,
+    download: Option<Receiver<Baixado>>,
     download_desde: Option<(Instant, Instant)>,
+    /// v190: os scripts já rodam enquanto as páginas HTML ainda baixam; o que eles mandam para a página
+    /// (SendNUIMessage / SetNuiFocus) fica guardado aqui e é entregue quando a página abrir.
+    esperando_paginas: Option<HashMap<String, (Vec<String>, Option<(bool, bool)>)>>,
     /// Páginas HTML dos recursos (ui_page) e comandos para o multisix-nui.exe (nui_html.rs).
     pub pages: Vec<Page>,
     pub html_out: Vec<Value>,
@@ -2102,7 +2112,26 @@ impl Scripts {
             self.out.logs.push(format!("scripts: [{}] ui_page {}", p.resource, p.page));
         }
         self.html_focus = None;
+        // v190: o que os scripts mandaram para a página enquanto ela baixava
+        if let Some(mut esp) = self.esperando_paginas.take() {
+            for p in &pages {
+                if let Some((fila, foco)) = esp.remove(&p.resource) {
+                    for s in fila {
+                        self.html_out.push(serde_json::json!({"op": "send", "res": p.resource, "json": s}));
+                    }
+                    if let Some((k, m)) = foco {
+                        self.html_out.push(serde_json::json!({"op": "focus", "res": p.resource, "keys": k, "mouse": m}));
+                        self.html_focus = (k || m).then(|| (p.resource.clone(), m));
+                    }
+                }
+            }
+        }
         self.pages = pages;
+    }
+
+    /// Algum script do servidor já está rodando.
+    pub fn rodando(&self) -> bool {
+        !self.runtimes.is_empty()
     }
 
     /// O multisix-nui.exe foi reaberto (v114c: depois de trocar um exe de protocolo diferente): abre de novo as páginas.
@@ -2146,14 +2175,24 @@ impl Scripts {
                 BAIXADOS.fetch_add(1, Ordering::Relaxed);
                 r
             };
-            let r = sync(&mut get, &cache).map(|(l, mut notes)| {
-                let pages = sync_pages(&mut get, &cache, &mut notes);
-                if let Some(pasta) = crate::rostos::pasta_rostos() {
-                    sync_rostos(&mut get, &pasta, &mut notes);
+            // v190: os scripts saem assim que chegam; as páginas (HTML, imagens, ~100 MB numa base grande)
+            // e as fotos de rosto vêm depois. Antes tudo esperava tudo, e pela internet ficava minutos sem HUD.
+            match sync(&mut get, &cache) {
+                Ok((l, notes)) => {
+                    if tx.send(Baixado::Scripts(l, notes)).is_err() {
+                        return;
+                    }
+                    let mut notes = Vec::new();
+                    let pages = sync_pages(&mut get, &cache, &mut notes);
+                    if let Some(pasta) = crate::rostos::pasta_rostos() {
+                        sync_rostos(&mut get, &pasta, &mut notes);
+                    }
+                    let _ = tx.send(Baixado::Paginas(pages, notes));
                 }
-                (l, notes, pages)
-            });
-            let _ = tx.send(r);
+                Err(e) => {
+                    let _ = tx.send(Baixado::Erro(e));
+                }
+            }
         });
     }
 
@@ -2181,6 +2220,7 @@ impl Scripts {
         self.selecao.clear();
         *self.focus_flag.borrow_mut() = false;
         self.download = None;
+        self.esperando_paginas = None;
     }
 
     pub fn running(&self) -> Vec<String> {
@@ -2190,6 +2230,10 @@ impl Scripts {
     /// Inicia os recursos (troca os que já rodavam).
     pub fn start(&mut self, loaded: Vec<Loaded>) {
         self.stop_all();
+        self.iniciar(loaded);
+    }
+
+    fn iniciar(&mut self, loaded: Vec<Loaded>) {
         {
             let mut s = self.shared.borrow_mut();
             s.files.clear();
@@ -2294,6 +2338,9 @@ impl Scripts {
         }
         if let Some((k, m)) = o.focus {
             self.screens.set_focus(k, m);
+            if let Some(esp) = &mut self.esperando_paginas {
+                esp.entry(name.clone()).or_default().1 = Some((k, m));
+            }
             if self.pages.iter().any(|p| p.resource == name) {
                 self.html_out.push(serde_json::json!({"op": "focus", "res": name, "keys": k, "mouse": m}));
                 self.html_focus = (k || m).then(|| (name.clone(), m));
@@ -2302,6 +2349,11 @@ impl Scripts {
         for s in o.nui_sends {
             if self.pages.iter().any(|p| p.resource == name) {
                 self.html_out.push(serde_json::json!({"op": "send", "res": name, "json": s}));
+            } else if let Some(esp) = &mut self.esperando_paginas {
+                let fila = &mut esp.entry(name.clone()).or_default().0;
+                if fila.len() < 300 {
+                    fila.push(s);
+                }
             }
         }
         for (id, v) in o.nui_replies {
@@ -2569,14 +2621,28 @@ impl Scripts {
         self.pendentes();
         if let Some(rx) = &self.download {
             match rx.try_recv() {
-                Ok(Ok((loaded, notes, pages))) => {
-                    self.download = None;
+                Ok(Baixado::Scripts(loaded, notes)) => {
                     self.out.logs.extend(notes.into_iter().map(|n| format!("scripts: {n}")));
-                    self.start(loaded);
+                    let segundos = self.download_desde.map(|(d, _)| d.elapsed().as_secs_f32()).unwrap_or(0.0);
+                    self.out.logs.push(format!("scripts: scripts prontos em {segundos:.1} s; paginas HTML continuam baixando"));
+                    // stop_all apagaria o download que ainda vai trazer as páginas: guarda e devolve
+                    let rx = self.download.take();
+                    let desde = self.download_desde.take();
+                    self.stop_all();
+                    self.download = rx;
+                    self.download_desde = desde;
+                    self.esperando_paginas = Some(HashMap::new());
+                    self.iniciar(loaded);
+                }
+                Ok(Baixado::Paginas(pages, notes)) => {
+                    self.download = None;
+                    self.download_desde = None;
+                    self.out.logs.extend(notes.into_iter().map(|n| format!("scripts: {n}")));
                     self.set_pages(pages);
                 }
-                Ok(Err(e)) => {
+                Ok(Baixado::Erro(e)) => {
                     self.download = None;
+                    self.download_desde = None;
                     self.out.logs.push(format!("scripts: não baixei os scripts do servidor ({e})"));
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
@@ -4275,6 +4341,34 @@ mod tests {
         s.html_out.clear();
         s.html_callback("loja", "naoexiste", "{}", 8);
         assert_eq!(s.html_out[0]["ok"], false);
+    }
+
+    #[test]
+    fn v190_scripts_antes_das_paginas_guardam_mensagens_e_foco() {
+        let mut s = Scripts::default();
+        let (tx, rx) = channel();
+        s.download = Some(rx);
+        s.download_desde = Some((Instant::now(), Instant::now()));
+        tx.send(Baixado::Scripts(
+            vec![Loaded {
+                extra: Default::default(),
+                name: "hud".into(),
+                scripts: vec![("c.lua".into(), "SendNUIMessage({ a = 1 }) SetNuiFocus(true, false)".into())],
+            }],
+            vec![],
+        ))
+        .unwrap();
+        s.poll();
+        assert!(s.rodando(), "scripts rodam antes das paginas");
+        assert!(s.download.is_some(), "continua esperando as paginas");
+        assert!(s.html_out.iter().all(|v| v["op"] != "send"), "sem pagina ainda: nada vai para o nui");
+        tx.send(Baixado::Paginas(vec![Page { resource: "hud".into(), folder: PathBuf::from("c:/cache/hud"), page: "index.html".into() }], vec![])).unwrap();
+        s.poll();
+        assert!(s.download.is_none());
+        let ops: Vec<String> = s.html_out.iter().map(|v| v["op"].as_str().unwrap().to_string()).collect();
+        assert_eq!(ops, vec!["create", "send", "focus"]);
+        assert_eq!(s.html_out[1]["json"], r#"{"a":1}"#);
+        assert_eq!(s.html_focus, Some(("hud".into(), false)));
     }
 
 #[cfg(test)]
