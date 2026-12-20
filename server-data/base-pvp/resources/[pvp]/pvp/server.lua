@@ -310,14 +310,15 @@ end)
 exports('entrar', entrar)
 exports('partidas', function() return partidas end)
 
--- ---------- testes (so pelo console do servidor) ----------
+-- ---------- testes (console do servidor ou admin) ----------
+local function admin(src) return src == 0 or IsPlayerAceAllowed(src, Config.adminAce) end
 -- pvpteste <modo>: coloca todos os jogadores conectados (ou bots) no modo
 RegisterCommand('pvpteste', function(src, args)
-    if src > 0 then return end
+    if not admin(src) then return end
     for _, s in ipairs(GetPlayers()) do entrar(tonumber(s), args[1] or 'matamata') end
 end)
 -- pvpdano <vitima> <atacante> <dano>: simula um tiro (credita o kill ao atacante)
 RegisterCommand('pvpdano', function(src, args)
-    if src > 0 then return end
+    if not admin(src) then return end
     ApplyDamageToPed(GetPlayerPed(tonumber(args[1])), tonumber(args[3] or 500), GetPlayerPed(tonumber(args[2])))
 end)
