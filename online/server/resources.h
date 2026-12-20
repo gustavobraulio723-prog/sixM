@@ -102,6 +102,7 @@ private:
     void registerNatives(lvscript::Runtime& rt);
     void rebuildIndex();
     Resource* find(const std::string& name);
+    Resource* findProv(const std::string& name); // nome exato ou quem tem provide 'nome'
 
     Server& srv_;
     std::string dir_;

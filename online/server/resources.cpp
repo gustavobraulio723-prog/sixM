@@ -93,6 +93,16 @@ static bool safeRelPath(const std::string& p) {
     return true;
 }
 
+// '@recurso/caminho' -> (recurso, caminho); false se não tiver essa forma ou o caminho for inseguro
+static bool splitAt(const std::string& s, std::string& res, std::string& path) {
+    if (s.size() < 4 || s[0] != '@') return false;
+    size_t sl = s.find('/');
+    if (sl == std::string::npos || sl < 2) return false;
+    res = s.substr(1, sl - 1);
+    path = s.substr(sl + 1);
+    return safeRelPath(res) && res.find('/') == std::string::npos && safeRelPath(path);
+}
+
 static std::vector<std::string> listFiles(const std::string& dir) {
     std::vector<std::string> out;
     std::error_code ec;
@@ -117,6 +127,10 @@ static std::vector<std::string> expand(const std::vector<std::string>& all, cons
     for (auto& p : patterns) {
         if (!p.is_string()) continue;
         std::string pat = p.get<std::string>();
+        if (!pat.empty() && pat[0] == '@') { // '@outro/arquivo.lua': arquivo de outro recurso (ox_lib, oxmysql...)
+            if (std::find(out.begin(), out.end(), pat) == out.end()) out.push_back(pat);
+            continue;
+        }
         if (pat.find_first_of("*?") == std::string::npos) {
             if (std::find(all.begin(), all.end(), pat) != all.end() && std::find(out.begin(), out.end(), pat) == out.end()) out.push_back(pat);
             continue;
@@ -151,6 +165,22 @@ Resource* ResourceManager::find(const std::string& name) {
     for (auto& r : res_)
         if (r->name == name) return r.get();
     return nullptr;
+}
+
+// nome exato, ou quem declara provide 'nome' no fxmanifest (Qbox: provide 'qb-core'); prefere o que está rodando
+Resource* ResourceManager::findProv(const std::string& name) {
+    if (Resource* r = find(name)) return r;
+    Resource* stopped = nullptr;
+    for (auto& r : res_) {
+        auto it = r->manifest.find("provide");
+        if (it == r->manifest.end() || !it->is_array()) continue;
+        for (auto& v : *it)
+            if (v.is_string() && v.get<std::string>() == name) {
+                if (r->started) return r.get();
+                if (!stopped) stopped = r.get();
+            }
+    }
+    return stopped;
 }
 
 void ResourceManager::scanDir(const std::string& dir, int depth, std::vector<std::pair<std::string, std::string>>& found) {
@@ -242,8 +272,11 @@ end })
 
     auto all = listFiles(r.dir);
     auto bad = [&](const json& list) {
-        for (auto& v : list)
-            if (!v.is_string() || !safeRelPath(v.get<std::string>())) return v.dump();
+        for (auto& v : list) {
+            std::string a, b;
+            if (!v.is_string()) return v.dump();
+            if (v.get<std::string>()[0] == '@' ? !splitAt(v.get<std::string>(), a, b) : !safeRelPath(v.get<std::string>())) return v.dump();
+        }
         return std::string();
     };
     json server = directive(m, {"server_script", "server_scripts"}), client = directive(m, {"client_script", "client_scripts"}),
@@ -291,7 +324,7 @@ end })
     for (auto* l : {&server, &client, &shared, &maps})
         for (auto& p : *l) {
             std::string s = p.get<std::string>();
-            if (s.find_first_of("*?") == std::string::npos && std::find(all.begin(), all.end(), s) == all.end())
+            if (s[0] != '@' && s.find_first_of("*?") == std::string::npos && std::find(all.begin(), all.end(), s) == all.end())
                 log_("[" + r.name + "] aviso: o fxmanifest cita " + s + ", que não existe");
         }
 
@@ -318,6 +351,12 @@ end })
         ResourceFile rf;
         rf.path = f;
         rf.abs = u8(fs::u8path(r.dir) / fs::u8path(f));
+        if (f[0] == '@') { // arquivo de outro recurso: vai junto com este, no mesmo caminho '@outro/arquivo'
+            std::string on, op;
+            Resource* o = splitAt(f, on, op) ? findProv(on) : nullptr;
+            if (!o) continue; // ainda não lido (primeira varredura) ou não existe: o start avisa
+            rf.abs = u8(fs::u8path(o->dir) / fs::u8path(op));
+        }
         std::error_code ec;
         rf.size = fs::file_size(fs::u8path(rf.abs), ec);
         if (ec || rf.size > kMaxFileSize) {
@@ -331,7 +370,7 @@ end })
 }
 
 std::string ResourceManager::state(const std::string& name) {
-    Resource* r = find(name);
+    Resource* r = findProv(name);
     return !r ? "missing" : r->started ? "started" : "stopped";
 }
 
@@ -367,11 +406,23 @@ bool ResourceManager::startInner(const std::string& name, std::string* err, std:
         *err = "dependência circular envolvendo " + name;
         return false;
     }
-    for (auto& d : r->dependencies)
+    for (auto& d : r->dependencies) {
+        if (!d.empty() && d[0] == '/') { // '/server:10731', '/onesync', '/native:0x...', '/gameBuild:...': coisas do FiveM
+            log_("[" + name + "] dependência " + d + " é do FiveM: considerada atendida");
+            continue;
+        }
+        if (Resource* pv = findProv(d); pv && pv->name != d) {
+            if (!startInner(pv->name, err, visiting)) {
+                *err = name + " depende de " + d + " (" + pv->name + "): " + *err;
+                return false;
+            }
+            continue;
+        }
         if (!startInner(d, err, visiting)) {
             *err = name + " depende de " + d + ": " + *err;
             return false;
         }
+    }
     // relê o manifesto (o arquivo pode ter mudado desde o refresh)
     {
         Resource fresh;
@@ -395,7 +446,7 @@ bool ResourceManager::startInner(const std::string& name, std::string* err, std:
         return t && t->started && t->rt ? t->rt.get() : nullptr;
     };
     rt.onCallExport = [this](const std::string& res, const std::string& fn, const json& args, json& out, std::string& e) {
-        Resource* t = find(res);
+        Resource* t = findProv(res);
         if (!t || !t->started || !t->rt) {
             e = "o recurso " + res + " não está rodando";
             return false;
@@ -412,12 +463,20 @@ bool ResourceManager::startInner(const std::string& name, std::string* err, std:
     for (auto* list : {&r->sharedScripts, &r->serverScripts})
         for (auto& f : *list) {
             if (list == &r->serverScripts && std::find(r->sharedScripts.begin(), r->sharedScripts.end(), f) != r->sharedScripts.end()) continue;
-            std::string code;
-            if (!readFile(r->dir + "/" + f, code)) {
+            std::string code, dir = r->dir, rel = f, on;
+            if (f[0] == '@') {
+                Resource* o = splitAt(f, on, rel) ? findProv(on) : nullptr;
+                if (!o) {
+                    log_("[" + name + "] " + f + ": o recurso " + on + " não existe na pasta de recursos");
+                    continue;
+                }
+                dir = o->dir;
+            }
+            if (!readFile(dir + "/" + rel, code)) {
                 log_("[" + name + "] não consegui ler " + f);
                 continue;
             }
-            rt.runChunk(code, name + "/" + f);
+            rt.runChunk(code, f[0] == '@' ? f : name + "/" + f);
         }
     // exports declarados no fxmanifest (server_export 'Nome'): função global de mesmo nome
     for (auto& e : directive(r->manifest, {"server_export", "server_exports"}))
@@ -623,6 +682,7 @@ void ResourceManager::rebuildIndex() {
                        {"clientScripts", r->clientScripts},
                        {"uiPage", r->uiPage},
                        {"clientExports", directive(r->manifest, {"export", "exports", "client_export", "client_exports"})},
+                       {"provide", directive(r->manifest, {"provide"})},
                        {"files", fl}});
         if (!r->loadscreen.empty() && loadscreen.is_null())
             loadscreen = {{"resource", r->name}, {"file", r->loadscreen}, {"manualShutdown", r->loadscreenManual}};
@@ -1087,8 +1147,20 @@ void ResourceManager::registerNatives(Runtime& rt) {
         else lua_pushnil(L);
         return 1;
     });
-    rt.reg("LoadResourceFile", [](lua_State* L) -> int { // lê um arquivo de um recurso (só dentro da pasta dele)
+    rt.reg("GetNumResourceMetadata", [](lua_State* L) -> int {
         Resource* r = RM(L).find(luaL_checkstring(L, 1));
+        std::string key = luaL_checkstring(L, 2);
+        lua_pushinteger(L, r && r->manifest.contains(key) && r->manifest[key].is_array() ? (lua_Integer)r->manifest[key].size() : 0);
+        return 1;
+    });
+    rt.reg("GetResourcePath", [](lua_State* L) -> int {
+        Resource* r = RM(L).find(luaL_checkstring(L, 1));
+        if (r) lua_pushstring(L, u8(fs::absolute(fs::u8path(r->dir))).c_str());
+        else lua_pushnil(L);
+        return 1;
+    });
+    rt.reg("LoadResourceFile", [](lua_State* L) -> int { // lê um arquivo de um recurso (só dentro da pasta dele)
+        Resource* r = RM(L).findProv(luaL_checkstring(L, 1));
         std::string path = luaL_checkstring(L, 2), data;
         if (r && safeRelPath(path) && readFile(r->dir + "/" + path, data)) lua_pushlstring(L, data.data(), data.size());
         else lua_pushnil(L);

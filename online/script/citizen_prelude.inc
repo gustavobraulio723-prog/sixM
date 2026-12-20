@@ -276,5 +276,14 @@ end
 
 json.null = json.null or setmetatable({}, { __tostring = function() return 'null' end })
 
+if IsDuplicityVersion() and GetPlayers then
+  GetPlayerFromIndex = GetPlayerFromIndex or function(i) return GetPlayers()[(tonumber(i) or 0) + 1] end
+  DoesPlayerExist = DoesPlayerExist or function(id)
+    id = tostring(id)
+    for _, p in ipairs(GetPlayers()) do if tostring(p) == id then return true end end
+    return false
+  end
+end
+
 GetGameName = GetGameName or function() return IsDuplicityVersion() and 'fxserver' or 'fivem' end
 )LUA"

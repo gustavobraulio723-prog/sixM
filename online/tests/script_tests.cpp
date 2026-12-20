@@ -656,6 +656,57 @@ static void serverTests() {
         c.disconnect();
     });
 
+    test("base estilo FiveM: @outro/arquivo, provide, dependência /onesync, GetCoreObject com funções", [&] {
+        fs::path d = tmpRoot() / "res-fivem";
+        fs::remove_all(d);
+        writeFile(d / "minha_lib" / "fxmanifest.lua", "fx_version 'cerulean'\ngame 'gta5'\nlua54 'yes'\nfiles { 'init.lua' }\n");
+        writeFile(d / "minha_lib" / "init.lua", "lib = { versao = '1.0', ctx = IsDuplicityVersion() and 'server' or 'client' }\n");
+        writeFile(d / "qbx_core" / "fxmanifest.lua", R"(fx_version 'cerulean'
+game 'gta5'
+provide 'qb-core'
+dependencies { '/server:10731', '/onesync', 'minha_lib' }
+shared_scripts { '@minha_lib/init.lua', 'shared.lua' }
+server_script 'server.lua'
+client_script 'client.lua'
+)");
+        writeFile(d / "qbx_core" / "shared.lua", "Shared = { itens = { agua = 1 } }\n");
+        writeFile(d / "qbx_core" / "client.lua", "print('cliente', lib.versao)\n");
+        writeFile(d / "qbx_core" / "server.lua", R"(
+local Core = { Functions = {}, Shared = Shared }
+function Core.Functions.GetPlayer(src) return { PlayerData = { source = src }, Functions = { AddMoney = function(t, v) return 'ok ' .. t .. ' ' .. v end } } end
+exports('GetCoreObject', function() return Core end)
+print('lib no core', lib.versao, lib.ctx, GetNumResourceMetadata(GetCurrentResourceName(), 'provide'))
+)");
+        writeFile(d / "meu_job" / "fxmanifest.lua", "fx_version 'cerulean'\ndependency 'qb-core'\nserver_script 's.lua'\n");
+        writeFile(d / "meu_job" / "s.lua", R"(
+local QBCore = exports['qb-core']:GetCoreObject()
+local P = QBCore.Functions.GetPlayer(5)
+print('job', P.PlayerData.source, P.Functions.AddMoney('cash', 100), GetResourceState('qb-core'), QBCore.Shared.itens.agua)
+local pr = promise.new()
+SetTimeout(0, function() pr:resolve(GetInvokingResource() == nil) end)
+)");
+        lvserver::Config cfg;
+        cfg.resourcesDir = d.string();
+        cfg.resources = {"meu_job"};
+        Harness h(cfg);
+        std::string list = h.server->console("resources");
+        CHECK(list.find("[rodando] qbx_core") != std::string::npos);
+        CHECK(list.find("[rodando] minha_lib") != std::string::npos);
+        CHECK(h.logs.has("lib no core\t1.0\tserver\t1"));
+        CHECK(h.logs.has("job\t5\tok cash 100\tstarted\t1"));
+        CHECK(h.logs.has("/onesync é do FiveM"));
+        // o cliente recebe o arquivo do outro recurso junto, no caminho '@minha_lib/init.lua', e roda antes
+        json idx = json::parse(h.server->resourcesJson());
+        bool achou = false;
+        for (auto& r : idx["resources"])
+            if (r["name"] == "qbx_core") {
+                CHECK(r["sharedScripts"][0] == "@minha_lib/init.lua");
+                CHECK(r["provide"][0] == "qb-core");
+                for (auto& f : r["files"]) achou = achou || f["path"] == "@minha_lib/init.lua";
+            }
+        CHECK(achou);
+    });
+
     test("exemplos banco + loja: dependency, exports, eventos, stop/restart sem derrubar", [&] {
         fs::path ex = fs::path(__FILE__).parent_path().parent_path() / "server" / "resources" / "[exemplos]";
         fs::path d2 = tmpRoot() / "res-banco";
