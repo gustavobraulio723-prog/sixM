@@ -1582,8 +1582,17 @@ impl Carros {
                 }
                 if achado.is_none() && perto_ok {
                     let (c0, c1) = (f32b(pos[0]) | (f32b(pos[1]) << 32), f32b(pos[2]));
-                    let r = j.chamar(g::GET_CLOSEST_VEHICLE, &[c0, c1, f32b(8.0), t.model, 0]);
-                    let e = (r[0], r[1]);
+                    // v175: com o modelo no filtro o jogo devolvia sempre 0 (medido v174c: o kamacho estava a 4 m); busca qualquer
+                    // carro e confere o modelo abaixo
+                    // mesmos flags da busca que ja achou carro no jogo (veiculo.rs): 70, depois 0
+                    let mut e = (0, 0);
+                    for fl in [70u64, 0] {
+                        let r = j.chamar(g::GET_CLOSEST_VEHICLE, &[c0, c1, f32b(8.0), 0, fl]);
+                        e = (r[0], r[1]);
+                        if existe(j, e) && modelo_de(j, e) == t.model {
+                            break;
+                        }
+                    }
                     let usando = j.chamar(g::GET_VEHICLE_PED_IS_USING, &[me.0, me.1, 0]);
                     let ja = (usando[0], usando[1]) == e
                         || self.meu.is_some_and(|(m, _)| m == e)
