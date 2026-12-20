@@ -1,5 +1,5 @@
 // leonida-bots — coloca N jogadores falsos num servidor para testar sincronização e carga.
-// Uso: leonida-bots --host 127.0.0.1 --port 30120 --count 20 [--spread 200] [--name Bot] [--seconds 20] [--observers 4] [--walk]
+// Uso: leonida-bots --host 127.0.0.1 --port 30120 --count 20 [--spread 200] [--name Bot] [--seconds 20] [--observers 4] [--walk] [--build <requiredClient>]
 // Os primeiros "observers" bots também medem a interpolação: cada bot anda num círculo conhecido, então dá para
 // comparar onde o observador desenha cada jogador com onde ele realmente está (erro fora do caminho, atraso, congelados).
 #include "../net/client.h"
@@ -18,6 +18,7 @@
 int main(int argc, char** argv) {
     std::string host = "127.0.0.1", prefix = "Bot";
     bool walk = false;
+    std::string build;
     int port = 30120, count = 10, seconds = 0, observers = 4;
     float spread = 200, cx = 0, cy = 0;
     for (int i = 1; i + 1 < argc; i++) {
@@ -29,6 +30,7 @@ int main(int argc, char** argv) {
         else if (a == "--name") prefix = argv[++i];
         else if (a == "--seconds") seconds = std::atoi(argv[++i]);
         else if (a == "--observers") observers = std::atoi(argv[++i]);
+        else if (a == "--build") build = argv[++i]; // versão do cliente que o servidor exige (requiredClient)
         else if (a == "--walk") walk = true; // velocidade de quem anda a pe (abaixo do limite do servidor)
         else if (a == "--center") { cx = (float)std::atof(argv[++i]); if (i + 1 < argc) cy = (float)std::atof(argv[++i]); }
     }
@@ -44,6 +46,7 @@ int main(int argc, char** argv) {
         p->bot.speed = walk ? 4 + (u(rng) + 1) * 2 : 5 + (u(rng) + 1) * 10;
         p->bot.angle = u(rng) * 3.14f;
         std::string err;
+        if (!build.empty()) p->net.version = std::string(lvnet::kVersion) + "+" + build;
         if (!p->net.connect(host, (uint16_t)port, prefix + std::to_string(i + 1), &err)) {
             std::printf("erro: %s\n", err.c_str());
             return 1;

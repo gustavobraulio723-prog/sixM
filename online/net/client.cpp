@@ -182,7 +182,7 @@ void Client::update(IGameAdapter* game) {
             size_t at = beginMsg(w, Msg::Hello);
             w.u32(nonce_);
             w.str8(wantedName_);
-            w.str8(kVersion);
+            w.str8(version);
             // campos opcionais em ordem: licença, senha (servidores antigos ignoram). Senha sem licença manda licença vazia.
             if (!license.empty() || !password.empty()) w.str8(license);
             if (!password.empty()) w.str8(password.substr(0, 255));

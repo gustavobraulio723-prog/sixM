@@ -96,6 +96,7 @@ public:
                              // atualiza mais devagar (longe ou em multidão) ficam um intervalo de envio + 1 tick atrás
     std::string license;     // licença do launcher (license.h); definir antes de connect(). Vazio = sem conta
     std::string password;    // senha do servidor (vai no Hello depois da licença; vazio = não manda)
+    std::string version = kVersion; // versão mandada no Hello (bots de teste: "1.0.0+<build>" para passar no requiredClient)
     int stateHz = 20;        // envios do estado local por segundo
 
 private:
