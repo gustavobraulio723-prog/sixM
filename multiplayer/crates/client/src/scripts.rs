@@ -3545,6 +3545,14 @@ mod tests {
                 r#"
                 Config = Config or {}
                 Config.ok = true
+                -- v176: funcoes que faltam no GTA VI nao derrubam o script
+                falta_livery = GetVehicleLivery(1)
+                falta_r, falta_g, falta_b = GetVehicleCustomPrimaryColour(1)
+                falta_neon = IsVehicleNeonLightEnabled(1, 0)
+                falta_anim = HasAnimSetLoaded('move_m@drunk')
+                falta_ids = GetPlayerIdentifiers(0)
+                SetVehicleLivery(1, 2)
+                falta_ok = true
                 veh = GetVehiclePedIsIn(PlayerPedId(), false)
                 perto = GetClosestVehicle(0.0, 0.0, 0.0, 5.0)
                 tecla = IsControlJustPressed(0, 38)
@@ -3579,6 +3587,8 @@ mod tests {
         out.logs.extend(o2.logs);
         let app = &s.runtimes[0];
         assert_eq!(app.eval("return Config.ok").unwrap(), json!(true), "Config = Config or {{}} continua funcionando");
+        assert_eq!(app.eval("return falta_ok").unwrap(), json!(true), "funcao que falta no GTA VI nao derruba o script");
+        assert_eq!(app.eval("return {falta_livery, falta_r, falta_b, falta_neon, falta_anim, #falta_ids}").unwrap(), json!([0, 0, 0, false, true, 0]));
         assert_eq!(app.eval("return veh").unwrap(), json!(0));
         assert_eq!(app.eval("return perto").unwrap(), json!(0));
         assert_eq!(app.eval("return tecla").unwrap(), json!(false));

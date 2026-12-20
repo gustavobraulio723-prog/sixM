@@ -357,6 +357,34 @@ do
     'GetGameplayCamRot', 'GetGameplayCamCoord', 'GetFinalRenderedCamCoord', 'SetCurrentPedWeapon', 'GetSelectedPedWeapon',
     'NetworkResurrectLocalPlayer', 'ClearPedTasks', 'ClearPedTasksImmediately', 'SetEntityVelocity', 'GetEntityVelocity',
     'SetPedCoordsKeepVehicle', 'RequestCollisionAtCoord', 'NewLoadSceneStart', 'SetFollowPedCamViewMode' }) do names[n] = true end
+  -- v176: funcoes do FiveM que as bases (qb-core, qbx, ESX, ox_lib, vRP) chamam no cliente e que ainda nao existem
+  -- no GTA VI. Lista medida por varredura dos clientes das bases. Cada uma avisa uma vez e devolve um valor neutro,
+  -- para o script seguir em vez de morrer com 'attempt to call a nil value'.
+  local extra = {}
+  for n in ([[GetVehicleLivery IsVehicleTyreBurst IsVehicleNeonLightEnabled IsToggleModOn GetVehicleExtraColours SetVehicleExtraColours SetVehicleDirtLevel GetVehicleModVariation GetPedBoneIndex DoesExtraExist StopParticleFxLooped SetVehicleNeonLightEnabled SetVehicleLivery SetVehicleExtra SetPlayerModel SetParticleFxNonLoopedColour SetParticleFxNonLoopedAlpha SetParticleFxLoopedColour SetParticleFxLoopedAlpha SetEntityCoordsNoOffset SetDuiUrl ReleaseSoundId NetworkIsInTutorialSession NetworkGetEntityOwner IsVehicleExtraTurnedOn IsVehicleDoorDamaged GetWorldPositionOfEntityBone GetVehicleWindowTint GetVehicleWheelType GetVehicleTyreSmokeColor GetVehicleNumberPlateTextIndex GetVehicleNeonLightsColour GetGameBuildNumber GetEntityType GetEntityBoneIndexByName AttachEntityToEntity TaskStartScenarioInPlace TaskLeaveVehicle StopScreenEffect StartScreenEffect StartParticleFxNonLoopedOnPedBone StartParticleFxNonLoopedOnEntity StartParticleFxNonLoopedAtCoord StartParticleFxLoopedOnEntityBone StartParticleFxLoopedOnEntity SetVehicleWindowTint SetVehicleWheelType SetVehicleTyreFixed SetVehicleTyreBurst SetVehicleOnGroundProperly SetVehicleNumberPlateTextIndex SetVehicleModKit SetVehicleEngineHealth SetVehicleDoorsLockedForPlayer SetVehicleAsNoLongerNeeded SetTimecycleModifier SetTextRenderId SetScaleformMovieAsNoLongerNeeded SetRichPresence SetPtfxAssetNextCall SetPlayerTalkingOverride SetPlayerControl SetPedWeaponTintIndex SetPedStealthMovement SetPedHeadOverlay SetPedAoBlobRendering SetPauseMenuActive SetParticleFxLoopedEvolution SetNuiFocusKeepInput SetHudComponentSize SetFloatingHelpTextWorldPosition SetFloatingHelpTextStyle SetEntityQuaternion SetEntityOrphanMode SetEntityAlpha SetDiscordRichPresenceAction SetCursorLocation SetCamCoord SetBlipFlashesAlternate SetBlipFlashes ResetEntityAlpha ReleaseScriptAudioBank ReleaseNamedScriptAudioBank ReleaseNamedRendertarget PlaySoundFrontend NetworkStartSoloTutorialSession NetworkSetTalkerProximity NetworkIsPlayerConnected NetworkGetPlayerIndexFromPed IsVehicleWindowIntact IsVehicleWheelBrokenOff IsVehicleBumperBrokenOff IsVehicleAConvertible IsPedRagdoll IsPedFalling IsPedCuffed IsPedAPlayer IsNuiFocusKeepingInput IsNetworkLoadingScene HasNamedPtfxAssetLoaded HasCollisionLoadedAroundEntity HasAnimSetLoaded GetVehicleXenonLightsColor GetVehicleWheelWidth GetVehicleWheelSize GetVehicleTyresCanBurst GetVehicleType GetVehicleRoofLivery GetVehiclePetrolTankHealth GetVehiclePedIsTryingToEnter GetVehicleOilLevel GetVehicleNumberOfWheels GetVehicleInteriorColor GetVehicleDirtLevel GetVehicleDashboardColour GetVehicleCustomSecondaryColour GetVehicleCustomPrimaryColour GetVehicleClass GetSoundId GetSeatPedIsTryingToEnter GetResourceMetadata GetPlayerPing GetPlayerIdentifiers GetPlayerIdentifierByType GetPlayerFromIndex GetPlayerEP GetPedSourceOfDeath GetPedParachuteState GetPedHeadOverlayNum GetPedCauseOfDeath GetPedBoneCoords GetNumberOfPedTextureVariations GetNumberOfPedPropTextureVariations GetNumberOfPedPropDrawableVariations GetNumberOfPedDrawableVariations GetNumResourceMetadata GetNumPlayerIndices GetNumHairColors GetNameOfZone GetModTextLabel GetMakeNameFromVehicleModel GetLiveryName GetIsVehicleSecondaryColourCustom GetIsVehiclePrimaryColourCustom GetIsRightVehicleHeadlightDamaged GetIsLeftVehicleHeadlightDamaged GetIsDoorValid GetEntityRoutingBucket GetEntityQuaternion GetDriftTyresEnabled GetClockMinutes GetClockHours GetAmmoInPedWeapon FindNextVehicle FindFirstVehicle EndTextCommandThefeedPostMessagetext EndFindVehicle DrawScaleformMovieFullscreen DoesAnimDictExist CreateVehicleServerSetter ClearPedProp CancelEvent]]):gmatch('%S+') do extra[n] = true end
+  -- 'carregado?': sim, senao o script fica preso num laco esperando
+  local sim = { HasAnimSetLoaded = true, HasNamedPtfxAssetLoaded = true, HasCollisionLoadedAroundEntity = true,
+    DoesAnimDictExist = true, NetworkIsPlayerConnected = true, IsPedAPlayer = true }
+  local tres = { GetVehicleCustomPrimaryColour = true, GetVehicleCustomSecondaryColour = true, GetVehicleTyreSmokeColor = true,
+    GetVehicleNeonLightsColour = true, GetPedBoneCoords = true, GetWorldPositionOfEntityBone = true }
+  local dois = { GetVehicleExtraColours = true }
+  local function padrao(k)
+    if sim[k] then return function() warn(k) return true end end
+    if tres[k] then
+      if k:find('Coords') or k:find('Position') then return function() warn(k) return vector3(0.0, 0.0, 0.0) end end
+      return function() warn(k) return 0, 0, 0 end
+    end
+    if dois[k] then return function() warn(k) return 0, 0 end end
+    if k:match('^Is') or k:match('^Has') or k:match('^Does') or k:match('^Was') or k:match('^Can') then
+      return function() warn(k) return false end
+    end
+    if k:match('^Get') then
+      if k:find('Identifiers') then return function() warn(k) return {} end end
+      if k:find('Health') then return function() warn(k) return 1000.0 end end
+      return function() warn(k) return 0 end
+    end
+    return function() warn(k) return nil end
+  end
   local mt = getmetatable(_G) or {}
   local oldIndex = mt.__index
   mt.__index = function(t, k)
@@ -365,8 +393,8 @@ do
       if type(oldIndex) == 'function' then v = oldIndex(t, k) else v = oldIndex[k] end
       if v ~= nil then return v end
     end
-    if type(k) == 'string' and names[k] then
-      local f = function() warn(k) return nil end
+    if type(k) == 'string' and (names[k] or extra[k]) then
+      local f = padrao(k)
       rawset(t, k, f)
       return f
     end
