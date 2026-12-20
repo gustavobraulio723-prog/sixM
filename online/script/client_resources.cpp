@@ -258,8 +258,13 @@ void ClientResources::startScripts() {
     for (auto& cr : res_) {
         cr.rt = std::make_unique<Runtime>(cr.name, log_, 128u << 20);
         cr.rt->host = this;
+        cr.rt->isServer = false;
         cr.rt->nowMs = now_;
         cr.rt->onTriggerLocal = [this](const std::string& n, const json& a) { triggerLocal(n, a); };
+        cr.rt->findRuntime = [this](const std::string& res) -> Runtime* {
+            ClientResource* t = find(res);
+            return t && t->rt ? t->rt.get() : nullptr;
+        };
         cr.rt->onCallExport = [this](const std::string& res, const std::string& fn, const json& args, json& out, std::string& e) {
             ClientResource* t = find(res);
             if (!t || !t->rt) {

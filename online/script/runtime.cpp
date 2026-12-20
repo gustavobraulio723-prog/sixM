@@ -66,6 +66,10 @@ end
 Citizen = { CreateThread = CreateThread, Wait = Wait, SetTimeout = SetTimeout, Trace = print }
 )LUA";
 
+static const char* kCitizenPrelude =
+#include "citizen_prelude.inc"
+    ;
+
 // ------------------------------------------------------------------ memória e instruções
 
 void* Runtime::alloc(void* ud, void* ptr, size_t osize, size_t nsize) {
@@ -166,10 +170,26 @@ static int l_removeEventHandler(lua_State* L) {
     return 0;
 }
 
+static thread_local std::vector<std::string> gInvokers; // GetInvokingResource(): quem chamou o export/função/evento local
+
+struct InvokerScope {
+    explicit InvokerScope(const std::string& r) { gInvokers.push_back(r); }
+    ~InvokerScope() { gInvokers.pop_back(); }
+};
+
+static int l_getInvokingResource(lua_State* L) {
+    const std::string& me = Runtime::from(L)->resource();
+    for (auto it = gInvokers.rbegin(); it != gInvokers.rend(); ++it)
+        if (*it != me) return lua_pushlstring(L, it->data(), it->size()), 1;
+    lua_pushnil(L);
+    return 1;
+}
+
 static int l_triggerEvent(lua_State* L) {
     const char* name = luaL_checkstring(L, 1);
     Runtime* r = Runtime::from(L);
-    json args = r->argsToJson(L, 2);
+    json args = r->argsToJson(L, 2, true); // evento local: callbacks (ESX antigo: TriggerEvent('esx:getSharedObject', cb)) passam
+    InvokerScope inv(r->resource());
     if (r->onTriggerLocal) r->onTriggerLocal(name, args);
     else r->dispatch(name, args, 0);
     return 0;
@@ -219,10 +239,13 @@ static int l_callExport(lua_State* L) {
     int nret = 0;
     {
         std::string res = luaL_checkstring(L, 1), name = luaL_checkstring(L, 2), err;
-        json args = r->argsToJson(L, 3), out;
+        json args = r->argsToJson(L, 3, true), out;
         bool ok = false;
         if (!r->onCallExport) err = "exports não disponíveis aqui";
-        else ok = r->onCallExport(res, name, args, out, err);
+        else {
+            InvokerScope inv(r->resource());
+            ok = r->onCallExport(res, name, args, out, err);
+        }
         if (!ok) {
             lua_pushstring(L, ("exports['" + res + "']." + name + ": " + err).c_str());
         } else {
@@ -267,13 +290,18 @@ bool Runtime::callExport(const std::string& name, const json& args, json& out, s
         err = "o recurso " + resource_ + " não tem o export '" + name + "'";
         return false;
     }
+    return pcallRef(it->second, args, out, err, "export '" + name + "'");
+}
+
+// roda uma função guardada numa pilha própria (não mexe no que o recurso estiver fazendo), sem Wait
+bool Runtime::pcallRef(int luaRef, const json& args, json& out, std::string& err, const std::string& what) {
     if (gExportDepth >= 16) {
         err = "exports encadeados demais (um chama o outro sem parar?)";
         return false;
     }
-    lua_State* th = lua_newthread(L_); // pilha própria: não mexe no que o recurso estiver fazendo
+    lua_State* th = lua_newthread(L_);
     int tref = luaL_ref(L_, LUA_REGISTRYINDEX);
-    lua_rawgeti(th, LUA_REGISTRYINDEX, it->second);
+    lua_rawgeti(th, LUA_REGISTRYINDEX, luaRef);
     int n = 0;
     if (args.is_array())
         for (auto& a : args) {
@@ -290,21 +318,170 @@ bool Runtime::callExport(const std::string& name, const json& args, json& out, s
     bool ok = st == LUA_OK;
     if (ok) {
         out = json::array();
+        int old = jsonMode_;
+        jsonMode_ = 3;
         for (int i = 1, top = lua_gettop(th); i <= top; i++) out.push_back(toJson(th, i));
+        jsonMode_ = old;
     } else {
         const char* m = lua_tostring(th, -1);
         err = m ? m : "erro desconhecido";
-        log("erro no export '" + name + "': " + err);
+        log("erro no " + what + ": " + err);
     }
     lua_settop(th, 0);
     luaL_unref(L_, LUA_REGISTRYINDEX, tref);
     return ok;
 }
 
+// ------------------------------------------------------------------ referências de função
+
+static uint64_t gNextGen = 1;
+
+int Runtime::funcRefId(lua_State* L, int idx) {
+    idx = lua_absindex(L, idx);
+    lua_rawgeti(L, LUA_REGISTRYINDEX, fnIdsRef_);
+    lua_pushvalue(L, idx);
+    lua_rawget(L, -2);
+    int id = lua_isinteger(L, -1) ? (int)lua_tointeger(L, -1) : 0;
+    lua_pop(L, 1);
+    if (id && fnRefs_.count(id)) {
+        lua_pop(L, 1);
+        fnRefs_[id].madeAt = nowMs;
+        return id;
+    }
+    id = nextFnId_++;
+    lua_pushvalue(L, idx);
+    lua_pushinteger(L, id);
+    lua_rawset(L, -3);
+    lua_pop(L, 1);
+    lua_pushvalue(L, idx);
+    fnRefs_[id] = FnRef{luaL_ref(L, LUA_REGISTRYINDEX), 0, nowMs};
+    return id;
+}
+
+void Runtime::retainFuncRef(int id) {
+    if (auto it = fnRefs_.find(id); it != fnRefs_.end()) it->second.count++;
+}
+
+void Runtime::releaseFuncRef(int id) {
+    auto it = fnRefs_.find(id);
+    if (it == fnRefs_.end()) return;
+    if (--it->second.count > 0) return;
+    luaL_unref(L_, LUA_REGISTRYINDEX, it->second.luaRef);
+    fnRefs_.erase(it);
+}
+
+bool Runtime::callFuncRef(int id, const json& args, json& out, std::string& err) {
+    auto it = fnRefs_.find(id);
+    if (it == fnRefs_.end()) {
+        err = "a função de " + resource_ + " não existe mais";
+        return false;
+    }
+    return pcallRef(it->second.luaRef, args, out, err, "função passada por " + resource_);
+}
+
+static bool splitRef(const std::string& ref, std::string& res, uint64_t& gen, int& id) {
+    size_t b = ref.rfind(':');
+    if (b == std::string::npos || b == 0) return false;
+    size_t a = ref.rfind(':', b - 1);
+    if (a == std::string::npos || a == 0) return false;
+    res = ref.substr(0, a);
+    char* e = nullptr;
+    gen = std::strtoull(ref.c_str() + a + 1, &e, 10);
+    if (e != ref.c_str() + b) return false;
+    long v = std::strtol(ref.c_str() + b + 1, &e, 10);
+    if (*e || v <= 0) return false;
+    id = (int)v;
+    return true;
+}
+
+// upvalues: 1 = texto da referência, 2 = tabela-guarda (o __gc dela solta a referência no dono)
+int refStub(lua_State* L) {
+    Runtime* r = Runtime::from(L);
+    std::string res, err;
+    uint64_t gen = 0;
+    int id = 0;
+    json out;
+    bool ok = false;
+    {
+        std::string ref = lua_tostring(L, lua_upvalueindex(1));
+        if (!splitRef(ref, res, gen, id)) err = "referência inválida";
+        else {
+            Runtime* o = r->findRuntime ? r->findRuntime(res) : nullptr;
+            if (!o || o->generation() != gen) err = "o recurso " + res + " parou ou reiniciou";
+            else {
+                json args = r->argsToJson(L, 1, true);
+                InvokerScope inv(r->resource());
+                ok = o->callFuncRef(id, args, out, err);
+            }
+        }
+        if (ok) {
+            lua_settop(L, 0);
+            int n = 0;
+            if (out.is_array())
+                for (auto& v : out) {
+                    luaL_checkstack(L, 4, "retorno");
+                    r->pushJson(L, v);
+                    n++;
+                }
+            return n;
+        }
+        lua_pushstring(L, ("função de " + res + ": " + err).c_str());
+    }
+    return lua_error(L);
+}
+
+int refRelease(lua_State* L) {
+    Runtime* r = Runtime::from(L);
+    if (!r->findRuntime) return 0; // este estado está fechando
+    lua_getfield(L, 1, "r");
+    std::string ref = lua_tostring(L, -1) ? lua_tostring(L, -1) : "";
+    lua_pop(L, 1);
+    std::string res;
+    uint64_t gen = 0;
+    int id = 0;
+    if (!splitRef(ref, res, gen, id)) return 0;
+    Runtime* o = r->findRuntime(res);
+    if (o && o != r && o->generation() == gen) o->releaseFuncRef(id);
+    return 0;
+}
+
+void Runtime::pushFuncRef(lua_State* L, const std::string& ref) {
+    std::string res;
+    uint64_t gen = 0;
+    int id = 0;
+    if (!splitRef(ref, res, gen, id)) return lua_pushnil(L);
+    if (res == resource_ && gen == gen_) { // voltou para o dono: a própria função
+        auto it = fnRefs_.find(id);
+        if (it == fnRefs_.end()) return lua_pushnil(L);
+        lua_rawgeti(L, LUA_REGISTRYINDEX, it->second.luaRef);
+        return;
+    }
+    Runtime* o = findRuntime ? findRuntime(res) : nullptr;
+    if (o && o->generation() == gen) o->retainFuncRef(id);
+    else o = nullptr;
+    lua_pushlstring(L, ref.data(), ref.size());
+    lua_createtable(L, 0, 1); // guarda
+    lua_pushlstring(L, ref.data(), ref.size());
+    lua_setfield(L, -2, "r");
+    if (o) {
+        lua_createtable(L, 0, 1);
+        lua_pushcfunction(L, refRelease);
+        lua_setfield(L, -2, "__gc");
+        lua_setmetatable(L, -2);
+    }
+    lua_pushcclosure(L, refStub, 2);
+}
+
 // ------------------------------------------------------------------ Runtime
 
-Runtime::Runtime(std::string resource, LogFn log, size_t memLimit) : resource_(std::move(resource)), log_(std::move(log)), limit_(memLimit) {
+Runtime::Runtime(std::string resource, LogFn log, size_t memLimit) : resource_(std::move(resource)), log_(std::move(log)), limit_(memLimit), gen_(gNextGen++) {
     L_ = lua_newstate(alloc, this);
+    lua_newtable(L_); // função -> id (chaves fracas)
+    lua_createtable(L_, 0, 1);
+    lua_pushstring(L_, "k");
+    lua_setfield(L_, -2, "__mode");
+    lua_setmetatable(L_, -2);
+    fnIdsRef_ = luaL_ref(L_, LUA_REGISTRYINDEX);
     // bibliotecas seguras (sem io, package, debug; os só com relógio/data)
     static const luaL_Reg libs[] = {{LUA_GNAME, luaopen_base},       {LUA_COLIBNAME, luaopen_coroutine}, {LUA_TABLIBNAME, luaopen_table},
                                     {LUA_STRLIBNAME, luaopen_string}, {LUA_MATHLIBNAME, luaopen_math},    {LUA_UTF8LIBNAME, luaopen_utf8},
@@ -313,6 +490,19 @@ Runtime::Runtime(std::string resource, LogFn log, size_t memLimit) : resource_(s
         luaL_requiref(L_, l.name, l.func, 1);
         lua_pop(L_, 1);
     }
+    // debug só com traceback e getinfo (as bases usam para mensagens de erro; nada que mexa em upvalues/registro)
+    luaL_requiref(L_, LUA_DBLIBNAME, luaopen_debug, 0);
+    lua_createtable(L_, 0, 2);
+    lua_getfield(L_, -2, "traceback");
+    lua_setfield(L_, -2, "traceback");
+    lua_getfield(L_, -2, "getinfo");
+    lua_setfield(L_, -2, "getinfo");
+    lua_setglobal(L_, "debug");
+    lua_pop(L_, 1);
+    lua_getfield(L_, LUA_REGISTRYINDEX, LUA_LOADED_TABLE); // o original não fica acessível
+    lua_pushnil(L_);
+    lua_setfield(L_, -2, LUA_DBLIBNAME);
+    lua_pop(L_, 1);
     lua_getglobal(L_, "os");
     for (const char* k : {"execute", "exit", "remove", "rename", "tmpname", "getenv", "setlocale"}) {
         lua_pushnil(L_);
@@ -337,6 +527,7 @@ Runtime::Runtime(std::string resource, LogFn log, size_t memLimit) : resource_(s
     reg("TriggerEvent", l_triggerEvent);
     reg("CancelEvent", l_cancelEvent);
     reg("WasEventCanceled", l_wasCanceled);
+    reg("GetInvokingResource", l_getInvokingResource);
     reg("_LV_RegisterExport", l_registerExport);
     reg("_LV_CallExport", l_callExport);
     reg("SetTimeout", [](lua_State* L) -> int {
@@ -357,6 +548,7 @@ Runtime::Runtime(std::string resource, LogFn log, size_t memLimit) : resource_(s
 }
 
 Runtime::~Runtime() {
+    findRuntime = nullptr; // os __gc das funções-espelho não mexem em outros recursos durante o fechamento
     if (L_) lua_close(L_);
 }
 
@@ -367,10 +559,14 @@ void Runtime::reg(const char* name, lua_CFunction f) {
 
 void Runtime::finishSetup() {
     instr_ = 0;
-    if (luaL_dostring(L_, kPrelude) != LUA_OK) {
-        log(std::string("erro interno no prelúdio: ") + lua_tostring(L_, -1));
-        lua_pop(L_, 1);
-    }
+    lua_pushboolean(L_, isServer);
+    lua_pushcclosure(L_, [](lua_State* L) -> int { lua_pushvalue(L, lua_upvalueindex(1)); return 1; }, 1);
+    lua_setglobal(L_, "IsDuplicityVersion");
+    for (const char* code : {kPrelude, kCitizenPrelude})
+        if (luaL_dostring(L_, code) != LUA_OK) {
+            log(std::string("erro interno no prelúdio: ") + lua_tostring(L_, -1));
+            lua_pop(L_, 1);
+        }
 }
 
 void Runtime::log(const std::string& msg) {
@@ -457,6 +653,12 @@ void Runtime::resume(lua_State* co, int threadRef, int nargs, const std::string&
 
 void Runtime::tick(int64_t now) {
     nowMs = now;
+    for (auto it = fnRefs_.begin(); it != fnRefs_.end();) { // referências que ninguém pegou em 60 s
+        if (it->second.count <= 0 && now - it->second.madeAt > 60000) {
+            luaL_unref(L_, LUA_REGISTRYINDEX, it->second.luaRef);
+            it = fnRefs_.erase(it);
+        } else ++it;
+    }
     std::vector<Task> due, keep;
     for (auto& t : tasks_) (t.wakeAt <= now ? due : keep).push_back(t);
     tasks_.swap(keep);
@@ -508,12 +710,14 @@ json Runtime::toJson(lua_State* L, int idx, int depth) {
         // array se as chaves forem 1..n
         lua_Integer len = (lua_Integer)lua_rawlen(L, idx);
         size_t count = 0;
+        bool onlySeq = true; // todas as chaves são inteiros 1..len (table.pack tem 'n' e buracos: não é lista)
         lua_pushnil(L);
         while (lua_next(L, idx)) {
             count++;
+            if (!lua_isinteger(L, -2) || lua_tointeger(L, -2) < 1 || lua_tointeger(L, -2) > len) onlySeq = false;
             lua_pop(L, 1);
         }
-        if (len > 0 && (size_t)len == count) {
+        if (len > 0 && onlySeq && (size_t)len == count) {
             json arr = json::array();
             for (lua_Integer i = 1; i <= len; i++) {
                 lua_rawgeti(L, idx, i);
@@ -523,11 +727,13 @@ json Runtime::toJson(lua_State* L, int idx, int depth) {
             return arr;
         }
         json obj = json::object();
+        json nk = json::array();
         lua_pushnil(L);
         while (lua_next(L, idx)) {
             std::string key;
             if (lua_type(L, -2) == LUA_TSTRING) key = lua_tostring(L, -2);
             else if (lua_type(L, -2) == LUA_TNUMBER) {
+                if ((jsonMode_ & 1) && lua_isinteger(L, -2)) nk.push_back((int64_t)lua_tointeger(L, -2));
                 lua_pushvalue(L, -2);
                 key = lua_tostring(L, -1);
                 lua_pop(L, 1);
@@ -535,9 +741,18 @@ json Runtime::toJson(lua_State* L, int idx, int depth) {
             if (!key.empty()) obj[key] = toJson(L, -1, depth + 1);
             lua_pop(L, 1);
         }
+        if (!nk.empty()) obj["__lv_nk"] = std::move(nk);
         return obj;
     }
-    default: return nullptr; // funções/userdata não atravessam a rede
+    case LUA_TFUNCTION:
+        if ((jsonMode_ & 2) && lua_tocfunction(L, idx) == refStub && lua_getupvalue(L, idx, 1)) { // espelho: manda a referência original
+            json r{{"__cfx_functionReference", lua_tostring(L, -1)}};
+            lua_pop(L, 1);
+            return r;
+        }
+        if (jsonMode_ & 2) return json{{"__cfx_functionReference", resource_ + ":" + std::to_string(gen_) + ":" + std::to_string(funcRefId(L, idx))}};
+        return nullptr;
+    default: return nullptr; // userdata não atravessa
     }
 }
 
@@ -576,8 +791,26 @@ void Runtime::pushJson(lua_State* L, const json& j) {
             pushVector3(L, j["x"].get<double>(), j["y"].get<double>(), j["z"].get<double>());
             break;
         }
+        if (j.size() == 1) {
+            auto f = j.find("__cfx_functionReference");
+            if (f != j.end() && f->is_string()) {
+                pushFuncRef(L, f->get<std::string>());
+                break;
+            }
+        }
+        std::set<std::string> nums;
+        if (auto nk = j.find("__lv_nk"); nk != j.end() && nk->is_array())
+            for (auto& k : *nk)
+                if (k.is_number_integer()) nums.insert(std::to_string(k.get<int64_t>()));
         lua_createtable(L, 0, (int)j.size());
         for (auto& [k, v] : j.items()) {
+            if (k == "__lv_nk") continue;
+            if (nums.count(k)) {
+                lua_pushinteger(L, (lua_Integer)std::strtoll(k.c_str(), nullptr, 10));
+                pushJson(L, v);
+                lua_rawset(L, -3);
+                continue;
+            }
             pushJson(L, v);
             lua_setfield(L, -2, k.c_str());
         }
@@ -587,10 +820,13 @@ void Runtime::pushJson(lua_State* L, const json& j) {
     }
 }
 
-json Runtime::argsToJson(lua_State* L, int from) {
+json Runtime::argsToJson(lua_State* L, int from, bool funcRefs) {
+    int old = jsonMode_;
+    jsonMode_ = funcRefs ? 3 : 1;
     json a = json::array();
     int top = lua_gettop(L);
     for (int i = from; i <= top; i++) a.push_back(toJson(L, i));
+    jsonMode_ = old;
     return a;
 }
 

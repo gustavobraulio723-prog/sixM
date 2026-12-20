@@ -389,6 +389,11 @@ bool ResourceManager::startInner(const std::string& name, std::string* err, std:
     rt.host = this;
     rt.nowMs = now_;
     rt.onTriggerLocal = [this](const std::string& ev, const json& args) { trigger(ev, args, 0); };
+    rt.findRuntime = [this](const std::string& res) -> Runtime* {
+        Resource* t = find(res);
+        if (t && t->rt) t->rt->nowMs = now_;
+        return t && t->started && t->rt ? t->rt.get() : nullptr;
+    };
     rt.onCallExport = [this](const std::string& res, const std::string& fn, const json& args, json& out, std::string& e) {
         Resource* t = find(res);
         if (!t || !t->started || !t->rt) {

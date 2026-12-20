@@ -81,7 +81,7 @@ static void runtimeTests() {
         lvscript::Runtime rt("t", [&](const std::string& s) { logs.add(s); });
         rt.finishSetup();
         rt.runChunk(R"(
-            print(io == nil, os.execute == nil, dofile == nil, package == nil, require == nil, debug == nil)
+            print(io == nil, os.execute == nil, dofile == nil, package == nil, require == nil, debug.sethook == nil and debug.getupvalue == nil and debug.getregistry == nil and debug.setupvalue == nil)
             local f, err = load(string.dump(function() end))
             print('bytecode', f == nil)
             print('clock', type(os.clock()), type(os.time()))
@@ -199,6 +199,133 @@ print('vivo')
         CHECK(logs.has("inf\tfalse") && logs.has("encadeados demais"));
         CHECK(logs.has("espera\tfalse"));
         CHECK(logs.has("vivo"));
+    });
+
+    test("funções atravessando exports e eventos locais (estilo GetCoreObject), chaves numéricas", [] {
+        Logs logs;
+        auto L = [&](const std::string& s) { logs.add(s); };
+        auto a = std::make_unique<lvscript::Runtime>("qb-core", L);
+        auto b = std::make_unique<lvscript::Runtime>("meu-script", L);
+        std::map<std::string, lvscript::Runtime*> all{{"qb-core", a.get()}, {"meu-script", b.get()}};
+        std::vector<std::pair<std::string, json>> local;
+        for (auto* r : {a.get(), b.get()}) {
+            r->onCallExport = [&](const std::string& res, const std::string& fn, const json& args, json& out, std::string& err) {
+                if (!all.count(res)) { err = "o recurso " + res + " não está rodando"; return false; }
+                return all[res]->callExport(fn, args, out, err);
+            };
+            r->findRuntime = [&](const std::string& res) -> lvscript::Runtime* { return all.count(res) ? all[res] : nullptr; };
+            r->onTriggerLocal = [&](const std::string& ev, const json& args) { for (auto& [_, x] : all) x->dispatch(ev, args, 0); };
+            r->finishSetup();
+        }
+        a->runChunk(R"(
+local Core = { Functions = {}, Players = {}, Shared = { Items = { agua = { label = 'Água' } } } }
+local contador = 0
+function Core.Functions.Soma(x, y) contador = contador + 1 return x + y end
+function Core.Functions.Conta() return contador end
+function Core.Functions.ComCallback(cb) cb('oi', 42) end
+function Core.Functions.Guarda(cb) Core.guardado = cb end
+function Core.Functions.ChamaGuardado() return Core.guardado(7) end
+function Core.Functions.MesmaFuncao(f) return f == Core.Functions.Soma end
+exports('GetCoreObject', function() return Core end)
+AddEventHandler('esx:getSharedObject', function(cb) cb(Core) end)
+exports('Pack', function(...) local t = table.pack(...) return t end)
+exports('Slots', function() return { [3] = 'pistola', [7] = 'agua', nome = 'mochila' } end)
+)", "core.lua");
+        b->runChunk(R"(
+local QB = exports['qb-core']:GetCoreObject()
+print('tipo', type(QB.Functions.Soma), QB.Shared.Items.agua.label)
+print('soma', QB.Functions.Soma(2, 3), QB.Functions.Soma(10, 1), QB.Functions.Conta())
+QB.Functions.ComCallback(function(a, n) print('callback', a, n) end)
+QB.Functions.Guarda(function(x) return x * 2 end)
+print('guardado', QB.Functions.ChamaGuardado())
+print('mesma', QB.Functions.MesmaFuncao(QB.Functions.Soma))
+local ESX
+TriggerEvent('esx:getSharedObject', function(obj) ESX = obj end)
+print('esx', ESX and ESX.Functions.Soma(1, 1))
+local p = exports['qb-core']:Pack('a', nil, 'c')
+print('pack', p.n, p[1], p[2], p[3], math.type(p.n))
+local s = exports['qb-core']:Slots()
+print('slots', s[3], s[7], s.nome, s['3'])
+print('erro', pcall(QB.Functions.Soma, 'x', {}))
+)", "script.lua");
+        CHECK(logs.has("tipo\tfunction\tÁgua"));
+        CHECK(logs.has("soma\t5\t11\t2"));
+        CHECK(logs.has("callback\toi\t42"));
+        CHECK(logs.has("guardado\t14"));
+        CHECK(logs.has("mesma\ttrue"));
+        CHECK(logs.has("esx\t2"));
+        CHECK(logs.has("pack\t3\ta\tnil\tc\tinteger"));
+        CHECK(logs.has("slots\tpistola\tagua\tmochila\tnil"));
+        CHECK(logs.has("erro\tfalse"));
+        // espelhos soltos pelo coletor: a referência no dono some
+        size_t antes = a->funcRefCount();
+        CHECK(antes > 0);
+        for (int i = 0; i < 2; i++) // os dois lados guardam espelhos um do outro (callbacks): coleta nos dois
+            for (auto* r : {a.get(), b.get()}) r->runChunk("collectgarbage() collectgarbage()", "gc.lua");
+        a->tick(1); // nada é soltado antes de 60 s se ninguém pegou; os pegos somem pelo __gc
+        CHECK(a->funcRefCount() < antes);
+        // dono parado: a função-espelho dá erro em vez de travar
+        b->runChunk("Q2 = exports['qb-core']:GetCoreObject()", "q2.lua");
+        all.erase("qb-core");
+        a.reset();
+        b->runChunk("print('parou', pcall(Q2.Functions.Soma, 1, 2))", "p.lua");
+        CHECK(logs.has("parou\tfalse"));
+        b->runChunk("Q2 = nil collectgarbage() print('fim')", "f.lua");
+        CHECK(logs.has("fim"));
+        // JSON puro (json.encode) não leva marcas
+        b->runChunk("print('json', json.encode({[5]='x'}))", "j.lua");
+        CHECK(logs.has("json\t{\"5\":\"x\"}"));
+    });
+
+    test("Citizen do FiveM: promise/Await, ClearTimeout, msgpack, vetores, joaat, GetInvokingResource", [] {
+        Logs logs;
+        auto L = [&](const std::string& s) { logs.add(s); };
+        lvscript::Runtime a("a", L), b("b", L);
+        std::map<std::string, lvscript::Runtime*> all{{"a", &a}, {"b", &b}};
+        for (auto* r : {&a, &b}) {
+            r->onCallExport = [&](const std::string& res, const std::string& fn, const json& args, json& out, std::string& err) {
+                return all[res]->callExport(fn, args, out, err);
+            };
+            r->findRuntime = [&](const std::string& res) -> lvscript::Runtime* { return all.count(res) ? all[res] : nullptr; };
+        }
+        b.isServer = false;
+        a.finishSetup();
+        b.finishSetup();
+        b.runChunk("exports('Quem', function() return GetInvokingResource() end)", "b.lua");
+        a.runChunk(R"(
+print('lado', IsDuplicityVersion(), GetGameName(), type(debug.traceback('x')))
+print('invocador', exports.b:Quem(), GetInvokingResource())
+local p = promise.new()
+CreateThread(function() print('await', Citizen.Await(p)) end)
+SetTimeout(50, function() p:resolve('pronto') end)
+local id = SetTimeout(10, function() print('nao devia') end)
+ClearTimeout(id)
+local enc = msgpack.pack({ 1, 2, { nome = 'Ana', idade = 31, saldo = 1500.5, ativo = true } })
+local d = msgpack.unpack(enc)
+print('msgpack', d[1], d[2], d[3].nome, d[3].idade, d[3].saldo, d[3].ativo, math.type(d[3].idade))
+print('msgpack2', msgpack.unpack(msgpack.pack(-5, 'x', nil, 70000, -70000, 2^40)))
+local v = vector4(1, 2, 3, 4) + vector4(1, 1, 1, 1)
+print('vec', v.x, v.w, #vector2(3, 4), tostring(v.xyz))
+print('hash', GetHashKey('adder'), joaat('ADDER'))
+local q = promise.new()
+q:reject('falhou')
+CreateThread(function() print('rej', pcall(Citizen.Await, q)) end)
+print('all', type(promise.all), table.create(10, 0) ~= nil)
+)", "a.lua");
+        for (int64_t t = 0; t <= 200; t += 10) {
+            a.tick(t);
+            b.tick(t);
+        }
+        CHECK(logs.has("lado\ttrue\tfxserver\tstring"));
+        CHECK(logs.has("invocador\ta\tnil"));
+        CHECK(logs.has("await\tpronto"));
+        CHECK(!logs.has("nao devia"));
+        CHECK(logs.has("msgpack\t1\t2\tAna\t31\t1500.5\ttrue\tinteger"));
+        CHECK(logs.has("msgpack2\t-5\tx\tnil\t70000\t-70000\t1099511627776.0"));
+        CHECK(logs.has("vec\t2.0\t5.0\t5.0\tvector3(2.00, 3.00, 4.00)"));
+        CHECK(logs.has("hash\t-1216765807\t-1216765807")); // joaat("adder") = 0xB779A091
+        CHECK(logs.has("rej\tfalse\tfalhou"));
+        CHECK(logs.has("all\tfunction\ttrue"));
     });
 
     test("erro de script mostra arquivo e linha", [] {

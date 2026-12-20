@@ -44,18 +44,32 @@ public:
     void tick(int64_t nowMs); // retoma Waits e SetTimeouts vencidos
 
     void log(const std::string& msg);
+    // toJson: JSON puro (json.encode, NUI, HTTP). argsToJson: transporte de eventos/exports — tabelas com
+    // chaves inteiras fora da sequência 1..n (table.pack, slots) levam a lista dessas chaves em "__lv_nk"
+    // para voltarem como número; pushJson entende isso e as referências de função (ver abaixo).
     json toJson(lua_State* L, int idx, int depth = 0);
     void pushJson(lua_State* L, const json& j);
-    json argsToJson(lua_State* L, int from); // de "from" até o topo, como array
+    json argsToJson(lua_State* L, int from, bool funcRefs = false); // de "from" até o topo, como array
     void pushVector3(lua_State* L, double x, double y, double z);
 
     // ganchos que o hospedeiro (servidor ou cliente) preenche
     void* host = nullptr;
+    bool isServer = true; // IsDuplicityVersion(); defina antes de finishSetup
     std::function<void(const std::string& name, const json& args)> onTriggerLocal; // TriggerEvent
     int64_t nowMs = 0;
     // exports['recurso']:funcao(...): o hospedeiro acha o recurso e chama callExport nele.
     // Argumentos e retornos atravessam como JSON (funções viram nil). false + err se falhar.
     std::function<bool(const std::string& res, const std::string& name, const json& args, json& out, std::string& err)> onCallExport;
+
+    // Funções atravessando recursos no mesmo processo (exports, TriggerEvent local), como no FiveM:
+    // a função fica guardada no dono e vai como {"__cfx_functionReference": "recurso:geração:id"};
+    // do outro lado vira uma função Lua que chama de volta o dono na hora. O hospedeiro diz quem é quem.
+    std::function<Runtime*(const std::string& res)> findRuntime;
+    uint64_t generation() const { return gen_; }
+    bool callFuncRef(int id, const json& args, json& out, std::string& err);
+    void retainFuncRef(int id);
+    void releaseFuncRef(int id);
+    size_t funcRefCount() const { return fnRefs_.size(); }
 
     // exports deste recurso
     bool callExport(const std::string& name, const json& args, json& out, std::string& err);
@@ -93,6 +107,22 @@ private:
     int nextHandlerId_ = 1;
     std::map<lua_State*, std::string> what_;
     std::map<std::string, int> exports_; // nome -> ref da função
+
+    struct FnRef {
+        int luaRef;
+        int count = 0;     // quantas funções-espelho vivas em outros recursos
+        int64_t madeAt = 0; // sem espelho por 60 s = ninguém pegou: solta
+    };
+    friend int refStub(lua_State* L);
+    friend int refRelease(lua_State* L);
+    bool pcallRef(int luaRef, const json& args, json& out, std::string& err, const std::string& what);
+    int funcRefId(lua_State* L, int idx); // guarda (ou acha) a função e devolve o id
+    void pushFuncRef(lua_State* L, const std::string& ref);
+    uint64_t gen_;
+    int jsonMode_ = 0; // bits: 1 = chaves numéricas marcadas, 2 = funções viram referência
+    std::map<int, FnRef> fnRefs_;
+    int nextFnId_ = 1;
+    int fnIdsRef_ = -2; // tabela fraca função -> id (no registro do Lua)
 };
 
 } // namespace lvscript
