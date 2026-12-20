@@ -5,7 +5,18 @@ Config = {}
 Config.arenas = {
     porto = { nome = 'Porto', centro = { x = -2075.13, y = -548.85, z = 5.07 }, raio = 60.0 },
     praia = { nome = 'Vice Beach', centro = { x = -59.35, y = -1873.96, z = 5.0 }, raio = 50.0 },
+    -- ponto onde o jogo nasce o jogador sem servidor (medido no log: freemode -1146.4 -1452.9 9.2)
+    cidade = { nome = 'Cidade', centro = { x = -1146.4, y = -1452.9, z = 9.2 }, raio = 55.0 },
 }
+-- cada partida sorteia uma arena desta lista do modo (se tiver); sem lista usa 'arena'
+Config.rotacao = {
+    matamata = { 'porto', 'praia', 'cidade' },
+    royale = { 'praia', 'porto', 'cidade' },
+    ressurgencia = { 'praia', 'porto', 'cidade' },
+}
+-- loot do Battle Royale: quantos pontos de arma aparecem na arena e a distancia para pegar (m)
+Config.lootQuantidade = 12
+Config.lootPegar = 2.5
 -- pontos de nascer: em volta do centro, a esta distancia (metros)
 Config.anelNascer = { 12.0, 22.0, 32.0 }
 

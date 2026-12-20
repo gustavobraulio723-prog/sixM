@@ -4,6 +4,13 @@ local meus = nil        -- minhas estatisticas
 local feed = {}         -- ultimas mensagens { texto, ate }
 local fimTela = nil
 local menuAberto = false
+local loot = {}         -- id -> { x, y, z, arma, blip }
+local painel = nil      -- 'ranking' | 'admin'
+
+local function limparLoot()
+    for _, l in pairs(loot) do if l.blip then RemoveBlip(l.blip) end end
+    loot = {}
+end
 
 local OURO, ESCURO = '#e8c47a', '#0c0a08e6'
 
@@ -29,8 +36,20 @@ RegisterNetEvent('pvp:estado', function(s) st = s end)
 RegisterNetEvent('pvp:comecou', function() addFeed('VALENDO!') ShowNotification('A partida comecou!') end)
 RegisterNetEvent('pvp:eliminado', function() addFeed('Voce foi eliminado') end)
 RegisterNetEvent('pvp:espectador', function() SixmRemoveAllWeapons() end)
+RegisterNetEvent('pvp:lootLista', function(lista)
+    limparLoot()
+    for _, l in ipairs(lista or {}) do
+        local b = AddBlipForCoord(l.x, l.y, l.z)
+        loot[l.id] = { x = l.x, y = l.y, z = l.z, arma = l.arma, blip = b }
+    end
+end)
+RegisterNetEvent('pvp:lootPego', function(id)
+    local l = loot[id]
+    if l then if l.blip then RemoveBlip(l.blip) end loot[id] = nil end
+end)
 RegisterNetEvent('pvp:saiu', function(motivo)
     st = nil
+    limparLoot()
     SixmRemoveAllWeapons()
     addFeed('Lobby: ' .. tostring(motivo))
 end)
@@ -41,6 +60,7 @@ RegisterNetEvent('pvp:feed', function(f)
     else addFeed(f.texto or '') end
 end)
 RegisterNetEvent('pvp:fim', function(f)
+    limparLoot()
     fimTela = { f = f, ate = GetGameTimer() + 8000 }
 end)
 
@@ -93,6 +113,7 @@ local function menu()
     for _, m in ipairs(modos) do
         t[#t + 1] = { tipo = 'botao', texto = m[2] .. '  -  ' .. m[3], acao = 'pvp_modo', dados = { m = m[1] } }
     end
+    t[#t + 1] = { tipo = 'botao', texto = 'Ranking', acao = 'pvp_ranking' }
     if st then t[#t + 1] = { tipo = 'botao', texto = 'Sair da partida', acao = 'pvp_sair', fundo = '#5a1f18' } end
     t[#t + 1] = { tipo = 'botao', texto = 'Fechar', acao = 'pvp_fechar' }
     SetUi('pvp_menu', t)
@@ -114,12 +135,23 @@ RegisterNuiCallback('pvp_modo', function(d)
 end)
 RegisterNuiCallback('pvp_sair', function() fecharMenu() TriggerServerEvent('pvp:sair') end)
 RegisterNuiCallback('pvp_fechar', fecharMenu)
+RegisterNuiCallback('pvp_ranking', function() fecharMenu() TriggerServerEvent('pvp:ranking') end)
 
 -- F5 abre o menu: confere a tecla a cada quadro (uma checagem a cada 250 ms perde o toque)
 CreateThread(function()
     while true do
         Wait(0)
         if IsControlJustPressed(0, 166) and not menuAberto then menu() end
+        if next(loot) then
+            local me = GetEntityCoords(PlayerPedId())
+            for _, l in pairs(loot) do
+                if math.abs(me.x - l.x) < 40 and math.abs(me.y - l.y) < 40 then
+                    SetDrawOrigin(l.x, l.y, l.z + 0.8)
+                    BeginTextCommandDisplayText('STRING') AddTextComponentSubstringPlayerName('ARMA: ' .. l.arma) EndTextCommandDisplayText(0.0, 0.0)
+                    ClearDrawOrigin()
+                end
+            end
+        end
     end
 end)
 
@@ -144,4 +176,53 @@ CreateThread(function()
             end
         end
     end
+end)
+
+-- ---------- ranking (/ranking) ----------
+local function fecharPainel()
+    SetUi('pvp_painel', nil)
+    SetNuiFocus(false, false)
+    painel = nil
+end
+RegisterNuiCallback('pvp_painel_fechar', fecharPainel)
+RegisterCommand('ranking', function() TriggerServerEvent('pvp:ranking') end)
+RegisterNetEvent('pvp:ranking', function(rows)
+    local t = { tipo = 'coluna', posicao = 'centro', largura = 560, padding = 28, espaco = 8, fundo = '#0c0a08f2', raio = 0, esc = 'pvp_painel_fechar',
+        { tipo = 'texto', texto = 'RANKING', fonte = 'titulo', tamanho = 34, cor = OURO } }
+    if #rows == 0 then t[#t + 1] = { tipo = 'texto', texto = 'Ninguem jogou ainda.', tamanho = 18 } end
+    for i, r in ipairs(rows) do
+        t[#t + 1] = { tipo = 'texto', texto = ('%d. %s   %d vitorias   %d kills   %d mortes'):format(i, r.name, r.wins, r.kills, r.deaths), tamanho = 18 }
+    end
+    t[#t + 1] = { tipo = 'botao', texto = 'Fechar', acao = 'pvp_painel_fechar' }
+    SetUi('pvp_painel', t)
+    SetNuiFocus(true, true)
+    painel = 'ranking'
+end)
+
+-- ---------- painel de admin (/admin) ----------
+RegisterCommand('admin', function() TriggerServerEvent('pvp:adminAbrir') end)
+RegisterNetEvent('pvp:admin', function(lista)
+    local t = { tipo = 'coluna', posicao = 'centro', largura = 640, padding = 28, espaco = 10, fundo = '#0c0a08f2', raio = 0, esc = 'pvp_painel_fechar',
+        { tipo = 'texto', texto = 'ADMIN - PARTIDAS', fonte = 'titulo', tamanho = 32, cor = OURO } }
+    if #lista == 0 then t[#t + 1] = { tipo = 'texto', texto = 'Nenhuma partida aberta.', tamanho = 18 } end
+    for _, p in ipairs(lista) do
+        t[#t + 1] = { tipo = 'linha', espaco = 10,
+            { tipo = 'texto', texto = ('#%d %s  %s  %s  %d jog. / %d vivos'):format(p.id, p.nome, p.arena or '', p.fase, p.jogadores, p.vivos), tamanho = 17 },
+            { tipo = 'botao', texto = 'Comecar', acao = 'pvp_admin', dados = { a = 'comecar', id = p.id } },
+            { tipo = 'botao', texto = 'Parar', acao = 'pvp_admin', dados = { a = 'parar', id = p.id }, fundo = '#5a1f18' },
+        }
+    end
+    t[#t + 1] = { tipo = 'linha', espaco = 8,
+        { tipo = 'botao', texto = '+ Mata-mata', acao = 'pvp_admin', dados = { a = 'criar', m = 'matamata' } },
+        { tipo = 'botao', texto = '+ Royale', acao = 'pvp_admin', dados = { a = 'criar', m = 'royale' } },
+        { tipo = 'botao', texto = '+ Ressurgencia', acao = 'pvp_admin', dados = { a = 'criar', m = 'ressurgencia' } },
+    }
+    t[#t + 1] = { tipo = 'botao', texto = 'Fechar', acao = 'pvp_painel_fechar' }
+    SetUi('pvp_painel', t)
+    SetNuiFocus(true, true)
+    painel = 'admin'
+end)
+RegisterNuiCallback('pvp_admin', function(d)
+    local x = d and d.dados or {}
+    TriggerServerEvent('pvp:adminAcao', x.a, x.id, x.m)
 end)

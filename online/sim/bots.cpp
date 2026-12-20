@@ -43,6 +43,7 @@ int main(int argc, char** argv) {
         p->bot.cx = cx + u(rng) * spread;
         p->bot.cy = cy + u(rng) * spread;
         p->bot.radius = 10 + (u(rng) + 1) * 30;
+        p->bot.line = walk;
         p->bot.speed = walk ? 4 + (u(rng) + 1) * 2 : 5 + (u(rng) + 1) * 10;
         p->bot.angle = u(rng) * 3.14f;
         std::string err;

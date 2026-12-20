@@ -5,6 +5,7 @@ local proximoId = 1
 local stats = {}         -- src -> { id, kills, deaths, wins, matches } carregado do banco
 
 local function log(...) print('[pvp]', ...) end
+local function admin(src) return src == 0 or IsPlayerAceAllowed(src, Config.adminAce) end
 local function ident(src)
     return GetPlayerIdentifierByType(src, 'license') or GetPlayerIdentifier(src, 0) or ('src:' .. src)
 end
@@ -90,7 +91,9 @@ end
 
 local function novaPartida(modo)
     local m = Config.modos[modo]
-    local p = { id = proximoId, modo = modo, arena = Config.arenas[m.arena], bucket = 1000 + proximoId,
+    local lista = Config.rotacao and Config.rotacao[modo]
+    local nomeArena = (lista and #lista > 0) and lista[math.random(#lista)] or m.arena
+    local p = { id = proximoId, modo = modo, arena = Config.arenas[nomeArena] or Config.arenas[m.arena], bucket = 1000 + proximoId,
         jogadores = {}, fase = 'esperando', tempo = 0, zona = nil, renasceAgora = m.renasce }
     proximoId = proximoId + 1
     partidas[p.id] = p
@@ -114,7 +117,10 @@ local function entrar(src, modo)
     for _ in pairs(p.jogadores) do n = n + 1 end
     colocar(p, src, n)
     enviar(p, 'pvp:feed', { tipo = 'entrou', nome = nome(src) })
-    if p.fase == 'jogando' then TriggerClientEvent('pvp:comecou', src) end
+    if p.fase == 'jogando' then
+        TriggerClientEvent('pvp:comecou', src)
+        if p.loot then TriggerClientEvent('pvp:lootLista', src, p.loot) end
+    end
     atualizar(p)
     log(nome(src), 'entrou em', Config.modos[modo].nome, '(partida ' .. p.id .. ', ' .. n .. ' jogadores)')
     -- bots de teste (nome Bot1, Bot2...) que estao no lobby seguem quem entrou
@@ -155,6 +161,17 @@ local function comecar(p)
     local m = Config.modos[p.modo]
     p.tempo = m.tempo
     if m.zona then p.zona = { x = p.arena.centro.x, y = p.arena.centro.y, raio = p.arena.raio, inicio = p.arena.raio } end
+    p.loot = {}
+    if m.zona then
+        local c = p.arena.centro
+        for i = 1, Config.lootQuantidade do
+            local ang = math.random() * math.pi * 2
+            local r = math.sqrt(math.random()) * (p.arena.raio * 0.85)
+            p.loot[i] = { id = i, x = c.x + math.cos(ang) * r, y = c.y + math.sin(ang) * r, z = c.z,
+                arma = Config.lootRoyale[math.random(#Config.lootRoyale)] }
+        end
+        enviar(p, 'pvp:lootLista', p.loot)
+    end
     local i = 0
     for src, j in pairs(p.jogadores) do
         i = i + 1
@@ -254,6 +271,14 @@ CreateThread(function()
                             local ped = GetPlayerPed(src)
                             local c = GetEntityCoords(ped)
                             local d = math.sqrt((c.x - cx) ^ 2 + (c.y - cy) ^ 2)
+                            for i, l in pairs(p.loot or {}) do
+                                if math.abs(c.x - l.x) < Config.lootPegar and math.abs(c.y - l.y) < Config.lootPegar then
+                                    p.loot[i] = nil
+                                    TriggerClientEvent('pvp:loot', src, l.arma)
+                                    log(j.nome, 'pegou loot', l.arma)
+                                    enviar(p, 'pvp:lootPego', l.id)
+                                end
+                            end
                             if p.zona and d > limite then
                                 ApplyDamageToPed(ped, Config.zonaDano)
                             elseif not p.zona and d > p.arena.raio + 2 then
@@ -318,7 +343,6 @@ exports('entrar', entrar)
 exports('partidas', function() return partidas end)
 
 -- ---------- testes (console do servidor ou admin) ----------
-local function admin(src) return src == 0 or IsPlayerAceAllowed(src, Config.adminAce) end
 -- pvpteste <modo>: coloca todos os jogadores conectados (ou bots) no modo
 RegisterCommand('pvpteste', function(src, args)
     if not admin(src) then return end
@@ -333,4 +357,39 @@ end)
 RegisterCommand('pvpentrar', function(src, args)
     if not admin(src) then return end
     entrar(tonumber(args[1]), args[2] or 'matamata')
+end)
+
+-- ---------- ranking ----------
+RegisterNetEvent('pvp:ranking', function()
+    local src = source
+    MySQL.query('SELECT name, kills, deaths, wins, matches FROM pvp_stats ORDER BY wins DESC, kills DESC LIMIT 10', {}, function(rows)
+        TriggerClientEvent('pvp:ranking', src, rows or {})
+    end)
+end)
+
+-- ---------- painel de admin ----------
+local function resumoPartidas()
+    local t = {}
+    for _, p in pairs(partidas) do
+        local n = 0
+        for _ in pairs(p.jogadores) do n = n + 1 end
+        t[#t + 1] = { id = p.id, modo = p.modo, nome = Config.modos[p.modo].nome, fase = p.fase, jogadores = n, vivos = vivos(p), arena = p.arena.nome }
+    end
+    table.sort(t, function(a, b) return a.id < b.id end)
+    return t
+end
+RegisterNetEvent('pvp:adminAbrir', function()
+    local src = source
+    if not admin(src) then return avisar(src, 'Sem permissao') end
+    TriggerClientEvent('pvp:admin', src, resumoPartidas())
+end)
+RegisterNetEvent('pvp:adminAcao', function(acao, id, modo)
+    local src = source
+    if not admin(src) then return end
+    local p = id and partidas[tonumber(id)]
+    if acao == 'comecar' and p and p.fase ~= 'jogando' and p.fase ~= 'fim' then comecar(p)
+    elseif acao == 'parar' and p then terminar(p)
+    elseif acao == 'criar' and Config.modos[modo] then entrar(src, modo)
+    end
+    TriggerClientEvent('pvp:admin', src, resumoPartidas())
 end)
