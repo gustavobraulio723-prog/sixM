@@ -88,6 +88,8 @@ std::set<std::string> Admin::groupsOf(const std::vector<std::string>& ids, const
     for (auto& id : ids) {
         auto it = cfg_.principals.find(id);
         if (it != cfg_.principals.end()) collect(it->second, out, 0);
+        if (auto ex = cfg_.extraPrincipals.find(id); ex != cfg_.extraPrincipals.end())
+            for (auto& g : ex->second) collect(g, out, 0);
     }
     for (auto& g : extra) collect(g, out, 0);
     return out;
@@ -105,6 +107,21 @@ bool Admin::allowed(const std::set<std::string>& groups, const std::string& perm
         }
     }
     return yes;
+}
+
+std::set<std::string> Admin::groupsOfPrincipal(const std::string& pr) const {
+    if (pr.rfind("group.", 0) == 0) {
+        std::set<std::string> out;
+        collect("user", out, 0);
+        collect(pr.substr(6), out, 0);
+        return out;
+    }
+    if (pr.rfind("identifier.", 0) == 0) return groupsOf({pr.substr(11)}, {});
+    if (pr.rfind("player.", 0) == 0 || pr.find(':') != std::string::npos) return groupsOf({pr}, {});
+    std::set<std::string> out;
+    collect("user", out, 0);
+    collect(pr, out, 0);
+    return out;
 }
 
 void Admin::setPrincipal(const std::string& identifier, const std::string& group) {

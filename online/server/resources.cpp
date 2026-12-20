@@ -460,6 +460,7 @@ bool ResourceManager::startInner(const std::string& name, std::string* err, std:
     if (platform_) rt.runChunk(Platform::prelude(), "multisix/platform.lua");
     r->started = true;
     startOrder_.push_back(name);
+    importSql(*r);
     for (auto* list : {&r->sharedScripts, &r->serverScripts})
         for (auto& f : *list) {
             if (list == &r->serverScripts && std::find(r->sharedScripts.begin(), r->sharedScripts.end(), f) != r->sharedScripts.end()) continue;
@@ -761,6 +762,35 @@ Database* ResourceManager::database(std::string* err) {
     return db_.get();
 }
 
+// Arquivos .sql na raiz do recurso (qbcore.sql, es_extended.sql...): importados sozinhos, uma vez só.
+// No FiveM o dono importa à mão no MariaDB; aqui o banco é embutido, então o servidor faz isso.
+void ResourceManager::importSql(Resource& r) {
+    std::vector<std::string> files;
+    std::error_code ec;
+    for (auto it = fs::directory_iterator(fs::u8path(r.dir), ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
+        std::string n = u8(it->path().filename());
+        if (it->is_regular_file() && n.size() > 4 && lower(n.substr(n.size() - 4)) == ".sql") files.push_back(n);
+    }
+    if (files.empty()) return;
+    std::sort(files.begin(), files.end());
+    std::string err;
+    Database* db = database(&err);
+    if (!db) {
+        log_("[" + r.name + "] banco embutido não abriu (" + err + "): os .sql não foram importados");
+        return;
+    }
+    json out;
+    db->exec("CREATE TABLE IF NOT EXISTS sixm_sql_imported (resource TEXT NOT NULL, file TEXT NOT NULL, sha TEXT, PRIMARY KEY (resource, file))", json::array(), out, err);
+    for (auto& f : files) {
+        if (db->exec("SELECT 1 FROM sixm_sql_imported WHERE resource = ? AND file = ?", json::array({r.name, f}), out, err) && out.is_array() && !out.empty()) continue;
+        std::string text;
+        if (!readFile(r.dir + "/" + f, text, 32u << 20)) continue;
+        if (db->exec(text, json::array(), out, err)) log_("[" + r.name + "] " + f + " importado no banco embutido");
+        else log_("[" + r.name + "] " + f + ": erro ao importar (" + err + "); corrija e rode de novo com  sixm_sql " + r.name + "/" + f);
+        db->exec("INSERT OR REPLACE INTO sixm_sql_imported (resource, file, sha) VALUES (?, ?, ?)", json::array({r.name, f, hashFile(r.dir + "/" + f)}), out, err);
+    }
+}
+
 void ResourceManager::registerNatives(Runtime& rt) {
     // __sixm_db(sql, parâmetros) -> true, resultado, colunas | false, erro   (usado pelo oxmysql do multiSIX)
     rt.reg("__sixm_db", [](lua_State* L) -> int {
@@ -937,7 +967,12 @@ void ResourceManager::registerNatives(Runtime& rt) {
     rt.reg("ExecuteCommand", [](lua_State* L) -> int {
         std::string line = luaL_checkstring(L, 1);
         auto& rm = RM(L);
-        rm.defer([&rm, line] { rm.log_(rm.srv_.console(line)); });
+        rm.defer([&rm, line] {
+            std::string out = rm.srv_.console(line);
+            // as bases registram centenas de permissões ao ligar (add_ace qbcore.admin command.x allow): só o que falhar aparece
+            bool ace = line.rfind("add_ace", 0) == 0 || line.rfind("add_principal", 0) == 0 || line.rfind("remove_ace", 0) == 0 || line.rfind("remove_principal", 0) == 0;
+            if (!(ace && out.size() >= 4 && out.compare(out.size() - 4, 4, ": ok") == 0)) rm.log_(out);
+        });
         return 0;
     });
 

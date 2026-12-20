@@ -45,6 +45,8 @@ struct AdminConfig {
     std::vector<std::string> whitelist;         // identificadores
     std::map<std::string, AdminGroup> groups;
     std::map<std::string, std::string> principals; // identificador -> grupo
+    // estilo FiveM (QBCore: add_principal player.5 qbcore.god): vários grupos por identificador ou "player.N"; só em memória
+    std::map<std::string, std::set<std::string>> extraPrincipals;
     std::vector<AdminLogin> logins;
     std::string bansFile = "bans.json";         // "" = só em memória
     std::string auditFile = "audit.log";        // "" = só em memória
@@ -66,6 +68,8 @@ public:
     bool allowed(const std::set<std::string>& groups, const std::string& perm) const;
     bool hasGroup(const std::string& g) const { return cfg_.groups.count(g) > 0; }
     void setPrincipal(const std::string& identifier, const std::string& group); // group "" remove
+    void clearExtraPrincipal(const std::string& who) { cfg_.extraPrincipals.erase(who); } // jogador saiu
+    std::set<std::string> groupsOfPrincipal(const std::string& principal) const; // "group.x", "identifier.y", "player.N" ou nome livre
     std::string loginGroup(const std::string& secret) const; // "" se o segredo não bate
 
     // ---- senha / whitelist

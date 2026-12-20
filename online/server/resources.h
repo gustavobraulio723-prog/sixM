@@ -92,6 +92,7 @@ private:
     std::unique_ptr<Platform> platform_;
     std::unique_ptr<Database> db_; // banco embutido (oxmysql do multiSIX), aberto na primeira consulta
     Database* database(std::string* err);
+    void importSql(Resource& r);
     struct Command {
         std::string resource;
         lvscript::Runtime* rt = nullptr;

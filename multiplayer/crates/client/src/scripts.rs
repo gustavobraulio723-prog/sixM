@@ -879,7 +879,7 @@ function print(...)
     _log(table.concat(t, '\t'))
 end
 local _load = load
-load = function(c, n, m, e) return _load(c, n, 't', e) end
+load = function(c, n, m, e) if e == nil then return _load(c, n, 't') end return _load(c, n, 't', e) end
 "#;
 
 /// Um recurso rodando no seu próprio Lua.
@@ -1464,7 +1464,14 @@ impl Runtime {
 
     /// Roda um arquivo do recurso.
     pub fn exec(&self, file: &str, src: &str) -> mlua::Result<()> {
-        self.guarded(|lua| lua.load(src).set_name(format!("@{}/{}", self.name, file)).exec())
+        self.guarded(|lua| {
+            // CfxLua do FiveM (`hash`, +=, ?., /* */) -> Lua 5.4, pelo mesmo tradutor do servidor (prelúdio)
+            let code: String = match lua.globals().get::<Function>("__sixm_cfx") {
+                Ok(f) if src.contains(['`', '=', '?', '*']) => f.call::<String>(src).unwrap_or_else(|_| src.to_string()),
+                _ => src.to_string(),
+            };
+            lua.load(code).set_name(format!("@{}/{}", self.name, file)).exec()
+        })
     }
 
     pub fn tick(&self) -> mlua::Result<()> {

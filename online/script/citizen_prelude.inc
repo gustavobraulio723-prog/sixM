@@ -1,4 +1,224 @@
 R"LUA(
+-- CfxLua (o Lua do FiveM) -> Lua 5.4: hash com crase, +=  -=  *=  /= ..., ?. e ?[, !=, /* */.
+-- Feito do zero para o multiSIX. Só mexe fora de textos e comentários.
+do
+  local byte, sub, find = string.byte, string.sub, string.find
+  local KW = {}
+  for w in ('and break do else elseif end false for function goto if in local nil not or repeat return then true until while'):gmatch('%S+') do KW[w] = true end
+  local OPEN_BLOCK = { ['function'] = true, ['if'] = true, ['do'] = true }
+  local BIN = {}
+  for w in ('+ - * / // % ^ .. == ~= < <= > >= & | ~ << >> and or'):gmatch('%S+') do BIN[w] = true end
+  local function hash(s)
+    s = s:lower()
+    local h = 0
+    for i = 1, #s do
+      h = (h + byte(s, i)) & 0xFFFFFFFF
+      h = (h + (h << 10)) & 0xFFFFFFFF
+      h = h ~ (h >> 6)
+    end
+    h = (h + (h << 3)) & 0xFFFFFFFF
+    h = h ~ (h >> 11)
+    h = (h + (h << 15)) & 0xFFFFFFFF
+    if h >= 0x80000000 then h = h - 0x100000000 end
+    return h
+  end
+
+  -- tokens: { k = 'name'|'kw'|'num'|'str'|'op'|'bt'|'ccom', s = texto, a = início, b = fim }
+  local function lex(src)
+    local t, i, n = {}, 1, #src
+    local function longBracket(p) -- p em '[' ; devolve fim ou nil
+      local eq = src:match('^%[(=*)%[', p)
+      if not eq then return nil end
+      local _, e = find(src, ']' .. eq .. ']', p + 2 + #eq, true)
+      return e or n
+    end
+    while i <= n do
+      local c = sub(src, i, i)
+      if c:match('%s') then
+        i = i + 1
+      elseif sub(src, i, i + 1) == '--' then
+        local e = (sub(src, i + 2, i + 2) == '[') and longBracket(i + 2)
+        if e then i = e + 1 else local _, f = find(src, '\n', i, true) i = (f or n) + 1 end
+      elseif sub(src, i, i + 1) == '/*' then
+        local _, e = find(src, '*/', i + 2, true)
+        e = e or n
+        t[#t + 1] = { k = 'ccom', s = sub(src, i, e), a = i, b = e }
+        i = e + 1
+      elseif c == '"' or c == "'" then
+        local j = i + 1
+        while j <= n do
+          local d = sub(src, j, j)
+          if d == '\\' then j = j + 2
+          elseif d == c or d == '\n' then break
+          else j = j + 1 end
+        end
+        t[#t + 1] = { k = 'str', a = i, b = j }
+        i = j + 1
+      elseif c == '[' and src:match('^%[=*%[', i) then
+        local e = longBracket(i)
+        t[#t + 1] = { k = 'str', a = i, b = e }
+        i = e + 1
+      elseif c == '`' then
+        local _, e = find(src, '`', i + 1, true)
+        e = e or n
+        t[#t + 1] = { k = 'bt', s = sub(src, i + 1, e - 1), a = i, b = e }
+        i = e + 1
+      elseif c:match('[%a_]') then
+        local s, e = find(src, '^[%w_]+', i)
+        local w = sub(src, s, e)
+        t[#t + 1] = { k = KW[w] and 'kw' or 'name', s = w, a = s, b = e }
+        i = e + 1
+      elseif c:match('%d') or (c == '.' and sub(src, i + 1, i + 1):match('%d')) then
+        local s, e = find(src, '^0[xX][%x%.]+[pP]?[%+%-]?%x*', i)
+        if not s then s, e = find(src, '^[%d%.]+[eE][%+%-]?%d+', i) end
+        if not s then s, e = find(src, '^[%d%.]+', i) end
+        t[#t + 1] = { k = 'num', a = s, b = e }
+        i = e + 1
+      else
+        local three, two = sub(src, i, i + 2), sub(src, i, i + 1)
+        local op
+        if three == '...' or three == '..=' or three == '//=' or three == '<<=' or three == '>>=' then op = three
+        elseif two == '==' or two == '~=' or two == '<=' or two == '>=' or two == '//' or two == '..' or two == '::' or two == '<<' or two == '>>'
+          or two == '+=' or two == '-=' or two == '*=' or two == '/=' or two == '%=' or two == '^=' or two == '&=' or two == '|=' or two == '!='
+          or two == '?.' or two == '?[' then op = two
+        else op = c end
+        if op == '?[' then op = '?' end -- o '[' vira token próprio
+        t[#t + 1] = { k = 'op', s = op, a = i, b = i + #op - 1 }
+        i = i + #op
+      end
+    end
+    return t
+  end
+
+  local COMPOUND = { ['+='] = '+', ['-='] = '-', ['*='] = '*', ['/='] = '/', ['%='] = '%', ['^='] = '^', ['..='] = '..',
+    ['//='] = '//', ['&='] = '&', ['|='] = '|', ['<<='] = '<<', ['>>='] = '>>' }
+
+  local function match(t, i, open, close, dir) -- índice do par
+    local d = 0
+    while t[i] do
+      local s = t[i].k == 'op' and t[i].s
+      if s == open then d = d + 1 elseif s == close then d = d - 1 if d == 0 then return i end end
+      i = i + dir
+    end
+    return nil
+  end
+
+  -- começo da expressão-sufixo que termina no token j (a.b[c](d):e ...)
+  local function prefixStart(t, j)
+    while j >= 1 do
+      local tk = t[j]
+      local start
+      if tk.k == 'name' or tk.k == 'str' then start = j
+      elseif tk.k == 'op' and tk.s == ']' then start = match(t, j, ']', '[', -1)
+      elseif tk.k == 'op' and tk.s == ')' then start = match(t, j, ')', '(', -1)
+      elseif tk.k == 'op' and tk.s == '}' then start = match(t, j, '}', '{', -1)
+      else return j + 1 end
+      if not start then return j + 1 end
+      local p = t[start - 1]
+      if p and p.k == 'op' and (p.s == '.' or p.s == ':' or p.s == '?.' or p.s == '?') then j = start - 2
+      elseif p and tk.s ~= nil and (tk.s == ']' or tk.s == ')' or tk.s == '}') and (p.k == 'name' or (p.k == 'op' and (p.s == ']' or p.s == ')' or p.s == '?'))) then
+        j = start - 1 -- a[b] / f(x) / a?[b]: continua para trás
+        if p.k == 'op' and p.s == '?' then j = start - 2 end
+      else return start end
+    end
+    return 1
+  end
+
+  -- fim (índice do último token) da expressão que começa em i
+  local function exprEnd(t, i)
+    local expect, last = true, i - 1
+    while t[i] do
+      local tk = t[i]
+      local s = tk.s
+      if expect then
+        if tk.k == 'name' or tk.k == 'num' or tk.k == 'str' or tk.k == 'bt' or (tk.k == 'kw' and (s == 'nil' or s == 'true' or s == 'false')) or (tk.k == 'op' and s == '...') then
+          expect = false last = i
+        elseif tk.k == 'kw' and s == 'not' or (tk.k == 'op' and (s == '-' or s == '#' or s == '~')) then
+          -- unário: continua esperando operando
+        elseif tk.k == 'kw' and s == 'function' then
+          local d, j = 0, i
+          while t[j] do
+            if t[j].k == 'kw' and OPEN_BLOCK[t[j].s] then d = d + 1 elseif t[j].k == 'kw' and t[j].s == 'end' then d = d - 1 if d == 0 then break end end
+            j = j + 1
+          end
+          i = j expect = false last = j
+        elseif tk.k == 'op' and (s == '(' or s == '{') then
+          local e = match(t, i, s, s == '(' and ')' or '}', 1) or #t
+          i = e expect = false last = e
+        else return last end
+      else
+        if (tk.k == 'op' or tk.k == 'kw') and BIN[s] then expect = true
+        elseif tk.k == 'op' and (s == '.' or s == ':' or s == '?.') then
+          i = i + 1 last = i
+        elseif tk.k == 'op' and (s == '[' or s == '(' or s == '{') then
+          local close = s == '[' and ']' or s == '(' and ')' or '}'
+          local e = match(t, i, s, close, 1) or #t
+          i = e last = e
+        elseif tk.k == 'op' and s == '?' then -- ?[
+        elseif tk.k == 'str' then last = i
+        else return last end
+      end
+      i = i + 1
+    end
+    return last
+  end
+
+  function __sixm_cfx(src)
+    if type(src) ~= 'string' then return src end
+    if not (find(src, '`', 1, true) or find(src, '[%+%-%*/%%%^&|!%.<>]=') or find(src, '?.', 1, true) or find(src, '?[', 1, true) or find(src, '/*', 1, true)) then return src end
+    local t = lex(src)
+    local edits = {} -- { pos, fim, texto } (fim < pos = inserção)
+    local function rep(a, b, s) edits[#edits + 1] = { a, b, s } end
+    for i, tk in ipairs(t) do
+      if tk.k == 'bt' then rep(tk.a, tk.b, tostring(hash(tk.s)))
+      elseif tk.k == 'ccom' then
+        local body = sub(src, tk.a + 2, tk.b - 2)
+        local eq = '='
+        while find(body, ']' .. eq .. ']', 1, true) do eq = eq .. '=' end
+        rep(tk.a, tk.b, '--[' .. eq .. '[' .. body .. ']' .. eq .. ']')
+      elseif tk.k == 'op' and tk.s == '!=' then rep(tk.a, tk.b, '~=')
+      elseif tk.k == 'op' and (tk.s == '?.' or tk.s == '?') then
+        local st = prefixStart(t, i - 1)
+        if t[st] then
+          rep(t[st].a, t[st].a - 1, '(')
+          rep(tk.a, tk.b, tk.s == '?.' and ' or __sixm_nilt).' or ' or __sixm_nilt)')
+        end
+      elseif tk.k == 'op' and COMPOUND[tk.s] then
+        local st = prefixStart(t, i - 1)
+        local e = exprEnd(t, i + 1)
+        if t[st] and e >= i + 1 then
+          local lhs = sub(src, t[st].a, t[i - 1].b)
+          rep(tk.a, tk.b, '= ' .. lhs .. ' ' .. COMPOUND[tk.s] .. ' (')
+          rep(t[e].b + 1, t[e].b, ')')
+        end
+      end
+    end
+    if #edits == 0 then return src end
+    table.sort(edits, function(x, y) if x[1] ~= y[1] then return x[1] < y[1] end return (x[2] < x[1] and 0 or 1) < (y[2] < y[1] and 0 or 1) end)
+    local out, pos = {}, 1
+    for _, e in ipairs(edits) do
+      if e[1] >= pos then
+        out[#out + 1] = sub(src, pos, e[1] - 1)
+        out[#out + 1] = e[3]
+        pos = math.max(pos, e[2] + 1, e[1])
+      end
+    end
+    out[#out + 1] = sub(src, pos)
+    return table.concat(out)
+  end
+  __sixm_nilt = setmetatable({}, { __index = function() return nil end, __newindex = function() end })
+end
+
+-- load() também entende CfxLua (ox_lib/esx_lib carregam módulos com LoadResourceFile + load)
+do
+  local rawload = load
+  load = function(chunk, name, mode, env)
+    if type(chunk) == 'string' then chunk = __sixm_cfx(chunk) end
+    if env == nil then return rawload(chunk, name, mode) end
+    return rawload(chunk, name, mode, env)
+  end
+end
+
 -- Peças do "Citizen" do FiveM que as bases (ESX, QBCore/Qbox, ox_lib, vRP) usam. Escrito do zero para o multiSIX.
 -- Roda depois do prelúdio principal, no servidor e no cliente.
 

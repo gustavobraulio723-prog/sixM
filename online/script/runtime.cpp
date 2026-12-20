@@ -595,8 +595,22 @@ void Runtime::removeHandler(int id) {
     }
 }
 
-bool Runtime::runChunk(const std::string& code, const std::string& chunkName) {
+bool Runtime::runChunk(const std::string& codeIn, const std::string& chunkName) {
     instr_ = 0;
+    std::string code = codeIn;
+    // CfxLua do FiveM (`hash`, +=, ?., /* */): o prelúdio converte para Lua 5.4 (mesmas linhas)
+    if (code.find_first_of("`=?*") != std::string::npos) {
+        lua_getglobal(L_, "__sixm_cfx");
+        if (lua_isfunction(L_, -1)) {
+            lua_pushlstring(L_, code.data(), code.size());
+            if (lua_pcall(L_, 1, 1, 0) == LUA_OK && lua_isstring(L_, -1)) {
+                size_t n = 0;
+                const char* p = lua_tolstring(L_, -1, &n);
+                code.assign(p, n);
+            }
+        }
+        lua_settop(L_, 0);
+    }
     if (luaL_loadbufferx(L_, code.data(), code.size(), ("@" + chunkName).c_str(), "t") != LUA_OK) {
         log(std::string("erro de sintaxe: ") + lua_tostring(L_, -1));
         lua_pop(L_, 1);

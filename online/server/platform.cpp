@@ -183,13 +183,16 @@ bool applyAceLine(AdminConfig& a, const std::string& line, bool* handled, std::s
         *msg = "uso: add_ace group.x permissão allow|deny | remove_ace group.x permissão | add_principal identifier.license:x group.y | remove_principal ...";
         return false;
     }
+    // Nome do grupo: "group.x" -> "x"; qualquer outro principal do FiveM ("qbcore.god", "builtin.everyone") vale pelo nome inteiro.
+    auto key = [](const std::string& n) { return n.rfind("group.", 0) == 0 ? n.substr(6) : n == "builtin.everyone" ? std::string("user") : n; };
+    auto isPerson = [](const std::string& n) { return n.rfind("identifier.", 0) == 0 || n.rfind("player.", 0) == 0; };
+    auto person = [](const std::string& n) { return n.rfind("identifier.", 0) == 0 ? n.substr(11) : n; };
     if (cmd == "add_ace" || cmd == "remove_ace") {
-        if (t[1].rfind("group.", 0) != 0) {
-            *msg = cmd + ": só grupos (group.nome) recebem permissões aqui; use add_principal para pôr alguém num grupo";
-            return false;
+        std::string g = key(t[1]), perm = t[2];
+        if (isPerson(t[1])) { // permissão direto numa pessoa: grupo só dela
+            g = t[1];
+            if (cmd == "add_ace") a.extraPrincipals[person(t[1])].insert(g);
         }
-        std::string g = stripPrefix(t[1], "group."), perm = t[2];
-        if (perm.size() > 7 && perm.substr(perm.size() - 2) == ".*") {} // prefixo: igual ao admin.h
         auto& grp = a.groups[g];
         auto& ps = grp.permissions;
         ps.erase(std::remove(ps.begin(), ps.end(), perm), ps.end());
@@ -207,23 +210,33 @@ bool applyAceLine(AdminConfig& a, const std::string& line, bool* handled, std::s
     }
     // principals
     std::string child = t[1], parent = t[2];
-    if (parent.rfind("group.", 0) != 0) {
-        *msg = cmd + ": o segundo valor precisa ser group.nome";
+    if (isPerson(parent)) {
+        *msg = cmd + ": o segundo valor é um grupo (group.nome ou um nome como qbcore.god)";
         return false;
     }
-    std::string pg = stripPrefix(parent, "group.");
-    if (child.rfind("group.", 0) == 0) {
-        auto& inh = a.groups[stripPrefix(child, "group.")].inherits;
+    std::string pg = key(parent);
+    if (!isPerson(child)) {
+        auto& inh = a.groups[key(child)].inherits;
         inh.erase(std::remove(inh.begin(), inh.end(), pg), inh.end());
         if (cmd == "add_principal") inh.push_back(pg), a.groups[pg];
     } else {
-        std::string id = stripPrefix(child, "identifier.");
-        if (id.find(':') == std::string::npos) {
+        std::string id = person(child);
+        if (child.rfind("identifier.", 0) == 0 && id.find(':') == std::string::npos) {
             *msg = cmd + ": use identifier.license:..., identifier.ip:... ou identifier.name:...";
             return false;
         }
-        if (cmd == "add_principal") a.principals[id] = pg, a.groups[pg];
-        else a.principals.erase(id);
+        bool classic = child.rfind("identifier.", 0) == 0 && parent.rfind("group.", 0) == 0 && (!a.principals.count(id) || a.principals[id] == pg);
+        if (cmd == "add_principal") {
+            a.groups[pg];
+            if (classic) a.principals[id] = pg;
+            else a.extraPrincipals[id].insert(pg);
+        } else {
+            if (a.principals.count(id) && a.principals[id] == pg) a.principals.erase(id);
+            if (auto it = a.extraPrincipals.find(id); it != a.extraPrincipals.end()) {
+                it->second.erase(pg);
+                if (it->second.empty()) a.extraPrincipals.erase(it);
+            }
+        }
     }
     *msg = cmd + " " + child + " " + parent + ": ok";
     return true;
@@ -1099,8 +1112,7 @@ void Platform::registerNatives(Runtime& rt) {
     rt.reg("IsPrincipalAceAllowed", [](lua_State* L) -> int {
         auto& ad = PF(L).srv.admin_;
         std::string pr = luaL_checkstring(L, 1);
-        std::set<std::string> groups = pr.rfind("group.", 0) == 0 ? std::set<std::string>{pr.substr(6), "user"} : ad.groupsOf({stripPrefix(pr, "identifier.")}, {});
-        lua_pushboolean(L, ad.allowed(groups, luaL_checkstring(L, 2)));
+        lua_pushboolean(L, ad.allowed(ad.groupsOfPrincipal(pr), luaL_checkstring(L, 2)));
         return 1;
     });
     // ---- deferrals

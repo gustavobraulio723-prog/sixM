@@ -982,6 +982,7 @@ void Server::removeClient(uint16_t id, const std::string& reason, bool notify) {
     auto it = clients_.find(id);
     if (it == clients_.end()) return;
     std::string name = it->second.name;
+    admin_.clearExtraPrincipal("player." + std::to_string(id));
     persistClient(it->second);
     if (it->second.charId && !cfg_.accountsFile.empty()) {
         std::string serr;
@@ -1838,7 +1839,9 @@ bool Server::can(uint16_t source, const std::string& perm) {
     if (source == 0) return true;
     auto it = clients_.find(source);
     if (it == clients_.end()) return false;
-    return admin_.allowed(admin_.groupsOf(identifiersOf(source), it->second.loginGroups), perm);
+    auto ids = identifiersOf(source);
+    ids.push_back("player." + std::to_string(source)); // add_principal player.N grupo (QBCore)
+    return admin_.allowed(admin_.groupsOf(ids, it->second.loginGroups), perm);
 }
 
 std::string Server::actorName(uint16_t source) {
