@@ -1466,7 +1466,7 @@ impl Carros {
                     let mut ultimo = ultimo_pedido;
                     if ultimo == 0 || agora >= ultimo + 1000 {
                         if ultimo == 0 && t.dono != Dono::Meu && j.chamar(g::IS_MODEL_A_VEHICLE, &[t.model])[0] & 1 == 0 {
-                            return self.falhar(&t, "nao e um veiculo para o jogo (IS_MODEL_A_VEHICLE = 0)".into());
+                            return self.falhar(&t, "nao e um veiculo para o jogo (IS_MODEL_A_VEHICLE = 0); se o script veio do FiveM, o nome pode ser de um carro do GTA V que nao existe no GTA VI: troque por um nome do GTA VI (ex.: kamacho, sanchez, bison)".into());
                         }
                         j.chamar(g::REQUEST_MODEL, &[t.model]);
                         ultimo = agora;
@@ -1643,7 +1643,9 @@ impl Carros {
                         }
                         return;
                     }
-                    None if agora > desde + ESPERA_MS => {
+                    // v172: a busca so liga 10 s depois do personagem existir; os 12 s contam a partir dai (antes
+                    // o carro do servidor criado logo depois do nascer ficava solto: so ~2 s para achar, visto no jogo)
+                    None if agora > (if procurar { desde.max(self.me_desde.map_or(0, |m| m.saturating_add(PERTO_DEPOIS_DO_LOAD_MS))) } else { desde }) + ESPERA_MS => {
                         return self.falhar(&t, format!("o carro nao apareceu em {} s", ESPERA_MS / 1000));
                     }
                     None => {}
