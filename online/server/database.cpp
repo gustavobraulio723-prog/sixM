@@ -671,6 +671,41 @@ static void fnJsonValue(sqlite3_context* c, int, sqlite3_value** v) { // JSON_VA
     } else sqlite3_result_null(c);
 }
 
+// DATE_FORMAT(data, '%Y-%m-%d %H:%i:%s') do MySQL -> strftime do SQLite (%i minuto vira %M, %s segundo vira %S...)
+static void fnDateFormat(sqlite3_context* c, int, sqlite3_value** v) {
+    if (sqlite3_value_type(v[0]) == SQLITE_NULL || sqlite3_value_type(v[1]) == SQLITE_NULL) return sqlite3_result_null(c);
+    std::string in((const char*)sqlite3_value_text(v[1])), out;
+    for (size_t i = 0; i < in.size(); i++) {
+        if (in[i] != '%' || i + 1 >= in.size()) {
+            out += in[i];
+            continue;
+        }
+        char f = in[++i];
+        switch (f) {
+        case 'i': out += "%M"; break;   // minutos
+        case 's': out += "%S"; break;   // segundos
+        case 'S': out += "%S"; break;
+        case 'H': case 'k': out += "%H"; break;
+        case 'M': out += "%m"; break;   // MySQL %M = nome do mês: sem nomes no SQLite, vira o número
+        case 'c': out += "%m"; break;
+        case 'e': out += "%d"; break;
+        case 'p': out += (std::string)""; break;
+        case 'h': case 'I': out += "%H"; break;
+        case 'T': out += "%H:%M:%S"; break;
+        default: out += '%'; out += f;   // %Y %m %d %j %w %W %%
+        }
+    }
+    sqlite3* db = sqlite3_context_db_handle(c);
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(db, "SELECT strftime(?1, ?2)", -1, &st, nullptr) == SQLITE_OK) {
+        sqlite3_bind_text(st, 1, out.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_value(st, 2, v[0]);
+        if (sqlite3_step(st) == SQLITE_ROW) sqlite3_result_value(c, sqlite3_column_value(st, 0));
+        else sqlite3_result_null(c);
+        sqlite3_finalize(st);
+    } else sqlite3_result_null(c);
+}
+
 static void fnCurdate(sqlite3_context* c, int, sqlite3_value**) {
     std::time_t t = std::time(nullptr);
     std::tm tm{};
@@ -708,7 +743,7 @@ bool Database::open(const std::string& path, std::string* err) {
     };
     for (F f : {F{"now", 0, fnNow}, F{"sysdate", 0, fnNow}, F{"unix_timestamp", 0, fnUnix}, F{"unix_timestamp", 1, fnUnix},
                 F{"from_unixtime", 1, fnFromUnix}, F{"json_unquote", 1, fnUnquote}, F{"json_value", 2, fnJsonValue}, F{"rand", 0, fnRand},
-                F{"last_insert_id", 0, fnLastId}, F{"curdate", 0, fnCurdate}, F{"current_date", 0, fnCurdate},
+                F{"last_insert_id", 0, fnLastId}, F{"date_format", 2, fnDateFormat}, F{"curdate", 0, fnCurdate}, F{"current_date", 0, fnCurdate},
                 F{"database", 0, [](sqlite3_context* c, int, sqlite3_value**) { sqlite3_result_text(c, "main", -1, SQLITE_STATIC); }}})
         sqlite3_create_function(db_, f.n, f.a, SQLITE_UTF8, nullptr, f.f, nullptr, nullptr);
     return true;

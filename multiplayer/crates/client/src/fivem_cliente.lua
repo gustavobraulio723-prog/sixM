@@ -402,6 +402,10 @@ do
     end
     if k:match('^Get') then
       if k:find('Identifiers') or k:find('Pool') then return function() warn(k) return {} end end
+      if (k:find('Coord') or k:find('Velocity') or k:find('Rot') or k:find('Vector') or k:find('Position') or k:find('Offset'))
+          and not k:find('Ratio') then
+        return function() warn(k) return vector3(0.0, 0.0, 0.0) end
+      end
       if k:find('Health') then return function() warn(k) return 1000.0 end end
       return function() warn(k) return 0 end
     end

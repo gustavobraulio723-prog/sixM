@@ -987,12 +987,21 @@ void ResourceManager::registerNatives(Runtime& rt) {
             RM(L).srv_.sendEventTo(to, name, args);
             return 0;
         }
-        if (args.size() > (128u << 10)) return luaL_error(L, "TriggerClientEvent: argumentos grandes demais (%d bytes, máx. 128 KB)", (int)args.size());
+        if (args.size() > (1100u << 10)) return luaL_error(L, "TriggerClientEvent: argumentos grandes demais (%d bytes, máx. 1100 KB)", (int)args.size());
         static int64_t nextBig = 1;
         int64_t bid = nextBig++;
-        int total = (int)((args.size() + 1199) / 1200);
+        // pedaços de até 1200 bytes sem cortar um caractere UTF-8 no meio (o JSON do pedaço precisa ser texto válido)
+        std::vector<std::string> parts;
+        for (size_t at = 0; at < args.size();) {
+            size_t end = std::min(args.size(), at + 1200);
+            while (end < args.size() && end > at + 1 && ((unsigned char)args[end] & 0xC0) == 0x80) end--;
+            parts.push_back(args.substr(at, end - at));
+            at = end;
+        }
+        int total = (int)parts.size();
+        if (total > 1024) return luaL_error(L, "TriggerClientEvent: argumentos grandes demais (%d bytes)", (int)args.size());
         for (int i = 0; i < total; i++)
-            RM(L).srv_.sendEventTo(to, "__sixm:big", json::array({bid, i, total, name, args.substr((size_t)i * 1200, 1200)}).dump());
+            RM(L).srv_.sendEventTo(to, "__sixm:big", json::array({bid, i, total, name, parts[(size_t)i]}).dump());
         return 0;
     });
     rt.reg("RegisterCommand", [](lua_State* L) -> int {

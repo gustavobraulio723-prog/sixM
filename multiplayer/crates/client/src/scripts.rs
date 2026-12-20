@@ -774,12 +774,72 @@ function SixmSetWeaponAmmo(nome, n) return __arma_municao(tostring(nome or ''), 
 -- a ultima foto (atualiza a cada chamada, chega no proximo quadro): { {id, nome, hash, tipo, noCorpo, naMao, balas}, ... }
 function SixmGetWeapons() return __arma_lista() end
 function SixmWeaponCatalog() return __arma_catalogo() end
+-- v182: hash do GTA V (GetHashKey('WEAPON_PISTOL'), vindo do servidor) -> nome, para virar a arma do GTA VI parecida.
+-- Os nomes vêm de uma lista do GTA V e de todo 'weapon_*' que aparece nos arquivos dos recursos (_armaRegistrar).
+local _armasNome, _armaDoVi = {}, {}
+local function _h32(x) return (math.tointeger(x) or 0) & 0xFFFFFFFF end
+local _armasPend = {}
+function _armaRegistrar(t)
+    for _, n in ipairs(t or {}) do if type(n) == 'string' then _armasPend[#_armasPend + 1] = n end end
+end
+local function _armasResolver()
+    if #_armasPend == 0 or not GetHashKey then return end
+    local p = _armasPend
+    _armasPend = {}
+    for _, n in ipairs(p) do local h = _h32(GetHashKey(n)) if not _armasNome[h] then _armasNome[h] = n end end
+end
+_armaRegistrar({ 'WEAPON_PISTOL', 'WEAPON_PISTOL_MK2', 'WEAPON_COMBATPISTOL', 'WEAPON_APPISTOL', 'WEAPON_STUNGUN', 'WEAPON_PISTOL50',
+    'WEAPON_SNSPISTOL', 'WEAPON_SNSPISTOL_MK2', 'WEAPON_HEAVYPISTOL', 'WEAPON_VINTAGEPISTOL', 'WEAPON_FLAREGUN', 'WEAPON_MARKSMANPISTOL',
+    'WEAPON_REVOLVER', 'WEAPON_REVOLVER_MK2', 'WEAPON_DOUBLEACTION', 'WEAPON_CERAMICPISTOL', 'WEAPON_NAVYREVOLVER', 'WEAPON_GADGETPISTOL',
+    'WEAPON_MICROSMG', 'WEAPON_SMG', 'WEAPON_SMG_MK2', 'WEAPON_ASSAULTSMG', 'WEAPON_COMBATPDW', 'WEAPON_MACHINEPISTOL', 'WEAPON_MINISMG',
+    'WEAPON_TECPISTOL', 'WEAPON_PUMPSHOTGUN', 'WEAPON_PUMPSHOTGUN_MK2', 'WEAPON_SAWNOFFSHOTGUN', 'WEAPON_ASSAULTSHOTGUN', 'WEAPON_BULLPUPSHOTGUN',
+    'WEAPON_MUSKET', 'WEAPON_HEAVYSHOTGUN', 'WEAPON_DBSHOTGUN', 'WEAPON_AUTOSHOTGUN', 'WEAPON_COMBATSHOTGUN', 'WEAPON_ASSAULTRIFLE',
+    'WEAPON_ASSAULTRIFLE_MK2', 'WEAPON_CARBINERIFLE', 'WEAPON_CARBINERIFLE_MK2', 'WEAPON_ADVANCEDRIFLE', 'WEAPON_SPECIALCARBINE',
+    'WEAPON_SPECIALCARBINE_MK2', 'WEAPON_BULLPUPRIFLE', 'WEAPON_BULLPUPRIFLE_MK2', 'WEAPON_COMPACTRIFLE', 'WEAPON_MILITARYRIFLE',
+    'WEAPON_HEAVYRIFLE', 'WEAPON_TACTICALRIFLE', 'WEAPON_MG', 'WEAPON_COMBATMG', 'WEAPON_COMBATMG_MK2', 'WEAPON_GUSENBERG',
+    'WEAPON_SNIPERRIFLE', 'WEAPON_HEAVYSNIPER', 'WEAPON_HEAVYSNIPER_MK2', 'WEAPON_MARKSMANRIFLE', 'WEAPON_MARKSMANRIFLE_MK2',
+    'WEAPON_PRECISIONRIFLE', 'WEAPON_KNIFE', 'WEAPON_DAGGER', 'WEAPON_MACHETE', 'WEAPON_SWITCHBLADE', 'WEAPON_BAT', 'WEAPON_KNUCKLE',
+    'WEAPON_HATCHET', 'WEAPON_NIGHTSTICK', 'WEAPON_FLASHLIGHT', 'WEAPON_BATTLEAXE', 'WEAPON_KARAMBIT' })
+function __armasTexto(src)
+    local t = {}
+    for n in tostring(src):gmatch('[Ww][Ee][Aa][Pp][Oo][Nn]_[%w_]+') do t[#t + 1] = n end
+    _armaRegistrar(t)
+end
 local function _armanome(a)
-    if type(a) == 'number' then return string.format('0x%08X', (math.tointeger(a) or 0) & 0xFFFFFFFF) end
+    if type(a) == 'number' then
+        _armasResolver()
+        local h = _h32(a)
+        return _armasNome[h] or string.format('0x%08X', h)
+    end
     return tostring(a or '')
 end
 -- nomes do FiveM: so o proprio personagem (o ped e ignorado)
-function GiveWeaponToPed(ped, arma, municao) return __arma_dar(_armanome(arma), tonumber(municao)) end
+function GiveWeaponToPed(ped, arma, municao)
+    local nome = _armanome(arma)
+    local vi = __arma_hash(nome)
+    if vi then _armaDoVi[vi] = arma end
+    return __arma_dar(nome, tonumber(municao))
+end
+local function _minhas() local ok, l = pcall(SixmGetWeapons) return ok and type(l) == 'table' and l or {} end
+function HasPedGotWeapon(ped, arma)
+    local vi = __arma_hash(_armanome(arma))
+    if not vi then return false end
+    for _, w in ipairs(_minhas()) do if _h32(w.hash) == vi then return true end end
+    return false
+end
+function GetSelectedPedWeapon(ped)
+    for _, w in ipairs(_minhas()) do
+        if w.naMao then local h = _h32(w.hash) return _armaDoVi[h] or h end
+    end
+    return GetHashKey('WEAPON_UNARMED')
+end
+function IsPedArmed(ped, flags) return GetSelectedPedWeapon(ped) ~= GetHashKey('WEAPON_UNARMED') end
+function GetAmmoInPedWeapon(ped, arma)
+    local vi = __arma_hash(_armanome(arma))
+    for _, w in ipairs(_minhas()) do if _h32(w.hash) == vi then return math.tointeger(w.balas) or 0 end end
+    return 0
+end
+function SetCurrentPedWeapon(ped, arma, ...) return __arma_mao(_armanome(arma)) end
 function RemoveAllPedWeapons(ped) return __arma_tirar() end
 function SetPedAmmo(ped, arma, n) return __arma_municao(_armanome(arma), tonumber(n) or 0) end
 -- v140: roupa por hash de item (o GTA VI não tem drawable/texture). hash = "0x5A25A67E" (ou com pacote
@@ -1573,6 +1633,14 @@ impl Runtime {
                 Ok(crate::armas::pedir_do_script(crate::armas::Pedido::Dar { hash, municao }))
             })?,
         )?;
+        g.set("__arma_hash", lua.create_function(|_, n: String| Ok(crate::armas::arma(&n).map(|h| h as i64)))?)?;
+        g.set(
+            "__arma_mao",
+            lua.create_function(|_, n: String| {
+                let Some(hash) = crate::armas::arma(&n) else { return Ok(false) };
+                Ok(crate::armas::pedir_do_script(crate::armas::Pedido::Equipar { hash }))
+            })?,
+        )?;
         g.set("__arma_tirar", lua.create_function(|_, ()| Ok(crate::armas::pedir_do_script(crate::armas::Pedido::Tirar)))?)?;
         g.set(
             "__arma_municao",
@@ -1679,6 +1747,11 @@ impl Runtime {
     pub fn exec(&self, file: &str, src: &str) -> mlua::Result<()> {
         self.guarded(|lua| {
             // CfxLua do FiveM (`hash`, +=, ?., /* */) -> Lua 5.4, pelo mesmo tradutor do servidor (prelúdio)
+            if src.contains("eapon_") || src.contains("EAPON_") {
+                if let Ok(f) = lua.globals().get::<Function>("__armasTexto") {
+                    let _ = f.call::<()>(src);
+                }
+            }
             let code: String = match lua.globals().get::<Function>("__sixm_cfx") {
                 Ok(f) if src.contains(['`', '=', '?', '*']) => f.call::<String>(src).unwrap_or_else(|_| src.to_string()),
                 _ => src.to_string(),
@@ -1756,6 +1829,23 @@ pub fn vk_of(key: &str) -> Option<u16> {
         "DELETE" => 0x2E,
         "LMENU" | "ALT" => 0x12,
         "CAPITAL" | "CAPSLOCK" => 0x14,
+        "LSHIFT" | "RSHIFT" | "SHIFT" => 0x10,
+        "LCONTROL" | "RCONTROL" | "CONTROL" | "CTRL" | "LCTRL" => 0x11,
+        "SPACE" => 0x20,
+        "RETURN" | "ENTER" => 0x0D,
+        "BACK" | "BACKSPACE" => 0x08,
+        "LEFT" => 0x25,
+        "UP" => 0x26,
+        "RIGHT" => 0x27,
+        "DOWN" => 0x28,
+        "MOUSE_MIDDLE" | "MOUSE_BUTTON3" => 0x04,
+        "MOUSE_EXTRABTN1" | "MOUSE_BUTTON4" => 0x05,
+        "MOUSE_EXTRABTN2" | "MOUSE_BUTTON5" => 0x06,
+        // v182: no GTA VI o TAB é a roda de armas: o que as bases do FiveM põem no TAB vai para o F1
+        "TAB" => 0x70,
+        "GRAVE" | "OEM_3" => 0xC0,
+        "MINUS" => 0xBD,
+        "PLUS" | "EQUALS" => 0xBB,
         _ => return None,
     })
 }
@@ -2066,7 +2156,7 @@ impl Scripts {
             else {
                 return;
             };
-            if !(2..=120).contains(&n) || i >= n || p.len() > 1800 || real.starts_with("__") {
+            if !(2..=1024).contains(&n) || i >= n || p.len() > 1800 || real.starts_with("__") {
                 return;
             }
             let e = self.big.entry(id).or_insert_with(|| (real.to_string(), vec![None; n as usize]));
