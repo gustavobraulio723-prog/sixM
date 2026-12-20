@@ -817,19 +817,31 @@ end
 function GiveWeaponToPed(ped, arma, municao)
     local nome = _armanome(arma)
     local vi = __arma_hash(nome)
-    if vi then _armaDoVi[vi] = arma end
+    if vi then _armaDoVi[vi] = arma if type(arma) == 'number' then __arma_lembrar(vi, math.tointeger(arma) or 0, true) end end
     return __arma_dar(nome, tonumber(municao))
+end
+local function _lembrarFraco(arma)
+    if type(arma) ~= 'number' then return end
+    local vi = __arma_hash(_armanome(arma))
+    if vi then __arma_lembrar(vi, math.tointeger(arma) or 0, false) end
 end
 local function _minhas() local ok, l = pcall(SixmGetWeapons) return ok and type(l) == 'table' and l or {} end
 function HasPedGotWeapon(ped, arma)
     local vi = __arma_hash(_armanome(arma))
     if not vi then return false end
-    for _, w in ipairs(_minhas()) do if _h32(w.hash) == vi then return true end end
+    for _, w in ipairs(_minhas()) do
+        if _h32(w.hash) == vi then
+            -- v187: varias armas do GTA V viram a mesma do GTA VI; so a que foi dada conta como "tenho"
+            local o = _armaDoVi[vi] or __arma_original(vi)
+            if o and type(arma) == 'number' and _h32(o) ~= _h32(arma) then return false end
+            return true
+        end
+    end
     return false
 end
 function GetSelectedPedWeapon(ped)
     for _, w in ipairs(_minhas()) do
-        if w.naMao then local h = _h32(w.hash) return _armaDoVi[h] or h end
+        if w.naMao then local h = _h32(w.hash) return _armaDoVi[h] or __arma_original(h) or h end
     end
     return GetHashKey('WEAPON_UNARMED')
 end
@@ -839,7 +851,34 @@ function GetAmmoInPedWeapon(ped, arma)
     for _, w in ipairs(_minhas()) do if _h32(w.hash) == vi then return math.tointeger(w.balas) or 0 end end
     return 0
 end
-function SetCurrentPedWeapon(ped, arma, ...) return __arma_mao(_armanome(arma)) end
+local _desarmado = {}
+function SetCurrentPedWeapon(ped, arma, ...)
+    local nome = _armanome(arma)
+    _lembrarFraco(arma)
+    -- v187: quem guarda a arma (desarmado) aparece no log, para achar o script que "tira a arma da mao"
+    if nome:upper() == 'WEAPON_UNARMED' then
+        local r = (GetCurrentResourceName and GetCurrentResourceName()) or '?'
+        local n = (_desarmado[r] or 0) + 1
+        _desarmado[r] = n
+        if n <= 40 then
+            local w = '?'
+            for _, x in ipairs(_minhas()) do if x.naMao then w = tostring(x.nome or x.hash) end end
+            print(('^3[multiSIX] SetCurrentPedWeapon(WEAPON_UNARMED) pedido por %s (na mao: %s) #%d^0'):format(r, w, n))
+        end
+    end
+    return __arma_mao(nome)
+end
+local _tirarAviso = {}
+function RemoveWeaponFromPed(ped, arma)
+    -- v187: ainda NAO tira (o anti-cheat do ZTK tiraria armas boas por engano); so avisa no log quem pediu
+    local nome = _armanome(arma)
+    local r = (GetCurrentResourceName and GetCurrentResourceName()) or '?'
+    local k = r .. '|' .. nome
+    if not _tirarAviso[k] then
+        _tirarAviso[k] = true
+        print(('^3[multiSIX] RemoveWeaponFromPed(%s) pedido por %s: ignorado^0'):format(nome, r))
+    end
+end
 function RemoveAllPedWeapons(ped) return __arma_tirar() end
 function SetPedAmmo(ped, arma, n) return __arma_municao(_armanome(arma), tonumber(n) or 0) end
 -- v140: roupa por hash de item (o GTA VI não tem drawable/texture). hash = "0x5A25A67E" (ou com pacote
@@ -1055,6 +1094,7 @@ fn utf8_chunks(s: &str, max: usize) -> Vec<String> {
     out
 }
 
+static ARMA_ORIGINAL: std::sync::Mutex<Option<HashMap<u32, i64>>> = std::sync::Mutex::new(None);
 static BIG_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 fn ms_since(epoch: Instant) -> u64 {
@@ -1642,6 +1682,28 @@ impl Runtime {
             })?,
         )?;
         g.set("__arma_tirar", lua.create_function(|_, ()| Ok(crate::armas::pedir_do_script(crate::armas::Pedido::Tirar)))?)?;
+        // v187: arma do GTA VI -> hash que o script do FiveM usou ao dar/equipar, IGUAL para todos os recursos
+        // (antes cada recurso tinha a sua tabela; o hotbar e o anti-cheat do ZTK viam o hash do GTA VI e achavam
+        // que a arma era "nao autorizada"). forte = veio de GiveWeaponToPed (sempre grava); fraco = so se vazio.
+        g.set(
+            "__arma_lembrar",
+            lua.create_function(|_, (vi, orig, forte): (i64, i64, bool)| {
+                let mut m = ARMA_ORIGINAL.lock().unwrap_or_else(|e| e.into_inner());
+                let t = m.get_or_insert_with(HashMap::new);
+                let k = vi as u32;
+                if forte || !t.contains_key(&k) {
+                    t.insert(k, orig);
+                }
+                Ok(())
+            })?,
+        )?;
+        g.set(
+            "__arma_original",
+            lua.create_function(|_, vi: i64| {
+                let m = ARMA_ORIGINAL.lock().unwrap_or_else(|e| e.into_inner());
+                Ok(m.as_ref().and_then(|t| t.get(&(vi as u32)).copied()))
+            })?,
+        )?;
         g.set(
             "__arma_municao",
             lua.create_function(|_, (nome, n): (String, f64)| {
