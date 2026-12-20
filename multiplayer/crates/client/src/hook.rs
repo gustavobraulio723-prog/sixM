@@ -200,6 +200,9 @@ unsafe extern "system" fn detour(a: usize, b: usize, c: usize, d: usize) -> u64 
         // camera.rs: CREATE_CAMERA_WITH_PARAMS precisa do handler do script atual (o nosso thread não tem):
         // roda também no tick dos scripts reais (cria só quando 0x00A54D90 != 0 neste tick).
         timed(18, || crate::camera::vivo::script_tick(base));
+        // v170: blips (blip.rs): BLIP_ADD_FOR_COORDS/REMOVE_BLIP precisam do handler do script atual, que o nosso
+        // thread não tem (v169c no jogo: "esperando um script com handler" para sempre). Roda também aqui.
+        timed(5, || crate::blip::vivo::script_tick(base));
         // cena.rs (v134): animações por cenário, como a câmera, no tick do script real
         timed(19, || crate::cena::vivo::script_tick(base));
         // v137: troca Jason/Lucia (precisa de thread de script de verdade, como a câmera)
