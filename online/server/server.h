@@ -1,4 +1,5 @@
 #pragma once
+#include <tuple>
 #include <cctype>
 // Servidor de sincronização do Leonida VI Online.
 // Autoritativo sobre quem está conectado e o que cada um vê: recebe o estado dos jogadores,
@@ -198,6 +199,8 @@ private:
         int64_t lastSend = 0;
     };
     struct Client {
+        // v169: evento grande do cliente chegando em pedaços (__sixm:big): id -> (nome, total, partes)
+        std::map<int64_t, std::tuple<std::string, int, std::vector<std::string>>> bigIn;
         lvnet::Address addr;
         uint16_t id = 0;
         uint32_t token = 0, nonce = 0;

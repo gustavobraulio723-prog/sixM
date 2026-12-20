@@ -79,6 +79,7 @@ pub mod carregando;
 pub mod carro;
 pub mod vehicle;
 pub mod veiculo;
+pub mod fivem_nomes;
 pub mod voz;
 pub mod zerado;
 

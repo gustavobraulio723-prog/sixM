@@ -543,6 +543,14 @@ end
 
 json.null = json.null or setmetatable({}, { __tostring = function() return 'null' end })
 
+-- CreateVehicleServerSetter(modelo, tipo, x, y, z, heading) do FiveM -> CreateVehicle do multiSIX
+if IsDuplicityVersion() and CreateVehicle and not CreateVehicleServerSetter then
+  CreateVehicleServerSetter = function(model, _, x, y, z, h)
+    if type(x) == 'table' then x, y, z, h = x.x, x.y, x.z, x.w or y end
+    return CreateVehicle(model, x, y, z, h or 0.0, true, true)
+  end
+end
+
 if IsDuplicityVersion() and GetPlayers then
   GetPlayerFromIndex = GetPlayerFromIndex or function(i) return GetPlayers()[(tonumber(i) or 0) + 1] end
   DoesPlayerExist = DoesPlayerExist or function(id)

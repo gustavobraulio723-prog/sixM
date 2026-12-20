@@ -280,6 +280,44 @@ pub fn sync_rostos(get: &mut dyn FnMut(&str, u64) -> Result<Vec<u8>, String>, pa
     n
 }
 
+/// Pedido de blip vindo de um script do cliente (o módulo de blips só existe no Windows).
+fn blip_pedir(p: crate::blip::Pedido) {
+    #[cfg(windows)]
+    crate::blip::vivo::pedir(p);
+    #[cfg(not(windows))]
+    let _ = p;
+}
+
+/// Teclas para `IsControlPressed` & cia.: só conta com a janela do jogo na frente.
+mod teclas {
+    #[cfg(windows)]
+    pub fn apertada(vk: i32) -> bool {
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn GetForegroundWindow() -> isize;
+            fn GetWindowThreadProcessId(hwnd: isize, pid: *mut u32) -> u32;
+            fn GetAsyncKeyState(vk: i32) -> i16;
+        }
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetCurrentProcessId() -> u32;
+        }
+        if !(1..=254).contains(&vk) {
+            return false;
+        }
+        // SAFETY: chamadas simples do Win32, sem ponteiros guardados.
+        unsafe {
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(GetForegroundWindow(), &mut pid);
+            pid == GetCurrentProcessId() && GetAsyncKeyState(vk) as u16 & 0x8000 != 0
+        }
+    }
+    #[cfg(not(windows))]
+    pub fn apertada(_vk: i32) -> bool {
+        false
+    }
+}
+
 // ---------------------------------------------------------------- Lua <-> JSON
 
 /// Tabela Lua -> JSON. Sequência pura (1..n) vira lista; o resto vira objeto
@@ -766,6 +804,9 @@ fn citizen_prelude() -> &'static str {
     CITIZEN_INC.trim().trim_start_matches("R\"LUA(").trim_end_matches(")LUA\"")
 }
 
+/// v169: funções do FiveM no cliente em cima do que o multiSIX mede (carro atual/perto, vida, teclas, textos, blips).
+const FIVEM_CLIENT: &str = include_str!("fivem_cliente.lua");
+
 /// No cliente o Lua não tem `debug`: o mínimo que as bases usam para mensagens de erro.
 const CLIENT_COMPAT: &str = r#"
 debug = debug or {
@@ -891,6 +932,23 @@ pub struct Runtime {
     epoch: Instant,
 }
 
+/// Corta o texto em pedaços de até `max` bytes sem partir uma letra no meio.
+fn utf8_chunks(s: &str, max: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = s;
+    while !rest.is_empty() {
+        let mut cut = rest.len().min(max);
+        while !rest.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        out.push(rest[..cut].to_string());
+        rest = &rest[cut..];
+    }
+    out
+}
+
+static BIG_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 fn ms_since(epoch: Instant) -> u64 {
     epoch.elapsed().as_millis() as u64
 }
@@ -930,10 +988,21 @@ impl Runtime {
             "__send",
             lua.create_function(move |_, (name, t, n): (String, Table, usize)| {
                 let args = args_of(&t, n).to_string();
-                if args.len() > 8000 {
-                    return Err(mlua::Error::runtime("TriggerServerEvent: argumentos grandes demais (máx. 8000 bytes)"));
+                // o servidor lê pacotes de até 2048 bytes: evento maior vai em pedaços e o servidor junta
+                if args.len() <= 1500 {
+                    o.borrow_mut().server_events.push((name, args));
+                    return Ok(());
                 }
-                o.borrow_mut().server_events.push((name, args));
+                // v169: até 64 KB em pedaços de 1200 bytes (__sixm:big)
+                if args.len() > 64 * 1024 {
+                    return Err(mlua::Error::runtime("TriggerServerEvent: argumentos grandes demais (máx. 64 KB)"));
+                }
+                let id = BIG_ID.fetch_add(1, Ordering::Relaxed) as i64;
+                let parts: Vec<String> = utf8_chunks(&args, 1200);
+                let total = parts.len();
+                for (i, p) in parts.into_iter().enumerate() {
+                    o.borrow_mut().server_events.push(("__sixm:big".into(), serde_json::json!([id, i, total, name, p]).to_string()));
+                }
                 Ok(())
             })?,
         )?;
@@ -1257,6 +1326,30 @@ impl Runtime {
                 None => (None, None, None, None, None, None, None, None, None),
             }
         }
+        // v169: camada FiveM no cliente (FIVEM_CLIENT): teclas, blips e GPS
+        g.set("__key", lua.create_function(|_, vk: i32| Ok(teclas::apertada(vk)))?)?;
+        g.set(
+            "__blip_set",
+            lua.create_function(|_, (id, x, y, z, sprite, cor, escala): (u32, f32, f32, f32, Option<u32>, Option<i32>, Option<f32>)| {
+                let ok = [x, y, z].iter().all(|v| v.is_finite() && v.abs() < 100_000.0);
+                if ok {
+                    let b = crate::blip::Blip { pos: [x, y, z], sprite: sprite.unwrap_or(0), cor, escala, estilo: None, nome: 0, cores: None };
+                    blip_pedir(crate::blip::Pedido::Por(id, b));
+                }
+                Ok(ok)
+            })?,
+        )?;
+        g.set("__blip_del", lua.create_function(|_, id: u32| Ok(blip_pedir(crate::blip::Pedido::Tirar(id))))?)?;
+        g.set(
+            "__waypoint",
+            lua.create_function(|_, (x, y, z): (Option<f32>, Option<f32>, Option<f32>)| {
+                let p = match (x, y, z) {
+                    (Some(x), Some(y), z) => Some([x, y, z.unwrap_or(0.0)]),
+                    _ => None,
+                };
+                Ok(blip_pedir(crate::blip::Pedido::Gps(p.filter(|p| p.iter().all(|v| v.is_finite() && v.abs() < 100_000.0)))))
+            })?,
+        )?;
         g.set("__veic_ler", lua.create_function(|_, ()| Ok(veic_valores(crate::veiculo::atual())))?)?;
         g.set("__veic_perto", lua.create_function(|_, r: f64| Ok(veic_valores(crate::veiculo::perto(r))))?)?;
         g.set(
@@ -1446,6 +1539,10 @@ impl Runtime {
         self.guarded(|lua| lua.load(PLATFORM_PRELUDE).set_name("=multisix-platform").exec())?;
         self.guarded(|lua| lua.load(CLIENT_COMPAT).set_name("=multisix-compat").exec())?;
         self.guarded(|lua| lua.load(citizen_prelude()).set_name("=multisix-citizen").exec())?;
+        self.guarded(|lua| {
+            lua.globals().set("__fivem_nomes", format!("{} {}", crate::fivem_nomes::NOMES, crate::fivem_nomes::NOMES_GTAV))?;
+            lua.load(FIVEM_CLIENT).set_name("=multisix-fivem").exec()
+        })?;
         shared.borrow_mut().luas.insert(self.name.clone(), self.lua.clone());
         Ok(())
     }
@@ -1565,6 +1662,8 @@ pub struct Out {
 
 #[derive(Default)]
 pub struct Scripts {
+    /// v169: eventos grandes do servidor chegando em pedaços (id -> nome, partes)
+    big: std::collections::BTreeMap<i64, (String, Vec<Option<String>>)>,
     runtimes: Vec<Runtime>,
     pub world: Rc<RefCell<World>>,
     focus_flag: Rc<RefCell<bool>>,
@@ -1841,6 +1940,34 @@ impl Scripts {
 
     /// Evento do servidor (TriggerClientEvent).
     pub fn server_event(&mut self, name: &str, args_json: &str) {
+        if name == "__sixm:big" {
+            // v169: evento grande do servidor em pedaços: [id, parte, total, nome, pedaço]
+            let v: Value = serde_json::from_str(args_json).unwrap_or(Value::Null);
+            let (Some(id), Some(i), Some(n), Some(real), Some(p)) =
+                (v.get(0).and_then(Value::as_i64), v.get(1).and_then(Value::as_u64), v.get(2).and_then(Value::as_u64), v.get(3).and_then(Value::as_str), v.get(4).and_then(Value::as_str))
+            else {
+                return;
+            };
+            if !(2..=120).contains(&n) || i >= n || p.len() > 1800 || real.starts_with("__") {
+                return;
+            }
+            let e = self.big.entry(id).or_insert_with(|| (real.to_string(), vec![None; n as usize]));
+            if e.0 != real || e.1.len() != n as usize {
+                self.big.remove(&id);
+                return;
+            }
+            e.1[i as usize] = Some(p.to_string());
+            if e.1.iter().all(Option::is_some) {
+                let (real, parts) = self.big.remove(&id).unwrap_or_default();
+                let whole: String = parts.into_iter().flatten().collect();
+                self.server_event(&real, &whole);
+            }
+            while self.big.len() > 8 {
+                let k = *self.big.keys().next().unwrap_or(&0);
+                self.big.remove(&k);
+            }
+            return;
+        }
         let args: Value = serde_json::from_str(args_json).unwrap_or(Value::Array(Vec::new()));
         // replicação da plataforma (state bags e convars do servidor)
         match name {
@@ -3380,6 +3507,92 @@ mod tests {
         assert_eq!(r, "3anilcnil");
         // do servidor: referência de função vira nil
         assert!(json_to_lua(&lua, &json!({"__cfx_functionReference": "x:1:2"})).unwrap().is_nil());
+    }
+
+    #[test]
+    fn camada_fivem_no_cliente() {
+        let mut s = Scripts::default();
+        s.start(vec![Loaded {
+            extra: Default::default(),
+            name: "job".into(),
+            scripts: vec![(
+                "c.lua".into(),
+                r#"
+                Config = Config or {}
+                Config.ok = true
+                veh = GetVehiclePedIsIn(PlayerPedId(), false)
+                perto = GetClosestVehicle(0.0, 0.0, 0.0, 5.0)
+                tecla = IsControlJustPressed(0, 38)
+                BeginTextCommandThefeedPost('STRING')
+                AddTextComponentSubstringPlayerName('Pago: $')
+                AddTextComponentInteger(150)
+                EndTextCommandThefeedPostTicker(false, true)
+                AddTextEntry('ajuda', 'Aperte ~INPUT_CONTEXT~ para abrir')
+                BeginTextCommandDisplayHelp('ajuda')
+                EndTextCommandDisplayHelp(0, false, true, -1)
+                b = AddBlipForCoord(10.0, 20.0, 30.0)
+                SetBlipSprite(b, 50)
+                SetBlipColour(b, 2)
+                existe = DoesBlipExist(b)
+                RemoveBlip(b)
+                sumiu = not DoesBlipExist(b)
+                DrawMarker(1, 0, 0, 0)
+                DrawMarker(1, 0, 0, 0)
+                faltando = type(NaoExisteNoFiveM)
+                dist = GetDistanceBetweenCoords(0, 0, 0, 3, 4, 0, true)
+                "#
+                .into(),
+            )],
+        }]);
+        let mut out = s.poll(); // a primeira volta: o tick do recurso desenha o que foi pedido no quadro
+        let ajuda = s.screens.names().iter().any(|(_, n)| n == "__fivem_help");
+        let o2 = s.poll(); // quadro seguinte sem pedir a ajuda de novo: ela some (como no FiveM)
+        let sumiu_ajuda = !s.screens.names().iter().any(|(_, n)| n == "__fivem_help");
+        out.chat.extend(o2.chat);
+        out.logs.extend(o2.logs);
+        let app = &s.runtimes[0];
+        assert_eq!(app.eval("return Config.ok").unwrap(), json!(true), "Config = Config or {{}} continua funcionando");
+        assert_eq!(app.eval("return veh").unwrap(), json!(0));
+        assert_eq!(app.eval("return perto").unwrap(), json!(0));
+        assert_eq!(app.eval("return tecla").unwrap(), json!(false));
+        assert_eq!(app.eval("return existe and sumiu").unwrap(), json!(true));
+        assert_eq!(app.eval("return faltando").unwrap(), json!("nil"));
+        assert_eq!(app.eval("return dist").unwrap(), json!(5.0));
+        assert!(out.chat.iter().any(|n| n == "6M: Pago: $150"), "{:?}", out.chat);
+        let marcador: Vec<_> = out.logs.iter().filter(|l| l.contains("DrawMarker")).collect();
+        assert_eq!(marcador.len(), 1, "avisa uma vez só: {:?}", out.logs);
+        assert!(out.logs.iter().any(|l| l.contains("SetBlipSprite")), "{:?}", out.logs);
+        assert!(ajuda && sumiu_ajuda, "ajuda aparece no quadro em que foi pedida e some depois");
+    }
+
+    #[test]
+    fn evento_grande_em_pedacos() {
+        let mut s = Scripts::default();
+        s.start(vec![Loaded {
+            extra: Default::default(),
+            name: "r".into(),
+            scripts: vec![("c.lua".into(), "RegisterNetEvent('big:down', function(t) tamanho = #t.texto end) function manda() TriggerServerEvent('big:up', { texto = string.rep('z', 20000) }) end".into())],
+        }]);
+        let args = serde_json::json!([{ "texto": "y".repeat(20000) }]).to_string();
+        let parts = utf8_chunks(&args, 1200);
+        let n = parts.len();
+        for (i, p) in parts.iter().enumerate().rev() {
+            s.server_event("__sixm:big", &serde_json::json!([9, i, n, "big:down", p]).to_string());
+        }
+        assert_eq!(s.runtimes[0].eval("return tamanho").unwrap(), json!(20000));
+        s.runtimes[0].eval("manda()").unwrap();
+        let out = s.poll();
+        let pedacos: Vec<_> = out.server_events.iter().filter(|(n, _)| n == "__sixm:big").collect();
+        assert_eq!(pedacos.len(), 17);
+        assert!(pedacos.iter().all(|(_, a)| a.len() <= 1800), "cada pedaço cabe num pacote de 2048 bytes");
+        let mut whole = String::new();
+        for (_, a) in &pedacos {
+            let v: Value = serde_json::from_str(a).unwrap();
+            assert_eq!(v[3], "big:up");
+            whole.push_str(v[4].as_str().unwrap());
+        }
+        let v: Value = serde_json::from_str(&whole).unwrap();
+        assert_eq!(v[0]["texto"].as_str().unwrap().len(), 20000);
     }
 
     #[test]

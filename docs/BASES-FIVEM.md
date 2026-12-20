@@ -1,6 +1,6 @@
 # Trazer uma base do FiveM para o multiSIX
 
-> Estado em 20/12/2026 (v168). O que está aqui foi medido rodando o código real das bases no servidor do
+> Estado em 20/12/2026 (v169). O que está aqui foi medido rodando o código real das bases no servidor do
 > multiSIX (Linux, `leonida-server`). O lado do jogo (cliente) **não foi testado dentro do GTA VI**.
 
 ## Como fazer (dono do servidor)
@@ -39,15 +39,38 @@ Arquivos `.lua` dessas bases e do vRP 2 (670 arquivos) passam pelo tradutor de s
 - **Cliente**: exports com funções entre recursos, `provide`, `LoadResourceFile` (arquivos `.lua`/`.json` de `files`),
   `GetResourceState`, o mesmo Citizen do servidor, `os.time/date/clock`.
 
+## v169: funções do FiveM no cliente (arquivo `multiplayer/crates/client/src/fivem_cliente.lua`)
+
+Feitas em cima do que o multiSIX já mede no GTA VI (nenhuma nativa nova):
+- **Carro**: `GetVehiclePedIsIn`, `IsPedInAnyVehicle`, `GetClosestVehicle` (perto de você), `SetVehicleDoorsLocked`,
+  `GetVehicleDoorLockStatus`, `SetVehicleEngineOn`, `GetIsVehicleEngineRunning`, `SetVehicleFixed`, portas, vida do
+  motor/lataria, combustível (`GetVehicleFuelLevel` 0..100). Só o carro em que você está e o mais perto.
+- **Seu personagem**: `GetEntityHealth`/`SetEntityHealth` (0..200), `IsEntityDead`, `GetEntitySpeed`, `IsPedSwimming`.
+- **Teclas**: `IsControlPressed/JustPressed/JustReleased` (+ `Disabled`), `DisableControlAction` — teclado padrão do
+  FiveM no PC (E=38, G=47, F1=288...), só com a janela do jogo na frente e nenhuma tela com foco.
+- **Textos**: avisos (`BeginTextCommandThefeedPost` ... `EndTextCommandThefeedPostTicker`) viram aviso no chat;
+  ajuda (`BeginTextCommandDisplayHelp`) e texto 2D (`DrawText`) viram telas do multiSIX, redesenhadas a cada quadro.
+- **Mapa**: `AddBlipForCoord`, `SetBlipCoords/Colour/Scale`, `RemoveBlip`, `SetBlipRoute`, `SetNewWaypoint`.
+- **Sem efeito** (o multiSIX não tem): polícia/procurado, fade, HUD do GTA, modelos/animações carregam "na hora".
+- **Qualquer outra nativa** (lista do GTA VI + as do GTA V que as bases chamam): avisa uma vez no log e devolve nil,
+  em vez de derrubar o script com "attempt to call a nil value".
+
+Medido fora do jogo: os 15 `client_script` do `qb-core` real carregam sem erro e outro recurso usa o `GetCoreObject()`.
+**Não testado dentro do GTA VI.**
+
+## v169: mensagens grandes
+
+Antes, qualquer evento maior que ~2000 bytes se perdia no caminho (os dois lados leem pacotes de até 2048 bytes).
+Agora eventos grandes vão em pedaços de 1200 bytes e são juntados do outro lado: servidor → jogador até 128 KB,
+jogador → servidor até 64 KB.
+
 ## O que ainda falta (em ordem de importância)
 
-1. **Nativas do jogo no cliente com o nome do FiveM** (blips, texto na tela, controles, carros, peds...). Só as medidas
-   no GTA VI entram (ver `docs/NATIVES.md`); cada uma precisa ser conferida no jogo. Enquanto isso, o script do
-   cliente dá erro "attempt to call a nil value" na função que faltar.
-2. Eventos maiores que 8000 bytes (o `PlayerData` inteiro do QBCore passa disso com inventário cheio).
-3. Funções de servidor que ainda não existem: `NetworkGetEntityFromNetworkId`, `NetworkGetNetworkIdFromEntity`,
-   `NetworkGetEntityOwner`, `CreateVehicleServerSetter`, placa do carro, `license2`/`discord`/`fivem` como identificador.
-4. Conteúdo do GTA V dentro das bases (lista de carros, armas, roupas, coordenadas de Los Santos): precisa de
+1. Nativas que precisam de medição no GTA VI: texto 3D (posição do mundo na tela), `DrawMarker`, criar/apagar carro e
+   ped pelo cliente, roupas por peça (`SetPedComponentVariation`), animações (`TaskPlayAnim`), câmeras de script,
+   carros que não são o seu nem o mais perto.
+2. Identificadores `discord:` e `fivem:` (não existem no multiSIX); `license2:` é a mesma conta do `license:`.
+3. Conteúdo do GTA V dentro das bases (lista de carros, armas, roupas, coordenadas de Los Santos): precisa de
    configuração própria para o GTA VI.
 5. Banco: funções raras do MySQL podem não existir no SQLite; o erro aparece no console com o SQL.
 

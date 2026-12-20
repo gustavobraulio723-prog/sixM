@@ -950,8 +950,18 @@ void ResourceManager::registerNatives(Runtime& rt) {
         std::string name = luaL_checkstring(L, 1);
         int target = idArg(L, 2);
         std::string args = Runtime::from(L)->argsToJson(L, 3).dump();
-        if (args.size() > 8000) return luaL_error(L, "TriggerClientEvent: argumentos grandes demais (%d bytes, máx. 8000)", (int)args.size());
-        RM(L).srv_.sendEventTo(target < 0 ? 0xFFFF : (uint16_t)target, name, args);
+        uint16_t to = target < 0 ? 0xFFFF : (uint16_t)target;
+        // um pacote UDP do jogo tem até 2048 bytes na chegada (lv.rs): evento maior vai em pedaços e o cliente junta
+        if (args.size() <= 1500) {
+            RM(L).srv_.sendEventTo(to, name, args);
+            return 0;
+        }
+        if (args.size() > (128u << 10)) return luaL_error(L, "TriggerClientEvent: argumentos grandes demais (%d bytes, máx. 128 KB)", (int)args.size());
+        static int64_t nextBig = 1;
+        int64_t bid = nextBig++;
+        int total = (int)((args.size() + 1199) / 1200);
+        for (int i = 0; i < total; i++)
+            RM(L).srv_.sendEventTo(to, "__sixm:big", json::array({bid, i, total, name, args.substr((size_t)i * 1200, 1200)}).dump());
         return 0;
     });
     rt.reg("RegisterCommand", [](lua_State* L) -> int {
@@ -1215,6 +1225,34 @@ void ResourceManager::registerNatives(Runtime& rt) {
         if (r && r->manifest.contains(key) && r->manifest[key].is_array() && idx >= 0 && idx < (lua_Integer)r->manifest[key].size())
             lua_pushstring(L, r->manifest[key][(size_t)idx].get<std::string>().c_str());
         else lua_pushnil(L);
+        return 1;
+    });
+    // ids de rede: no multiSIX o id da entidade já é o mesmo em todos (jogadores e entidades do servidor)
+    for (const char* n : {"NetworkGetNetworkIdFromEntity", "NetworkGetEntityFromNetworkId"})
+        rt.reg(n, [](lua_State* L) -> int { lua_pushinteger(L, luaL_optinteger(L, 1, 0)); return 1; });
+    rt.reg("NetworkGetEntityOwner", [](lua_State* L) -> int { // jogador: ele mesmo; entidade do servidor: -1 (ninguém)
+        int id = (int)luaL_optinteger(L, 1, 0);
+        lua_pushinteger(L, RM(L).srv_.clients_.count((uint16_t)id) ? id : -1);
+        return 1;
+    });
+    rt.reg("NetworkGetFirstEntityOwner", [](lua_State* L) -> int { lua_pushinteger(L, -1); return 1; });
+    rt.reg("DoesPlayerExist", [](lua_State* L) -> int {
+        lua_pushboolean(L, RM(L).srv_.clients_.count((uint16_t)luaL_optinteger(L, 1, 0)) > 0);
+        return 1;
+    });
+    // placa: guardada no state bag da entidade (Entity(veh).state.plate), igual para todos
+    rt.reg("SetVehicleNumberPlateText", [](lua_State* L) -> int {
+        int id = (int)luaL_checkinteger(L, 1);
+        std::string plate = luaL_checkstring(L, 2);
+        if (plate.size() > 8) plate.resize(8);
+        RM(L).srv_.setStateBag("entity:" + std::to_string(id), "plate", json(plate).dump());
+        return 0;
+    });
+    rt.reg("GetVehicleNumberPlateText", [](lua_State* L) -> int {
+        auto* e = RM(L).srv_.authorityState().getBag("entity:" + std::to_string(luaL_checkinteger(L, 1)), "plate");
+        json j = e ? json::parse(e->json, nullptr, false) : json();
+        if (j.is_string()) lua_pushstring(L, j.get<std::string>().c_str());
+        else lua_pushstring(L, "");
         return 1;
     });
     // funções do servidor do FiveM que aqui não têm o que fazer (o multiSIX cuida do mapa/tipo de jogo e do dono das entidades)

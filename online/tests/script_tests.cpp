@@ -565,7 +565,7 @@ static void serverTests() {
         CHECK(c.connect("127.0.0.1", h.port, "Licenciado", &err));
         CHECK(pumpUntil(c, g, [&] { return c.status() == Client::Status::Connected; }));
         auto ids = h.server->identifiersFor(c.myId());
-        CHECK(ids.size() == 3 && ids[0].rfind("license:", 0) == 0 && ids[1] == "name:Licenciado" && ids[2] == "ip:127.0.0.1");
+        CHECK(ids.size() == 4 && ids[0].rfind("license:", 0) == 0 && ids[1] == "license2:" + ids[0].substr(8) && ids[2] == "name:Licenciado" && ids[3] == "ip:127.0.0.1");
         CHECK(ids[0].find(c.license) == std::string::npos); // a licença em si nunca aparece (só o hash)
         c.disconnect();
     });
@@ -779,6 +779,48 @@ print('export sync', exports.oxmysql:scalar_async('SELECT COUNT(*) FROM bans'))
         CHECK(h.logs.has("export cb\tAna L."));
         CHECK(h.logs.has("export sync\t1"));
         CHECK(fs::exists(root / "database.sqlite"));
+    });
+
+    test("evento grande em pedaços, placa, ids de rede, license2", [&] {
+        fs::path d = tmpRoot() / "res-big";
+        fs::remove_all(d);
+        writeFile(d / "big" / "fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n");
+        writeFile(d / "big" / "s.lua", R"(
+RegisterNetEvent('big:up', function(t) print('chegou', #t.texto, t.fim, source) end)
+RegisterNetEvent('big:pede', function()
+  local src = source
+  TriggerClientEvent('big:down', src, { texto = string.rep('y', 20000) })
+  print('lic2', GetPlayerIdentifierByType(src, 'license2') ~= nil or 'sem-launcher', NetworkGetEntityOwner(src) == src, NetworkGetNetworkIdFromEntity(55))
+end)
+local v = CreateVehicleServerSetter('adder', 'automobile', 1.0, 2.0, 3.0, 90.0)
+SetVehicleNumberPlateText(v, 'MULTI6')
+print('placa', GetVehicleNumberPlateText(v))
+)");
+        lvserver::Config cfg;
+        cfg.resourcesDir = d.string();
+        cfg.resources = {"big"};
+        Harness h(cfg);
+        CHECK(h.logs.has("placa\tMULTI6"));
+        Client c;
+        TestGame g;
+        std::string err;
+        CHECK(c.connect("127.0.0.1", h.port, "Grande", &err));
+        CHECK(pumpUntil(c, g, [&] { return c.status() == Client::Status::Connected; }));
+        std::string args = json::array({json{{"texto", std::string(15000, 'x')}, {"fim", "ok"}}}).dump();
+        int total = (int)((args.size() + 1199) / 1200);
+        for (int i = total - 1; i >= 0; i--) // fora de ordem de propósito
+            CHECK(c.sendEvent("__sixm:big", json::array({77, i, total, "big:up", args.substr((size_t)i * 1200, 1200)}).dump()));
+        bool chegou = pumpUntil(c, g, [&] { return h.logs.has("chegou\t15000\tok"); });
+        if (!chegou) { std::lock_guard<std::mutex> gg(h.logs.m); for (auto& l : h.logs.v) fprintf(stderr, "LOG %s\n", l.c_str()); }
+        CHECK(chegou);
+        CHECK(c.sendEvent("big:pede", "[]"));
+        CHECK(pumpUntil(c, g, [&] { return h.logs.has("lic2\t"); }));
+        CHECK(h.logs.has("\ttrue\t55"));
+        CHECK(pumpUntil(c, g, [&] {
+            int n = 0;
+            for (auto& [nm, a] : g.events) n += nm == "__sixm:big";
+            return n == 17;
+        }));
     });
 
     test("exemplos banco + loja: dependency, exports, eventos, stop/restart sem derrubar", [&] {

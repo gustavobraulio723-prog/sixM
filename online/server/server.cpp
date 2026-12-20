@@ -715,7 +715,7 @@ void Server::handlePacket(const Address& from, const uint8_t* data, int n) {
             c->relSeen.push_back(rid);
             if (c->relSeen.size() > 64) c->relSeen.pop_front();
             if (now - c->eventWindow >= 1000) c->eventWindow = now, c->eventsThisSecond = 0;
-            if (++c->eventsThisSecond > 60) break; // flood
+            if (++c->eventsThisSecond > (name == "__sixm:big" ? 120 : 60)) break; // flood (pedaços de evento grande contam menos)
             json a = json::parse(args, nullptr, false);
             if (a.is_discarded()) break;
             if (!a.is_array()) a = json::array({a});
@@ -729,6 +729,28 @@ void Server::handlePacket(const Address& from, const uint8_t* data, int n) {
             if (name.rfind("__v2:", 0) == 0) {
                 if (cfg_.sync.enabled()) v2Event(*c, name, a);
                 break;
+            }
+            if (name == "__sixm:big") { // v169: [id, parte, total, nome, pedaço] -> evento inteiro (até 64 KB)
+                if (a.size() != 5 || !a[0].is_number_integer() || !a[1].is_number_integer() || !a[2].is_number_integer() || !a[3].is_string() || !a[4].is_string()) break;
+                int64_t bid = a[0].get<int64_t>();
+                int part = a[1].get<int>(), total = a[2].get<int>();
+                if (total < 2 || total > 56 || part < 0 || part >= total || a[4].get_ref<const std::string&>().size() > 7000) break;
+                auto& slot = c->bigIn[bid];
+                if (std::get<2>(slot).empty()) slot = {a[3].get<std::string>(), total, std::vector<std::string>((size_t)total)};
+                if (std::get<1>(slot) != total || std::get<0>(slot) != a[3].get<std::string>()) { c->bigIn.erase(bid); break; }
+                std::get<2>(slot)[(size_t)part] = a[4].get<std::string>();
+                if (c->bigIn.size() > 4) c->bigIn.erase(c->bigIn.begin());
+                bool done = true;
+                for (auto& p : std::get<2>(slot)) done = done && !p.empty();
+                if (!done) break;
+                std::string whole;
+                for (auto& p : std::get<2>(slot)) whole += p;
+                name = std::get<0>(slot);
+                c->bigIn.erase(bid);
+                a = json::parse(whole, nullptr, false);
+                if (a.is_discarded()) break;
+                if (!a.is_array()) a = json::array({a});
+                if (name.rfind("__", 0) == 0) break; // nada interno chega em pedaços
             }
             if (!res_->triggerNet(name, a, src)) {
                 log("evento \"" + name + "\" de " + c->name + " ignorado (nenhum recurso fez RegisterNetEvent)");
@@ -1829,7 +1851,10 @@ std::vector<std::string> Server::identifiersOf(uint16_t id) {
     }
     std::string a = it->second.addr.str();
     std::vector<std::string> ids;
-    if (!it->second.license.empty()) ids.push_back("license:" + AccountStore::keyOf(it->second.license)); // primeiro, como no FiveM
+    if (!it->second.license.empty()) {
+        ids.push_back("license:" + AccountStore::keyOf(it->second.license)); // primeiro, como no FiveM
+        ids.push_back("license2:" + AccountStore::keyOf(it->second.license)); // Qbox/ox usam license2: no multiSIX é a mesma conta
+    }
     ids.push_back("name:" + it->second.name);
     ids.push_back("ip:" + a.substr(0, a.rfind(':')));
     return ids;
