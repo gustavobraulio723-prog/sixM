@@ -60,7 +60,7 @@
     "mundo_branco_atividades": "1",
     "mundo_branco_atividades_cedo": "1",
     "mundo_branco_blips": "1",
-    "mundo_branco_ui_historia": "1",
+    "mundo_branco_ui_historia": "0",
     "zerado_troca": "2",
     "zerado_habilidade": "1",
     "zerado_controles": "1",
@@ -84,5 +84,5 @@
     "aparencia": "1",
     "aparencia_vestir": "1"
   },
-  "requiredClient": "b72b18fe4ca9"
+  "requiredClient": "b59ae4099bcd"
 }

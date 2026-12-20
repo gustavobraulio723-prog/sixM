@@ -99,7 +99,7 @@ pub const DESARMADO: u32 = 0x5595_784F;
 
 /// Teclas da história bloqueadas por padrão (hashes conferidos na tabela de enum do exe, ver topo).
 pub const CONTROLES: &[(&str, u32)] = &[
-    ("INPUT_CHARACTER_WHEEL", 0x799A_5B50),
+    // v186: INPUT_CHARACTER_WHEEL saiu da lista: bloquear ele travava a roda do TAB (armas) no PC.
     ("INPUT_SWITCH_CHARACTER", 0xA081_CCED),
     ("INPUT_SPECIAL_ABILITY", 0x6ED1_217C),
     ("INPUT_SPECIAL_ABILITY_ACTION", 0x6481_AF93),
@@ -531,7 +531,7 @@ mod tests {
     #[test]
     fn ini() {
         let mut c = Config::default();
-        assert!(!c.ligado && c.armas == 1 && c.controles.len() == 5);
+        assert!(!c.ligado && c.armas == 1 && c.controles.len() == 4);
         assert!(c.set("zerado", "1") && c.ligado);
         assert!(c.set("zerado_armas", "2") && c.armas == 2);
         assert!(!c.set("zerado_armas", "3"));
@@ -569,7 +569,7 @@ mod tests {
         let sw: Vec<_> = j.chamadas.iter().filter(|c| c.0 == "SET_CURRENT_PED_WEAPON").collect();
         assert_eq!(sw[0].1, vec![7, 9, DESARMADO as u64, 1, 0, 0, 0, 4]);
         // controles todo tick
-        assert!(conta(&j, "DISABLE_CONTROL_ACTION") >= 5 * 400);
+        assert!(conta(&j, "DISABLE_CONTROL_ACTION") >= 4 * 400);
         // morre e volta: zera de novo
         j.morto = true;
         z.tick(&mut j, t);
