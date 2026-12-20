@@ -4,6 +4,7 @@
 #include "../net/client.h"
 
 #include <cmath>
+#include <cstdio>
 #include <map>
 #include <string>
 #include <vector>
@@ -11,7 +12,7 @@
 namespace lvsim {
 
 struct Bot : lvnet::IGameAdapter {
-    float cx = 0, cy = 0, radius = 30, speed = 8, angle = 0; // anda em círculo ao redor de (cx, cy)
+    float cx = 0, cy = 0, cz = 10, radius = 30, speed = 8, angle = 0; // anda em círculo ao redor de (cx, cy), na altura cz
     bool still = false;
     lvnet::PlayerState me;
     int64_t last = 0;
@@ -26,7 +27,7 @@ struct Bot : lvnet::IGameAdapter {
         if (!still && radius > 0) angle += speed / radius * dt;
         me.x = cx + std::cos(angle) * radius;
         me.y = cy + std::sin(angle) * radius;
-        me.z = 10;
+        me.z = cz;
         float dir = angle + 1.5707963f;
         me.vx = still ? 0 : std::cos(dir) * speed;
         me.vy = still ? 0 : std::sin(dir) * speed;
@@ -48,6 +49,16 @@ struct Bot : lvnet::IGameAdapter {
     }
     void onChat(uint16_t, const std::string& from, const std::string& text) override { chat.push_back(from + ": " + text); }
     void onDisconnected(const std::string& reason) override { disconnectReason = reason; }
+    // O servidor moveu o bot (renascer, arena PvP): passa a andar em volta do ponto novo, como o jogo faria.
+    void onServerEvent(const std::string& name, const std::string& argsJson) override {
+        if (name != "__lv:teleport" && name != "__lv:respawn") return;
+        float v[3];
+        if (std::sscanf(argsJson.c_str(), "[%f,%f,%f", &v[0], &v[1], &v[2]) == 3) {
+            cx = v[0] - std::cos(angle) * radius;
+            cy = v[1] - std::sin(angle) * radius;
+            cz = v[2];
+        }
+    }
 };
 
 } // namespace lvsim
