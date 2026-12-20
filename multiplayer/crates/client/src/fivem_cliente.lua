@@ -81,8 +81,9 @@ function SetVehicleFixed(v) local _, alvo = veh(v) if alvo then return SixmRepai
 function SetVehicleDeformationFixed(v) end
 function SetVehicleDoorOpen(v, door, loose, instant) local _, alvo = veh(v) if alvo then return SixmSetVehicleDoor(alvo, door, true) end end
 function SetVehicleDoorShut(v, door, instant) local _, alvo = veh(v) if alvo then return SixmSetVehicleDoor(alvo, door, false) end end
-function GetVehicleEngineHealth(v) local t = veh(v) return t and t.engineHealth or 0.0 end
-function GetVehicleBodyHealth(v) local t = veh(v) return t and t.bodyHealth or 0.0 end
+-- o GTA VI da 0..1 (1.0 = carro novo, medido no jogo v170c); o FiveM usa 0..1000
+function GetVehicleEngineHealth(v) local t = veh(v) return t and t.engineHealth and t.engineHealth * 1000.0 or 0.0 end
+function GetVehicleBodyHealth(v) local t = veh(v) return t and t.bodyHealth and t.bodyHealth * 1000.0 or 0.0 end
 function GetVehicleFuelLevel(v) if v ~= CUR then return 0.0 end local f = SixmGetVehicleFuel() return f and f * 100.0 or 0.0 end
 function SetVehicleFuelLevel(v, l) if v == CUR then return SixmSetVehicleFuel((tonumber(l) or 0) / 100.0) end end
 function NetworkGetEntityIsNetworked(e) return true end
