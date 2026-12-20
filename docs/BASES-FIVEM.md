@@ -80,3 +80,10 @@ jogador → servidor até 64 KB.
 - `a?.b()` quando `a` é nil dá erro (no FiveM devolveria nil); `a?.b` e `a?.b?.c` funcionam.
 - O banco é local (SQLite). Não conecta em MariaDB externo.
 - No cliente, função passada por `TriggerEvent` local para outro recurso não atravessa (por export, sim).
+
+## Medido no jogo (v170c–v174c, 20/12/2026)
+
+- Funciona no jogo: texto de ajuda, texto 2D e texto 3D do FiveM; blip criado por script (handle real); GetScreenCoordFromWorldCoord (true, perto do meio da tela); eventos grandes (30.000 letras); GetClosestVehicle + SetVehicleDoorsLocked (tranca 1→2→1) num kamacho.
+- Nome de carro do GTA V (ex.: `adder`) não existe no GTA VI: IS_MODEL_A_VEHICLE = 0. Use nomes do GTA VI (kamacho, sanchez, bison…). Desde a v172 o log avisa isso.
+- Vida do carro: o GTA VI dá 0..1; desde a v171 GetVehicleEngineHealth/BodyHealth devolvem 0..1000 como no FiveM.
+- ABERTO: carro criado pelo servidor logo depois de o personagem nascer. Na v170c (sessão longa) ele apareceu; na v173c/v174c a fila 0x04ABE250 "tomou o pedido" mas a busca (GET_CLOSEST_VEHICLE, 8 m, a cada 3 s por 12 s) sempre devolveu 0 e nenhum carro apareceu. Próximo passo: repetir o pedido com o personagem já há 60 s no mundo e comparar; ver se a fila precisa do modelo carregado antes de tomar o pedido.
