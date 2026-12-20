@@ -376,6 +376,15 @@ pub fn screen_tags() -> Vec<ScreenTag> {
 /// SET_PED_KEEP_TASK(1) (keeps the walk task), once per ped. Off by default: never called on a
 /// created (script-owned) ped yet.
 static CALM_ENABLED: AtomicBool = AtomicBool::new(false);
+/// `boneco_invencivel = 1`: every tick, created puppets get SET_ENTITY_INVINCIBLE(1) and
+/// SET_ENTITY_CAN_BE_DAMAGED(0), so local bullets don't knock them down while the server keeps
+/// moving them (PvP damage goes through `combate_tiro`, not the game's damage). The request map
+/// is keyed by the calling script thread (dev.rs), hence repeated each tick.
+/// NOT measured: whether this also stops the bullet stagger/ragdoll in this build.
+static INVINCIBLE_ENABLED: AtomicBool = AtomicBool::new(false);
+pub fn enable_invincible(on: bool) {
+    INVINCIBLE_ENABLED.store(on, Ordering::Release);
+}
 pub fn enable_calm(on: bool) {
     CALM_ENABLED.store(on, Ordering::Release);
 }
@@ -622,6 +631,7 @@ pub fn script_tick(base: u64, thread: u64) {
     let tags_on = TAGS_ENABLED.load(Ordering::Acquire);
     let tag_height = TAG_HEIGHT_MM.load(Ordering::Relaxed) as f32 / 1000.0;
     let calm_on = CALM_ENABLED.load(Ordering::Acquire);
+    let invincible_on = INVINCIBLE_ENABLED.load(Ordering::Acquire);
     let dress_on = DRESS_ENABLED.load(Ordering::Acquire);
     let smooth_on = SMOOTH_ENABLED.load(Ordering::Acquire);
     let now_s = clock_s(now);
@@ -933,6 +943,12 @@ pub fn script_tick(base: u64, thread: u64) {
                     f32::from_bits(unsafe { hook::call_native(base, native::GET_ENTITY_HEADING, &[e.0, e.1]) }[0] as u32).to_degrees(),
                 );
                 r.readback = Some(actual.unwrap_or_else(|| unpack_vec(&unsafe { hook::call_native(base, native::GET_ENTITY_COORDS, &[e.0, e.1, 1]) })));
+            }
+            if invincible_on && r.created {
+                unsafe {
+                    hook::call_native(base, crate::dev::SET_ENTITY_INVINCIBLE.rva, &[e.0, e.1, 1]);
+                    hook::call_native(base, crate::dev::SET_ENTITY_CAN_BE_DAMAGED.rva, &[e.0, e.1, 0]);
+                }
             }
             if calm_on && r.created && r.calmed != Some(e) {
                 // [file] both handlers read (Entity, BOOL) and do not reach the calling-script

@@ -331,6 +331,7 @@ fn run(generation: u32) -> bool {
     ));
     puppet::enable_appearance(cfg.look.modelo);
     puppet::enable_calm(cfg.look.calmo);
+    puppet::enable_invincible(cfg.look.invencivel);
     puppet::enable_dress(cfg.look.vestir);
     puppet::enable_tags(cfg.look.nomes, cfg.look.nomes_altura);
     puppet::enable_smooth(cfg.look.suave);

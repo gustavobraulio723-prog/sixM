@@ -85,7 +85,9 @@
     "combate_ler": "1",
     "combate_tiro": "1",
     "combate_dano": "1",
-    "combate_tiro_log": "1"
+    "combate_tiro_log": "1",
+    "boneco_invencivel": "1",
+    "boneco_calmo": "1"
   },
-  "requiredClient": "c38ee802f631"
+  "requiredClient": "4ad08d7db0a7"
 }

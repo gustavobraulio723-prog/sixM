@@ -106,6 +106,8 @@ pub struct LookConfig {
     pub modelo: bool,
     pub vestir: bool,
     pub calmo: bool,
+    /// `boneco_invencivel = 1`: puppets can't be damaged/knocked down by the game (PvP).
+    pub invencivel: bool,
     pub nomes: bool,
     pub nomes_altura: f32,
     /// `boneco_suave = 1`: smoothed puppet following (jitter buffer + teleport snap). Off by default.
@@ -114,7 +116,7 @@ pub struct LookConfig {
 
 impl Default for LookConfig {
     fn default() -> Self {
-        LookConfig { ler: false, modelo: false, vestir: false, calmo: false, nomes: false, nomes_altura: 1.0, suave: false }
+        LookConfig { ler: false, modelo: false, vestir: false, calmo: false, invencivel: false, nomes: false, nomes_altura: 1.0, suave: false }
     }
 }
 
@@ -162,6 +164,7 @@ pub fn parse_ini(text: &str) -> Config {
             "aparencia" | "appearance" => cfg.look.modelo = v == "1",
             "aparencia_vestir" => cfg.look.vestir = v == "1",
             "boneco_calmo" => cfg.look.calmo = v == "1",
+            "boneco_invencivel" => cfg.look.invencivel = v == "1",
             "nomes" => cfg.look.nomes = v == "1",
             "boneco_suave" => cfg.look.suave = v == "1",
             "nomes_altura" => {
@@ -371,7 +374,7 @@ mod tests {
         assert_eq!(c, Config::default());
         assert_eq!(Config::default().look, LookConfig::default());
         let l = parse_ini("aparencia_ler = 1\naparencia=1\naparencia_vestir=1\nboneco_calmo=1\nnomes=1\nnomes_altura=0.9").look;
-        assert_eq!(l, LookConfig { ler: true, modelo: true, vestir: true, calmo: true, nomes: true, nomes_altura: 0.9, suave: false });
+        assert_eq!(l, LookConfig { ler: true, modelo: true, vestir: true, calmo: true, invencivel: false, nomes: true, nomes_altura: 0.9, suave: false });
         assert!(parse_ini("boneco_suave = 1").look.suave);
         assert_eq!(parse_ini("nomes_altura = 9").look.nomes_altura, 1.0, "out of range is ignored");
         assert!(!c.onesync.ligado, "onesync is off by default");
