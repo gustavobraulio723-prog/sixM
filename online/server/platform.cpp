@@ -679,6 +679,9 @@ bool Platform::bagSet(const std::string& bag, const std::string& key, const json
     if (dump.size() > kMaxBagValue) return *err = "valor grande demais para state bag (" + std::to_string(dump.size()) + " bytes, máx. 16384)", false;
     auto& b = bags_[bag];
     if (!b.count(key) && b.size() >= kMaxBagKeys) return *err = "state bag " + bag + " cheia (máx. 256 chaves)", false;
+    // v192: o mesmo valor de novo não vai para a rede (a ZTK grava Hours/Minutes em todo jogador a cada 30 s:
+    // 64 jogadores = 8192 eventos que atrasavam dano e morte na fila confiável)
+    if (auto it = b.find(key); it != b.end() && !v.is_null() && it->second.first == v && it->second.second == replicated) return true;
     if (v.is_null()) b.erase(key);
     else b[key] = {v, replicated};
     if (b.empty()) bags_.erase(bag);
