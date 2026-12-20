@@ -201,6 +201,8 @@ private:
     struct Client {
         // v169: evento grande do cliente chegando em pedaços (__sixm:big): id -> (nome, total, partes)
         std::map<int64_t, std::tuple<std::string, int, std::vector<std::string>>> bigIn;
+        // v178: posições aceitas no último 1,5 s (compensação de atraso do tiro: o atirador viu o alvo no passado)
+        std::deque<std::pair<int64_t, std::array<float, 3>>> posHist;
         lvnet::Address addr;
         uint16_t id = 0;
         uint32_t token = 0, nonce = 0;

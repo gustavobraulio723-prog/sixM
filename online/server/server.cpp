@@ -634,6 +634,8 @@ void Server::handlePacket(const Address& from, const uint8_t* data, int n) {
                 c->state = p;
                 c->hasState = true;
                 c->lastStateAt = now;
+                c->posHist.push_back({now, {p.x, p.y, p.z}});
+                while (!c->posHist.empty() && now - c->posHist.front().first > 1500) c->posHist.pop_front();
                 if (hasExt) {
                     c->ext = std::move(ext);
                     c->extCapable = true;
@@ -655,6 +657,8 @@ void Server::handlePacket(const Address& from, const uint8_t* data, int n) {
             c->state = p;
             c->hasState = true;
             c->lastStateAt = now;
+            c->posHist.push_back({now, {p.x, p.y, p.z}});
+            while (!c->posHist.empty() && now - c->posHist.front().first > 1500) c->posHist.pop_front();
             if (hasExt) {
                 c->ext = std::move(ext);
                 c->extCapable = true;
@@ -1339,6 +1343,25 @@ void Server::handleShot(Client& c, Reader& b, int64_t now) {
         auto& ts = t->second.state;
         tp = {ts.x, ts.y, ts.z};
         tpp = &tp;
+        // v178: compensação de atraso. O atirador mira no boneco que VÊ, que fica atrás da posição real (rtt +
+        // interpolação + o boneco andando atrás do alvo: medido no jogo 10-20 m com bots correndo em círculo).
+        // Usa a posição do alvo no último 1 s (+ rtt) que fica mais perto da reta do tiro.
+        float dl = std::sqrt(s.dir.x * s.dir.x + s.dir.y * s.dir.y + s.dir.z * s.dir.z);
+        if (dl > 1e-3f) {
+            auto perp2 = [&](float x, float y, float z) {
+                float tx = x - s.origin.x, ty = y - s.origin.y, tz = z - s.origin.z;
+                float along = (tx * s.dir.x + ty * s.dir.y + tz * s.dir.z) / dl;
+                if (along < 0) return 1e30f;
+                return std::max(0.f, tx * tx + ty * ty + tz * tz - along * along);
+            };
+            float best = perp2(tp.x, tp.y, tp.z);
+            int64_t janela = 1000 + std::clamp(c.rtt, 0, 500);
+            for (auto& [when, pos] : t->second.posHist) {
+                if (now - when > janela) continue;
+                float d = perp2(pos[0], pos[1], pos[2]);
+                if (d < best) best = d, tp = {pos[0], pos[1], pos[2]};
+            }
+        }
         extra += std::min(6.f, std::sqrt(ts.vx * ts.vx + ts.vy * ts.vy + ts.vz * ts.vz) * lagS);
     }
     auto r = combat_.shoot(c.id, s, me, tpp, now, extra);

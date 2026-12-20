@@ -12,7 +12,8 @@ pub enum Move {
 }
 
 /// Beyond this distance the ped is put in place instead of walking.
-pub const TELEPORT_BEYOND_M: f32 = 20.0;
+/// v178: era 20 m; medido no jogo (PvP, bots correndo) o boneco ficava 10-20 m atrás e o tiro nele era recusado.
+pub const TELEPORT_BEYOND_M: f32 = 6.0;
 /// Faster than this the remote is not on foot (no vehicles for puppets yet): slide.
 pub const ON_FOOT_MAX_MPS: f32 = 9.0;
 /// How far ahead of the remote the walk target is placed, in seconds of its velocity.
@@ -174,7 +175,8 @@ mod tests {
         assert_eq!(decide(None, t, [0.0; 3]), Move::Teleport);
         assert_eq!(decide(Some([f32::NAN, 0.0, 0.0]), t, [0.0; 3]), Move::Teleport);
         assert_eq!(decide(Some([-11.0, 0.0, 0.0]), t, [0.0; 3]), Move::Teleport, "21 m behind");
-        assert!(matches!(decide(Some([0.0, 0.0, 0.0]), t, [0.0; 3]), Move::Walk { ratio, .. } if ratio == 3.0), "10 m behind: sprint, no jump");
+        assert_eq!(decide(Some([0.0, 0.0, 0.0]), t, [0.0; 3]), Move::Teleport, "10 m behind: jumps since v178 (6 m)");
+        assert!(matches!(decide(Some([5.0, 0.0, 0.0]), t, [0.0; 3]), Move::Walk { ratio, .. } if ratio == 2.0), "5 m behind: run to catch up, no jump");
         assert_eq!(decide(Some([9.0, 0.0, 0.0]), t, [20.0, 0.0, 0.0]), Move::Teleport, "vehicle speed");
     }
 
