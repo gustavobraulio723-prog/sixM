@@ -46,6 +46,8 @@ pub struct ResEntry {
     pub files: Vec<FileEntry>,
     /// `ui_page` do fxmanifest (vazio = sem página HTML).
     pub ui_page: String,
+    /// `provide 'x'` do fxmanifest (Qbox: provide 'qb-core').
+    pub provide: Vec<String>,
 }
 
 /// Página HTML de um recurso, já baixada: (recurso, pasta no cache, página relativa).
@@ -61,6 +63,15 @@ pub struct Page {
 pub struct Loaded {
     pub name: String,
     pub scripts: Vec<(String, String)>,
+    pub extra: Extra,
+}
+
+/// O que um recurso tem além dos scripts: nomes que ele responde (`provide`) e arquivos de texto
+/// publicados em `files` (.lua/.json) para `LoadResourceFile` (vRP `module()`, ox_lib `require`).
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Extra {
+    pub provide: Vec<String>,
+    pub files: Vec<(String, String)>,
 }
 
 /// Caminho relativo seguro (sem `..`, sem raiz, sem `\`, sem `:`).
@@ -101,7 +112,7 @@ pub fn parse_index(text: &str) -> Result<Vec<ResEntry>, String> {
             });
         }
         let ui_page = r.get("uiPage").and_then(Value::as_str).unwrap_or("").to_string();
-        out.push(ResEntry { name, shared: strings(r.get("sharedScripts")), client: strings(r.get("clientScripts")), files, ui_page });
+        out.push(ResEntry { name, shared: strings(r.get("sharedScripts")), client: strings(r.get("clientScripts")), files, ui_page, provide: strings(r.get("provide")) });
     }
     Ok(out)
 }
@@ -151,13 +162,12 @@ pub fn sync(get: &mut dyn FnMut(&str, u64) -> Result<Vec<u8>, String>, cache: &P
     let mut total = 0u64;
     let mut out = Vec::new();
     for r in &index {
-        let mut scripts = Vec::new();
-        for f in wanted(r) {
+        let mut fetch = |f: &FileEntry, total: &mut u64, notes: &mut Vec<String>| -> Result<String, String> {
             if f.size > MAX_FILE {
                 return Err(format!("{}/{}: arquivo grande demais ({} bytes)", r.name, f.path, f.size));
             }
-            total += f.size;
-            if total > MAX_TOTAL {
+            *total += f.size;
+            if *total > MAX_TOTAL {
                 return Err("scripts do servidor passam de 64 MB".into());
             }
             let local = cache.join(&r.name).join(&f.path);
@@ -177,10 +187,18 @@ pub fn sync(get: &mut dyn FnMut(&str, u64) -> Result<Vec<u8>, String>, cache: &P
                     d
                 }
             };
-            scripts.push((f.path.clone(), String::from_utf8_lossy(&data).into_owned()));
+            Ok(String::from_utf8_lossy(&data).into_owned())
+        };
+        let mut scripts = Vec::new();
+        for f in wanted(r) {
+            scripts.push((f.path.clone(), fetch(f, &mut total, &mut notes)?));
         }
-        if !scripts.is_empty() {
-            out.push(Loaded { name: r.name.clone(), scripts });
+        let mut extra = Extra { provide: r.provide.clone(), files: Vec::new() };
+        for f in r.files.iter().filter(|f| (f.path.ends_with(".lua") || f.path.ends_with(".json")) && !scripts.iter().any(|(p, _)| p == &f.path)) {
+            extra.files.push((f.path.clone(), fetch(f, &mut total, &mut notes)?));
+        }
+        if !scripts.is_empty() || !extra.files.is_empty() {
+            out.push(Loaded { name: r.name.clone(), scripts, extra });
         }
     }
     Ok((out, notes))
@@ -267,6 +285,13 @@ pub fn sync_rostos(get: &mut dyn FnMut(&str, u64) -> Result<Vec<u8>, String>, pa
 /// Tabela Lua -> JSON. Sequência pura (1..n) vira lista; o resto vira objeto
 /// (chaves numéricas viram texto "1", "2"...: é assim que os filhos de uma tela chegam a `nui.rs`).
 pub fn lua_to_json(v: &LuaValue, depth: usize) -> Value {
+    lua_to_json_t(v, depth, false)
+}
+
+/// Igual a `lua_to_json`, mas para eventos (`mark` = true): tabelas com chaves inteiras fora da
+/// sequência 1..n (table.pack, slots) levam a lista dessas chaves em `__lv_nk` para voltarem como número
+/// (o servidor faz o mesmo; `json_to_lua` desfaz).
+pub fn lua_to_json_t(v: &LuaValue, depth: usize, mark: bool) -> Value {
     if depth > 32 {
         return Value::Null;
     }
@@ -282,20 +307,29 @@ pub fn lua_to_json(v: &LuaValue, depth: usize) -> Value {
             let is_seq = n > 0 && pairs.iter().all(|(k, _)| matches!(k, LuaValue::Integer(i) if *i >= 1 && *i as usize <= n));
             if is_seq {
                 pairs.sort_by_key(|(k, _)| k.as_integer().unwrap_or(0));
-                Value::Array(pairs.iter().map(|(_, v)| lua_to_json(v, depth + 1)).collect())
+                Value::Array(pairs.iter().map(|(_, v)| lua_to_json_t(v, depth + 1, mark)).collect())
             } else if n == 0 {
                 Value::Object(Map::new())
             } else {
                 let mut m = Map::new();
+                let mut nk = Vec::new();
                 for (k, v) in &pairs {
                     let key = match k {
                         LuaValue::String(s) => s.to_string_lossy(),
-                        LuaValue::Integer(i) => i.to_string(),
+                        LuaValue::Integer(i) => {
+                            if mark {
+                                nk.push(Value::from(*i));
+                            }
+                            i.to_string()
+                        }
                         LuaValue::Number(f) => f.to_string(),
                         LuaValue::Boolean(b) => b.to_string(),
                         _ => continue,
                     };
-                    m.insert(key, lua_to_json(v, depth + 1));
+                    m.insert(key, lua_to_json_t(v, depth + 1, mark));
+                }
+                if !nk.is_empty() {
+                    m.insert("__lv_nk".into(), Value::Array(nk));
                 }
                 Value::Object(m)
             }
@@ -318,12 +352,69 @@ pub fn json_to_lua(lua: &Lua, v: &Value) -> mlua::Result<LuaValue> {
             LuaValue::Table(t)
         }
         Value::Object(m) => {
+            if m.len() == 1 && m.contains_key("__cfx_functionReference") {
+                return Ok(LuaValue::Nil); // função de outro processo: não atravessa a rede
+            }
+            let nums: Vec<String> = m.get("__lv_nk").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_i64).map(|i| i.to_string()).collect()).unwrap_or_default();
             let t = lua.create_table()?;
             for (k, x) in m {
-                t.raw_set(k.as_str(), json_to_lua(lua, x)?)?;
+                if k == "__lv_nk" {
+                    continue;
+                }
+                match nums.contains(k).then(|| k.parse::<i64>().ok()).flatten() {
+                    Some(i) => t.raw_set(i, json_to_lua(lua, x)?)?,
+                    None => t.raw_set(k.as_str(), json_to_lua(lua, x)?)?,
+                }
             }
             LuaValue::Table(t)
         }
+    })
+}
+
+/// Copia um valor de um recurso do cliente para outro (exports): tabelas são copiadas, funções viram
+/// uma função do outro lado que chama a original na hora (como no FiveM: `GetCoreObject()`, callbacks).
+fn cross(sh: &Rc<RefCell<Shared>>, from: (&Lua, &str), to: (&Lua, &str), v: LuaValue, depth: usize) -> mlua::Result<LuaValue> {
+    Ok(match v {
+        LuaValue::Nil | LuaValue::Boolean(_) | LuaValue::Integer(_) | LuaValue::Number(_) => v,
+        LuaValue::String(s) => LuaValue::String(to.0.create_string(s.as_bytes())?),
+        LuaValue::Table(t) => {
+            if depth > 32 {
+                return Ok(LuaValue::Nil);
+            }
+            let out = to.0.create_table()?;
+            for pair in t.pairs::<LuaValue, LuaValue>().take(200_000) {
+                let (k, x) = pair?;
+                let k = cross(sh, from, to, k, depth + 1)?;
+                if k.is_nil() {
+                    continue;
+                }
+                out.raw_set(k, cross(sh, from, to, x, depth + 1)?)?;
+            }
+            LuaValue::Table(out)
+        }
+        LuaValue::Function(f) => {
+            let sh2 = sh.clone();
+            let from_w = from.0.weak();
+            let (from_n, to_n) = (from.1.to_string(), to.1.to_string());
+            LuaValue::Function(to.0.create_function(move |caller, args: MultiValue| {
+                let Some(owner) = from_w.try_upgrade() else {
+                    return Err(mlua::Error::runtime(format!("função de {from_n}: o recurso parou")));
+                };
+                let mut a = Vec::new();
+                for x in args {
+                    a.push(cross(&sh2, (caller, &to_n), (&owner, &from_n), x, 0)?);
+                }
+                sh2.borrow_mut().invokers.push(to_n.clone());
+                let r = f.call::<MultiValue>(MultiValue::from_iter(a));
+                sh2.borrow_mut().invokers.pop();
+                let mut back = Vec::new();
+                for x in r? {
+                    back.push(cross(&sh2, (&owner, &from_n), (caller, &to_n), x, 0)?);
+                }
+                Ok(MultiValue::from_iter(back))
+            })?)
+        }
+        _ => LuaValue::Nil,
     })
 }
 
@@ -377,6 +468,22 @@ pub struct Shared {
     pub kvp_dir: Option<PathBuf>,
     pub natives: Option<(u8, NativeCaller)>,
     pub luas: HashMap<String, Lua>,
+    /// arquivos de texto de cada recurso (scripts + files .lua/.json): LoadResourceFile
+    pub files: HashMap<String, HashMap<String, String>>,
+    /// provide 'nome' -> recurso que responde
+    pub provides: HashMap<String, String>,
+    /// quem chamou o export/função agora (GetInvokingResource)
+    pub invokers: Vec<String>,
+}
+
+impl Shared {
+    /// nome exato ou quem tem `provide 'nome'`
+    pub fn real_name(&self, res: &str) -> String {
+        if self.luas.contains_key(res) || self.files.contains_key(res) {
+            return res.to_string();
+        }
+        self.provides.get(res).cloned().unwrap_or_else(|| res.to_string())
+    }
 }
 
 /// Procura a nativa pelo hash na tabela gerada. Erro claro se não existe, está bloqueada ou acima do nível.
@@ -652,6 +759,21 @@ function SixmCameraStop(ms) __cam('parar', { suave = tonumber(ms) or 0 }) end
 function TriggerLatentServerEvent(name, bps, ...) TriggerServerEvent(name, ...) end
 "#;
 
+/// Peças do Citizen do FiveM (promise, Await, msgpack, vetores, joaat...): o mesmo arquivo do servidor.
+const CITIZEN_INC: &str = include_str!("../../../../online/script/citizen_prelude.inc");
+
+fn citizen_prelude() -> &'static str {
+    CITIZEN_INC.trim().trim_start_matches("R\"LUA(").trim_end_matches(")LUA\"")
+}
+
+/// No cliente o Lua não tem `debug`: o mínimo que as bases usam para mensagens de erro.
+const CLIENT_COMPAT: &str = r#"
+debug = debug or {
+    traceback = function(m) if m == nil then return '' end return tostring(m) end,
+    getinfo = function() local n = GetCurrentResourceName() return { source = '@' .. n, short_src = n, currentline = 0, what = 'Lua' } end,
+}
+"#;
+
 const PRELUDE: &str = r#"
 local _handlers, _net, _cmds, _nui, _threads = {}, {}, {}, {}, {}
 local _log, _now = __log, __now
@@ -775,7 +897,14 @@ fn ms_since(epoch: Instant) -> u64 {
 
 impl Runtime {
     pub fn new(name: &str, world: Rc<RefCell<World>>, focus: Rc<RefCell<bool>>) -> mlua::Result<Runtime> {
-        let lua = Lua::new_with(StdLib::TABLE | StdLib::STRING | StdLib::MATH | StdLib::COROUTINE | StdLib::UTF8, LuaOptions::default())?;
+        let lua = Lua::new_with(StdLib::TABLE | StdLib::STRING | StdLib::MATH | StdLib::COROUTINE | StdLib::UTF8 | StdLib::OS, LuaOptions::default())?;
+        {
+            // os só com relógio e data (como no servidor)
+            let os: Table = lua.globals().get("os")?;
+            for k in ["execute", "exit", "remove", "rename", "tmpname", "getenv", "setlocale"] {
+                os.raw_set(k, LuaValue::Nil)?;
+            }
+        }
         lua.set_memory_limit(MEMORY_LIMIT)?;
         let epoch = Instant::now();
         let deadline = Arc::new(AtomicU64::new(u64::MAX));
@@ -795,7 +924,7 @@ impl Runtime {
         g.set("GetGameTimer", lua.create_function(move |_, ()| Ok(ms_since(epoch)))?)?;
         let rn = name.to_string();
         g.set("GetCurrentResourceName", lua.create_function(move |_, ()| Ok(rn.clone()))?)?;
-        let args_of = |t: &Table, n: usize| -> Value { Value::Array((1..=n).map(|i| lua_to_json(&t.raw_get(i).unwrap_or(LuaValue::Nil), 0)).collect()) };
+        let args_of = |t: &Table, n: usize| -> Value { Value::Array((1..=n).map(|i| lua_to_json_t(&t.raw_get(i).unwrap_or(LuaValue::Nil), 0, true)).collect()) };
         let o = out.clone();
         g.set(
             "__send",
@@ -899,26 +1028,59 @@ impl Runtime {
             })?,
         )?;
         let sh = shared.clone();
+        let me = self.name.clone();
         g.set(
             "__xcall",
             lua.create_function(move |lua, (res, name, args): (String, String, Table)| {
-                let other = sh.borrow().luas.get(&res).cloned().ok_or_else(|| mlua::Error::runtime(format!("o recurso {res} não está rodando neste cliente")))?;
+                let (real, other) = {
+                    let s = sh.borrow();
+                    let real = s.real_name(&res);
+                    let other = s.luas.get(&real).cloned();
+                    (real, other)
+                };
+                let other = other.ok_or_else(|| mlua::Error::runtime(format!("o recurso {res} não está rodando neste cliente")))?;
                 let n: usize = args.get("n").unwrap_or(0);
-                let jargs: Vec<Value> = (1..=n).map(|i| lua_to_json(&args.raw_get(i).unwrap_or(LuaValue::Nil), 0)).collect();
                 let tbl: Table = other.globals().get("__exports_tbl")?;
                 let f: Function = tbl.get(name.as_str()).map_err(|_| mlua::Error::runtime(format!("{res} não tem o export {name}")))?;
                 let mut mv = Vec::new();
-                for a in &jargs {
-                    mv.push(json_to_lua(&other, a)?);
+                for i in 1..=n {
+                    mv.push(cross(&sh, (lua, &me), (&other, &real), args.raw_get(i)?, 0)?);
                 }
-                let out: MultiValue = f.call(MultiValue::from_iter(mv))?;
+                sh.borrow_mut().invokers.push(me.clone());
+                let out = f.call::<MultiValue>(MultiValue::from_iter(mv));
+                sh.borrow_mut().invokers.pop();
                 let mut back = Vec::new();
-                for v in out.iter() {
-                    back.push(json_to_lua(lua, &lua_to_json(v, 0))?);
+                for v in out? {
+                    back.push(cross(&sh, (&other, &real), (lua, &me), v, 0)?);
                 }
                 Ok(MultiValue::from_iter(back))
             })?,
         )?;
+        let sh = shared.clone();
+        let me = self.name.clone();
+        g.set(
+            "GetInvokingResource",
+            lua.create_function(move |_, ()| Ok(sh.borrow().invokers.iter().rev().find(|r| **r != me).cloned()))?,
+        )?;
+        let sh = shared.clone();
+        g.set(
+            "LoadResourceFile",
+            lua.create_function(move |_, (res, path): (String, String)| {
+                let s = sh.borrow();
+                let real = s.real_name(&res);
+                Ok(s.files.get(&real).and_then(|m| m.get(path.trim_start_matches("./"))).cloned())
+            })?,
+        )?;
+        let sh = shared.clone();
+        g.set(
+            "GetResourceState",
+            lua.create_function(move |_, res: String| {
+                let s = sh.borrow();
+                let real = s.real_name(&res);
+                Ok(if s.luas.contains_key(&real) { "started" } else if s.files.contains_key(&real) { "starting" } else { "missing" })
+            })?,
+        )?;
+        g.set("IsDuplicityVersion", lua.create_function(|_, ()| Ok(false))?)?;
         let sh = shared.clone();
         g.set(
             "__sbget",
@@ -1282,6 +1444,8 @@ impl Runtime {
         g.set("__carregando_tela", lua.create_function(|_, ()| Ok(crate::carregando::NA_TELA.load(std::sync::atomic::Ordering::Acquire)))?)?;
         g.set("__cam_tela", lua.create_function(|_, ()| Ok(crate::camera::NA_TELA.load(std::sync::atomic::Ordering::Acquire)))?)?;
         self.guarded(|lua| lua.load(PLATFORM_PRELUDE).set_name("=multisix-platform").exec())?;
+        self.guarded(|lua| lua.load(CLIENT_COMPAT).set_name("=multisix-compat").exec())?;
+        self.guarded(|lua| lua.load(citizen_prelude()).set_name("=multisix-citizen").exec())?;
         shared.borrow_mut().luas.insert(self.name.clone(), self.lua.clone());
         Ok(())
     }
@@ -1507,6 +1671,21 @@ impl Scripts {
     /// Inicia os recursos (troca os que já rodavam).
     pub fn start(&mut self, loaded: Vec<Loaded>) {
         self.stop_all();
+        {
+            let mut s = self.shared.borrow_mut();
+            s.files.clear();
+            s.provides.clear();
+            s.invokers.clear();
+            for l in &loaded {
+                let m = s.files.entry(l.name.clone()).or_default();
+                for (p, t) in l.scripts.iter().chain(l.extra.files.iter()) {
+                    m.insert(p.clone(), t.clone());
+                }
+                for pv in &l.extra.provide {
+                    s.provides.insert(pv.clone(), l.name.clone());
+                }
+            }
+        }
         for l in loaded {
             let rt = match Runtime::new(&l.name, self.world.clone(), self.focus_flag.clone()).and_then(|rt| rt.attach(self.shared.clone()).map(|_| rt)) {
                 Ok(rt) => rt,
@@ -1845,7 +2024,7 @@ mod tests {
 
     fn one(src: &str) -> Scripts {
         let mut s = Scripts::default();
-        s.start(vec![Loaded { name: "teste".into(), scripts: vec![("client.lua".into(), src.into())] }]);
+        s.start(vec![Loaded { extra: Default::default(), name: "teste".into(), scripts: vec![("client.lua".into(), src.into())] }]);
         s
     }
 
@@ -1855,7 +2034,7 @@ mod tests {
         let base = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../server-data/base-6m/resources/[base]/base-6m/");
         let rd = |f: &str| std::fs::read_to_string(format!("{base}{f}")).unwrap();
         let mut s = Scripts::default();
-        s.start(vec![Loaded { name: "base-6m".into(), scripts: ["locale.lua", "locales/en.lua", "locales/pt.lua", "locales/fr.lua", "config.lua", "client.lua"].iter().map(|f| (f.to_string(), rd(f))).collect() }]);
+        s.start(vec![Loaded { extra: Default::default(), name: "base-6m".into(), scripts: ["locale.lua", "locales/en.lua", "locales/pt.lua", "locales/fr.lua", "config.lua", "client.lua"].iter().map(|f| (f.to_string(), rd(f))).collect() }]);
         // conta sem personagem: abre direto a criação
         s.server_event("base6m:personagens", r#"[{"lista":[],"max":3}]"#);
         let out = s.poll();
@@ -1908,7 +2087,7 @@ mod tests {
         let base = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../server-data/base-rp/resources/[rp]/");
         let rd = |p: &str| std::fs::read_to_string(format!("{base}{p}")).unwrap();
         let mut s = Scripts::default();
-        s.start(vec![Loaded { name: "rp-chaves".into(), scripts: ["locale.lua", "locales/en.lua", "locales/pt.lua", "locales/fr.lua", "client.lua"].iter().map(|f| (f.to_string(), rd(&format!("rp-chaves/{f}")))).collect() }]);
+        s.start(vec![Loaded { extra: Default::default(), name: "rp-chaves".into(), scripts: ["locale.lua", "locales/en.lua", "locales/pt.lua", "locales/fr.lua", "client.lua"].iter().map(|f| (f.to_string(), rd(&format!("rp-chaves/{f}")))).collect() }]);
         let out = s.poll();
         assert!(out.logs.iter().all(|l| !l.contains("rro") && !l.contains("desconhecida")), "{:?}", out.logs);
     }
@@ -1920,7 +2099,7 @@ mod tests {
         let base = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../server-data/base-rp/resources/[rp]/");
         let rd = |p: &str| std::fs::read_to_string(format!("{base}{p}")).unwrap();
         let mut s = Scripts::default();
-        s.start(vec![Loaded { name: "rp-emotes".into(), scripts: ["locale.lua", "locales/en.lua", "locales/pt.lua", "locales/fr.lua", "client.lua"].iter().map(|f| (f.to_string(), rd(&format!("rp-emotes/{f}")))).collect() }]);
+        s.start(vec![Loaded { extra: Default::default(), name: "rp-emotes".into(), scripts: ["locale.lua", "locales/en.lua", "locales/pt.lua", "locales/fr.lua", "client.lua"].iter().map(|f| (f.to_string(), rd(&format!("rp-emotes/{f}")))).collect() }]);
         let out = s.poll();
         assert!(out.logs.iter().all(|l| !l.contains("rro")), "{:?}", out.logs);
         for linha in ["e", "e nada", "e dancar", "e parar"] {
@@ -1947,6 +2126,7 @@ mod tests {
         crate::protagonista::anotar_real(crate::protagonista::JASON);
         let mut s = Scripts::default();
         s.start(vec![Loaded {
+            extra: Default::default(),
             name: "rp-roupas".into(),
             scripts: vec![
                 ("config.lua".into(), rd("rp-roupas/config.lua")),
@@ -2045,6 +2225,7 @@ mod tests {
         let mut s = Scripts::default();
         s.start(vec![
             Loaded {
+                extra: Default::default(),
                 name: "rp-base".into(),
                 scripts: vec![
                     ("config.lua".into(), rd("rp-base/config.lua")),
@@ -2052,7 +2233,7 @@ mod tests {
                     ("client/main.lua".into(), rd("rp-base/client/main.lua")),
                 ],
             },
-            Loaded { name: "rp-personagens".into(), scripts: vec![("client.lua".into(), rd("rp-personagens/client.lua"))] },
+            Loaded { extra: Default::default(), name: "rp-personagens".into(), scripts: vec![("client.lua".into(), rd("rp-personagens/client.lua"))] },
         ]);
         let out = s.poll();
         assert!(out.logs.iter().all(|l| !l.contains("rro")), "{:?}", out.logs);
@@ -2157,7 +2338,7 @@ mod tests {
         let cfg = rd("rp-base/config.lua");
         assert!(cfg.contains("Config.cameraEntrada") && cfg.contains("Config.cameraDescida"));
         let mut s = Scripts::default();
-        s.start(vec![Loaded { name: "rp-personagens".into(), scripts: vec![("client.lua".into(), rd("rp-personagens/client.lua"))] }]);
+        s.start(vec![Loaded { extra: Default::default(), name: "rp-personagens".into(), scripts: vec![("client.lua".into(), rd("rp-personagens/client.lua"))] }]);
         let out = s.poll();
         assert!(out.logs.iter().all(|l| !l.contains("rro")), "{:?}", out.logs);
         s.server_event(
@@ -2199,6 +2380,7 @@ mod tests {
             let mut s = Scripts::default();
             s.start(vec![
                 Loaded {
+                    extra: Default::default(),
                     name: "rp-base".into(),
                     scripts: vec![
                         ("config.lua".into(), rd("rp-base/config.lua")),
@@ -2206,7 +2388,7 @@ mod tests {
                         ("client/main.lua".into(), rd("rp-base/client/main.lua")),
                     ],
                 },
-                Loaded { name: "rp-personagens".into(), scripts: vec![("client.lua".into(), rd("rp-personagens/client.lua"))] },
+                Loaded { extra: Default::default(), name: "rp-personagens".into(), scripts: vec![("client.lua".into(), rd("rp-personagens/client.lua"))] },
             ]);
             s.poll();
             s
@@ -2271,7 +2453,7 @@ mod tests {
             AddEventHandler('rp:roupas:previa', function(id) chamadas[#chamadas + 1] = 'roupa ' .. id end)";
         let novo = || {
             let mut s = Scripts::default();
-            s.start(vec![Loaded { name: "rp-personagens".into(), scripts: vec![("espia.lua".into(), espia.into()), ("client.lua".into(), rd("rp-personagens/client.lua"))] }]);
+            s.start(vec![Loaded { extra: Default::default(), name: "rp-personagens".into(), scripts: vec![("espia.lua".into(), espia.into()), ("client.lua".into(), rd("rp-personagens/client.lua"))] }]);
             s.poll();
             s
         };
@@ -2338,7 +2520,7 @@ mod tests {
             naTela = false
             function SixmCameraOnScreen() return naTela end";
         let mut s = Scripts::default();
-        s.start(vec![Loaded { name: "rp-personagens".into(), scripts: vec![("espia.lua".into(), espia.into()), ("client.lua".into(), rd("rp-personagens/client.lua"))] }]);
+        s.start(vec![Loaded { extra: Default::default(), name: "rp-personagens".into(), scripts: vec![("espia.lua".into(), espia.into()), ("client.lua".into(), rd("rp-personagens/client.lua"))] }]);
         s.poll();
         let chamadas = |s: &Scripts| -> Vec<String> {
             match s.runtimes[0].eval("return chamadas").unwrap() {
@@ -2412,7 +2594,7 @@ mod tests {
             function SixmCameraOnScreen() return true end";
         let novo = || {
             let mut s = Scripts::default();
-            s.start(vec![Loaded { name: "rp-personagens".into(), scripts: vec![("espia.lua".into(), espia.into()), ("client.lua".into(), rd("rp-personagens/client.lua"))] }]);
+            s.start(vec![Loaded { extra: Default::default(), name: "rp-personagens".into(), scripts: vec![("espia.lua".into(), espia.into()), ("client.lua".into(), rd("rp-personagens/client.lua"))] }]);
             s.poll();
             s
         };
@@ -2489,7 +2671,7 @@ mod tests {
             function SixmCameraOnScreen() return true end
             function SixmStage() return true end";
         let mut s = Scripts::default();
-        s.start(vec![Loaded { name: "rp-personagens".into(), scripts: vec![("espia.lua".into(), espia.into()), ("client.lua".into(), rd("rp-personagens/client.lua"))] }]);
+        s.start(vec![Loaded { extra: Default::default(), name: "rp-personagens".into(), scripts: vec![("espia.lua".into(), espia.into()), ("client.lua".into(), rd("rp-personagens/client.lua"))] }]);
         s.poll();
         s.server_event("rp:personagens", r#"[{"lista":[{"id":7,"nome":"Ian","sobrenome":"O","idade":20,"sexo":"M"},{"id":9,"nome":"Lu","sobrenome":"R","idade":30,"sexo":"F"}],"max":3,"palco":{"personagem":{"x":1.0,"y":2.0,"z":3.0,"heading":0.0}}}]"#);
         std::thread::sleep(std::time::Duration::from_millis(400));
@@ -2563,7 +2745,7 @@ mod tests {
             function SixmSetPlayerModel() return true end";
         for (nome, w, h, grade) in [("selecao-16x9", 1920u32, 1080u32, false), ("selecao-21x9", 3440, 1440, false), ("grade-npc-21x9", 3440, 1440, true)] {
             let mut s = Scripts::default();
-            s.start(vec![Loaded { name: "rp-personagens".into(), scripts: vec![("espia.lua".into(), espia.into()), ("client.lua".into(), rd("rp-personagens/client.lua"))] }]);
+            s.start(vec![Loaded { extra: Default::default(), name: "rp-personagens".into(), scripts: vec![("espia.lua".into(), espia.into()), ("client.lua".into(), rd("rp-personagens/client.lua"))] }]);
             s.poll();
             s.server_event("rp:personagens", lista);
             std::thread::sleep(std::time::Duration::from_millis(350));
@@ -2662,6 +2844,7 @@ mod tests {
             let mut s = Scripts::default();
             s.start(vec![
                 Loaded {
+                    extra: Default::default(),
                     name: "rp-base".into(),
                     scripts: vec![
                         ("config.lua".into(), rd("rp-base/config.lua")),
@@ -2670,6 +2853,7 @@ mod tests {
                     ],
                 },
                 Loaded {
+                    extra: Default::default(),
                     name: "rp-personagens".into(),
                     // a câmera do 6M "na tela": o fundo da esquerda escurece e o jogo aparece na direita
                     scripts: vec![("previa.lua".into(), "function SixmCameraOnScreen() return true end".into()), ("client.lua".into(), rd("rp-personagens/client.lua"))],
@@ -2760,7 +2944,7 @@ mod tests {
             function SixmPedPhotoAvailable() return true end
             function SixmPedCatalog() local t = {} for i = 1, 60 do t[i] = { id = ('a_m_y_ped_%02d'):format(i), label = ('City Person %d'):format(i),
                 sexo = i % 2 == 0 and 'F' or 'M', hash = '0x1', foto = false } end return t end";
-        s.start(vec![Loaded { name: "rp-personagens".into(), scripts: vec![("espia.lua".into(), espia.into()), ("client.lua".into(), rd("rp-personagens/client.lua"))] }]);
+        s.start(vec![Loaded { extra: Default::default(), name: "rp-personagens".into(), scripts: vec![("espia.lua".into(), espia.into()), ("client.lua".into(), rd("rp-personagens/client.lua"))] }]);
         s.poll();
         s.server_event("rp:personagens", r#"[{"lista":[],"max":3,"palco":{"personagem":{"x":100.0,"y":200.0,"z":30.0,"heading":0.0}}}]"#);
         s.poll();
@@ -2775,6 +2959,7 @@ mod tests {
         crate::protagonista::anotar_real(crate::protagonista::JASON);
         let mut s = Scripts::default();
         s.start(vec![Loaded {
+            extra: Default::default(),
             name: "rp-roupas".into(),
             scripts: vec![
                 ("config.lua".into(), rd("rp-roupas/config.lua")),
@@ -2829,7 +3014,7 @@ mod tests {
             Ok(if p == "/resources.json" { index.clone().into_bytes() } else { src.to_vec() })
         };
         let (l, notes) = sync(&mut get, &dir).unwrap();
-        assert_eq!(l, vec![Loaded { name: "r".into(), scripts: vec![("c.lua".into(), "print('oi')".into())] }]);
+        assert_eq!(l, vec![Loaded { extra: Default::default(), name: "r".into(), scripts: vec![("c.lua".into(), "print('oi')".into())] }]);
         assert_eq!(notes.len(), 1);
         let (_, notes) = sync(&mut get, &dir).unwrap();
         assert!(notes.is_empty(), "segunda vez vem do cache");
@@ -2901,8 +3086,9 @@ mod tests {
     fn local_events_cross_resources_and_chat() {
         let mut s = Scripts::default();
         s.start(vec![
-            Loaded { name: "a".into(), scripts: vec![("c.lua".into(), "RegisterCommand('oi', function(src, args) TriggerEvent('b:ping', args[1]) end)".into())] },
+            Loaded { extra: Default::default(), name: "a".into(), scripts: vec![("c.lua".into(), "RegisterCommand('oi', function(src, args) TriggerEvent('b:ping', args[1]) end)".into())] },
             Loaded {
+                extra: Default::default(),
                 name: "b".into(),
                 scripts: vec![(
                     "c.lua".into(),
@@ -3000,6 +3186,7 @@ mod tests {
         use crate::camera::{Descida, Orbita, Pedido};
         let mut s = Scripts::default();
         s.start(vec![Loaded {
+            extra: Default::default(),
             name: "rp".into(),
             scripts: vec![(
                 "c.lua".into(),
@@ -3038,7 +3225,7 @@ mod tests {
     #[test]
     fn armas_lua() {
         let mut s = Scripts::default();
-        s.start(vec![Loaded { name: "rp".into(), scripts: vec![("c.lua".into(), "cat = SixmWeaponCatalog()".into())] }]);
+        s.start(vec![Loaded { extra: Default::default(), name: "rp".into(), scripts: vec![("c.lua".into(), "cat = SixmWeaponCatalog()".into())] }]);
         let app = &s.runtimes[0];
         assert_eq!(app.eval("return #cat").unwrap(), json!(130));
         assert_eq!(app.eval("for _, a in ipairs(cat) do if a.id == 'klose_k17' then return a.hash end end").unwrap(), json!(0x5875_B5DCu32));
@@ -3066,8 +3253,9 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("multisix-kvp-{}", std::process::id()));
         s.shared.borrow_mut().kvp_dir = Some(dir.clone());
         s.start(vec![
-            Loaded { name: "banco".into(), scripts: vec![("c.lua".into(), "exports('Soma', function(a, b) return a + b, 'ok' end)".into())] },
+            Loaded { extra: Default::default(), name: "banco".into(), scripts: vec![("c.lua".into(), "exports('Soma', function(a, b) return a + b, 'ok' end)".into())] },
             Loaded {
+                extra: Default::default(),
                 name: "app".into(),
                 scripts: vec![(
                     "c.lua".into(),
@@ -3104,6 +3292,90 @@ mod tests {
     }
 
     #[test]
+    fn bases_fivem_no_cliente_funcoes_provide_arquivos_citizen() {
+        let mut s = Scripts::default();
+        s.start(vec![
+            Loaded {
+                name: "qbx_core".into(),
+                scripts: vec![(
+                    "client.lua".into(),
+                    r#"
+                    local Core = { Functions = {}, Shared = { Items = { agua = { label = 'Agua' } } } }
+                    function Core.Functions.Soma(a, b) return a + b end
+                    function Core.Functions.Callback(cb) cb('oi', 42) end
+                    function Core.Functions.Quem() return GetInvokingResource() end
+                    exports('GetCoreObject', function() return Core end)
+                    exports('Pack', function(...) return table.pack(...) end)
+                    "#
+                    .into(),
+                )],
+                extra: Extra { provide: vec!["qb-core".into()], files: vec![("lib/Tunnel.lua".into(), "return { nome = 'tunnel' }".into())] },
+            },
+            Loaded {
+                extra: Default::default(),
+                name: "meu_job".into(),
+                scripts: vec![(
+                    "c.lua".into(),
+                    r#"
+                    local QB = exports['qb-core']:GetCoreObject()
+                    soma = QB.Functions.Soma(2, 3)
+                    QB.Functions.Callback(function(a, n) cb = a .. n end)
+                    quem = QB.Functions.Quem()
+                    item = QB.Shared.Items.agua.label
+                    local p = exports['qb-core']:Pack('a', nil, 'c')
+                    pack = p.n .. tostring(p[1]) .. tostring(p[2]) .. tostring(p[3])
+                    tunnel = load(LoadResourceFile('qb-core', 'lib/Tunnel.lua'))().nome
+                    estado = GetResourceState('qb-core')
+                    lado = tostring(IsDuplicityVersion()) .. GetGameName()
+                    mp = msgpack.unpack(msgpack.pack({ x = 1, y = 'b' })).y
+                    hash = GetHashKey('adder')
+                    hora = type(os.time())
+                    local pr = promise.new()
+                    CreateThread(function() aguardado = Citizen.Await(pr) end)
+                    SetTimeout(0, function() pr:resolve('ok') end)
+                    "#
+                    .into(),
+                )],
+            },
+        ]);
+        for _ in 0..5 {
+            for r in &s.runtimes {
+                r.tick().unwrap();
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let app = &s.runtimes[1];
+        assert_eq!(app.eval("return soma").unwrap(), json!(5));
+        assert_eq!(app.eval("return cb").unwrap(), json!("oi42"));
+        assert_eq!(app.eval("return quem").unwrap(), json!("meu_job"));
+        assert_eq!(app.eval("return item").unwrap(), json!("Agua"));
+        assert_eq!(app.eval("return pack").unwrap(), json!("3anilc"));
+        assert_eq!(app.eval("return tunnel").unwrap(), json!("tunnel"));
+        assert_eq!(app.eval("return estado").unwrap(), json!("started"));
+        assert_eq!(app.eval("return lado").unwrap(), json!("falsefivem"));
+        assert_eq!(app.eval("return mp").unwrap(), json!("b"));
+        assert_eq!(app.eval("return hash").unwrap(), json!(-1216765807));
+        assert_eq!(app.eval("return hora").unwrap(), json!("number"));
+        assert_eq!(app.eval("return aguardado").unwrap(), json!("ok"));
+        assert_eq!(app.eval("return os.execute").unwrap(), Value::Null);
+    }
+
+    #[test]
+    fn chaves_numericas_atravessam_eventos() {
+        let lua = Lua::new();
+        let t: LuaValue = lua.load("return table.pack('a', nil, 'c')").eval().unwrap();
+        let j = lua_to_json_t(&t, 0, true);
+        assert!(j.get("__lv_nk").is_some());
+        assert!(lua_to_json(&t, 0).get("__lv_nk").is_none());
+        let back = json_to_lua(&lua, &j).unwrap();
+        lua.globals().set("t", back).unwrap();
+        let r: String = lua.load("return t.n .. t[1] .. tostring(t[2]) .. t[3] .. tostring(t['1'])").eval().unwrap();
+        assert_eq!(r, "3anilcnil");
+        // do servidor: referência de função vira nil
+        assert!(json_to_lua(&lua, &json!({"__cfx_functionReference": "x:1:2"})).unwrap().is_nil());
+    }
+
+    #[test]
     fn nativas_so_da_tabela() {
         let mut s = Scripts::default();
         let calls = Rc::new(RefCell::new(Vec::<(u32, Vec<u64>)>::new()));
@@ -3112,7 +3384,7 @@ mod tests {
             c2.borrow_mut().push((rva, a.to_vec()));
             Ok([0x0000_0001_0000_0002, 0, 0, 0])
         }));
-        s.start(vec![Loaded { name: "n".into(), scripts: vec![("c.lua".into(), String::new())] }]);
+        s.start(vec![Loaded { extra: Default::default(), name: "n".into(), scripts: vec![("c.lua".into(), String::new())] }]);
         let rt = &s.runtimes[0];
         // PLAYER_PED_ID (nível 1): vai para o RVA da tabela
         let e = rt.eval("local e = Citizen.InvokeNative(0x6471F11FF69D8A77, Citizen.ResultAsEntity()) return e.__cells[1]").unwrap();
@@ -3137,6 +3409,7 @@ mod tests {
     fn pagina_html_mensagens_foco_e_callback() {
         let mut s = Scripts::default();
         s.start(vec![Loaded {
+            extra: Default::default(),
             name: "loja".into(),
             scripts: vec![(
                 "c.lua".into(),
