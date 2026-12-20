@@ -50,6 +50,12 @@ static bool readFile(const std::string& path, std::string& out, uint64_t max = 1
     return (bool)in;
 }
 
+static int64_t mtimeOf(const std::string& path) {
+    std::error_code ec;
+    auto t = fs::last_write_time(fs::u8path(path), ec);
+    return ec ? -1 : (int64_t)t.time_since_epoch().count();
+}
+
 static std::string hashFile(const std::string& path) {
     std::ifstream in(fs::u8path(path), std::ios::binary);
     lvnet::Sha256 h;
@@ -390,6 +396,7 @@ end })
             log_("[" + r.name + "] " + f + " é grande demais para enviar (limite 64 MB)");
             continue;
         }
+        rf.mtime = mtimeOf(rf.abs);
         rf.sha256 = hashFile(rf.abs);
         r.files.push_back(std::move(rf));
     }
@@ -694,11 +701,13 @@ void ResourceManager::rebuildIndex() {
     json arr = json::array();
     json loadscreen = nullptr; // o primeiro recurso iniciado com loadscreen (como no FiveM: só um vale)
     std::map<std::string, std::string> files;
+    std::vector<IndexEntry> entries;
     for (auto& n : startOrder_) {
         Resource* r = find(n);
         if (!r) continue;
         json fl = json::array();
         for (auto& f : r->files) {
+            entries.push_back({arr.size(), fl.size(), f.abs, f.size, f.mtime});
             fl.push_back({{"path", f.path}, {"size", f.size}, {"sha256", f.sha256}});
             files[r->name + "/" + f.path] = f.abs;
         }
@@ -719,15 +728,44 @@ void ResourceManager::rebuildIndex() {
     }
     {
         std::lock_guard lk(idxMu_);
-        indexJson_ = json({{"revision", revision_ + 1}, {"resources", arr}, {"loadscreen", loadscreen}}).dump();
+        indexDoc_ = json({{"revision", revision_ + 1}, {"resources", arr}, {"loadscreen", loadscreen}});
+        indexEntries_ = std::move(entries);
         indexFiles_ = std::move(files);
+        revalidateIndexLocked(); // um arquivo pode ter mudado entre o start do recurso e agora
+        indexJson_ = indexDoc_.dump();
     }
     revision_++;
     srv_.sendEventTo(0xFFFF, "__lv:resources", json::array({revision_.load()}).dump());
 }
 
+// v189d: arquivo de cliente que mudou no disco com o servidor ligado (editou um script, '@outro/arquivo' de um recurso que
+// foi trocado, refresh + ensure...): recalcula o sha256 antes de mandar o índice. O /files lê do disco na hora, então o
+// índice precisa bater com o disco; com o hash velho o cliente recusava o download e entrava sem HUD nem scripts.
+void ResourceManager::revalidateIndexLocked() {
+    for (auto& e : indexEntries_) {
+        std::error_code ec;
+        uint64_t size = fs::file_size(fs::u8path(e.abs), ec);
+        if (ec) continue; // sumiu: o /files responde 404 e o cliente avisa
+        int64_t mt = mtimeOf(e.abs);
+        if (size == e.size && mt == e.mtime) continue;
+        auto& res = indexDoc_["resources"][e.res];
+        auto& f = res["files"][e.file];
+        std::string sha = hashFile(e.abs);
+        if (sha != f["sha256"].get<std::string>())
+            log_("[" + res["name"].get<std::string>() + "] " + f["path"].get<std::string>() + " mudou no disco: hash do download atualizado");
+        f["sha256"] = sha;
+        f["size"] = size;
+        e.size = size;
+        e.mtime = mt;
+    }
+}
+
 std::string ResourceManager::resourcesJson() {
     std::lock_guard lk(idxMu_);
+    if (!indexEntries_.empty()) {
+        revalidateIndexLocked();
+        indexJson_ = indexDoc_.dump();
+    }
     return indexJson_;
 }
 

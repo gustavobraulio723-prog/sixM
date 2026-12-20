@@ -1,17 +1,17 @@
 {
   "manifestVersion": 2,
   "channel": "stable",
-  "version": "2026.12.20.2316",
+  "version": "2026.12.20.2338",
   "baseUrl": "https://raw.githubusercontent.com/gustavobraulio723-prog/sixM/main/hosting/setup/",
   "launcher": "6M-launcher/6M.exe",
   "bootstrapper": "6M-Setup.exe",
   "gameExecutable": "game_scarlett_master.exe",
-  "clientBuild": "204b729a1dba",
+  "clientBuild": "856ccaf1fb0e",
   "files": [
     {
       "path": "6M-Setup.exe",
       "size": 2729472,
-      "sha256": "d8e4ae4e46d0e991ae83db82afcf7a1167deb6cdfb5d2466dd523813d59638c5"
+      "sha256": "cdbbab9e75b71e7039ffa7290ba5498a9ba91c14235fe51b78aa9e8db90d5b8d"
     },
     {
       "path": "LEIA-ME-6M.txt",
@@ -40,8 +40,8 @@
     },
     {
       "path": "6M-launcher/6M.exe",
-      "size": 4260352,
-      "sha256": "00ae854f080e557691d2cf7229840602dc195035c3ff47fe708603b137d34167"
+      "size": 4262400,
+      "sha256": "d9c7e54b398225552e0379a2f5bb34d16d2f2bf7e1ca58d33c6c9a259a53dbc5"
     },
     {
       "path": "6M-launcher/WebView2Loader.dll",
@@ -56,13 +56,13 @@
     },
     {
       "path": "6M-launcher/ui/app.css",
-      "size": 24275,
-      "sha256": "21dc46233189de80a603c3e0a31c338e6cfc8072d607a7c3736cb16ef26651ac"
+      "size": 25462,
+      "sha256": "28fefda954ee1bfb4182d26d38d4f860cb2fbe3f4a55a2aceb3bd0966aef07bd"
     },
     {
       "path": "6M-launcher/ui/app.js",
-      "size": 49255,
-      "sha256": "1787b1a97a3ecd4f2aec983a9fafb7b7ad0fd74f190bff8b93734cd4e5b3ef6e"
+      "size": 51220,
+      "sha256": "4902948d158198b2b755088441ebd40d67cbc7c02f5cc795b559d1ef713f83e5"
     },
     {
       "path": "6M-launcher/ui/i18n.js",
@@ -76,8 +76,8 @@
     },
     {
       "path": "6M-launcher/ui/index.html",
-      "size": 9463,
-      "sha256": "12e4b568281a1962e750926c8f69fa87fabf50aa4ea0e4f615921c8383278e58"
+      "size": 9931,
+      "sha256": "ecf1fb6662d405dd09948cc8c0fffc079e90ec97751db9f67147a96cd920cde5"
     },
     {
       "path": "6M-launcher/ui/news.json",
@@ -312,7 +312,7 @@
     {
       "path": "mods/multisix-nui.exe",
       "size": 1186816,
-      "sha256": "39c164f22cff181e461388119eaac1f8dbcc0b2828c9d76afdff4458bef5e4f1"
+      "sha256": "f2296d23de69e291c62370c8d0a287500aa9330ecf9019ea0f369a3718ed7a37"
     },
     {
       "path": "mods/multisix_nuicap.dll",
@@ -321,8 +321,8 @@
     },
     {
       "path": "mods/sixm-core.bin",
-      "size": 46590464,
-      "sha256": "204b729a1dba2fbcc477bd9f0c57ca5c12216b95934cd970d233407df83e9ba4"
+      "size": 46608384,
+      "sha256": "856ccaf1fb0e33f5a1bea7ce4a90cad3d7fd232f3d20c7c3140e41f4b39340a4"
     },
     {
       "path": "mods/sixm.ini",
@@ -338,7 +338,7 @@
     {
       "path": "mods/sixm_voice.dll",
       "size": 1778176,
-      "sha256": "7202ec17d639b0db1afd588566aaaf9daddad723d925e7accd2db413ab30ef29"
+      "sha256": "b4cb6f865362b2958650e7ff5789a6b6ee09f088055d07be883d8512d76c1fef"
     },
     {
       "path": "shader-replace/002e93a6cc2aa355.compute.dxil",

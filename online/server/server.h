@@ -271,7 +271,7 @@ public:
     std::string heartbeatPath();
     bool sendHeartbeat(); // true se o master aceitou
 private:
-    void serveHttp(intptr_t c);
+    void serveHttp(intptr_t c, const std::string& peer = ""); // peer: IP de quem pediu (SetHttpHandler vê em req.address)
     void log(const std::string& s);
     void handleShot(Client& c, lvnet::Reader& b, int64_t now);
     void announceDeath(uint16_t victim, uint32_t weapon);

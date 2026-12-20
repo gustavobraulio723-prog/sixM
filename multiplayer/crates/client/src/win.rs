@@ -2826,6 +2826,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
         if cfg.combat {
             if let Some(me) = s.my_id() {
                 local_combat.on_vitals(me, &events.vitals);
+                crate::armas::bonecos_vitals(me, &events.vitals);
                 if let Some(v) = local_combat.server {
                     server_max_health = server_max_health.max(v.health as i32);
                 }

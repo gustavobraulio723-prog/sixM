@@ -594,6 +594,28 @@ static void serverTests() {
         CHECK(httpGet(h.port, "/files/base/../mapa/map.json").empty()); // 404
     });
 
+    test("v189d: arquivo de cliente que muda com o servidor ligado: o resources.json traz o hash novo", [&] {
+        Harness h(cfg);
+        fs::path f = fs::path(cfg.resourcesDir) / "[teste]" / "base" / "client.lua";
+        std::string old;
+        { std::ifstream in(f, std::ios::binary); std::stringstream ss; ss << in.rdbuf(); old = ss.str(); }
+        CHECK(!old.empty());
+        { std::ofstream(f, std::ios::binary) << old << "\n-- editado com o servidor ligado\n"; }
+        json idx = json::parse(httpGet(h.port, "/resources.json"));
+        bool achou = false;
+        for (auto& r : idx["resources"])
+            if (r["name"] == "base")
+                for (auto& x : r["files"])
+                    if (x["path"] == "client.lua") {
+                        std::string data = httpGet(h.port, "/files/base/client.lua");
+                        achou = data.find("editado") != std::string::npos && Sha256::of(data) == x["sha256"].get<std::string>() &&
+                                data.size() == x["size"].get<size_t>();
+                    }
+        { std::ofstream(f, std::ios::binary) << old; }
+        CHECK(achou);
+        CHECK(h.logs.has("client.lua mudou no disco"));
+    });
+
     test("comando de script, chat:addMessage, entidade criada chega ao cliente", [&] {
         Harness h(cfg);
         Client c;

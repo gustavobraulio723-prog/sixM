@@ -181,6 +181,25 @@ pub fn id_de(nome: &str) -> String {
 /// Nome do catálogo, id (`klose_k17`) ou `0x` + hex -> hash. Fora do catálogo: `weapon_xxx` / `xxx` vira JOAAT de
 /// `weapon_xxx` (o jogo decide com IS_WEAPON_VALID).
 pub fn arma(v: &str) -> Option<u32> {
+    // v190: memória das respostas (scripts perguntam a mesma arma milhares de vezes por tick: hud da ZTK)
+    if let Some(r) = MEMO.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(v).copied()) {
+        return r;
+    }
+    let r = arma_calc(v);
+    if v.len() <= 96 {
+        let mut m = MEMO.lock().unwrap_or_else(|e| e.into_inner());
+        let t = m.get_or_insert_with(HashMap::new);
+        if t.len() >= 8192 {
+            t.clear();
+        }
+        t.insert(v.to_string(), r);
+    }
+    r
+}
+
+static MEMO: Mutex<Option<HashMap<String, Option<u32>>>> = Mutex::new(None);
+
+fn arma_calc(v: &str) -> Option<u32> {
     let v = v.trim().trim_matches('"').trim();
     if let Some(h) = v.strip_prefix("0x").or_else(|| v.strip_prefix("0X")) {
         return u32::from_str_radix(h, 16).ok().filter(|h| *h != 0);
@@ -246,6 +265,11 @@ pub fn apelidar(nome: &str, base: &str) -> bool {
         return false;
     }
     t.insert(k, h);
+    drop(m);
+    // um apelido novo muda respostas já guardadas
+    if let Some(memo) = MEMO.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        memo.clear();
+    }
     true
 }
 
@@ -487,6 +511,44 @@ pub enum Pedido {
     Equipar { hash: u32 },
     /// Só atualiza a foto que os scripts leem (`SixmGetWeapons`), sem linha no log.
     Atualizar,
+    /// v190: arma na mão do BONECO de outro jogador (a arma que o servidor diz que ele tem na mão).
+    BonecoArma { ped: (u64, u64), hash: u32 },
+}
+
+/// v190 (`boneco_arma` = 1): o boneco de cada jogador segura a mesma arma que o jogador tem na mão.
+pub static BONECO_ARMA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// id do jogador -> arma na mão (do `Msg::Vitals` do servidor).
+static ARMA_REMOTA: Mutex<Option<HashMap<u16, u32>>> = Mutex::new(None);
+
+/// Thread principal: guarda a arma na mão de cada outro jogador (lista de vitals do servidor).
+pub fn bonecos_vitals(me: u16, lista: &[(u16, crate::combat::Vitals)]) {
+    if lista.is_empty() || !BONECO_ARMA.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    let mut g = ARMA_REMOTA.lock().unwrap_or_else(|e| e.into_inner());
+    let m = g.get_or_insert_with(HashMap::new);
+    for (id, v) in lista {
+        if *id != me && v.weapon != crate::combat::WEAPON_UNKNOWN {
+            m.insert(*id, v.weapon);
+        }
+    }
+}
+
+/// O que falta fazer nos bonecos: (boneco, arma) onde a arma pedida mudou desde a última vez.
+/// `feitas`: boneco -> última arma posta nele (a lista é podada para os bonecos que ainda existem).
+pub fn bonecos_pendentes(bonecos: &[(u16, (u64, u64))], feitas: &mut HashMap<(u64, u64), u32>) -> Vec<((u64, u64), u32)> {
+    let quer: HashMap<u16, u32> = ARMA_REMOTA.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default();
+    feitas.retain(|e, _| bonecos.iter().any(|(_, b)| b == e));
+    let mut out = Vec::new();
+    for (id, ent) in bonecos {
+        let Some(&h) = quer.get(id) else { continue };
+        let h = if h == 0 { DESARMADO } else { h };
+        if feitas.get(ent) != Some(&h) {
+            feitas.insert(*ent, h);
+            out.push((*ent, h));
+        }
+    }
+    out
 }
 
 const MAX_MUNICAO: u32 = 9999;
@@ -607,6 +669,31 @@ impl Armas {
         "pedido na fila (ver linhas armas:)".into()
     }
 
+    /// v190: põe `hash` na mão do boneco de outro jogador (dá a arma se ele não tem, depois SET_CURRENT_PED_WEAPON).
+    fn boneco_arma(&mut self, j: &mut dyn Jogo, ped: [u64; 2], hash: u32) {
+        let nome = nome_da_arma(hash);
+        if hash != DESARMADO {
+            if !Self::valida(j, hash) {
+                self.log.push(format!("armas: boneco {:#x}: {nome}: IS_WEAPON_VALID = 0, nada feito", ped[0]));
+                return;
+            }
+            if !Self::tem(j, ped, hash) {
+                let o = opcoes(hash, Some(250), POUSO_EQUIPAR, &self.cfg);
+                if let Err(e) = j.dar(ped, &o) {
+                    self.log.push(format!("armas: boneco {:#x}: {nome}: o jogo RECUSOU dar ({e})", ped[0]));
+                    return;
+                }
+            }
+        }
+        j.chamar(SET_CURRENT_PED_WEAPON, &[ped[0], ped[1], hash as u64, 1, 0, 0, 0, 4]);
+        let agora = Self::atual(j, ped);
+        self.log.push(format!(
+            "armas: boneco {:#x}: {nome} na mao (o jogo diz: {})",
+            ped[0],
+            agora.map_or("?".into(), nome_da_arma)
+        ));
+    }
+
     fn atual(j: &mut dyn Jogo, ped: [u64; 2]) -> Option<u32> {
         let mut saida = [0u32; 4];
         let r = j.chamar(GET_CURRENT_PED_WEAPON, &[ped[0], ped[1], saida.as_mut_ptr() as u64, 0, 0]);
@@ -725,6 +812,10 @@ impl Armas {
         }
         self.a_caminho.retain(|c| c.2 > 0);
         let Some(p) = self.fila.pop_front() else { return };
+        if let Pedido::BonecoArma { ped, hash } = p {
+            self.boneco_arma(j, [ped.0, ped.1], hash);
+            return;
+        }
         let me = j.chamar(PLAYER_PED_ID, &[]);
         if me[0] == 0 && me[1] == 0 {
             self.log.push(format!("armas: sem jogador; {p:?} descartado"));
@@ -813,6 +904,7 @@ impl Armas {
                 }
                 None => self.log.push(format!("armas: municao {}: o jogo nao deu tipo de municao (arma desconhecida?)", nome_da_arma(hash))),
             },
+            Pedido::BonecoArma { .. } => {}
             Pedido::Atualizar => {
                 self.fotografar(j, ped);
             }
@@ -1037,8 +1129,21 @@ pub mod vivo {
         }
         let Ok(mut g) = ESTADO.try_lock() else { return };
         let Some(a) = g.as_mut() else { return };
+        if super::BONECO_ARMA.load(Ordering::Relaxed) {
+            let n = TICKS_BONECO.fetch_add(1, Ordering::Relaxed);
+            if n % 15 == 0 {
+                let bonecos = crate::puppet::entidades();
+                let mut feitas = FEITAS_BONECO.lock().unwrap_or_else(|e| e.into_inner());
+                for (ped, hash) in super::bonecos_pendentes(&bonecos, feitas.get_or_insert_with(HashMap::new)) {
+                    a.pedir(Pedido::BonecoArma { ped, hash });
+                }
+            }
+        }
         a.tick(&mut Real { base });
     }
+
+    static TICKS_BONECO: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    static FEITAS_BONECO: Mutex<Option<HashMap<(u64, u64), u32>>> = Mutex::new(None);
 }
 
 /// Para os scripts Lua (`scripts.rs`): true = o pedido entrou na fila (armas = 1 e conferido).
@@ -1054,6 +1159,26 @@ pub fn pedir_do_script(_: Pedido) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn v190_boneco_segura_a_arma_do_jogador() {
+        use crate::combat::Vitals;
+        BONECO_ARMA.store(true, std::sync::atomic::Ordering::Relaxed);
+        let v = |w: u32| Vitals { health: 200, armor: 0, weapon: w, flags: 0 };
+        bonecos_vitals(1, &[(1, v(111)), (2, v(0x42BF_8A85)), (3, v(crate::combat::WEAPON_UNKNOWN))]);
+        let mut feitas = HashMap::new();
+        let bonecos = [(2u16, (10u64, 0u64)), (3, (11, 0))];
+        // eu (1) nunca; 3 com arma desconhecida: nada; 2 recebe a arma uma vez so
+        assert_eq!(bonecos_pendentes(&bonecos, &mut feitas), vec![((10, 0), 0x42BF_8A85)]);
+        assert!(bonecos_pendentes(&bonecos, &mut feitas).is_empty());
+        // trocou para desarmado (0) -> mao vazia
+        bonecos_vitals(1, &[(2, v(0))]);
+        assert_eq!(bonecos_pendentes(&bonecos, &mut feitas), vec![((10, 0), DESARMADO)]);
+        // boneco novo (renasceu/recriado) recebe de novo
+        let novos = [(2u16, (12u64, 0u64))];
+        assert_eq!(bonecos_pendentes(&novos, &mut feitas), vec![((12, 0), DESARMADO)]);
+        assert_eq!(feitas.len(), 1);
+    }
 
     #[test]
     fn gta5_v189_corrige_espingarda_fuzil_e_faltantes() {

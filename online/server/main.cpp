@@ -3,6 +3,8 @@
 #include "server.h"
 
 #include <atomic>
+#include <chrono>
+#include <cstdlib>
 #include <csignal>
 #include <cstdio>
 #include <iostream>
@@ -37,8 +39,9 @@ int main(int argc, char** argv) {
     SetConsoleOutputCP(CP_UTF8);
     SetConsoleCtrlHandler(onCtrl, TRUE);
 #else
-    std::signal(SIGINT, [](int) { g_stop = true; });
-    std::signal(SIGTERM, [](int) { g_stop = true; });
+    // v189d: o segundo Ctrl+C / SIGTERM sai na hora (o primeiro já pediu para salvar e parar)
+    std::signal(SIGINT, [](int) { if (g_stop) std::_Exit(130); g_stop = true; });
+    std::signal(SIGTERM, [](int) { if (g_stop) std::_Exit(143); g_stop = true; });
     std::signal(SIGPIPE, SIG_IGN);
 #endif
     std::string cfgPath = "server.json";
@@ -92,6 +95,13 @@ int main(int argc, char** argv) {
     console.detach();
 
     server.run(g_stop);
-    server.shutdown();
+    server.shutdown(); // recursos parados e contas salvas
+    // v189d: o resto (fechar threads de download, ~Server) pode travar: uma conexão HTTP parada, um SetHttpHandler
+    // esperando o tick que não roda mais, o console preso no stdin (fifo). Sem isso o processo não saía com SIGTERM.
+    std::thread([] {
+        std::this_thread::sleep_for(std::chrono::seconds(3));
+        std::fflush(stdout);
+        std::_Exit(0);
+    }).detach();
     return 0;
 }

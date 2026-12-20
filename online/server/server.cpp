@@ -1637,16 +1637,19 @@ std::string Server::playersJson() {
 
 void Server::httpLoop() {
     while (!stopping_) {
-        intptr_t c = tcp_.accept(250);
+        uint32_t ip = 0;
+        intptr_t c = tcp_.accept(250, &ip);
         if (c < 0) continue;
+        const uint8_t* b = (const uint8_t*)&ip; // ordem de rede
+        std::string peer = ip ? std::to_string(b[0]) + "." + std::to_string(b[1]) + "." + std::to_string(b[2]) + "." + std::to_string(b[3]) : "";
         if (httpThreads_ >= 32) { // muitos downloads ao mesmo tempo
             tcpSendAll(c, "HTTP/1.0 503 Service Unavailable\r\nRetry-After: 1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
             tcpClose(c);
             continue;
         }
         httpThreads_++;
-        std::thread([this, c] {
-            serveHttp(c);
+        std::thread([this, c, peer] {
+            serveHttp(c, peer);
             httpThreads_--;
         }).detach();
     }
@@ -1724,7 +1727,7 @@ static std::string urlDecode(const std::string& s) {
     return o;
 }
 
-void Server::serveHttp(intptr_t c) {
+void Server::serveHttp(intptr_t c, const std::string& peer) {
     std::string reqHeaders, reqBody;
     std::string line = tcpReadRequest(c, 4000, &reqHeaders, &reqBody, 1u << 20); // corpo só serve ao SetHttpHandler
     std::string path;
@@ -1744,7 +1747,7 @@ void Server::serveHttp(intptr_t c) {
     }
     else if (Platform* pf = res_ ? res_->platform() : nullptr; pf && pf->httpWants(anyPath)) { // SetHttpHandler
         std::string method = line.substr(0, line.find(' '));
-        tcpSendAll(c, pf->httpServe(method, anyPath, "", reqHeaders, reqBody)); // o mutex do servidor não é travado aqui: a resposta vem do tick
+        tcpSendAll(c, pf->httpServe(method, anyPath, peer, reqHeaders, reqBody)); // o mutex do servidor não é travado aqui: a resposta vem do tick
         tcpClose(c);
         return;
     }

@@ -876,7 +876,15 @@ local function _lembrarFraco(arma)
     local vi = __arma_hash(_armanome(arma))
     if vi then __arma_lembrar(vi, math.tointeger(arma) or 0, false) end
 end
-local function _minhas() local ok, l = pcall(SixmGetWeapons) return ok and type(l) == 'table' and l or {} end
+-- v190: a lista das armas é lida do jogo uma vez por tick (o hud da ZTK chegava a ~15 mil chamadas por tick)
+local _minhasL, _minhasT = nil, nil
+local function _minhas()
+    local t = __now()
+    if _minhasL and _minhasT == t then return _minhasL end
+    local ok, l = pcall(SixmGetWeapons)
+    _minhasL, _minhasT = ok and type(l) == 'table' and l or {}, t
+    return _minhasL
+end
 function HasPedGotWeapon(ped, arma)
     local vi = __arma_hash(_armanome(arma))
     if not vi then return false end

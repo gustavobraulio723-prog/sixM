@@ -736,6 +736,7 @@ function render() {
 function onState(st) {
   const firstState = !S;
   S = st;
+  conRender(st.con);
   if (S.lang && S.lang !== L.lang) applyLang(S.lang);
   if (firstState && !U.sel) U.sel = S.selKey || S.homeKey || '';
   if (U.sel && !baseRows().some((r) => r.key === U.sel)) U.sel = S.homeKey || '';
@@ -791,6 +792,44 @@ else {
   setTimeout(() => { if (!S) { const fr = $('splash-frame'); const sp = fr.contentWindow && fr.contentWindow.__splash; if (sp && sp.set) sp.set(1); else endSplash(); } }, 15000);
   setTimeout(endSplash, 60000); // nunca prende o jogador na abertura
 }
+
+// ---------------------------------------------------------------- console F8 (o texto e os comandos vivem no 6M.exe)
+const conEl = $('con'), conLog = $('con-log'), conIn = $('con-in');
+let conN = -1;
+const conHist = []; let conPos = -1;
+function conToggle(on) {
+  const open = on === undefined ? conEl.hidden : on;
+  conEl.hidden = !open;
+  if (open) { conIn.value = ''; conPos = -1; setTimeout(() => conIn.focus(), 0); conLog.scrollTop = conLog.scrollHeight; }
+}
+function conRender(c) {
+  if (!c || c.n === conN) return;
+  conN = c.n;
+  conLog.textContent = '';
+  (c.lines || []).forEach((l) => { const d = document.createElement('div'); if (l[0]) d.className = l[0]; d.textContent = l[1]; conLog.appendChild(d); });
+  conLog.scrollTop = conLog.scrollHeight;
+}
+$('con-open').addEventListener('click', () => conToggle());
+$('con-x').addEventListener('click', () => conToggle(false));
+$('con-open').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); conToggle(); } });
+addEventListener('keydown', (e) => {
+  if (e.key === 'F8') { e.preventDefault(); conToggle(); }
+  else if (e.key === 'Escape' && !conEl.hidden) { e.preventDefault(); e.stopPropagation(); conToggle(false); }
+}, true);
+conIn.addEventListener('keydown', (e) => {
+  e.stopPropagation(); // as teclas do console não viram atalhos do launcher
+  if (e.key === 'Enter') {
+    const line = conIn.value.trim();
+    conIn.value = '';
+    if (line) { if (conHist[conHist.length - 1] !== line) conHist.push(line); conPos = -1; send('console', {line}); }
+  } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+    e.preventDefault();
+    if (!conHist.length) return;
+    conPos = e.key === 'ArrowUp' ? (conPos < 0 ? conHist.length - 1 : Math.max(0, conPos - 1)) : (conPos < 0 ? -1 : conPos + 1);
+    conIn.value = conPos >= 0 && conPos < conHist.length ? conHist[conPos] : '';
+    if (conPos >= conHist.length) conPos = -1;
+  }
+});
 
 // ---------------------------------------------------------------- ligação com o 6M.exe
 if (wv) {

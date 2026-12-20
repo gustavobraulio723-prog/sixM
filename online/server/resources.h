@@ -29,6 +29,7 @@ struct ResourceFile {
     std::string abs;  // caminho no disco
     uint64_t size = 0;
     std::string sha256;
+    int64_t mtime = 0; // hora de modificação quando o sha256 foi calculado (arquivo mudou no disco -> recalcula)
 };
 
 struct SpawnPoint {
@@ -120,6 +121,17 @@ private:
     std::mutex idxMu_;
     std::string indexJson_ = "[]";
     std::map<std::string, std::string> indexFiles_; // "recurso/caminho" -> arquivo no disco
+    // v189d: cópia do índice para conferir a cada /resources.json se algum arquivo mudou no disco depois do start
+    // (o sha256 velho fazia o cliente recusar o download e o jogador entrava sem HUD nem scripts)
+    struct IndexEntry {
+        size_t res, file;
+        std::string abs;
+        uint64_t size;
+        int64_t mtime;
+    };
+    nlohmann::json indexDoc_;
+    std::vector<IndexEntry> indexEntries_;
+    void revalidateIndexLocked(); // com idxMu_ travado
     std::atomic<uint32_t> revision_{0};
 };
 
