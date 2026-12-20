@@ -78,7 +78,8 @@
     "menu_esc_abas_teclas": "1",
     "aparencia_ler": "1",
     "aparencia": "1",
-    "aparencia_vestir": "1"
+    "aparencia_vestir": "1",
+    "armas": "1"
   },
   "requiredClient": "25e667edb6db"
 }
