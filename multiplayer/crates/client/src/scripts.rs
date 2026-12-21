@@ -1789,6 +1789,14 @@ impl Runtime {
             })?,
         )?;
         g.set("__vida_gta5", lua.create_function(|_, ()| Ok(VIDA_GTA5.load(std::sync::atomic::Ordering::Relaxed)))?)?;
+        // v192: vitais do servidor (vida, colete, morto) de um jogador pelo id; nil = o servidor ainda não mandou
+        g.set(
+            "__vitais",
+            lua.create_function(|_, id: i64| {
+                let v = u16::try_from(id).ok().and_then(crate::estado::vitais);
+                Ok((v.map(|x| x.0), v.map(|x| x.1), v.map(|x| x.2)))
+            })?,
+        )?;
         g.set("__arma_hash", lua.create_function(|_, n: String| Ok(crate::armas::arma(&n).map(|h| h as i64)))?)?;
         // v189: arma "addon" de base FiveM (skin) -> arma base; vale para todos os recursos
         g.set("SixmWeaponAlias", lua.create_function(|_, (n, b): (String, String)| Ok(crate::armas::apelidar(&n, &b)))?)?;
@@ -2707,6 +2715,20 @@ mod tests {
         assert_eq!(rt.eval("__h = 200; __morto = false; SetEntityHealth(PlayerPedId(), 151); return __dano").unwrap(), json!(99));
         assert_eq!(rt.eval("__h = 200; SetEntityHealth(PlayerPedId(), 100); return __dano").unwrap(), json!(200));
         VIDA_GTA5.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+    #[test]
+    fn v192_vitais_dos_outros_e_colete() {
+        let rt = Runtime::new("t", Default::default(), Default::default()).unwrap();
+        rt.attach(Rc::new(RefCell::new(Shared::default()))).unwrap();
+        let v = |h: u16, a: u16, f: u8| crate::combat::Vitals { health: h, armor: a, weapon: 0, flags: f };
+        crate::estado::guardar_vitais(&[(731, v(120, 40, 0)), (732, v(0, 0, crate::combat::VITALS_DEAD))]);
+        assert_eq!(rt.eval("return GetPedArmour(731)").unwrap(), json!(40));
+        assert_eq!(rt.eval("return GetPedArmour(7777)").unwrap(), json!(0), "sem vitais: 0");
+        assert_eq!(rt.eval("return IsEntityDead(732)").unwrap(), json!(true));
+        assert_eq!(rt.eval("return IsEntityDead(731)").unwrap(), json!(false));
+        assert_eq!(rt.eval("return GetEntityHealth(732)").unwrap(), json!(0));
+        let h = rt.eval("return GetEntityHealth(731)").unwrap();
+        assert!(h == json!(120) || h == json!(161), "{h}");
     }
     use serde_json::json;
 

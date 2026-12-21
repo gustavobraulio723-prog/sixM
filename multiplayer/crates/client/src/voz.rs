@@ -11,6 +11,30 @@ pub fn compass_from_game(heading_ccw_from_x: f32) -> f32 {
     (90.0 - heading_ccw_from_x).rem_euclid(360.0)
 }
 
+/// v193: quem está falando no rádio comigo (`__lv:radio [id, falando]` do servidor). A voz dele vai para a
+/// minha posição (volume cheio, no ouvido), em vez de vir de onde ele está.
+static RADIO: std::sync::Mutex<Vec<u16>> = std::sync::Mutex::new(Vec::new());
+
+pub fn radio_evento(args: &str) -> Option<(u16, bool)> {
+    let v: serde_json::Value = serde_json::from_str(args).ok()?;
+    let id = u16::try_from(v.get(0)?.as_u64()?).ok()?;
+    let on = v.get(1)?.as_bool()?;
+    let mut r = RADIO.lock().unwrap_or_else(|e| e.into_inner());
+    r.retain(|x| *x != id);
+    if on && r.len() < 256 {
+        r.push(id);
+    }
+    Some((id, on))
+}
+
+pub fn radio_ids() -> Vec<u16> {
+    RADIO.lock().map(|r| r.clone()).unwrap_or_default()
+}
+
+pub fn no_radio(id: u16) -> bool {
+    RADIO.lock().map(|r| r.contains(&id)).unwrap_or(false)
+}
+
 /// Argumentos do evento `__lv:voice` (`server.cpp`): `[{"enabled":true,"ranges":[3,8,20]}]`.
 pub fn parse_server_voice(args: &str) -> Option<(bool, Vec<f32>)> {
     let j = crate::conta::Json::parse(args)?;
@@ -211,6 +235,15 @@ mod tests {
         // -x (oeste): 180° no jogo, 270° no motor
         assert!((compass_from_game(180.0) - 270.0).abs() < 1e-4);
         assert!((compass_from_game(270.0) - 180.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn radio_liga_e_desliga() {
+        assert_eq!(radio_evento("[812,true]"), Some((812, true)));
+        assert!(no_radio(812));
+        assert_eq!(radio_evento("[812,false]"), Some((812, false)));
+        assert!(!no_radio(812));
+        assert_eq!(radio_evento("[\"x\"]"), None);
     }
 
     #[test]

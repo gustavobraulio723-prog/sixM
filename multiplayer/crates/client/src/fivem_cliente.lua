@@ -29,7 +29,14 @@ local function _vgta5() return __vida_gta5 and __vida_gta5() == true end
 function GetEntityHealth(e)
   -- outro ped (boneco/jogador): a vida dele não é lida aqui; no padrão GTA V devolve "vivo e cheio" (200),
   -- senão os scripts acham que todo boneco está morto
-  if e ~= me() then return _vgta5() and 200 or 0 end
+  if e ~= me() then
+    -- v192: outro jogador/bot: a vida que o servidor mandou (Vitals); sem ela, "vivo e cheio" no padrão GTA V
+    local vh, _, vm = __vitais(tonumber(e) or -1)
+    if vh == nil then return _vgta5() and 200 or 0 end
+    if vm == true or vh <= 0 then return 0 end
+    if _vgta5() then return math.min(200, 101 + math.ceil(math.min(vh, 200) * 99 / 200)) end
+    return math.min(vh, 200)
+  end
   local h, dead = SixmGetHealth()
   h = h or 200
   if _vgta5() then
@@ -50,7 +57,11 @@ function SetEntityHealth(e, h)
     SixmDamage(cur - alvo)
   end
 end
-function IsEntityDead(e) if e == me() then local _, dead = SixmGetHealth() return dead == true end return false end
+function IsEntityDead(e)
+  if e == me() then local _, dead = SixmGetHealth() return dead == true end
+  local _, _, vm = __vitais(tonumber(e) or -1)
+  return vm == true
+end
 IsPedDeadOrDying = function(e) return IsEntityDead(e) end
 IsPedFatallyInjured = IsPedDeadOrDying
 function GetEntitySpeed(e)
@@ -414,7 +425,8 @@ function Vdist2(x1, y1, z1, x2, y2, z2) local d = Vdist(x1, y1, z1, x2, y2, z2) 
 function Vmag(x, y, z) return math.sqrt(x * x + y * y + z * z) end
 function GetPlayerIndex() return PlayerId() end
 function GetPlayerPedScriptIndex(p) return GetPlayerPed(p) end
-function GetPedArmour(p) return 0 end
+-- v192: o colete é do servidor (Vitals), o mesmo para mim e para os outros
+function GetPedArmour(p) local _, a = __vitais(tonumber(p) or -1) return a or 0 end
 function IsPlayerPlaying(p) return true end
 function IsPlayerDead(p) return IsEntityDead(GetPlayerPed(p)) end
 

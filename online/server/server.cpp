@@ -1297,10 +1297,13 @@ void Server::relayVoice(Client& from, uint16_t seq, uint8_t range, const uint8_t
     float r = std::min((float)range, maxR); // o cliente não consegue falar mais longe que o maior alcance do servidor
     if (r <= 0 || !from.hasState) return;
     float r2 = r * r;
+    bool radio = from.radioTalk && from.radioCh > 0;
     for (auto& [id, to] : clients_) {
-        if (id == from.id || to.bot || !to.hasState || !auth_.sameBucket(from.id, id)) continue;
+        if (id == from.id || to.bot || !to.hasState) continue;
+        bool peloRadio = radio && to.radioCh == from.radioCh;
+        if (!peloRadio && !auth_.sameBucket(from.id, id)) continue;
         float dx = to.state.x - from.state.x, dy = to.state.y - from.state.y, dz = to.state.z - from.state.z;
-        if (dx * dx + dy * dy + dz * dz > r2) continue; // só quem está perto ouve (e só para quem está perto o servidor gasta banda)
+        if (!peloRadio && dx * dx + dy * dy + dz * dz > r2) continue; // só quem está perto ouve (e só para quem está perto o servidor gasta banda)
         Writer w(n + 32);
         writeHeader(w, to.token);
         size_t at = beginMsg(w, Msg::Voice);
@@ -1321,6 +1324,37 @@ bool Server::setVoiceMuted(uint16_t id, bool muted) {
     if (it == clients_.end()) return false;
     it->second.voiceMuted = muted;
     return true;
+}
+
+bool Server::setRadio(uint16_t id, int channel, int talking) {
+    std::lock_guard lk(m_);
+    auto it = clients_.find(id);
+    if (it == clients_.end() || it->second.bot) return false;
+    Client& c = it->second;
+    if (channel < 0) channel = 0;
+    bool falaAntes = c.radioTalk && c.radioCh > 0;
+    int canalAntes = c.radioCh;
+    c.radioCh = channel;
+    if (talking >= 0) c.radioTalk = talking != 0;
+    if (c.radioCh == 0) c.radioTalk = false;
+    bool falaAgora = c.radioTalk && c.radioCh > 0;
+    if (falaAntes != falaAgora || (falaAgora && canalAntes != c.radioCh)) {
+        // avisa o canal antigo e o novo (quem ouve põe ou tira essa voz do ouvido)
+        std::string on = json::array({id, falaAgora}).dump(), off = json::array({id, false}).dump();
+        for (auto& [oid, o] : clients_) {
+            if (oid == id || o.bot) continue;
+            if (canalAntes > 0 && o.radioCh == canalAntes && canalAntes != c.radioCh) sendEventTo(oid, "__lv:radio", off);
+            else if (c.radioCh > 0 && o.radioCh == c.radioCh) sendEventTo(oid, "__lv:radio", on);
+            else if (falaAntes && canalAntes > 0 && o.radioCh == canalAntes) sendEventTo(oid, "__lv:radio", off);
+        }
+    }
+    return true;
+}
+
+int Server::radioChannel(uint16_t id) {
+    std::lock_guard lk(m_);
+    auto it = clients_.find(id);
+    return it == clients_.end() ? 0 : it->second.radioCh;
 }
 
 bool Server::isTalking(uint16_t id) {

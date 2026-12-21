@@ -2497,6 +2497,11 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 v.incoming(pkt);
             }
             for (name, args) in &events.server_events {
+                if name == "__lv:radio" {
+                    if let Some((id, on)) = voz::radio_evento(args) {
+                        log.line(&format!("voz: jogador {id} {} no radio", if on { "falando" } else { "parou de falar" }));
+                    }
+                }
                 if name == "__lv:voice" {
                     if let Some((enabled, ranges)) = voz::parse_server_voice(args) {
                         v.server(enabled, &ranges);
@@ -2506,7 +2511,20 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             }
             if let Some(remotes) = &events.remotes {
                 for r in remotes {
-                    v.speaker(r.id, r.pos);
+                    // v193: voz pelo rádio vem do meu lado (volume cheio), não de onde ele está
+                    let p = match pos.filter(|_| voz::no_radio(r.id)) {
+                        Some(p) => [p[0] as f32, p[1] as f32, p[2] as f32],
+                        None => r.pos,
+                    };
+                    v.speaker(r.id, p);
+                }
+                // quem fala no rádio de longe (fora do snapshot) também é ouvido
+                if let Some(p) = pos {
+                    for id in voz::radio_ids() {
+                        if !remotes.iter().any(|r| r.id == id) {
+                            v.speaker(id, [p[0] as f32, p[1] as f32, p[2] as f32]);
+                        }
+                    }
                 }
             }
         }
@@ -2828,6 +2846,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 local_combat.on_vitals(me, &events.vitals);
                 crate::armas::bonecos_vitals(me, &events.vitals);
                 crate::estado::vitals_mortos(me, &events.vitals);
+                crate::estado::guardar_vitais(&events.vitals);
                 if let Some(v) = local_combat.server {
                     server_max_health = server_max_health.max(v.health as i32);
                 }

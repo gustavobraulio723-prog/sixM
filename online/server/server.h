@@ -167,6 +167,10 @@ public:
     void teleportPlayer(uint16_t id, float x, float y, float z, float heading);
     std::string resourcesJson();
     bool setVoiceMuted(uint16_t id, bool muted);
+    // v193: rádio — canal (0 = fora) e "falando no rádio" (botão apertado). Quem fala no rádio é ouvido por todo
+    // o canal, longe ou perto; o cliente põe essa voz no ouvido (__lv:radio [id, falando]).
+    bool setRadio(uint16_t id, int channel, int talking); // talking: -1 = não muda
+    int radioChannel(uint16_t id);
     bool isTalking(uint16_t id);
     uint64_t voiceRelayed() const { return voiceRelayed_; }
     combat::Combat& combat() { return combat_; }
@@ -232,6 +236,8 @@ private:
         int voiceThisSecond = 0;
         int64_t voiceWindow = 0;
         uint8_t voiceRange = 0;
+        int radioCh = 0;
+        bool radioTalk = false;
         double chatTokens = lvnet::kChatBurst; // balde de fichas do limite de chat
         int64_t chatRefillAt = 0;
         bool chatWarned = false;

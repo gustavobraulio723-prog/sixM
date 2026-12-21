@@ -929,6 +929,16 @@ void ResourceManager::registerNatives(Runtime& rt) {
         return 0;
     };
     rt.reg("SetPlayerVoiceMuted", muteFn);
+    // v193: rádio (compat pma-voice): SixmSetRadio(id, canal[, falando]) / SixmGetRadio(id) -> canal
+    rt.reg("SixmSetRadio", [](lua_State* L) -> int {
+        int talking = lua_isnoneornil(L, 3) ? -1 : (lua_toboolean(L, 3) ? 1 : 0);
+        lua_pushboolean(L, RM(L).srv_.setRadio((uint16_t)idArg(L, 1), (int)luaL_optinteger(L, 2, 0), talking));
+        return 1;
+    });
+    rt.reg("SixmGetRadio", [](lua_State* L) -> int {
+        lua_pushinteger(L, RM(L).srv_.radioChannel((uint16_t)idArg(L, 1)));
+        return 1;
+    });
     rt.reg("MumbleSetPlayerMuted", muteFn);
     rt.reg("IsPlayerTalking", [](lua_State* L) -> int {
         lua_pushboolean(L, RM(L).srv_.isTalking((uint16_t)idArg(L, 1)));

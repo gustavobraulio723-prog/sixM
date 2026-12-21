@@ -133,6 +133,24 @@ pub fn vitals_mortos(me: u16, lista: &[(u16, crate::combat::Vitals)]) {
     }
 }
 
+/// v192: vida, colete e morto de todo jogador (inclusive eu), do último Vitals do servidor, para os scripts
+/// (GetPedArmour, GetEntityHealth/IsEntityDead de outro jogador).
+static VITAIS: std::sync::Mutex<Vec<(u16, i32, i32, bool)>> = std::sync::Mutex::new(Vec::new());
+
+pub fn guardar_vitais(lista: &[(u16, crate::combat::Vitals)]) {
+    let mut m = VITAIS.lock().unwrap_or_else(|e| e.into_inner());
+    for (id, v) in lista {
+        m.retain(|x| x.0 != *id);
+        if m.len() < 1024 {
+            m.push((*id, v.health as i32, v.armor as i32, v.dead()));
+        }
+    }
+}
+
+pub fn vitais(id: u16) -> Option<(i32, i32, bool)> {
+    VITAIS.lock().ok()?.iter().find(|x| x.0 == id).map(|x| (x.1, x.2, x.3))
+}
+
 pub fn morto(id: u16) -> bool {
     MORTOS.lock().map(|m| m.contains(&id)).unwrap_or(false)
 }
