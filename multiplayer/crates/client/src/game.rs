@@ -642,6 +642,8 @@ pub mod carro {
     pub const IS_PLAYER_FREE_AIMING: Nat = (0x0450_3140, 0xB41E_3162_6C90_6982);
     /// (Ped 2). Sem resultado, sem outro argumento (o handler só lê 16 bytes).
     pub const TASK_JUMP: Nat = (0x044C_6EF0, 0xFB1F_984E_F51B_F79E);
+    /// v195 (Ped 2, Vector3 2, int): o ped se joga para longe do ponto (mergulho "evasion@dive" do GTA VI). VISE/vi-natives.
+    pub const TASK_PLAY_EVASIVE_ANIM_FROM_COORD: Nat = (0x044C_7AD0, 0x77F8_B2C3_0096_2D33);
     // NÃO usáveis (medido): IS_PED_DUCKING 0x04BD0190 grava sempre 0 (stub) -> agachar não dá para ler;
     // não há SET_PED_TO_RAGDOLL nem TASK_AIM_* no catálogo deste jogo -> ragdoll/mira só vão no log.
 
@@ -704,7 +706,7 @@ pub mod carro {
     pub const APPLY_VEHICLE_PRESET_BY_HASH: Nat = (0x04A7_E950, 0x6641_A3E9_5C5A_9BCF);
 
     /// As natives que este módulo chama (cada uma é conferida na imagem viva antes de ligar).
-    pub const TODAS: [(&str, Nat); 52] = [
+    pub const TODAS: [(&str, Nat); 53] = [
         ("_SET_VEHICLE_NEEDS_KEYS", SET_VEHICLE_NEEDS_KEYS),
         ("_SET_VEHICLE_NEVER_UNLOCKS", SET_VEHICLE_NEVER_UNLOCKS),
         ("_SET_PETROL_LEVEL_FRACTION", SET_PETROL_LEVEL_FRACTION),
@@ -757,6 +759,7 @@ pub mod carro {
         ("IS_PED_RAGDOLL", IS_PED_RAGDOLL),
         ("IS_PLAYER_FREE_AIMING", IS_PLAYER_FREE_AIMING),
         ("TASK_JUMP", TASK_JUMP),
+        ("_TASK_PLAY_EVASIVE_ANIM_FROM_COORD", TASK_PLAY_EVASIVE_ANIM_FROM_COORD),
     ];
 
     /// Task object of the async create (VISE 2.5, not measured by us): u8 status (5 = done),

@@ -95,6 +95,8 @@ pub const CORPO_PULO: u16 = 1;
 pub const CORPO_QUEDA: u16 = 2;
 pub const CORPO_RAGDOLL: u16 = 4;
 pub const CORPO_MIRA: u16 = 8;
+/// v195: mergulhou (esquiva do GTA VI, `SixmEsquiva(0)`), por ~1 s.
+pub const CORPO_MERGULHO: u16 = 16;
 
 /// v190 (`boneco_mira` = 1): o boneco de quem está mirando levanta a arma (puppet.rs). carro.rs marca quem mira.
 pub static BONECO_MIRA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -330,17 +332,34 @@ impl Suave {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Gesto {
     Pular,
+    Mergulhar,
 }
 
 /// Só a borda de subida do pulo vira tarefa (TASK_JUMP). Queda, ragdoll e mira ficam só no log:
 /// não há native medida para tocar essas animações (ver `docs/carros.md`).
 pub fn gesto(antes: u16, agora: u16) -> Option<Gesto> {
+    if agora & CORPO_MERGULHO != 0 && antes & CORPO_MERGULHO == 0 {
+        return Some(Gesto::Mergulhar);
+    }
     (agora & CORPO_PULO != 0 && antes & CORPO_PULO == 0).then_some(Gesto::Pular)
+}
+
+/// v195: boneco mergulhando (puppet.rs não dá tarefa de andar até acabar, senão corta a animação).
+static MERGULHOS: std::sync::Mutex<Vec<(u16, std::time::Instant)>> = std::sync::Mutex::new(Vec::new());
+
+pub fn marcar_mergulho(id: u16) {
+    let mut m = MERGULHOS.lock().unwrap_or_else(|e| e.into_inner());
+    m.retain(|(i, t)| *i != id && t.elapsed() < std::time::Duration::from_secs(5));
+    m.push((id, std::time::Instant::now()));
+}
+
+pub fn mergulhando(id: u16) -> bool {
+    MERGULHOS.lock().map(|m| m.iter().any(|(i, t)| *i == id && t.elapsed() < std::time::Duration::from_millis(1400))).unwrap_or(false)
 }
 
 pub fn descrever_corpo(c: u16) -> String {
     let mut v = Vec::new();
-    for (b, n) in [(CORPO_PULO, "pulo"), (CORPO_QUEDA, "queda"), (CORPO_RAGDOLL, "ragdoll"), (CORPO_MIRA, "mira")] {
+    for (b, n) in [(CORPO_PULO, "pulo"), (CORPO_QUEDA, "queda"), (CORPO_RAGDOLL, "ragdoll"), (CORPO_MIRA, "mira"), (CORPO_MERGULHO, "mergulho")] {
         if c & b != 0 {
             v.push(n);
         }

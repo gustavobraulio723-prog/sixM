@@ -997,6 +997,12 @@ pub fn script_tick(base: u64, thread: u64) {
             let actual = walk.then(|| unpack_vec(&unsafe { hook::call_native(base, native::GET_ENTITY_COORDS, &[e.0, e.1, 1]) }));
             // Without walking every tick is a jump to the (slightly predicted) target, as before.
             let step = if walk { motion::decide(actual, r.pos, r.vel) } else { motion::Move::Teleport };
+            if crate::estado::mergulhando(*id) {
+                // v195: o boneco está mergulhando (esquiva do GTA VI): andar agora cortaria a animação
+                r.last_task = None;
+                r.moves += 1;
+                continue;
+            }
             let mira = crate::estado::BONECO_MIRA.load(Ordering::Relaxed) && crate::estado::mirando(*id) && aim_handler_ok(base);
             if mira && !matches!(step, motion::Move::Teleport) {
                 let (to, ratio) = match step {

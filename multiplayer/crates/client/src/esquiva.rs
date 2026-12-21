@@ -32,12 +32,30 @@ pub fn celulas(ped: (u64, u64), ameaca: [f32; 3], flags: i32) -> [u64; 5] {
     [ped.0, ped.1, b(ameaca[0]) | (b(ameaca[1]) << 32), b(ameaca[2]), flags as u32 as u64]
 }
 
-static PEDIDO: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+/// v195: ponto de ameaça para o mergulho "de verdade" (tecla 0): o ped se joga para onde anda, então a ameaça fica
+/// atrás do movimento; parado, fica na frente (joga para trás). `heading_rad` = GET_ENTITY_HEADING.
+pub fn ameaca_mergulho(pos: [f32; 3], vel: [f32; 3], heading_rad: f32) -> [f32; 3] {
+    let v = (vel[0] * vel[0] + vel[1] * vel[1]).sqrt();
+    if v.is_finite() && v > 0.8 {
+        [pos[0] - vel[0] / v * 3.0, pos[1] - vel[1] / v * 3.0, pos[2]]
+    } else {
+        ponto(pos, if heading_rad.is_finite() { heading_rad } else { 0.0 }, 0.0, 3.0)
+    }
+}
+
+/// Mergulhou há menos de 1 s (vai no estado do corpo para o servidor: os outros veem o boneco mergulhar).
+static MERGULHO_EM: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+pub fn mergulhou_agora() -> bool {
+    MERGULHO_EM.lock().ok().and_then(|m| *m).is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(900))
+}
+
+static PEDIDO: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0xFF);
 static LOG: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
-/// Dos scripts: 1..9. false = número fora.
+/// Dos scripts: 0 = mergulho para onde anda (o "rolamento" do GTA VI), 1..9 = testes. false = número fora.
 pub fn pedir(n: u8) -> bool {
-    if !(1..=9).contains(&n) {
+    if n > 9 {
         return false;
     }
     PEDIDO.store(n, std::sync::atomic::Ordering::Release);
@@ -60,6 +78,7 @@ pub mod vivo {
     const GET_ENTITY_COORDS: u32 = crate::game::native::GET_ENTITY_COORDS;
     const PLAYER_PED_ID: u32 = crate::game::native::PLAYER_PED_ID;
     static CONFERIDO: AtomicU8 = AtomicU8::new(0);
+    const NADA: u8 = 0xFF;
 
     fn conferido(base: u64) -> bool {
         match CONFERIDO.load(Ordering::Relaxed) {
@@ -78,8 +97,8 @@ pub mod vivo {
     }
 
     pub fn script_tick(base: u64) {
-        let n = PEDIDO.swap(0, Ordering::AcqRel);
-        if n == 0 || !conferido(base) {
+        let n = PEDIDO.swap(NADA, Ordering::AcqRel);
+        if n == NADA || !conferido(base) {
             return;
         }
         // SAFETY: handlers conferidos pelo hash embutido; células como o handler desempacota; thread de script.
@@ -96,13 +115,26 @@ pub mod vivo {
                 }
                 return;
             }
-            let Some(ang) = angulo(n) else { return };
             let c = hook::call_native(base, GET_ENTITY_COORDS, &[ped.0, ped.1, 1]);
             let pos = [f32::from_bits(c[0] as u32), f32::from_bits((c[0] >> 32) as u32), f32::from_bits(c[1] as u32)];
             let h = f32::from_bits(hook::call_native(base, GET_ENTITY_HEADING, &[ped.0, ped.1])[0] as u32);
             if !pos.iter().all(|v| v.is_finite()) || !h.is_finite() {
                 return;
             }
+            if n == 0 {
+                let v = hook::call_native(base, crate::game::carro::GET_ENTITY_VELOCITY.0, &[ped.0, ped.1, 0xFFFF_FFFF]);
+                let vel = [f32::from_bits(v[0] as u32), f32::from_bits((v[0] >> 32) as u32), f32::from_bits(v[1] as u32)];
+                let p = ameaca_mergulho(pos, vel, h);
+                hook::call_native(base, EVASIVA.0, &celulas(ped, p, 0));
+                if let Ok(mut m) = MERGULHO_EM.lock() {
+                    *m = Some(std::time::Instant::now());
+                }
+                if let Ok(mut l) = LOG.lock() {
+                    l.push(format!("esquiva: mergulho (tecla 0), velocidade {:.1} m/s", (vel[0] * vel[0] + vel[1] * vel[1]).sqrt()));
+                }
+                return;
+            }
+            let Some(ang) = angulo(n) else { return };
             let p = ponto(pos, h, ang, 3.0);
             hook::call_native(base, EVASIVA.0, &celulas(ped, p, 0));
             if let Ok(mut l) = LOG.lock() {
@@ -127,7 +159,12 @@ mod tests {
         let c = celulas((1, 2), [1.0, 2.0, 3.0], 0);
         assert_eq!((c[0], c[1], c[4]), (1, 2, 0));
         assert_eq!(f32::from_bits((c[2] >> 32) as u32), 2.0);
-        assert!(pedir(9) && !pedir(0) && !pedir(10));
+        assert!(pedir(9) && pedir(0) && !pedir(10));
+        // andando para +x: a ameaça fica atrás (-x), o ped mergulha para +x; parado: ameaça na frente
+        let a = ameaca_mergulho([0.0, 0.0, 1.0], [4.0, 0.0, 0.0], 0.0);
+        assert!((a[0] + 3.0).abs() < 1e-4 && a[1].abs() < 1e-4);
+        let p = ameaca_mergulho([0.0, 0.0, 1.0], [0.0, 0.0, 0.0], 0.0);
+        assert!((p[1] - 3.0).abs() < 1e-4);
         assert_eq!(angulo(9), None);
     }
 }

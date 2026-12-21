@@ -763,6 +763,8 @@ pub struct Carros {
     corpo_remoto: BTreeMap<u16, u16>,
     /// Pulos pedidos (id) para o próximo tick.
     pulos: Vec<u16>,
+    /// v195: mergulhos (esquiva do GTA VI) pedidos (id) para o próximo tick.
+    mergulhos: Vec<u16>,
     /// Bonecos que saíram do carro: tirar do carro no próximo tick.
     descer: Vec<(u16, Entidade)>,
     /// O que mandamos ao servidor (atualizado a cada tick com `jogadores`/`corpo`).
@@ -1002,6 +1004,9 @@ impl Carros {
             if self.cfg.pulo && estado::gesto(antes, corpo) == Some(estado::Gesto::Pular) && !self.pulos.contains(id) {
                 self.pulos.push(*id);
             }
+            if self.cfg.pulo && estado::gesto(antes, corpo) == Some(estado::Gesto::Mergulhar) && !self.mergulhos.contains(id) {
+                self.mergulhos.push(*id);
+            }
             if !self.cfg.jogadores {
                 continue;
             }
@@ -1129,6 +1134,24 @@ impl Carros {
         if self.cfg.jogadores || self.cfg.corpo {
             self.ler_ext_local(j, me, agora);
         }
+        if !self.mergulhos.is_empty() {
+            let bonecos = j.bonecos();
+            for id in std::mem::take(&mut self.mergulhos) {
+                if self.jogadores.contains_key(&id) {
+                    continue;
+                }
+                if let Some((_, p)) = bonecos.iter().find(|(b, _)| *b == id) {
+                    // o mesmo mergulho do jogador: para o lado em que o boneco anda (parado: para trás)
+                    let pos = vec_de(&j.chamar(g::GET_ENTITY_COORDS, &[p.0, p.1, 1]));
+                    let vel = vec_de(&j.chamar(g::GET_ENTITY_VELOCITY, &[p.0, p.1, 0xFFFF_FFFF]));
+                    let h = f32::from_bits(j.chamar(g::GET_ENTITY_HEADING, &[p.0, p.1])[0] as u32);
+                    let ameaca = crate::esquiva::ameaca_mergulho(pos, vel, h);
+                    crate::estado::marcar_mergulho(id);
+                    j.chamar(g::TASK_PLAY_EVASIVE_ANIM_FROM_COORD, &crate::esquiva::celulas(*p, ameaca, 0));
+                    self.l(format!("carro: mergulho (esquiva do GTA VI) no boneco do jogador {id}"));
+                }
+            }
+        }
         if !self.pulos.is_empty() {
             let bonecos = j.bonecos();
             for id in std::mem::take(&mut self.pulos) {
@@ -1186,6 +1209,9 @@ impl Carros {
             }
             if b(j, g::IS_PLAYER_FREE_AIMING, &[0]) {
                 ext.corpo |= estado::CORPO_MIRA;
+            }
+            if crate::esquiva::mergulhou_agora() {
+                ext.corpo |= estado::CORPO_MERGULHO;
             }
         }
         if self.cfg.jogadores {
