@@ -149,6 +149,7 @@ mod win {
     // A janela roda numa thread só (a do main), uma por vez: o ponteiro do progresso fica aqui.
     static mut PROGRESSO: *const Progresso = std::ptr::null();
     static SERVIDOR: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+    static ABERTA_EM: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
 
     unsafe fn texto(dc: *mut c_void, s: &str, r: Rect, cor: u32, fonte: *mut c_void, flags: u32) {
         let mut rr = r;
@@ -165,7 +166,9 @@ mod win {
             match m {
                 WM_TIMER => {
                     let p = &*PROGRESSO;
-                    if p.acabou.load(Ordering::Acquire) {
+                    // fica pelo menos 1,5 s na tela (com tudo no PC a conferência leva menos que isso e a janela só piscava)
+                    let cedo = ABERTA_EM.lock().ok().and_then(|g| *g).is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(1500));
+                    if p.acabou.load(Ordering::Acquire) && !cedo {
                         DestroyWindow(h);
                     } else {
                         InvalidateRect(h, std::ptr::null(), 0);
@@ -256,6 +259,9 @@ mod win {
                 return;
             }
             ShowWindow(h, 5);
+            if let Ok(mut g) = ABERTA_EM.lock() {
+                *g = Some(std::time::Instant::now());
+            }
             SetTimer(h, 1, 100, std::ptr::null_mut());
             let mut msg: Msg = std::mem::zeroed();
             while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
