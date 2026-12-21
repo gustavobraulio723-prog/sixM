@@ -62,6 +62,8 @@ struct Remote {
     /// v190: facing the remote sent (degrees, `lv` heading), and the last aim task (when, goal, facing).
     facing: f32,
     aim_task: Option<(Instant, [f32; 3], f32)>,
+    /// v192: the puppet already made to fall for this server death.
+    dead_shown: Option<Entity>,
 }
 
 /// Dressing a created puppet in the remote player's outfit (`aparencia_vestir = 1`).
@@ -117,6 +119,7 @@ impl Remote {
             buf: sixm_proto::interp::Buffer::new(SMOOTH_SAMPLES),
             facing: 0.0,
             aim_task: None,
+            dead_shown: None,
         }
     }
 }
@@ -595,6 +598,22 @@ pub fn spawn_tick(base: u64, thread: u64) {
     }
 }
 
+/// ENTITY::SET_ENTITY_HEALTH (RVA, hash), the same handler pvp.rs uses.
+const SET_ENTITY_HEALTH: (u32, u64) = (0x03C1_3BE0, 0x7420_54EA_53D8_9812);
+static HEALTH_HANDLER: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+fn health_handler_ok(base: u64) -> bool {
+    match HEALTH_HANDLER.load(Ordering::Relaxed) {
+        1 => true,
+        2 => false,
+        _ => {
+            let ok = crate::cru::conferir_hash(&crate::win::SelfMem, base, SET_ENTITY_HEALTH.0, SET_ENTITY_HEALTH.1);
+            HEALTH_HANDLER.store(if ok { 1 } else { 2 }, Ordering::Relaxed);
+            ok
+        }
+    }
+}
+
 /// The aim task's handler carries its native hash (checked once in the image before the first call).
 fn aim_handler_ok(base: u64) -> bool {
     match AIM_HANDLER.load(Ordering::Relaxed) {
@@ -911,10 +930,13 @@ pub fn script_tick(base: u64, thread: u64) {
             }
         }
 
-        if let Some(e) = r.entity.filter(|_| r.moves % 20 == 10) {
+        let morto_srv = crate::estado::BONECO_MORTE.load(Ordering::Relaxed) && crate::estado::morto(*id);
+        if let Some(e) = r.entity.filter(|_| r.moves % 20 == 10 && !morto_srv) {
             // A killed puppet is dropped (its body stays where it fell) and a new ped is made.
             if unsafe { hook::call_native(base, native::IS_ENTITY_DEAD, &[e.0, e.1]) }[0] & 1 != 0 {
                 events.push(format!("puppet of player {id} ({:#x}:{:#x}) is dead; making a new one", e.0, e.1));
+                // v192: the body vanishes when the player respawns (peds cannot be deleted safely here: hidden with alpha)
+                unsafe { hook::call_native(base, native::SET_ENTITY_ALPHA, &[e.0, e.1, 0, 0]) };
                 used.retain(|u| *u != e);
                 if let Ok(mut c) = CREATED.try_lock() {
                     c.retain(|x| *x != e);
@@ -929,6 +951,32 @@ pub fn script_tick(base: u64, thread: u64) {
             }
         }
         if let Some(e) = r.entity {
+            if morto_srv {
+                // v192: dead on the server: the puppet falls like a real player (health 0, ragdoll allowed) and lies
+                // there; nothing moves or tasks the body until the server respawns the player.
+                if r.dead_shown != Some(e) && health_handler_ok(base) {
+                    r.dead_shown = Some(e);
+                    unsafe {
+                        hook::call_native(base, crate::dev::SET_ENTITY_INVINCIBLE.rva, &[e.0, e.1, 0]);
+                        hook::call_native(base, crate::dev::SET_ENTITY_CAN_BE_DAMAGED.rva, &[e.0, e.1, 1]);
+                        if no_ragdoll {
+                            hook::call_native(base, SET_PED_CAN_RAGDOLL.0, &[e.0, e.1, 1]);
+                        }
+                        // (Entity c0 c1, int c2, Entity c3 c4, BOOL c5, BOOL c6), as pvp.rs calls it
+                        hook::call_native(base, SET_ENTITY_HEALTH.0, &[e.0, e.1, 0, 0, 0, 0, 0]);
+                    }
+                    r.aim_task = None;
+                    r.last_task = None;
+                    events.push(format!("player {id}: dead on the server; puppet falls"));
+                }
+                continue;
+            }
+            if r.dead_shown.take().is_some() {
+                // respawned: the fallen body is dropped by the dead-puppet check and a new puppet is made
+                events.push(format!("player {id}: respawned on the server; new puppet"));
+                r.moves = 10;
+                continue;
+            }
             if r.unhide_ticks > 0 {
                 r.unhide_ticks -= 1;
                 unsafe {

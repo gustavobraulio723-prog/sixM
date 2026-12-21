@@ -53,6 +53,7 @@ pub const CHAVES: &[&str] = &[
     "vida_escala_gta5",
     "boneco_arma",
     "boneco_mira",
+    "boneco_morte",
 ];
 
 pub fn do_servidor(k: &str) -> bool {

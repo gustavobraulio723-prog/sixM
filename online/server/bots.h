@@ -5,6 +5,7 @@
 // Criados/removidos pelos recursos (natives SixmBot*, ver bots.cpp e /pesquisa/bots-api.md).
 //
 // Este arquivo é só a lógica do movimento (parado ou andando por pontos), sem rede: testável.
+#include <cstdint>
 #include <cmath>
 #include <cstddef>
 #include <string>
@@ -27,6 +28,7 @@ constexpr int kRespawnNever = -1;  // só renasce com SixmBotRespawn
 struct Options { // SixmBotCreate(..., opts)
     int respawnMs = kRespawnServer, health = 0, armor = 0, protectMs = 0;
     long long bucket = -1; // routing bucket (-1 = não muda: 0)
+    uint32_t weapon = 0;   // v192: arma na mão (hash do GTA VI); os clientes põem no boneco (boneco_arma)
 };
 
 // Heading do jogo (graus, 0 = norte/+y, anti-horário: frente = (-sin h, cos h)) para andar na direção (dx, dy).
@@ -43,6 +45,7 @@ struct Brain {
     float homeHeading = 0;
     int respawnMs = kRespawnServer;
     int health = 0, armor = 0; // vida/colete ao nascer (0 vida = a máxima do servidor)
+    uint32_t weapon = 0;       // v192: arma na mão que vai nos Vitals (0 = desarmado)
     int protectMs = 0;         // proteção depois de nascer (jogadores têm combat.spawnProtectionMs; bot de treino: 0)
     bool removing = false;     // SixmBotRemove pedido (sai no próximo passo do servidor)
 

@@ -32,6 +32,7 @@ static void applyBotVitals(combat::Combat& cb, uint16_t id, const bots::Brain& b
     if (!v) return;
     if (b.health > 0) v->health = b.health;
     if (b.armor > 0) v->armor = std::min(b.armor, cb.settings().maxArmor);
+    v->weapon = b.weapon;
     v->protectedUntil = now + std::max(0, b.protectMs);
     v->dirty = true;
 }
@@ -64,6 +65,7 @@ uint16_t Server::botCreate(const std::string& name, float x, float y, float z, f
     b.health = opt.health;
     b.armor = opt.armor;
     b.protectMs = opt.protectMs;
+    b.weapon = opt.weapon;
     b.pos = {x, y, z};
     b.heading = heading;
     c.state.x = x, c.state.y = y, c.state.z = z, c.state.heading = heading;
@@ -307,6 +309,7 @@ void registerBotNatives(lvscript::Runtime& rt) {
             o.armor = optIntField(L, t, "armor", 0);
             o.protectMs = optIntField(L, t, "protectMs", 0);
             o.bucket = optIntField(L, t, "bucket", -1);
+            o.weapon = (uint32_t)(long long)optIntField(L, t, "weapon", 0);
         }
         uint16_t id = SRV(L).botCreate(name, x, y, z, h, lvscript::Runtime::from(L)->resource(), o);
         if (!id) lua_pushnil(L);

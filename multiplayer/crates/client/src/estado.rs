@@ -112,6 +112,31 @@ pub fn mirando(id: u16) -> bool {
     MIRANDO.lock().map(|a| a.contains(&id)).unwrap_or(false)
 }
 
+/// v192 (`boneco_morte` = 1): quem o servidor diz que está morto (Vitals) cai no chão do nosso lado (puppet.rs),
+/// e só levanta (boneco novo) quando o servidor renasce ele. Vale para bots e jogadores.
+pub static BONECO_MORTE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static MORTOS: std::sync::Mutex<Vec<u16>> = std::sync::Mutex::new(Vec::new());
+
+pub fn vitals_mortos(me: u16, lista: &[(u16, crate::combat::Vitals)]) {
+    if lista.is_empty() {
+        return;
+    }
+    let mut m = MORTOS.lock().unwrap_or_else(|e| e.into_inner());
+    for (id, v) in lista {
+        if *id == me {
+            continue;
+        }
+        m.retain(|x| x != id);
+        if v.dead() {
+            m.push(*id);
+        }
+    }
+}
+
+pub fn morto(id: u16) -> bool {
+    MORTOS.lock().map(|m| m.contains(&id)).unwrap_or(false)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Carro {
     pub modelo: u64,
