@@ -74,6 +74,8 @@ pub enum Command {
     Reload,
     /// `textoachar <texto>`: procura o texto (UTF-8 e UTF-16) na memória do jogo, em segundo plano.
     TextoAchar(String),
+    /// v196: todos os textos (ASCII, terminados em zero) da memória do jogo que CONTÊM o pedaço (ex. nomes de animação).
+    TextoParte(String),
     /// `textohash <hash hex>`: pergunta ao jogo o texto de um hash (como DOES_TEXT_LABEL_EXIST, mas devolve o ponteiro).
     TextoHash(u32),
     /// `textoobj <hash hex>`: o objeto de texto que a tabela guarda para o hash (0x037580D0), com a vtable.
@@ -118,6 +120,10 @@ pub fn parse(line: &str) -> Option<(u64, Command)> {
     }
     if let Ok(seq) = seq_text.parse::<u64>() {
         let low = rest.to_ascii_lowercase();
+        if low.starts_with("textoparte ") {
+            let t = rest["textoparte ".len()..].trim();
+            return (t.len() >= 3 && t.len() <= 64 && t.is_ascii()).then(|| (seq, Command::TextoParte(t.to_ascii_lowercase())));
+        }
         if let Some(t) = low.strip_prefix("textoachar ").map(|_| rest["textoachar ".len()..].trim()) {
             return (!t.is_empty() && t.len() <= 200).then(|| (seq, Command::TextoAchar(t.to_string())));
         }
@@ -323,6 +329,8 @@ mod tests {
             Some((13, Command::Blip(Pedido::Por(1, Blip { pos: [-2395.5, -3500.0, 9.2], sprite: 0, cor: None, escala: None, estilo: Some(0x1234_abcd), nome: 0, cores: None }))))
         );
         assert_eq!(parse("15 textoachar Pães Torreri - Centro"), Some((15, Command::TextoAchar("Pães Torreri - Centro".into()))));
+        assert_eq!(parse("16 textoparte @Roll"), Some((16, Command::TextoParte("@roll".into()))));
+        assert_eq!(parse("17 textoparte ab"), None);
         assert_eq!(parse("16 textotroca 1a2b Garagem Central"), Some((16, Command::TextoTroca { addr: 0x1a2b, novo: "Garagem Central".into() })));
         assert_eq!(parse("17 textohashtroca 077428a0 Garagem"), Some((17, Command::TextoHashTroca { hash: 0x077428a0, novo: "Garagem".into() })));
         assert_eq!(parse("17 textolayout 077428a0"), Some((17, Command::TextoLayout { hash: 0x077428a0, teste: false })));

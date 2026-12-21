@@ -3430,6 +3430,71 @@ fn texto_achar(t: String, seq: u64, dir: &std::path::Path) -> String {
     format!("textoachar: procurando em segundo plano, resultado em sixm-out-{seq}.txt")
 }
 
+/// v196: textos ASCII (terminados em zero, 4..160 letras imprimíveis) que contêm `parte` (sem diferença de
+/// maiúscula). Só leitura. Únicos, no máximo 4000, em `sixm-out-<seq>.txt`.
+fn texto_parte(parte: String, seq: u64, dir: &std::path::Path) -> String {
+    if DESPEJANDO.swap(true, Ordering::AcqRel) {
+        return "textoparte: ja tem uma varredura rodando, espere".to_string();
+    }
+    let dir = dir.to_path_buf();
+    std::thread::spawn(move || {
+        let mem = SelfMem;
+        let alvo = parte.as_bytes().to_vec();
+        let mut achados: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        const PEDACO: usize = 1024 * 1024;
+        let mut buf = Vec::new();
+        let inicio = Instant::now();
+        'fora: for (base, tam) in regioes_legiveis() {
+            let mut o = 0usize;
+            while o < tam {
+                let n = (tam - o).min(PEDACO);
+                buf.resize(n, 0);
+                if mem.read(base + o as u64, &mut buf) {
+                    let mut i = 0;
+                    while i + alvo.len() <= buf.len() {
+                        let Some(p) = buf[i..].windows(alvo.len()).position(|w| w.eq_ignore_ascii_case(&alvo)) else { break };
+                        let at = i + p;
+                        // volta até o começo do texto e vai até o zero
+                        let mut a = at;
+                        while a > 0 && at - a < 160 && (0x20..0x7f).contains(&buf[a - 1]) {
+                            a -= 1;
+                        }
+                        let mut b = at + alvo.len();
+                        while b < buf.len() && b - a < 161 && (0x20..0x7f).contains(&buf[b]) {
+                            b += 1;
+                        }
+                        let fim_zero = b < buf.len() && buf[b] == 0;
+                        let comeco_zero = a == 0 || buf[a - 1] == 0;
+                        if fim_zero && comeco_zero && b - a >= 4 && b - a <= 160 {
+                            achados.insert(String::from_utf8_lossy(&buf[a..b]).into_owned());
+                            if achados.len() >= 4000 {
+                                break 'fora;
+                            }
+                        }
+                        i = at + 1;
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(1));
+                if o + n >= tam {
+                    break;
+                }
+                o += n - 256;
+            }
+            if inicio.elapsed() > Duration::from_secs(600) {
+                break;
+            }
+        }
+        let mut s = format!("textoparte {parte:?}: {} textos unicos ({:.0} s)\n", achados.len(), inicio.elapsed().as_secs_f32());
+        for a in &achados {
+            s.push_str(a);
+            s.push('\n');
+        }
+        let _ = write_output(&dir, &format!("sixm-out-{seq}.txt"), s.as_bytes());
+        DESPEJANDO.store(false, Ordering::Release);
+    });
+    format!("textoparte: procurando em segundo plano, resultado em sixm-out-{seq}.txt")
+}
+
 /// Troca um texto achado: confere que os bytes ainda são os originais e que o novo cabe; completa com 0.
 fn texto_troca(addr: u64, novo: &str) -> String {
     let Ok(g) = TEXTOS_ACHADOS.lock() else { return "textotroca: erro interno".into() };
@@ -3624,6 +3689,7 @@ fn execute(mem: &SelfMem, base: u64, seq: u64, command: &Command, dir: &std::pat
         Command::TextoHash(h) => texto_hash(mem, base, *h),
         Command::TextoObj(h) => texto_obj(mem, base, *h),
         Command::TextoAchar(t) => texto_achar(t.clone(), seq, dir),
+        Command::TextoParte(t) => texto_parte(t.clone(), seq, dir),
         Command::TextoTroca { addr, novo } => texto_troca(*addr, novo),
         Command::Ticks => format!("{} script ticks seen", hook::TICKS.load(std::sync::atomic::Ordering::Relaxed)),
         Command::Native { rva, runs, hz, args } => {
