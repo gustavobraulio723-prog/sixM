@@ -85,6 +85,7 @@ pub mod fivem_nomes;
 pub mod projecao;
 pub mod voz;
 pub mod zerado;
+pub mod esquiva;
 
 #[cfg(windows)]
 mod hook;

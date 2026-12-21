@@ -306,6 +306,7 @@ pub fn modulos(base: u64, a: u64) {
         v.run(20, || crate::objeto::vivo::script_tick(base, a as u64));
     }
     v.run(14, || crate::armas::vivo::script_tick(base));
+    v.run(14, || crate::esquiva::vivo::script_tick(base));
     v.run(15, || crate::autosave::vivo::script_tick(base));
     v.run(16, || crate::primeira::vivo::script_tick(base));
     v.run(16, || crate::historia_save::vivo::script_tick(base, a as u64));

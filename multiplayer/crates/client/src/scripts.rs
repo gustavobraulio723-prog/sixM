@@ -1789,6 +1789,8 @@ impl Runtime {
             })?,
         )?;
         g.set("__vida_gta5", lua.create_function(|_, ()| Ok(VIDA_GTA5.load(std::sync::atomic::Ordering::Relaxed)))?)?;
+        // v194: teste de esquiva/rolamento (1..8 = direção da ameaça, 9 = pulo variante)
+        g.set("SixmEsquiva", lua.create_function(|_, n: i64| Ok(u8::try_from(n).is_ok_and(crate::esquiva::pedir)))?)?;
         // v192: vitais do servidor (vida, colete, morto) de um jogador pelo id; nil = o servidor ainda não mandou
         g.set(
             "__vitais",

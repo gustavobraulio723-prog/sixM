@@ -2071,6 +2071,9 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                 }
             }
             crate::armas::vivo::ligar(armas_pronto && pos.is_some() && hook::installed());
+            for l in crate::esquiva::drenar() {
+                log.line(&l);
+            }
             for l in crate::armas::vivo::drenar() {
                 log.line(&l);
             }
