@@ -229,12 +229,10 @@ fn run(args: &[String]) -> Result<String, String> {
     let (_has_save, save_line) = story_save(data_dir.as_deref());
     let _ = std::fs::write(mods.join("sixm-play-save.txt"), format!("{save_line}\r\n"));
     // v197: todos os scripts e páginas do servidor baixados ANTES de abrir o jogo (janelinha com o progresso).
-    // `baixar_antes = 0` no sixm.ini desliga.
+    // v199: obrigatório. Sem servidor conhecido ou sem tudo baixado, o jogo não abre.
     let servidor = args.server.clone().or_else(|| ini_value(&ini_text, "server").map(|s| s.trim().to_string()).filter(|s| !s.is_empty()));
-    let scripts_line = match servidor.as_deref().filter(|_| ini_value(&ini_text, "baixar_antes").is_none_or(|v| v.trim() != "0")) {
-        Some(s) => prefetch::preparar(s, &mods)?,
-        None => "scripts: sem servidor no sixm.ini, nada baixado antes".to_string(),
-    };
+    let servidor = servidor.ok_or("Nao entrei: nao sei qual servidor (falta server no sixm.ini), entao nao da para baixar os scripts antes")?;
+    let scripts_line = prefetch::preparar(&servidor, &mods)?;
     let _ = std::fs::write(mods.join("sixm-play-scripts.txt"), format!("{scripts_line}\r\n"));
     let mut bind_dirs: Vec<PathBuf> = args.gamepath.iter().cloned().collect();
     bind_dirs.extend(data_dir);

@@ -158,6 +158,12 @@ pub fn tempo(s: u64) -> String {
     if s >= 60 { format!("{}min {:02}s", s / 60, s % 60) } else { format!("{s}s") }
 }
 
+/// O arquivo está no cache com o tamanho e o SHA-256 da lista do servidor?
+fn arquivo_certo(cache: &Path, a: &Arquivo) -> bool {
+    let local = cache.join(&a.recurso).join(&a.caminho);
+    std::fs::metadata(&local).is_ok_and(|m| m.len() == a.tamanho) && std::fs::read(&local).is_ok_and(|d| sha256_hex(&d) == a.sha256)
+}
+
 /// Confere o que já está no disco e baixa o resto. `get` faz o GET (trocado nos testes).
 pub fn baixar_tudo<G>(get: G, cache: &Path, p: &Progresso) -> Result<usize, String>
 where
@@ -170,9 +176,7 @@ where
     p.fase("Conferindo arquivos que voce ja tem...");
     let mut faltam = Vec::new();
     for a in &todos {
-        let local = cache.join(&a.recurso).join(&a.caminho);
-        let ok = std::fs::metadata(&local).is_ok_and(|m| m.len() == a.tamanho) && std::fs::read(&local).is_ok_and(|d| sha256_hex(&d) == a.sha256);
-        if ok {
+        if arquivo_certo(cache, a) {
             p.arquivos_feitos.fetch_add(1, Ordering::Relaxed);
         } else {
             faltam.push(a.clone());
@@ -235,6 +239,11 @@ where
     if let Some(e) = erro.into_inner().unwrap_or(None) {
         return Err(e);
     }
+    // Conferência final: o jogo só abre se TODOS os arquivos estão no disco com o tamanho e o SHA-256 certos.
+    p.fase("Conferindo tudo de novo...");
+    if let Some(a) = todos.iter().find(|a| !arquivo_certo(cache, a)) {
+        return Err(format!("{}/{}: ficou faltando ou diferente depois do download", a.recurso, a.caminho));
+    }
     p.fase("Tudo pronto");
     Ok(n)
 }
@@ -287,7 +296,6 @@ pub fn preparar(servidor: &str, mods: &Path) -> Result<String, String> {
                         *g = None;
                     }
                 }
-                crate::janela::Escolha::EntrarAssim => return Ok(format!("scripts: erro ignorado pelo jogador ({e})")),
                 crate::janela::Escolha::Cancelar => return Err(format!("Nao entrei: os scripts do servidor nao baixaram ({e})")),
             },
         }
@@ -358,6 +366,16 @@ mod tests {
         let d2 = dir.join("ruim");
         assert!(baixar_tudo(ruim, &d2, &Progresso::default()).unwrap_err().contains("SHA-256"));
         assert!(!d2.join("hud/client.lua").exists());
+        // servidor sem um dos arquivos: erro (o jogo não abre), mesmo com os outros baixados
+        let falta_um = |c: &str, _m: u64| -> Result<Vec<u8>, String> {
+            if c == "/files/chat/c.lua" {
+                return Err("404".into());
+            }
+            get(c, 0)
+        };
+        let d3 = dir.join("falta");
+        assert!(baixar_tudo(falta_um, &d3, &Progresso::default()).unwrap_err().contains("c.lua"));
+        assert!(d3.join("hud/client.lua").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

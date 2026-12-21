@@ -8,7 +8,6 @@ use std::sync::atomic::Ordering;
 #[allow(dead_code)]
 pub enum Escolha {
     TentarDeNovo,
-    EntrarAssim,
     Cancelar,
 }
 
@@ -274,14 +273,13 @@ mod win {
 
     pub fn perguntar_erro(e: &str) -> Escolha {
         let t = w(&format!(
-            "Nao consegui baixar os scripts do servidor:\n\n{e}\n\nRepetir = tentar de novo\nIgnorar = entrar assim mesmo (o jogo baixa o que faltar)\nAnular = nao entrar"
+            "Nao consegui baixar todos os scripts do servidor:\n\n{e}\n\nO jogo so abre com tudo baixado.\n\nRepetir = tentar de novo\nCancelar = nao entrar"
         ));
         let c = w("6M");
-        // MB_ABORTRETRYIGNORE | MB_ICONWARNING
+        // MB_RETRYCANCEL | MB_ICONWARNING (sem opção de entrar sem os scripts)
         // SAFETY: textos terminados em zero, vivos durante a chamada.
-        match unsafe { MessageBoxW(std::ptr::null_mut(), t.as_ptr(), c.as_ptr(), 0x2 | 0x30) } {
+        match unsafe { MessageBoxW(std::ptr::null_mut(), t.as_ptr(), c.as_ptr(), 0x5 | 0x30) } {
             4 => Escolha::TentarDeNovo,
-            5 => Escolha::EntrarAssim,
             _ => Escolha::Cancelar,
         }
     }
