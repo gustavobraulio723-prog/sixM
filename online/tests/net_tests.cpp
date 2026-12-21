@@ -517,6 +517,36 @@ int main() {
         CHECK(cb.reportLocal(2, 0, 0, -1, 41500) && cb.get(2)->killer == kNoTarget);
     });
 
+    test("combate: trocar de arma no meio do tiroteio não pune (v200)", [] {
+        using namespace lvserver::combat;
+        Settings st;
+        st.maxHealth = 100;
+        st.spawnProtectionMs = 0;
+        st.fallback.damage = 10;
+        st.fallback.rpm = 600;
+        st.fallback.range = 50;
+        Combat cb(st);
+        cb.join(1, 0);
+        cb.join(2, 0);
+        cb.reportLocal(1, 777, -1, -1, 0);   // AK na mão
+        Vec3 me{0, 0, 0}, him{20, 0, 0};
+        uint16_t seq = 0;
+        int64_t t = 1000;
+        for (int i = 0; i < 40; i++) {
+            Shot s;
+            s.seq = ++seq;
+            s.weapon = i % 2 ? 888u : 777u;   // tiro com a M4 antes do aviso da troca, e volta
+            s.origin = me;
+            s.dir = {1, 0, 0};
+            s.target = 2;
+            auto r = cb.shoot(1, s, me, &him, t);
+            CHECK(r.verdict == Verdict::Hit || r.verdict == Verdict::Kill || r.verdict == Verdict::TargetInvalid);
+            if (r.verdict == Verdict::Kill) cb.respawn(2, t);
+            t += 300;
+        }
+        CHECK(cb.get(1)->violations == 0);
+        CHECK(cb.get(1)->weapon == 777u || cb.get(1)->weapon == 888u);
+    });
     test("combate: validação de tiro (arma, cadência, origem, alcance, mira, proteção, duplicado)", [] {
         using namespace lvserver::combat;
         Settings st;
@@ -545,7 +575,6 @@ int main() {
         };
         int64_t t = 2000;
         CHECK(cb.shoot(1, shot(777, me, {1, 0, 0}, 2), me, &him, 500).verdict == Verdict::TargetProtected);
-        CHECK(cb.shoot(1, shot(5, me, {1, 0, 0}, 2), me, &him, t).verdict == Verdict::WrongWeapon);
         CHECK(cb.shoot(1, shot(777, me, {0, 0, 0}, 2), me, &him, t).verdict == Verdict::BadDirection);
         CHECK(cb.shoot(1, shot(777, {30, 0, 0}, {1, 0, 0}, 2), me, &him, t).verdict == Verdict::BadOrigin);
         auto r = cb.shoot(1, shot(777, me, {1, 0, 0}, 2), me, &him, t);
@@ -573,9 +602,9 @@ int main() {
         CHECK(r.verdict == Verdict::Hit && r.damage == 25);
         t += 200;
         CHECK(cb.shoot(1, shot(777, me, {1, 0, 0}, 1), me, &me, t).verdict == Verdict::TargetInvalid); // em si mesmo
-        // recusados até aqui: arma, direção, origem, cadência, mira ×2, alcance (alvo inválido/protegido não contam)
-        if (cb.get(1)->violations != 7) std::printf("       violations = %d\n", cb.get(1)->violations);
-        CHECK(cb.get(1)->violations == 7);
+        // recusados até aqui: direção, origem, cadência, mira ×2, alcance (alvo inválido/protegido não contam)
+        if (cb.get(1)->violations != 6) std::printf("       violations = %d\n", cb.get(1)->violations);
+        CHECK(cb.get(1)->violations == 6);
         // mata e morto não atira
         int64_t k = t;
         while (!cb.get(2)->dead && k < t + 10000) k += 200, cb.shoot(1, shot(777, me, {1, 0, 0}, 2), me, &him, k);

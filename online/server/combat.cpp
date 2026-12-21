@@ -101,7 +101,9 @@ ShotResult Combat::shoot(uint16_t shooter, const Shot& shot, const Vec3& shooter
     }
     if (sv->hasShot && (uint16_t)(shot.seq - sv->lastShotSeq) - 1u >= 0x7FFFu) return verdict(Verdict::Duplicate); // velho ou repetido
     if (sv->dead) return verdict(Verdict::ShooterDead);
-    if (shot.weapon != sv->weapon) return verdict(Verdict::WrongWeapon);
+    // v200: troca de arma (AK <-> M4): o tiro chega antes do aviso da arma nova e era recusado como "arma diferente",
+    // somando para o kick "Tiros inválidos". A arma também vem do cliente no aviso, então o tiro vale como aviso.
+    if (shot.weapon != sv->weapon) sv->weapon = shot.weapon, sv->dirty = true;
     if (!finite(shot.origin) || !finite(shot.dir) || len(shot.dir) < 1e-3f) return verdict(Verdict::BadDirection);
 
     // cadência: balde que enche a rpm*folga por minuto, no máximo 2 tiros guardados

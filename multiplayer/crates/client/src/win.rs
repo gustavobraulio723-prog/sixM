@@ -981,6 +981,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
     let mut server_tp: Option<([f32; 3], u8)> = None;
     // v157b: teleporte do servidor que chegou com o palco ativo (vale o último; vai quando o palco solta)
     let mut tp_adiado: Option<[f32; 3]> = None;
+    let mut ultimo_tp: Option<([f32; 3], u64)> = None;
     // freemode (freemode.rs / modelo.rs): ponto padrão sem teleporte do servidor; personagem genérico
     let mut nascer = crate::freemode::Relogio::default();
     // sem `modelo_jogador` escrito, conectado a um servidor = ped genérico (modelo.rs)
@@ -2551,7 +2552,10 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
             if let Some((to, _heading)) = combat::parse_teleport(name, args) {
                 if combat::posicao_de_verdade(to) {
                     nascer.servidor_mandou();
-                    if crate::palco::teleporte_liberado(to) {
+                    let agora_ms = now.duration_since(started).as_millis() as u64;
+                    if crate::chao::teleporte_repetido(ultimo_tp, to, agora_ms) && server_tp.is_none() {
+                        log.line(&format!("server teleport: repetido ({:.1}, {:.1}, {:.1}); ja aplicado, ignorado", to[0], to[1], to[2]));
+                    } else if crate::palco::teleporte_liberado(to) {
                         server_tp = Some((to, 0u8));
                         tp_adiado = None;
                     } else {
@@ -2769,6 +2773,7 @@ fn run_sync(mem: &SelfMem, base: u64, cfg: &net::Config, dir: &std::path::Path, 
                     Ok(()) => {
                         log.line(&format!("server teleport: moved to {:.1} {:.1} {:.1}", to[0], to[1], to[2]));
                         server_tp = None;
+                        ultimo_tp = Some((to, now.duration_since(started).as_millis() as u64));
                         chao.teleportado(to, now.duration_since(started).as_millis() as u64);
                     }
                     Err(e) if tries >= 10 => {

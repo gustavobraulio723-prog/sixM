@@ -50,6 +50,16 @@ pub struct Chao {
     pub log: Vec<String>,
 }
 
+/// v200: o servidor manda o MESMO teleporte várias vezes seguidas (scripts que recolocam + correção do servidor
+/// enquanto o jogo ainda carrega o chão). Cada um reiniciava o teleporte e a espera do chão: o jogador ficava
+/// segundos parado e "teleportava duas vezes". Repetido = mesmo ponto (até 1,5 m) aplicado há menos de 4 s.
+pub fn teleporte_repetido(ultimo: Option<([f32; 3], u64)>, to: [f32; 3], agora: u64) -> bool {
+    ultimo.is_some_and(|(p, t)| {
+        let (dx, dy, dz) = (p[0] - to[0], p[1] - to[1], p[2] - to[2]);
+        agora.saturating_sub(t) < 4000 && dx * dx + dy * dy + dz * dz <= 1.5 * 1.5
+    })
+}
+
 impl Chao {
     pub fn esperando(&self) -> bool {
         self.alvo.is_some()
@@ -195,5 +205,17 @@ mod testes {
         // esperando o chao depois de um teleporte: nao pede
         c.teleportado([0.0, 0.0, 5.0], 20_000);
         assert!(matches!(c.passo(30_000, fundo), Acao::Segurar(_)));
+    }
+}
+
+#[cfg(test)]
+mod testes_v200 {
+    #[test]
+    fn teleporte_repetido_ignorado() {
+        let p = [-37.5, -1852.5, 4.8];
+        assert!(!super::teleporte_repetido(None, p, 1000));
+        assert!(super::teleporte_repetido(Some((p, 1000)), [-37.0, -1852.0, 4.8], 2500));
+        assert!(!super::teleporte_repetido(Some((p, 1000)), p, 5000)); // 4 s depois vale de novo
+        assert!(!super::teleporte_repetido(Some((p, 1000)), [-65.7, -1801.4, 4.5], 1200)); // outro ponto vale
     }
 }
