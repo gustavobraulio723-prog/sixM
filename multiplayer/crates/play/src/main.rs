@@ -34,6 +34,9 @@
 
 use std::path::{Path, PathBuf};
 
+mod janela;
+mod prefetch;
+
 #[derive(Debug, Default, PartialEq)]
 struct Args {
     server: Option<String>,
@@ -225,6 +228,14 @@ fn run(args: &[String]) -> Result<String, String> {
     // Só registra: sem save também entra (o servidor liga o sem_save e o jogador cai direto no mundo).
     let (_has_save, save_line) = story_save(data_dir.as_deref());
     let _ = std::fs::write(mods.join("sixm-play-save.txt"), format!("{save_line}\r\n"));
+    // v197: todos os scripts e páginas do servidor baixados ANTES de abrir o jogo (janelinha com o progresso).
+    // `baixar_antes = 0` no sixm.ini desliga.
+    let servidor = args.server.clone().or_else(|| ini_value(&ini_text, "server").map(|s| s.trim().to_string()).filter(|s| !s.is_empty()));
+    let scripts_line = match servidor.as_deref().filter(|_| ini_value(&ini_text, "baixar_antes").is_none_or(|v| v.trim() != "0")) {
+        Some(s) => prefetch::preparar(s, &mods)?,
+        None => "scripts: sem servidor no sixm.ini, nada baixado antes".to_string(),
+    };
+    let _ = std::fs::write(mods.join("sixm-play-scripts.txt"), format!("{scripts_line}\r\n"));
     let mut bind_dirs: Vec<PathBuf> = args.gamepath.iter().cloned().collect();
     bind_dirs.extend(data_dir);
     let bind_line = bind_dirs.iter().map(|d| fix_bindings_file(d)).collect::<Vec<_>>().join("; ");
@@ -245,7 +256,7 @@ fn run(args: &[String]) -> Result<String, String> {
         None if !janela => "chat: inside the game (chat_janela = 0)".to_string(),
         None => "chat: 6M-chat.exe not found".to_string(),
     };
-    Ok(format!("started VODKA quick play from {}; {save_line}; server {}; {chat}", vodka.display(), args.server.as_deref().unwrap_or("(as in sixm.ini)")))
+    Ok(format!("started VODKA quick play from {}; {save_line}; {scripts_line}; server {}; {chat}", vodka.display(), args.server.as_deref().unwrap_or("(as in sixm.ini)")))
 }
 
 /// New value for one `bindings.ini` line, or `None` = keep it. `DpadUp` -> `none` (arrow-up opens the
